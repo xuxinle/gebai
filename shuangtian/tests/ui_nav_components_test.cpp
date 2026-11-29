@@ -444,6 +444,52 @@ ST_TEST(nav_segmented_selection_and_keyboard_wrap) {
   ST_CHECK_EQ(changes.size(), before);
 }
 
+/// **容器比自然宽窄时不得溢出、也不得截断文字**。
+///
+/// ## 为何必须有两条判据
+///
+/// 只验“段落不超出 bounds”时，把每段按比例缩也能过——而那个实现会把
+/// `Priority` 这类完整词截成 `Pri…`（实测代价：为了几像素的空间牺牲一个词）。
+///
+/// ## 为何要看**画出来的文本**而不是段宽
+///
+/// 真实缺陷出在**绘制侧**：落位已经把内边距压到 6px 了，而 `paint_content`
+/// 还硬按 12px 算可用宽 → 文字被多截一圈。只断言“段宽 ≥ 文字宽”抓不到它
+/// （段宽确实够，是绘制自己多扣了 24px）。
+/// 所以这里用定宽桩的 `drawn()` 回读真正交给 `draw` 的字符串。
+///
+/// 宽度取 190（比自然宽 244 窄得多）：这个尺寸下“只剩几个像素给内边距”，
+/// 正好落在两个实现给出不同结果的那个区间。
+ST_TEST(nav_segmented_narrow_container_keeps_text_whole) {
+  st::ui::Theme theme = st::ui::Theme::light();
+  FixedAdvanceTextPort port;
+  st::ui::RenderContext context{theme, &port, 0.0};
+
+  st::ui::SegmentedControl control;
+  control.set_options({"Create", "Priority", "DueDate"});
+  control.set_index(0);
+  control.apply_theme(theme);
+
+  const Rect bounds{0.0f, 0.0f, 190.0f, st::ui::SegmentedControl::kHeight};
+  control.arrange(context, bounds);
+
+  std::vector<Rect> rects;
+  for (std::size_t index = 0; index < 3U; ++index) rects.push_back(control.segment_rect(index));
+  ST_CHECK(rects_are_disjoint_and_inside(rects, bounds));
+
+  // 画一帧，回读真正画出去的字符串。
+  st::raster::Canvas canvas(190, static_cast<int>(st::ui::SegmentedControl::kHeight));
+  canvas.clear(theme.colors().bg);
+  control.paint(context, canvas);
+
+  // 每一个词都是**完整**的（没被 `ellipsize` 截成 `…`）。
+  const std::vector<std::string>& painted = port.drawn();
+  for (std::size_t index = 0; index < 3U; ++index) {
+    const std::string expected(control.option_label(index));
+    ST_CHECK(std::find(painted.begin(), painted.end(), expected) != painted.end());
+  }
+}
+
 /// 落位：每段一个矩形、互不重叠；点击第 N 段真的选中第 N 段。
 ST_TEST(nav_segmented_geometry_matches_hits) {
   st::ui::Theme theme = st::ui::Theme::light();

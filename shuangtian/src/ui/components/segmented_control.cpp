@@ -22,10 +22,20 @@ using components_internal::text_port_of;
 
 namespace {
 
-/// 段内左右内边距（px）。
+/// 段内左右内边距（px）——**自然宽**时的取值。
 constexpr float kSegmentPaddingX = 12.0f;
 /// 未显式给宽时的自然段宽下限（单段太窄时点击目标不足）。
 constexpr float kMinSegmentWidth = 56.0f;
+
+/// 某段的实际内边距：把「段宽 - 文字宽」均分到两侧。
+///
+/// 落位与绘制**必须用同一个函数**算它。早先落位按自适应内边距分配，绘制顽固地按
+/// 固定 12px 算可用宽，于是文字被截得比实际需要的更狠（实测：仅差 4px 时
+/// “优先级”整个被截成“优…”）。
+[[nodiscard]] constexpr auto segment_padding(float width, float text_width) -> float {
+  const float padding = (width - text_width) * 0.5f;
+  return padding > 0.0f ? padding : 0.0f;
+}
 
 }  // namespace
 
@@ -147,10 +157,12 @@ void SegmentedControl::rebuild_widths(const RenderContext& context) const {
   if (!widths_.empty() || labels_.empty()) return;
   const TextPort& port = text_port_of(context);
   widths_.assign(labels_.size(), kMinSegmentWidth);
+  text_widths_.assign(labels_.size(), 0.0f);
   for (std::size_t index = 0; index < labels_.size(); ++index) {
-    widths_[index] =
-        std::max(kMinSegmentWidth, port.measure_width(labels_[index], style_.font_size) +
-                                       kSegmentPaddingX * 2.0f);
+    // 文字宽单独存一份：容器偏窄时要靠它做“文字优先、内边距让步”的分配，
+    // 否则只能按比例缩——那会把本来完整的字截成“…”。
+    text_widths_[index] = port.measure_width(labels_[index], style_.font_size);
+    widths_[index] = std::max(kMinSegmentWidth, text_widths_[index] + kSegmentPaddingX * 2.0f);
   }
 }
 
@@ -198,13 +210,49 @@ void SegmentedControl::relayout() const {
             math::Rect{inner_x + each * static_cast<float>(index), bounds_.y + kInset, each, inner_h};
       }
     } else {
-      // 按文本宽排；总宽不足时整体居中（显式给了更宽的容器时不要把段落贴左）。
+      // 按文本宽排；装得下时整体居中（显式给了更宽的容器时不要把段落贴左）。
+      //
+      // 装不下时**先削内边距，文字宽不动**。
+      //
+      // 为何不是直接按比例缩（首版就是这么写的，当场被截图推翻）：排序段控件放
+      // “创建 | 优先级 | 到期”（文字宽 42/66/52，合计 160）在 168 可用宽里——
+      // 把每段一起乘 0.94，于是“优先级”的 66px 文字只剩 62 可用宽，被截成“优…”。
+      // **为了几像素的空间牺牲一个完整的词，比段间不padding 更糟。**
+      //
+      // 所以顺序是：先试“文字宽 + 自然内边距”；装不下就把内边距压到 0
+      //（段紧贴），段宽总和恰好等于可用宽；连纯文字都装不下（字号很大 / 容器极窄）
+      // 才按比例缩——那时截断是唯一选择。
       float total = 0.0f;
-      for (const float width : widths_) total += width;
-      float x = inner_x + std::max((inner_w - total) * 0.5f, 0.0f);
+      float text_total = 0.0f;
       for (std::size_t index = 0; index < labels_.size(); ++index) {
-        rects_[index] = math::Rect{x, bounds_.y + kInset, widths_[index], inner_h};
-        x += widths_[index];
+        total += widths_[index];
+        text_total += text_widths_[index];
+      }
+      if (total <= inner_w) {
+        float x = inner_x + (inner_w - total) * 0.5f;   // 装得下：整体居中
+        for (std::size_t index = 0; index < labels_.size(); ++index) {
+          rects_[index] = math::Rect{x, bounds_.y + kInset, widths_[index], inner_h};
+          x += widths_[index];
+        }
+      } else if (text_total <= inner_w) {
+        // 文字全部放得下：剩余宽度平摊成内边距。
+        const float padding_each =
+            (inner_w - text_total) / static_cast<float>(labels_.size());
+        float x = inner_x;
+        for (std::size_t index = 0; index < labels_.size(); ++index) {
+          const float width = text_widths_[index] + padding_each;
+          rects_[index] = math::Rect{x, bounds_.y + kInset, width, inner_h};
+          x += width;
+        }
+      } else {
+        // 连纯文字都装不下：按比例缩（截断不可避免）。
+        const float scale = inner_w / text_total;
+        float x = inner_x;
+        for (std::size_t index = 0; index < labels_.size(); ++index) {
+          const float width = text_widths_[index] * scale;
+          rects_[index] = math::Rect{x, bounds_.y + kInset, width, inner_h};
+          x += width;
+        }
       }
     }
   } else {
@@ -330,7 +378,11 @@ void SegmentedControl::paint_content(const RenderContext& context, raster::Surfa
     math::Color ink = active ? colors.text : (enabled_ ? colors.text_muted : colors.text_faint);
     if (hovered && !active && enabled_) ink = colors.text;
     const std::string& label = labels_[index];
-    const std::string clipped = port.ellipsize(label, size, rect.width - kSegmentPaddingX * 2.0f);
+    // 内边距走**与落位同一个函数**（见 `segment_padding` 的注释：两处口径不一致
+    // 会让文字被截得比实际需要的更狠）。
+    const float text_width = text_widths_.size() == labels_.size() ? text_widths_[index] : 0.0f;
+    const float padding = segment_padding(rect.width, text_width);
+    const std::string clipped = port.ellipsize(label, size, rect.width - padding * 2.0f);
     if (clipped.empty()) continue;
     const float width = port.measure_width(clipped, size);
     const float top = centered_line_top(port, clipped, size, rect.y, rect.height);

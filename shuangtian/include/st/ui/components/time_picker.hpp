@@ -58,6 +58,11 @@ class TimePicker : public Element {
 
   [[nodiscard]] auto invalid_text() const noexcept -> bool { return invalid_; }
 
+  /// 空文本时显示的**占位提示**（`Input::set_placeholder` 的透传）。
+  /// 与 `DatePicker::set_placeholder` 同一口径：提示不进 `set_text`。
+  void set_placeholder(std::string text);
+  [[nodiscard]] auto placeholder() const -> const std::string& { return placeholder_; }
+
   [[nodiscard]] auto is_open() const noexcept -> bool { return open_; }
   auto open() -> bool;
   void close();
@@ -93,6 +98,7 @@ class TimePicker : public Element {
   int minute_step_{5};
   bool invalid_{false};
   bool open_{false};
+  std::string placeholder_{};
 
   Input* field_{nullptr};
   TimePickerPanel* panel_{nullptr};

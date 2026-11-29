@@ -13,12 +13,20 @@
 
 namespace st::ui {
 
+namespace {
+
+/// 空文本时的默认占位（格式提示，不是某个具体时刻）。
+constexpr std::string_view kDefaultPlaceholder{"HH:MM"};
+
+}  // namespace
+
 TimePicker::TimePicker() : TimePicker(calendar::Clock{}) {}
 
 TimePicker::TimePicker(calendar::Clock value) : value_(value) {
   set_focusable(true);
   auto field = std::make_unique<Input>();
   field->set_id("field");
+  field->set_placeholder(std::string(kDefaultPlaceholder));
   field->on_submit = [this](std::string_view text) { commit_text(text); };
   field_ = field.get();
   add_child(std::move(field));
@@ -31,6 +39,12 @@ void TimePicker::push_text_to_field() {
   // 同值不写：每帧回写会把用户正在输入的内容冲掉（`set_text` 还会重置光标）。
   if (field_->value() == text) return;
   field_->set_text(text);
+}
+
+void TimePicker::set_placeholder(std::string text) {
+  if (placeholder_ == text) return;
+  placeholder_ = std::move(text);
+  if (field_ != nullptr) field_->set_placeholder(placeholder_);
 }
 
 void TimePicker::apply_clock(calendar::Clock value, bool notify) {

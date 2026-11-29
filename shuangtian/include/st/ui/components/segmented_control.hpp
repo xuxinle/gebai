@@ -22,6 +22,13 @@
 /// `count`（段数，只读）。动作面：`select`（参数 = 序号或标签名）、
 /// `step_forward`、`step_backward`。
 ///
+/// ## 容器比自然宽窄时
+///
+/// **先削内边距，文字宽不动**；连纯文字都装不下才按比例缩（那时截断不可避免）。
+/// 不做“整体按比例缩”：为了几像素牺牲一个完整的词，比段间不留白更糟（实测
+/// “优先级”被截成“优…”）。落位与绘制**共用同一个内边距计算**（`segment_padding`）
+/// ——两处口径不一致时文字会被截得比实际需要的更狠。
+///
 /// ## 键盘
 ///
 /// `ArrowLeft`/`ArrowRight`（横向）或 `ArrowUp`/`ArrowDown`（纵向）切换，
@@ -120,6 +127,8 @@ class SegmentedControl : public Element {
   FlexDirection orientation_{FlexDirection::Row};
 
   mutable std::vector<float> widths_{};
+  /// 各段**纯文字宽**（不含内边距）。容器偏窄时用它做“文字优先、内边距让步”的分配。
+  mutable std::vector<float> text_widths_{};
   mutable std::vector<math::Rect> rects_{};
   mutable int hover_index_{-1};
 

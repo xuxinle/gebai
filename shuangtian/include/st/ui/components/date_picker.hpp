@@ -62,6 +62,14 @@ class DatePicker : public Element {
   /// 文本是否处于"用户输入了非法内容"状态（宿主可据此标红）。
   [[nodiscard]] auto invalid_text() const noexcept -> bool { return invalid_; }
 
+  /// 空文本时显示的**占位提示**（`Input::set_placeholder` 的透传）。
+  ///
+  /// 为何需要这条：真实的值只能放在文本框里，而"没有值"必须能被表达成
+  /// **空文本 + 灰字提示**。把提示文字塞进 `set_text` 会让它变成真内容
+  /// （可全选、可复制、提交时当成用户输入），那是把"提示"与"值"混成一份东西。
+  void set_placeholder(std::string text);
+  [[nodiscard]] auto placeholder() const -> const std::string& { return placeholder_; }
+
   // —— 可选范围与「今天」（透传给面板）——
   void set_min(std::optional<calendar::Date> min);
   void set_max(std::optional<calendar::Date> max);
@@ -114,6 +122,7 @@ class DatePicker : public Element {
   std::optional<calendar::Date> today_{};
   bool invalid_{false};
   bool open_{false};
+  std::string placeholder_{};   ///< 空文本时显示的提示（由 `set_placeholder` 透传给 `Input`）
 
   Input* field_{nullptr};              ///< 观察指针（所有权在子树）
   DatePickerPanel* panel_{nullptr};    ///< 弹层（观察指针）

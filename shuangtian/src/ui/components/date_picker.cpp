@@ -14,6 +14,13 @@
 
 namespace st::ui {
 
+namespace {
+
+/// 空文本时的默认占位（格式提示，不是某个具体日期）。
+constexpr std::string_view kDefaultPlaceholder{"YYYY-MM-DD"};
+
+}  // namespace
+
 DatePicker::DatePicker() : value_(calendar::Date{}) {
   // **默认构造 = 没有值**：`has_explicit_value_` 保持 false，于是空态下打开日历
   // 会定位到 today（而不是 1970），也不会画一个“看着已选中”的高亮。
@@ -23,7 +30,9 @@ DatePicker::DatePicker() : value_(calendar::Date{}) {
   set_focusable(true);
   auto field = std::make_unique<Input>();
   field->set_id("field");
-  field->set_placeholder(calendar::format_date(value_));
+  // 占位是**格式提示**，不是具体日期：`value_` 的零值是 1970-01-01，拿它当
+  // 提示会让空字段看着像“已经设成 1970 年了”。
+  field->set_placeholder(std::string(kDefaultPlaceholder));
   field->on_change = [this](std::string_view text) {
     // 手输不即时生效：等提交（回车/失焦），否则用户打到一半就被判非法
     invalid_ = false;
@@ -51,8 +60,19 @@ void DatePicker::push_text_to_field() {
   if (field_ == nullptr) return;
   const std::string text = calendar::format_date(value_);
   // **同值不写**：每帧回写会把用户正在输入的内容冲掉（`set_text` 还会重置光标）。
+  //
+  // 但“同值”必须是**文本相同**，不能只看 `value_`：空态下文本是空串（提示在
+  // 占位符里），而 `value_` 是零值 1970-01-01——只看 `value_` 早退的话，
+  // 设进 1970-01-01 后文本框会一直空着（能看到提示、但值已经设上了）。
+  // 这里比对的是**输入框实际文本**，两者一致才是真的不用写。
   if (field_->value() == text) return;
   field_->set_text(text);
+}
+
+void DatePicker::set_placeholder(std::string text) {
+  if (placeholder_ == text) return;
+  placeholder_ = std::move(text);
+  if (field_ != nullptr) field_->set_placeholder(placeholder_);
 }
 
 void DatePicker::set_value(calendar::Date value, bool notify) {
@@ -62,6 +82,9 @@ void DatePicker::set_value(calendar::Date value, bool notify) {
   // 早退掉就会让“选了它”与“没选”混为一谈（实测：这条让回归用例变红）。
   has_explicit_value_ = true;
   if (clamped == value_) {
+    // 值没变，但**文本可能还是空串**（空态时文本置空、提示在占位符里）。
+    // 不在这里推一次，用户选完会看到“值已设上、框里仍显示占位”。
+    push_text_to_field();
     mark_dirty();
     if (notify && on_change) on_change(value_);
     return;

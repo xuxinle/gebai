@@ -57,17 +57,26 @@ void DateTimeField::sync_children(bool notify) {
   if (date_ != nullptr) {
     if (value_.has_value()) {
       date_->set_value(value_->date, false);
-    } else if (auto* field = date_->text_field(); field != nullptr) {
-      // 空态：输入框显示占位符而不是某个具体日期——显示具体日期等于
-      // 悄悄给了一个值（用户会以为已经设上了）。
-      field->set_text(std::string(kDatePlaceholder));
+    } else {
+      // 空态：文本框**真的空**，提示走占位符。
+      //
+      // 为何不能 `set_text("年-月-日")`（早先的写法）：那样提示就成了**内容**——
+      // 能全选、能复制、能被 `value()` 读出来，于是“没有到期时间”在数据面与
+      // 画面之间多出一层需要解释的东西（“这个文字算不算值？”）。
+      if (auto* field = date_->text_field(); field != nullptr && !field->value().empty()) {
+        field->set_text(std::string());
+      }
+      date_->set_placeholder(std::string(kDatePlaceholder));
     }
   }
   if (time_ != nullptr) {
     if (value_.has_value()) {
       time_->set_value(value_->clock, false);
-    } else if (auto* field = time_->text_field(); field != nullptr) {
-      field->set_text(std::string(kTimePlaceholder));
+    } else {
+      if (auto* field = time_->text_field(); field != nullptr && !field->value().empty()) {
+        field->set_text(std::string());
+      }
+      time_->set_placeholder(std::string(kTimePlaceholder));
     }
   }
   mark_dirty();

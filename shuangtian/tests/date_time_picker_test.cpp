@@ -190,6 +190,41 @@ ST_TEST(date_time_field_empty_state_is_first_class) {
   ST_CHECK_EQ(*has, std::string("false"));
 }
 
+/// 空态的提示是**占位符**，不是文本：文本框真的空，灰字走 `placeholder`。
+///
+/// 为何要单独钉：这两者看起来一样（都是灰字），但行为差很多——
+/// 提示若进了 `set_text`，它就是**内容**：能全选、能复制、能被 `value()` 读出来，
+/// 而“没有到期时间”就会多出一层需要解释的东西。
+/// 实测背景：这条是用户口径“待办时间不要实体占位”背后的真实机制。
+ST_TEST(date_time_field_empty_hint_is_placeholder_not_text) {
+  Fixture fixture;
+  DateTimeField field;
+  fixture.layout(field, 320.0f, 32.0f);
+
+  ST_REQUIRE(field.date_picker() != nullptr);
+  ST_REQUIRE(field.time_picker() != nullptr);
+  const auto* date_field = field.date_picker()->text_field();
+  const auto* time_field = field.time_picker()->text_field();
+  ST_REQUIRE(date_field != nullptr);
+  ST_REQUIRE(time_field != nullptr);
+
+  // 文本为空（不是“年-月-日”这类文字）
+  ST_CHECK_EQ(date_field->value(), std::string(""));
+  ST_CHECK_EQ(time_field->value(), std::string(""));
+  // 提示存在（非空），否则空字段就是一个没有说明的黑框
+  const auto date_hint = date_field->get_property("placeholder");
+  const auto time_hint = time_field->get_property("placeholder");
+  ST_REQUIRE(date_hint.has_value());
+  ST_REQUIRE(time_hint.has_value());
+  ST_CHECK(!date_hint->empty());
+  ST_CHECK(!time_hint->empty());
+
+  // 回到有值态：提示不应留在文本里，而且值要真的写进去
+  field.set_value(DateTimeValue{Date{2026, 11, 27}, Clock{17, 45}}, false);
+  ST_CHECK_EQ(date_field->value(), std::string("2026-11-27"));
+  ST_CHECK_EQ(time_field->value(), std::string("17:45"));
+}
+
 /// 设值/清空会带着两个子控件一起动。
 ST_TEST(date_time_field_value_and_clear_propagate) {
   Fixture fixture;
@@ -208,6 +243,34 @@ ST_TEST(date_time_field_value_and_clear_propagate) {
   // 再设一次（空 → 有 → 空 可反复）
   field.set_value(DateTimeValue{Date{2027, 1, 1}, Clock{8, 0}}, false);
   ST_CHECK(field.has_value());
+}
+
+/// 空态（文本空、提示在占位符）下**选一个日期**，文本必须真的写进去。
+///
+/// ## 它抓的是什么（一条真实发生过的回归）
+///
+/// 把空态的提示从 `set_text("年-月-日")` 改成「文本置空 + 占位符」之后，
+/// `DatePicker::set_value` 的早退分支把文本推送跳过了：
+/// 空态时 `value_` 是零值 1970-01-01，用户选中 1970-01-01 时 `clamped == value_`
+/// 成立 → 早退 → **文本永远是空串**，画面上就是「值已设上、框里还显示占位」。
+/// 而属性面 `get value` 会报对的值——只靠属性面查不出来。
+ST_TEST(date_time_field_selection_fills_text_from_empty_state) {
+  Fixture fixture;
+  DateTimeField field;
+  fixture.layout(field, 320.0f, 32.0f);
+
+  ST_REQUIRE(field.date_picker() != nullptr);
+  auto* date_field = field.date_picker()->text_field();
+  ST_REQUIRE(date_field != nullptr);
+  ST_CHECK_EQ(date_field->value(), std::string(""));   // 空态：文本为空
+
+  // 走“用户选了某天”的实现路径（`select` 动作与点日历同一段业务代码）。
+  ST_CHECK(field.date_picker()->invoke_action("select", "1970-01-01"));
+  ST_CHECK_EQ(date_field->value(), std::string("1970-01-01"));
+
+  // 换成非零值也一样（防“只修了零值那一支”）。
+  field.date_picker()->set_value(Date{2026, 12, 31}, false);
+  ST_CHECK_EQ(date_field->value(), std::string("2026-12-31"));
 }
 
 /// 子控件被单独改（模拟用户点了日期面板）时，`DateTimeField` 的**值要跟着变**。
