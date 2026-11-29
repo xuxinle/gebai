@@ -477,11 +477,16 @@ class GalleryNativeHostSource final : public gallery::NativeHostSource {
 // 自相矛盾），档位序列又是另一套阈值。显式比例才是**可核对的事实**——
 // 标签就该是后端实际生效的那一个数。
 
-/// 按钮/状态栏用的 DPI 文案：直接报**实际比例**（1.0 → “1x”，1.5 → “1.5x”）。
+/// 按钮/状态栏用的 DPI 文案：直接报**实际比例**且**不丢精度**。
+///
+/// 旧版用 `{:.1f}`：系统缩放 1.25 被显示成 “1.2x”——**数字是错的**，
+/// 而标签的含义就是“这就是当前倍数”，报错的数比不显示更坑。
+/// 精确到 2 位小数后去掉尾随 0：2.00→2、1.50→1.5、1.25→1.25。
 [[nodiscard]] auto dpi_label(float scale) -> std::string {
-  return std::format("DPI {}x", scale == std::floor(scale)
-                                     ? std::format("{:.0f}", static_cast<double>(scale))
-                                     : std::format("{:.1f}", static_cast<double>(scale)));
+  std::string text = std::format("{:.2f}", static_cast<double>(scale));
+  while (text.size() > 1 && text.back() == '0') text.pop_back();
+  if (!text.empty() && text.back() == '.') text.pop_back();
+  return std::format("DPI {}x", text);
 }
 
 /// 下一档缩放。非整比例（如系统默认的 1.25x）先收报到 1.0，再走 1.5 / 2.0 三档循环。
@@ -631,6 +636,10 @@ auto run_app(int argc, char** argv) -> int {
   // 窗口/任务栏图标 + 标题栏品牌标记（两份素材，用途不同——见 app_icon.hpp）。
   st::app::icon::attach_png(app_options.window_icon_png,
                             b::embed<"apps/gallery/assets/gallery-icon.png">());
+  // Linux 桌面的“图标身份”：反向域名形式，且与 `.desktop` 文件名一致。
+  // 没指定时给个合理默认——否则所有霜天应用共享 `shuangtian` 一个身份，
+  // dock 里会挤成同一个图标（效果上等于没有图标）。
+  if (app_options.app_id.empty()) app_options.app_id = "dev.shuangtian.Gallery";
   st::app::icon::register_svg("gallery-logo",
                               b::embed<"apps/gallery/assets/gallery-logo.svg">());
   // 图标全集页里的 SVG 图标（`svg:<id>`）也要注册才能画：
@@ -912,9 +921,9 @@ auto run_app(int argc, char** argv) -> int {
         // 卡片位置短：写"GPU (D3D11)"这类短名，长描述留在 renderer_note（控制通道可读）
         setter(metrics.renderer == "gpu" ? "GPU (D3D11)" : "软件光栅器");
       } else if (field == "stat_dpi") {
-        setter(std::format("{:.1f}x", static_cast<double>(app_ptr->device_scale())));
+        setter(dpi_label(app_ptr->device_scale()).substr(4));  // dpi_label 已带 "DPI Nx"，这里只取 "Nx"
       }
-      else if (field == "dpi") setter(std::format("{:.1f}x", static_cast<double>(app_ptr->device_scale())));
+      else if (field == "dpi") setter(dpi_label(app_ptr->device_scale()).substr(4));  // dpi_label 已带 "DPI Nx"，这里只取 "Nx"
       else if (field == "frames") setter(std::format("{}", metrics.frames));
       else if (field == "port") setter(std::format("{}", app_ptr->control_port()));
       else if (field == "stat_nodes") {

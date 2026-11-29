@@ -374,6 +374,11 @@ struct XlibApi {
   int (*default_depth)(XDisplay*, int);
   int (*display_width)(XDisplay*, int);
   int (*display_height)(XDisplay*, int);
+  /// 显示器**物理尺寸（毫米）**：Xwayland 下 `DisplayWidth/Height`（像素）是虚拟画布的骗局，
+  /// 而毫米值来自 EDID、是真实的——靠它反推真实分辨率（见 `screen_size_from_millimetres`）。
+  /// 可选符号：读不到时退为空尺寸，不阻断启动。
+  int (*display_width_mm)(XDisplay*, int) = nullptr;
+  int (*display_height_mm)(XDisplay*, int) = nullptr;
   unsigned long (*black_pixel)(XDisplay*, int);
   XId (*create_window)(XDisplay*, XId, int, int, unsigned int, unsigned int, unsigned int, int,
                        unsigned int, void*, unsigned long, XSetWindowAttributes*);
@@ -388,6 +393,9 @@ struct XlibApi {
   XId (*intern_atom)(XDisplay*, const char*, int);
   unsigned char* (*get_atom_name)(XDisplay*, XId);
   int (*change_property)(XDisplay*, XId, XId, XId, int, int, const unsigned char*, int);
+  /// `int XSelectInput(Display*, Window, long event_mask)`——事件掩码是**每窗口一份**，
+  /// 要收根窗口的 `RESOURCE_MANAGER`（`Xft.dpi`）变化就必须在根上单独订一次。
+  int (*select_input)(XDisplay*, XId, long);
   // 官方签名（Xlib.h）：
   //   int XGetWindowProperty(Display*, Window, Atom property, long long_offset,
   //       long long_length, Bool delete, Atom req_type, Atom* actual_type_return,
@@ -481,6 +489,8 @@ template <typename Fn>
         load_symbol(handle, "XDefaultDepth", api.default_depth) &&
         load_symbol(handle, "XDisplayWidth", api.display_width) &&
         load_symbol(handle, "XDisplayHeight", api.display_height) &&
+        // 物理尺寸是**可选**符号：读不到只少一条兜底路径（见 `screen_size_from_millimetres`），
+        // 不该阻断整个后端。故意不写进这个 `&&` 链。
         load_symbol(handle, "XBlackPixel", api.black_pixel) &&
         load_symbol(handle, "XCreateWindow", api.create_window) &&
         load_symbol(handle, "XDestroyWindow", api.destroy_window) &&
@@ -494,6 +504,7 @@ template <typename Fn>
         load_symbol(handle, "XInternAtom", api.intern_atom) &&
         load_symbol(handle, "XGetAtomName", api.get_atom_name) &&
         load_symbol(handle, "XChangeProperty", api.change_property) &&
+        load_symbol(handle, "XSelectInput", api.select_input) &&
         load_symbol(handle, "XGetWindowProperty", api.get_window_property) &&
         load_symbol(handle, "XGetWindowAttributes", api.get_window_attributes) &&
         load_symbol(handle, "XSetInputFocus", api.set_input_focus) &&
@@ -527,6 +538,10 @@ template <typename Fn>
       ::dlclose(handle);
       return api;
     }
+    // 物理尺寸（毫米）：**可选**符号——Xwayland 下它是唯一的真实信息源（见
+    // `screen_size_from_millimetres`），但读不到时不该阻断后端加载。
+    (void)load_symbol(handle, "XDisplayWidthMM", api.display_width_mm);
+    (void)load_symbol(handle, "XDisplayHeightMM", api.display_height_mm);
     api.library = name;
     api.handle = handle;
     return api;
@@ -812,11 +827,29 @@ class X11Backend final : public Backend {
     // 语义与 Win32 侧同源（那边是 `options.scale > 0` 才算显式）——**不要在 app 层
     // 预先填 1.0**，否则每个窗口都被当成"显式 1x"（`app.cpp` 有这条教训的注释）。
     const bool explicit_scale = options.scale > 0.0f;
+    explicit_scale_ = explicit_scale;
     scale_ = explicit_scale ? options.scale : query_display_scale();
     if (!(scale_ > 0.0f)) scale_ = 1.0f;
+    // 基准 = 启动时的值（= 系统缩放，或用户显式给的那个）——
+    // 它**不随应用内切档变**，否则循环拿不到稳定的下限（见 `base_scale()`）。
+    base_scale_ = scale_;
 
     const int screen = x.default_screen(display_);
     root_ = x.root_window(display_, screen);
+    // **在根窗口上订阅 `PropertyChangeMask`**（2026-11-29 修的真缺陷）：
+    //
+    // 系统缩放（`Xft.dpi`）存在根窗口的 `RESOURCE_MANAGER` 属性里。事件掩码是
+    // **每个窗口各自一份**——只在自家窗口上选 `PropertyChangeMask` 时，
+    // 根窗口属性变化根本不会送到本进程（那个分支于是永远走不到，
+    // 症状就是“改了缩放、界面不跟随，重启才恢复”）。
+    //
+    // 也可以监 `RRScreenChangeNotify`（RandR），但那在 Xwayland 下拿不到
+    // （由合成器统一管缩放），而且它不区分变量；`Xft.dpi` 才是桌面环境真正写的那一份。
+    if (root_ != 0 && x.select_input != nullptr) {
+      // 注意：**不要**用 `StructureNotifyMask`（那会收到全屏窗口的 map/unmap/
+      // configure 事件——X 没有“只订一个子集”的机制，事件会多到吞通道）。
+      x.select_input(display_, root_, kPropertyChangeMask);
+    }
     visual_ = x.default_visual(display_, screen);
     depth_ = x.default_depth(display_, screen);
     if (depth_ <= 0) depth_ = 24;
@@ -1527,6 +1560,14 @@ class X11Backend final : public Backend {
   }
   [[nodiscard]] auto frame_count() const noexcept -> std::uint64_t override { return frames_; }
   [[nodiscard]] auto device_scale() const noexcept -> float override { return scale_; }
+  /// 系统基准缩放：启动时从 `Xft.dpi` 读到的值（不受应用内切档影响）。
+  ///
+  /// 为何要单独存一份：`scale_` 会被应用内切档改写，而“基准”不能跟着变——
+  /// 否则切过一轮之后再取基准，就等于拿当前值当基准，循环永远跑不出去。
+  /// 显式 `--scale` 时基准就是它（那就是用户/脚本给的“应有值”）。
+  [[nodiscard]] auto base_scale() const noexcept -> float override {
+    return base_scale_ > 0.0f ? base_scale_ : scale_;
+  }
   [[nodiscard]] auto logical_size() const noexcept -> math::Size override {
     // 精确值（物理 / scale）而不是取整后的整数：布局按它排布，取整会在右侧/底部
     // 留下 1px 空隙或溢出，与画布实际可绘区域不符（Win32 侧同一理由）。
@@ -1589,7 +1630,76 @@ class X11Backend final : public Backend {
     const int width = x.display_width(display_, screen);
     const int height = x.display_height(display_, screen);
     const float s = scale_ > 0.0f ? scale_ : 1.0f;
-    return math::Size{static_cast<float>(width) / s, static_cast<float>(height) / s};
+    math::Size reported{static_cast<float>(width) / s, static_cast<float>(height) / s};
+    // ## Xwayland：X11 报的尺寸**整体被膨胀过**，且无法从 X11 内部识破
+    //
+    // 实测（GNOME 46，真实 1920×1080@1.25，Xwayland `-rootless`）：
+    //
+    // ```
+    // DisplayWidth/Height = 3072 × 1728   (真实 1920 × 1080，膨胀 1.6 倍)
+    // DisplayWidthMM     =  812 ×  457   (真实  508 ×  285，同样膨胀 1.6 倍)
+    // => 像素与毫米同比膨胀 -> X11 内部 DPI 仍自洽（96）-> 从任何字段都看不出破绽
+    // ```
+    //
+    // 所以“用毫米反推真实分辨率”这条路在 Xwayland 下**不可行**（我试过，被实测推翻）。
+    //
+    // ## 于是改用**保守上限**（不猜，只防失控）
+    //
+    // 应用要的是“铺满工作区”，它不需要知道真实分辨率是多少——只需要一个**合理上限**，
+    // 避免拿一块虚高画布把界面缩成 65%。取 2048×1152 作为逻辑上限：
+    // - 真实逻辑分辨率（1920/1.25=1536、2560/1.25=2048、4K/2=1920）绝大多数在此以内；
+    // - 4K@1.0（3840 逻辑）会被夹到 2048——那是“宁小不大”的偏差，而不是缩小 65%。
+    if (xwayland_virtual_screen()) {
+      constexpr float kMaxLogicalW = 2048.0f;
+      constexpr float kMaxLogicalH = 1152.0f;
+      if (reported.width > kMaxLogicalW) reported.width = kMaxLogicalW;
+      if (reported.height > kMaxLogicalH) reported.height = kMaxLogicalH;
+    }
+    return reported;
+  }
+
+  /// 屏幕尺寸是否是 **Xwayland 的虚拟画布**（不可信）。
+  ///
+  /// Xwayland `-rootless` 报的 `DisplayWidth/Height` 不是真实分辨率，而是合成器
+  /// 划给它的一块画布。实测（GNOME 46 / 1920×1080@1.25）：报 **3072×1728**
+  /// （=1920×1.6，既不是 1.0 也不是 1.25——靠“除以系统缩放”根本对不回去）。
+  [[nodiscard]] auto xwayland_virtual_screen() const noexcept -> bool {
+    return is_xwayland_session();
+  }
+
+  /// 从**毫米物理尺寸**推真实分辨率（该路在 Xwayland 下**不可用**，保留作真 X11 用）。
+  ///
+  /// ## ⚠ 实测教训：Xwayland 下毫米值也是假的
+  ///
+  /// 我最初以为“像素值可骗，毫米值来自 EDID 总该是真的”，实测**推翻了这个假设**：
+  ///
+  /// ```
+  /// X11 报: 3072px / 812mm  -> 96.1 dpi
+  /// 真实  : 1920px / 508mm  -> 96.0 dpi
+  /// 膨胀比: 812/508 = 1.598,  3072/1920 = 1.600
+  /// ```
+  ///
+  /// 像素与毫米**同比膨胀 1.6 倍**，于是 DPI 自洽（仍 96）——
+  /// **从 X11 的任何字段里都看不出被放过水**。这是“内部一致但整体错”那类。
+  ///
+  /// 因此 Xwayland 下这条推断路径不可用，改走 `screen_size_logical` 里的保守上限。
+  /// （保留本函数：真 X11 会话里它是正确且有用的。）
+  [[nodiscard]] auto screen_size_from_millimetres() const -> math::Size {
+    const XlibApi& x = x11_library();
+    if (display_ == nullptr || x.display_width_mm == nullptr) return math::Size{};
+    const int screen = x.default_screen(display_);
+    const int width_mm = x.display_width_mm(display_, screen);
+    const int height_mm = x.display_height_mm(display_, screen);
+    // 合理区间：笔记本小屏到 4K 大屏（约 8"~50"，且必须非零）。
+    if (width_mm < 150 || height_mm < 100 || width_mm > 1300 || height_mm > 900) {
+      return math::Size{};
+    }
+    constexpr double kBaseDpi = 96.0;   // 平台基准密度（见上）
+    constexpr double kMmPerInch = 25.4;
+    const auto to_px = [](int mm) {
+      return static_cast<float>(static_cast<double>(mm) / kMmPerInch * kBaseDpi);
+    };
+    return math::Size{to_px(width_mm), to_px(height_mm)};
   }
 
   /// 当前显示器上的**可用工作区**（已扣除任务栏/面板），逻辑坐标。
@@ -1909,6 +2019,8 @@ class X11Backend final : public Backend {
     motif_wm_hints_ = atom("_MOTIF_WM_HINTS");
     utf8_string_ = atom("UTF8_STRING");
     clipboard_atom_ = atom("CLIPBOARD");
+    // 根窗口上的 X resource 串（`Xft.dpi` 就在里面）：运行中 DPI 变化的唯一可靠信号。
+    resource_manager_ = atom("RESOURCE_MANAGER");
     if (utf8_string_ == 0) utf8_string_ = kAtomString;  // 极老服务端：退化为 STRING
   }
 
@@ -2025,10 +2137,38 @@ class X11Backend final : public Backend {
   /// 读不到就 1.0——与 `cross_sections.md` §7「无 DPI 概念的平台返回 1.0」一致。
   [[nodiscard]] auto query_display_scale() const -> float {
     const XlibApi& x = x11_library();
-    if (display_ == nullptr || x.resource_manager_string == nullptr) return 1.0f;
-    const char* resources = x.resource_manager_string(display_);
-    if (resources == nullptr) return 1.0f;
-    const std::string_view text(resources);
+    if (display_ == nullptr) return 1.0f;
+    std::string_view text;
+    std::string owned;
+    // ⚠ **必须直接读属性，不能用 `XResourceManagerString`**（2026-11-29 修的真缺陷）。
+    //
+    // 那个函数在**首次调用**时向服务器取一次并缓存在 Display 上，之后属性变了它
+    // 仍然返回旧串。于是“监听 `RESOURCE_MANAGER` 再重读 DPI”这条链路看似完整、
+    // 实际恒读到启动时的值——实测：事件确实到了（日志有），但解析出的缩放永远不变。
+    // 这是“事件通路对、取值通路错”的典型：只看代码会以为已经修好了。
+    if (root_ != 0 && x.get_window_property != nullptr && resource_manager_ != 0) {
+      XId actual_type = 0;
+      int actual_format = 0;
+      unsigned long count = 0;
+      unsigned long after = 0;
+      unsigned char* data = nullptr;
+      // 请求足够长（X resource 串可达几 KB；不够就拿到截断值，Xft.dpi 通常在前面但
+      // 不保证——取 8192 项足够覆盖任何实际配置）。
+      if (x.get_window_property(display_, root_, resource_manager_, 0, 8192, 0, kAtomString,
+                                &actual_type, &actual_format, &count, &after, &data) == 0 &&
+          data != nullptr) {
+        owned.assign(reinterpret_cast<const char*>(data), count);  // lint-allow: L6 属性字节
+        text = owned;
+        if (x.free_memory != nullptr) x.free_memory(data);
+      }
+    }
+    if (text.empty() && x.resource_manager_string != nullptr) {
+      // 回退：属性读不到（极老服务端/符号缺失）才用缓存版本。
+      const char* resources = x.resource_manager_string(display_);
+      if (resources == nullptr) return 1.0f;
+      text = std::string_view(resources);
+    }
+    if (text.empty()) return 1.0f;
     const std::size_t at = text.find("Xft.dpi");
     if (at == std::string_view::npos) return 1.0f;
     std::size_t index = at + 7;
@@ -2047,6 +2187,27 @@ class X11Backend final : public Backend {
     if (!(dpi > 0.0)) return 1.0f;
     const auto scale = static_cast<float>(dpi / 96.0);
     return scale > 0.0f ? scale : 1.0f;
+  }
+
+  /// 根窗口 `RESOURCE_MANAGER` 变了：重新读 DPI 并跟随（仅在变了时动手）。
+  ///
+  /// 为何不每次 `PropertyNotify` 都重建：一套重建会分配新画布（几 MB）、
+  /// 重光栅化字形缓存、标脏全树。而 `RESOURCE_MANAGER` 也会因**无关的**
+  /// X resource 变化（字体/光标主题/主题色）被重写——那些不该触发 DPI 重建。
+  /// 所以只在“算出来的缩放真变了”时才走。
+  void refresh_scale_from_resources() {
+    if (explicit_scale_) return;  // 显式 --scale/ST_SCALE 完全接管
+    const float next = query_display_scale();
+    if (std::abs(next - scale_) <= 0.01f) return;
+    const float previous = scale_;
+    if (auto status = set_device_scale(next); !status) {
+      ST_LOG_WARN("DPI 变化后重建失败（{}）：{} → {}", status.error().message,
+                  static_cast<double>(previous), static_cast<double>(next));
+      return;
+    }
+    ST_LOG_INFO("系统缩放变化：{} → {}（已按新缩放重建画布）",
+                static_cast<double>(previous), static_cast<double>(next));
+    if (repaint_ != nullptr) repaint_();
   }
 
   /// 以**窗口实际客户区**为准重算逻辑尺寸并重建绘制面。
@@ -2070,11 +2231,22 @@ class X11Backend final : public Backend {
 
     if (surface_ != nullptr && surface_->physical_width() == physical_width &&
         surface_->physical_height() == physical_height) {
+      // ⚠ **快路径也要同步画布缩放**（2026-11-29 修的真缺陷，与 Win32 同名坑对齐）。
+      //
+      // `Canvas` 绘制时把逻辑坐标乘 `device_scale` 换算成物理像素。若只改窗口尺寸
+      // 而没告诉画布新倍率，就会“缓冲对了、内容按旧倍率画”——界面只占左上几分之一。
+      // `platform_win32.cpp` 里已把这个写成明确教训（快路径不更新画布缩放）。
+      if (auto* canvas = dynamic_cast<raster::Canvas*>(surface_.get()); canvas != nullptr) {
+        canvas->set_device_scale(scale_);
+      }
       return ensure_backbuffer(physical_width, physical_height);
     }
     if (surface_ != nullptr) {
       if (auto status = surface_->resize(physical_width, physical_height); !status) {
         return status;
+      }
+      if (auto* canvas = dynamic_cast<raster::Canvas*>(surface_.get()); canvas != nullptr) {
+        canvas->set_device_scale(scale_);
       }
     } else {
       WindowOptions options;
@@ -2598,6 +2770,21 @@ class X11Backend final : public Backend {
         const auto& property = as<XPropertyEvent>(event);
         if (property.window == window_ && property.atom == net_wm_state_) {
           update_maximized_from_property();
+          return;
+        }
+        // **运行中 DPI 变化**（2026-11-29 修的真缺陷）：
+        //
+        // 桌面环境改缩放时，GNOME/KDE 把新 DPI 写进根窗口的 `RESOURCE_MANAGER`
+        // （就是 `Xft.dpi` 那一串）。旧实现只看启动那一刻（`query_display_scale`
+        // 只在建窗 / `set_device_scale` 里调），于是：用户改了缩放 → 窗口物理尺寸
+        // 被系统改了、而我们的画布/逻辑尺寸还按旧缩放算 → 界面被拉伸/缩小、字变糊、
+        // 命中区错位，且**重启应用才恢复**。
+        //
+        // 为什么不靠 ConfigureNotify：那个只说“客户区像素数变了”，
+        // 不区分“因为缩放变了”与“用户拖了边框”——两者需要的反应完全相反
+        // （前者重算逻辑尺寸使布局不变，后者保持逻辑尺寸）。判据必须来自 DPI 本身。
+        if (property.window == root_ && property.atom == resource_manager_) {
+          refresh_scale_from_resources();
         }
         return;
       }
@@ -2867,6 +3054,11 @@ class X11Backend final : public Backend {
   XId wm_change_state_{0};
   XId net_wm_name_{0};
   XId net_wm_pid_{0};
+  /// 显式 `--scale`/`ST_SCALE` 接管了整个生命周期：系统缩放变化时**不**跟随
+  /// （与 Wayland 侧 `explicit_scale_` 同一语义）。
+  bool explicit_scale_{false};
+  /// 系统基准缩放（启动时的值；应用内切档不改它）——见 `base_scale()`。
+  float base_scale_{0.0f};
   XId net_wm_state_{0};
   XId net_wm_state_maximized_horz_{0};
   XId net_wm_state_maximized_vert_{0};
@@ -2876,6 +3068,8 @@ class X11Backend final : public Backend {
   XId net_wm_icon_{0};
   XId motif_wm_hints_{0};
   XId utf8_string_{0};
+  /// 根窗口的 `RESOURCE_MANAGER`（`Xft.dpi` 所在处）：变了就说明系统缩放变了。
+  XId resource_manager_{0};
   XId clipboard_atom_{0};
   /// 剪贴板读取的中转属性（避免每次都 intern）；也是“对方回写到哪”的收件箱。
   XId clipboard_transfer_atom_{0};

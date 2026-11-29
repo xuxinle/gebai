@@ -118,6 +118,21 @@ class HeadlessBackend final : public Backend {
     return math::Size{640.0f, 400.0f};
   }
   auto fit_window_to_work_area() -> Status override {
+    // **无头不存自适应这件事**：没有真显示器，就没有“工作区”这个概念。
+    //
+    // 旧实现拿 `work_area_logical()`（未设覆盖时 = 窗口自身的逻辑尺寸）去算
+    // “自身的 92%”——那是一次**自指的无意义运算**：任何显式 `--width 900 --height 600`
+    // 都会被悄声缩成 828×552。危害不在真窗口（真后端会读真实工作区，口径正确），
+    // 而在**所有无头验证**：截图尺寸永远不等于请求尺寸，于是
+    // “无头与真窗口逐像素一致”这条核心承诺在尺寸上先就断了，
+    // 而按尺寸断言的 e2e/视觉用例全在拿一个缩过水的基准做比较。
+    //
+    // 现在：给了 `work_area_override`（要复现“小屏高 DPI”的场景）才铺开；
+    // 没给就如实报 `Unsupported`——上层会退回请求尺寸（应用注释里正是这么写的：
+    // “无头/拿不到屏幕不是错误：退回请求尺寸”）。
+    if (work_area_w_ <= 0 || work_area_h_ <= 0) {
+      return unexpected(ErrorCode::Unsupported, "无头后端没有工作区概念（未设置覆盖值）");
+    }
     const math::Size work = work_area_logical();
     const math::Size min_size = min_logical_size();
     if (work.width <= 0.0f || work.height <= 0.0f) {
@@ -233,11 +248,41 @@ auto has_display() noexcept -> bool {
 #endif
 }
 
+auto is_xwayland_session() noexcept -> bool {
+#if defined(_WIN32)
+  return false;
+#else
+  const auto has_env = [](const char* name) {
+    const auto value = fs::read_env(name);
+    return value.has_value() && !value->empty();
+  };
+  return has_env("DISPLAY") && has_env("WAYLAND_DISPLAY");
+#endif
+}
+
 auto probe_backend() -> std::string {
   if (!has_display()) return "headless";
 #if defined(_WIN32)
   return "win32";
 #else
+  // ## Xwayland 会话必须优先走 Wayland（2026-11-29 实测定论，用户报“不只是字体”）
+  //
+  // `DISPLAY` 与 `WAYLAND_DISPLAY` **同时存在**，基本只意味着一种情况：当前是
+  // Wayland 会话，X 应用跑在 **Xwayland** 上（真 X11 会话里没有 WAYLAND_DISPLAY）。
+  //
+  // 而 Xwayland 以 `-rootless` 运行时，它的 `DisplayWidth/Height` **不是真实分辨率**，
+  // 而是一块合成器划给它的虚拟画布。实测（GNOME 46 / 1920×1080@1.25）：
+  //   `xrandr` 报 **3072×1728**（= 1920×1.6，既不是 1.0 也不是 1.25，靠猜算不出来）
+  // 而应用信了它：要铺满工作区就按 3072 建窗 → 合成器再把整个窗口压回暗屏尺寸
+  // → **界面（不只字）整体缩小到约 65%**，与同屏原生应用完全不成比例。
+  //
+  // 旧实现只问“libX11 在不在库”——那在 Wayland 桌面上**永远为真**（一般装了
+  // Xwayland 兼容层），于是默认总是选中 x11，Wayland 后端永远走不到。
+  // 这正是为什么“所有测试都指定了 `--backend wayland`”掩盖了这个缺陷。
+  if (is_xwayland_session() &&
+      !detail::library_available("libwayland-client.so.0").empty()) {
+    return "wayland";
+  }
   if (!detail::library_available("libX11.so.6:libX11.so").empty()) return "x11";
   if (!detail::library_available("libwayland-client.so.0").empty()) return "wayland";
   return "headless";

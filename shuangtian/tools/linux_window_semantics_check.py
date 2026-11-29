@@ -282,16 +282,27 @@ def main() -> int:
         # ⚠ 字段路径是 `hello` 的 `screen.width`，不是 `metrics.viewport.width`：
         # `metrics` 给的是渲染/字体/上屏统计，**不**含视口尺寸（见 `handle_metrics`）。
         # 第一版写错了路径，于是一直读到 0——那种错误看起来像“尺寸不一致”的真缺陷。
+        #
+        # ⚠ **两边坐标系必须对齐**（2026-11-29 修）。`screen.width` 是**逻辑**像素，
+        # 而 `XGetGeometry` 给的是**物理**像素：2× 缩放下两者差正好两倍。
+        # 旧实现直接比，于是在任何 HiDPI 屏幕上恒报“逻辑宽 X 与客户区宽 2X 不符”——
+        # 一个永远为真的假红（实测 GNOME 2× 下 gallery 报 1352 vs 2704）。
+        # 判据改为：客户区 == 逻辑 × device_scale（容差 2 物理像素，取整误差）。
         hello = call_with_token(port, "hello", {}, token)
         screen = (hello.get("result") or {}).get("screen") or {}
         logical_w = int(round(float(screen.get("width", 0))))
+        metrics = call_with_token(port, "metrics", {}, token).get("result") or {}
+        dev_scale = float(metrics.get("device_scale") or 1.0)
+        if dev_scale <= 0.0:
+            dev_scale = 1.0
         if logical_w <= 0:
             failures.append(("尺寸一致", "hello 没报 screen.width（协议字段缺失）"))
-        elif abs(logical_w - win_w) > 2:
+        elif abs(float(logical_w) * dev_scale - win_w) > 2.0 * dev_scale + 2.0:
             failures.append(
-                ("尺寸一致", f"逻辑宽 {logical_w} 与服务器侧客户区宽 {win_w} 不符"))
+                ("尺寸一致",
+                 f"逻辑宽 {logical_w}×scale {dev_scale:.2f} 与客户区宽 {win_w} 不符"))
         else:
-            print(f"  尺寸一致：逻辑 {logical_w} == 客户区 {win_w} ✓")
+            print(f"  尺寸一致：逻辑 {logical_w} × {dev_scale:.2f} ≈ 客户区 {win_w} ✓")
 
         # —— ⑤ 置底（`_NET_WM_STATE_BELOW`） ——
         state_before, _ = read_prop(x, display, window, "_NET_WM_STATE")

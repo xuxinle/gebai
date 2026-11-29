@@ -490,3 +490,55 @@ ST_TEST(headless_present_region_is_accepted_and_ignored) {
   (*backend)->present();
   ST_CHECK_EQ((*backend)->frame_count(), std::uint64_t{3});
 }
+
+ST_TEST(headless_keeps_requested_size_when_work_area_unknown) {
+  // **无头必须保留请求尺寸**（2026-11-29 修的真缺陷）。
+  //
+  // 旧实现把“窗口自身的尺寸”当成工作区，于是 `fit_window_to_work_area()` 算的是
+  // “自身的 92%”——一次自指的运算。后果：`--width 900 --height 600` 的无头截图
+  // 永远只有 828×552，而“无头与真窗口逐像素一致”是框架的核心承诺，
+  // 所有按尺寸断言的 e2e/视觉用例都拿一个缩水 8% 的基准在比。
+  //
+  // 判据：没有 `work_area_override` 时自适应必须**如实报 Unsupported**（
+  // 让上层退回请求尺寸），而不是自己编一个工作区出来。
+  auto backend = make_headless();
+  ST_CHECK(backend != nullptr);
+  if (backend == nullptr) return;
+  WindowOptions options;
+  options.width = 900;
+  options.height = 600;
+  options.scale = 1.0f;
+  options.renderer = "software";
+  ST_CHECK(backend->create_window(options).has_value());
+  ST_CHECK_EQ(backend->logical_size().width, 900.0f);
+  ST_CHECK_EQ(backend->logical_size().height, 600.0f);
+  const auto fitted = backend->fit_window_to_work_area();
+  ST_CHECK(!fitted.has_value());
+  ST_CHECK(fitted.error().code == st::ErrorCode::Unsupported);
+  // 报错不得有副作用：尺寸仍是请求值
+  ST_CHECK_EQ(backend->logical_size().width, 900.0f);
+  ST_CHECK_EQ(backend->logical_size().height, 600.0f);
+  ST_CHECK_EQ(backend->framebuffer().physical_width(), 900);
+  ST_CHECK_EQ(backend->framebuffer().physical_height(), 600);
+}
+
+ST_TEST(headless_honors_work_area_override_for_small_screen_repro) {
+  // 反面：给了 `work_area_override` 时必须真的铺开。
+  // 这是同一个函数的另一半语义——“小屏 + 高 DPI 装不下”那个场景靠它复现，
+  // 不能为了修上面那条把自适应整个关掉。
+  auto backend = make_headless();
+  ST_CHECK(backend != nullptr);
+  if (backend == nullptr) return;
+  WindowOptions options;
+  options.width = 1200;
+  options.height = 900;
+  options.scale = 1.0f;
+  options.renderer = "software";
+  options.work_area_width = 1000;
+  options.work_area_height = 800;
+  ST_CHECK(backend->create_window(options).has_value());
+  ST_CHECK(backend->fit_window_to_work_area().has_value());
+  // 工作区 1000×800 的 92% = 920×736
+  ST_CHECK_EQ(backend->logical_size().width, 920.0f);
+  ST_CHECK_EQ(backend->logical_size().height, 736.0f);
+}

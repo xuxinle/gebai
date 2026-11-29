@@ -252,7 +252,8 @@ def main() -> int:
     args = parser.parse_args()
 
     interfaces: list[Interface] = []
-    for name in ("wayland.xml", "xdg-shell.xml", "xdg-decoration-unstable-v1.xml"):
+    for name in ("wayland.xml", "xdg-shell.xml", "xdg-decoration-unstable-v1.xml",
+                 "fractional-scale-v1.xml", "cursor-shape-v1.xml"):
         path = XML_DIR / name
         if not path.exists():
             print(f"缺少 {path}（见 third_party/wayland/SOURCES.md）")

@@ -207,7 +207,7 @@ void accept_thread_main(int listen_fd, int stop_fd) {
       return;
     }
     char byte = 0;
-    (void)::read(client, &byte, 1);
+    if (::read(client, &byte, 1) < 0) { /* 忽略：仅用于唤醒 */ }
     ::close(client);
     g_activate_requests.fetch_add(1, std::memory_order_relaxed);
   }
@@ -277,7 +277,7 @@ auto SingleInstance::notify_existing(std::string_view key) -> bool {
                                    static_cast<socklen_t>(address_length)) == 0;
   if (connected) {
     const char ping = 'a';
-    (void)::write(fd, &ping, 1);
+    if (::write(fd, &ping, 1) < 0) { /* 忽略：对端可能已关 */ }
   }
   ::close(fd);
   return connected;
@@ -320,7 +320,7 @@ void SingleInstance::release() noexcept {
 #else
   if (stop_ != nullptr) {
     const char byte = 's';
-    (void)::write(decode_fd(stop_), &byte, 1);
+    if (::write(decode_fd(stop_), &byte, 1) < 0) { /* 忽略：管道可能已关 */ }
   }
   if (wait_thread_.joinable()) wait_thread_.join();
   if (stop_ != nullptr) {

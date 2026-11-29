@@ -1289,6 +1289,25 @@ auto Application::font_stack() const -> const st::text::FontStack* {
 
 auto Application::device_scale() const -> float { return impl_->device_scale; }
 
+auto Application::base_scale() const -> float {
+  // 后端不知道基准时（无头）退到当前值：语义是“没有系统缩放这个概念，那就把当前值当基准”。
+  if (impl_->backend == nullptr) return impl_->device_scale;
+  return impl_->backend->base_scale();
+}
+
+auto Application::buffer_scale() const -> float {
+  // 缓冲倍率与系统缩放不是一回事：前者是协议整数倍（ceil = 2），后者是精确值（1.25）。
+  // 无后端（无头）时缓冲就是逻辑，两者相等。
+  if (impl_->backend == nullptr) return impl_->device_scale;
+  return impl_->backend->buffer_scale();
+}
+
+auto Application::pointer_to_logical(math::Point surface) const -> math::Point {
+  // 没有后端 = 恒等（与基类默认一致：无缩放概念时物理即逻辑）。
+  if (impl_->backend == nullptr) return surface;
+  return impl_->backend->pointer_to_logical(surface);
+}
+
 auto Application::work_area_logical() const -> math::Size {
   // 覆盖值优先（见 `AppOptions::work_area_override`）：让“高 DPI + 小屏”可复现。
   if (impl_->work_area_override.width > 0.0f && impl_->work_area_override.height > 0.0f) {
@@ -1362,6 +1381,25 @@ auto Application::set_device_scale(float scale) -> Status {
   // 后者每像素只有一个采样点，大字号的斜向/弧形边缘出现可见阶梯（实测同一区域
   // 1524 个像素差 >32）。`set_supersample` 会同时清字形缓存，所以不会混用旧密度的位图。
   if (impl_->renderer != nullptr) impl_->renderer->set_supersample(actual_scale);
+  // ## **同步布局视口**（2026-11-29 修的真缺陷，对齐 Win32 的“页面缩放”语义）
+  //
+  // “页面缩放不改窗口尺寸、只改视野”（见 `platform_win32.cpp::set_device_scale`）：
+  //   逻辑视口 = 物理客户区 / 新 scale
+  // 所以缩放一变，**逻辑尺寸就变了**——而 `root_` 的视口是布局的唯一基准。
+  //
+  // 旧代码只 `mark_dirty_all()` 就重绘：于是按**旧视口**排的布局被画进
+  // 按新换算比算出的画布 → 内容与窗口对不上（桌面截图实证：
+  // 切到 1.5x 后控件互相重叠、右侧被裁）。
+  //
+  // 为何不靠 `tick()` 里那段尺寸同步：那里的判据是 `backend->logical_size()`，
+  // 而它确实会变——但只在**下一帧**才生效，中间那一帧就是脏的（切档时恰好被看到）。
+  // 在这里直接设，保证本次调用返回时视口已经是新值。
+  const math::Size viewport_after = impl_->backend->logical_size();
+  if (viewport_after.width > 0.0f && viewport_after.height > 0.0f &&
+      (std::abs(viewport_after.width - root_.viewport().width) > 0.01f ||
+       std::abs(viewport_after.height - root_.viewport().height) > 0.01f)) {
+    root_.set_viewport(viewport_after);
+  }
   root_.mark_dirty_all();
   if (std::abs(actual_scale - scale) > 0.01f) {
     ST_LOG_WARN("DPI 缩放请求 {} 未能完全生效，实际 {}（物理 {}×{}）",
@@ -1547,6 +1585,8 @@ auto Application::start() -> Status {
   window.work_area_height = static_cast<int>(options_.work_area_override.height);
   window.scale = options_.scale;
   window.title = options_.title;
+  // 应用标识：Linux 桌面的“图标身份”（见 `WindowOptions::app_id` 的说明）。
+  window.app_id = options_.app_id;
   window.renderer = options_.renderer;
   // 窗框一律自绘（`CONVENTIONS.md` §10 第 7 条）：把开关如实交给后端。
       window.decorations = options_.decorations;
@@ -1642,6 +1682,34 @@ auto Application::start() -> Status {
   if (!options_.window_icon_png.empty()) {
     if (auto status = impl_->backend->set_window_icon(options_.window_icon_png); !status) {
       ST_LOG_WARN("窗口图标未设置：{}", status.error().message);
+    }
+  }
+  // 桌面集成（Linux）：安装 `.desktop` + hicolor 图标。
+  //
+  // ## 为何需要这一步（2026-11-29：“Linux 也要支持运行时图标与文件管理器图标”）
+  //
+  // Wayland **没有设置窗口图标的协议**（`xdg-toplevel-icon-v1` 未进
+  // wayland-protocols）。Linux 的唯一标准路径是：
+  //
+  // ```
+  // 窗口 app_id  ->  同名 .desktop  ->  其 Icon=  ->  hicolor/<尺寸>/apps/<app_id>.png
+  // ```
+  //
+  // 少任何一环都不出图标：只设 app_id 而没装 .desktop，合成器认不出这个应用；
+  // 装了 .desktop 而 Icon= 指向不存在的图，dock 会显示占位方块。
+  // 这三者（app_id / .desktop 文件名 / 图标文件名）**必须逐字一致**。
+  //
+  // 失败不阻止启动：与窗口图标同一姿态（图标是外观资源，不是运行前提）。
+  if (options_.install_desktop_entry && !options_.window_icon_png.empty()) {
+    // `.desktop` 的 `Exec=` 必须指向**当前可执行文件的真实路径**：
+    // 用相对路径或 `argv[0]` 在从 dock 启动时（cwd 不确定）会找不到。
+    auto executable = process::executable_path();
+    if (!executable) {
+      ST_LOG_WARN("桌面入口未安装：读不到可执行文件路径（{}）", executable.error().message);
+    } else if (auto status =
+                   impl_->backend->install_desktop_entry(options_.window_icon_png, *executable);
+               !status) {
+      ST_LOG_WARN("桌面入口未安装：{}", status.error().message);
     }
   }
 
@@ -2812,6 +2880,29 @@ void Application::tick() {
   }
   // 窗口系统请求关闭（用户点 X）：走与应用内 request_quit 相同的收尾路径
   if (impl_->backend->close_requested()) impl_->quit = true;
+  // ## 系统缩放可能在**运行中**变（2026-11-29 修的真缺陷）
+  //
+  // 两条来源：
+  //   - Wayland：合成器重发 `wl_output.scale` / `wl_surface.preferred_buffer_scale`
+  //     （用户改缩放、窗口拖到另一块屏、热插拔）；
+  //   - X11：根窗口 `RESOURCE_MANAGER`（`Xft.dpi`）被重写。
+  // 后端会据此自己重建画布与缓冲——但**它不知道应用层还缓存着一份缩放**：
+  // `impl_->device_scale` 是渲染上下文的输入（字形超采样/逻辑↔物理换算），
+  // 只有 `Application::set_device_scale` 会同步它。于是“后端自己发现缩放变了”这条路上，
+  // 应用层永远停在启动时的值：字形按旧倍率栅格化（变糊）、文本行高与图标算错。
+  //
+  // 修法：每帧对一次（只比一个 float，代价可忽略）。判据是“后端报的值≠我们缓的值”，
+  // 这样不管缩放从哪条路变、有没有人为调 `set_device_scale`，都能收敛到同一真相源。
+  if (const float live_scale = impl_->backend->device_scale();
+      live_scale > 0.0f && std::abs(live_scale - impl_->device_scale) > 0.01f) {
+    impl_->device_scale = live_scale;
+    // 超采样跟 DPI：与 `set_device_scale` 里同一个入口（它会清字形缓存，
+    // 所以不会混用旧密度的位图——那是“同一区域 1524 个像素差 >32”的老病根）。
+    if (impl_->renderer != nullptr) impl_->renderer->set_supersample(live_scale);
+    impl_->repaint = true;
+    ST_LOG_INFO("应用层已跟随系统缩放：{}（字形超采样同步）",
+                static_cast<double>(live_scale));
+  }
   // 窗口尺寸变化（用户拖拽边框）：视口跟随，否则界面只画在左上角旧尺寸区域
   const math::Size window_size = impl_->backend->logical_size();
   if (window_size.width > 0.0f && window_size.height > 0.0f &&

@@ -854,9 +854,56 @@ const math::Size viewport = host.viewport();
 screen["width"] = static_cast<double>(viewport.width);
 screen["height"] = static_cast<double>(viewport.height);
 screen["scale"] = static_cast<double>(host.device_scale());
-screen["physical_width"] = static_cast<double>(viewport.width * host.device_scale());
-screen["physical_height"] = static_cast<double>(viewport.height * host.device_scale());
+// 系统基准缩放：应用内切档的**下限**（低于它会比同屏其他应用小一圈）。
+// 上报它是为了可验证：`tools/linux_dpi_button_check.py` 靠它判定
+// “切档序列不会掉到基准以下”。
+screen["base_scale"] = static_cast<double>(host.base_scale());
+// 缓冲倍率：**不能**用 `device_scale()`（系统缩放 1.25）——
+// Wayland 的实际缓冲是 `ceil(scale)` = 2 倍。混用会让报告值跟真实缓冲对不上，
+// 而验证工具据此算出的期望值会全错（我踩过：工具报红而应用其实是对的）。
+screen["buffer_scale"] = static_cast<double>(host.buffer_scale());
+// 真实缓冲尺寸优先取渲染器的值（`metrics.physical_*`）；拿不到才退回推算。
+//
+// ⚠ 不能直接用 `viewport.width × buffer_scale`：`viewport` 是 **UI 逻辑尺寸**，
+// 页面缩放时它会小于窗口（surface），于是推算出的“缓冲”也跟着变小——
+// 而实际缓冲是按 surface 算的、根本没变。这会让人误判成“切 DPI 时窗口变了”。
+{
+  const auto metrics_now = host.metrics();
+  if (metrics_now.physical_width > 0) {
+    screen["physical_width"] = static_cast<double>(metrics_now.physical_width);
+    screen["physical_height"] = static_cast<double>(metrics_now.physical_height);
+  } else {
+    screen["physical_width"] =
+        static_cast<double>(static_cast<float>(viewport.width) * host.buffer_scale());
+    screen["physical_height"] =
+        static_cast<double>(static_cast<float>(viewport.height) * host.buffer_scale());
+  }
+}
 screen["coordinate_space"] = "logical";
+// ## 指针换算自检（2026-11-29，解决一个真实的“测不到”困境）
+//
+// `to_logical()` 多除一次 `scale_` 的缺陷，用控制通道 `input.mouse` **测不出来**：
+// 那条路收的就是逻辑坐标，直接写 `event.position`，根本不经过换算。
+// 而真实鼠标注入需要 xdotool（本机没有）。所以把换算本身上报：
+// 验证工具拿一组 surface-local 坐标问“换算后是多少”，逐点断言。
+//
+// 报告两个点就能抓住“除法方向/次数错”：
+//   - (0,0) 应当是 (0,0)（原点不会因缩放而偏）；
+//   - (s,s) 应当等于 scale 倍关系下的正确值。
+// 若实现多除了一次，第二点会变成 s/scale，一看就穿。
+{
+  Json probe = Json::array();
+  for (const double value : {100.0, 200.0}) {
+    Json point = Json::object();
+    point["surface"] = Json::array({value, value});
+    const math::Point mapped = host.pointer_to_logical(math::Point{static_cast<float>(value),
+                                                                   static_cast<float>(value)});
+    point["logical"] = Json::array({static_cast<double>(mapped.x),
+                                    static_cast<double>(mapped.y)});
+    probe.push_back(std::move(point));
+  }
+  screen["pointer_probe"] = std::move(probe);
+}
 result["screen"] = std::move(screen);
 Json theme = Json::object();
 theme["mode"] = root.theme().mode() == ui::ThemeMode::Dark ? "dark" : "light";

@@ -40,6 +40,28 @@ namespace {
   return static_cast<float>(*parsed);
 }
 
+/// 把 `--name=value`（GNU 长选项惯例）拆成 `--name` + `value`。
+///
+/// 为何必须支持：这是**外部驱动方写熟的形式**——README 的启动示例、
+/// `tools/x11_win_check.py` 的启动命令行都用 `--backend=x11`。旧解析器只认
+/// 空格形式，于是那些文档与工具一跑就是「未知参数: --backend=x11」退出，
+/// 症状是「应用起不来、等不到控制通道就绪」——看上去像 Linux 适配坏了，
+/// 实际是命令行方言不兼容。两种写法都接，文档与工具哪个都不必改。
+struct SplitArgument {
+  std::string_view name;   // 去掉 `=value` 部分（无 `=` 时就是原参数）
+  std::string_view inline_value;  // `=` 之后的部分；空 = 没有内联值
+  bool has_inline = false;
+};
+
+[[nodiscard]] auto split_inline_value(std::string_view argument) -> SplitArgument {
+  // 只对**长选项**拆（`--x=y`）：短选项 `-x` 允许值里带 `=`（如 `-o a=b`），
+  // 而本仓的短选项只有 `-h`，没有取值形态，故一刀切按「以 -- 开头」判定。
+  if (argument.size() < 3 || argument[0] != '-' || argument[1] != '-') return {argument, {}, false};
+  const std::size_t equals = argument.find('=');
+  if (equals == std::string_view::npos) return {argument, {}, false};
+  return {argument.substr(0, equals), argument.substr(equals + 1), true};
+}
+
 }  // namespace
 
 auto common_options_usage(std::string_view program) -> std::string {
@@ -48,6 +70,7 @@ auto common_options_usage(std::string_view program) -> std::string {
       "  --headless            不创建窗口（无显示环境的默认姿态）\n"
     "  --no-splash           不开启动卡（截图/基准要确定性首帧）\n"
       "  --backend NAME        headless / win32 / x11 / wayland\n"
+      "  --fill-work-area MODE on（默认，铺开到工作区 92%）/ off（严格用 width×height）\n"
       "  --width N --height N  逻辑尺寸（默认 {}x{}）\n"
       "  --scale F             DPI 缩放（物理像素 = 逻辑 × scale；缺省跟随系统显示缩放）\n"
       "  --title TEXT          窗口标题\n"
@@ -76,8 +99,30 @@ auto common_options_usage(std::string_view program) -> std::string {
 
 auto parse_common_options(int argc, char** argv, CommonOptions& options) -> Status {
   for (int index = 1; index < argc; ++index) {
-    const std::string_view argument = argv[index];
-    const auto value = [&](std::string_view name) { return next_value(argc, argv, index, name); };
+    const std::string_view raw_argument = argv[index];
+    // `--name=value` 与 `--name value` 等价：先把内联值拆出来，再用一个
+    // 同类型的取値源统一供给——两套方言走**同一条**解析路径，不存在
+    // “等号形式能用、空格形式就不能”这类分家。
+    const SplitArgument split = split_inline_value(raw_argument);
+    const std::string_view argument = split.name;
+    const auto value = [&](std::string_view name) -> Result<std::string> {
+      // 内联值优先：`--title=--width` 里的 `--width` 是标题，不是开关。
+      if (split.has_inline) return std::string(split.inline_value);
+      return next_value(argc, argv, index, name);
+    };
+    // 错配不能静默：不带值的开关写成 `--headless=1` 时，旧行为是把这个参数
+    // 当成**未知参数**报错（也算报错），但内联拆分后会静默当成 `--headless`
+    // 吃掉那个值——用户以为“开了某个模式”，实际是另一回事。直接拒掉。
+    if (split.has_inline && !common_option_takes_value(argument) && argument != "--help" &&
+        argument != "-h") {
+      // 先判它是不是个**认识的**开关：不认识的仍走下面的“未知参数”分支（口径不变）。
+      // 认识的开关里不带值的那些，配 `=value` 是明确的误用。
+      if (is_known_common_flag(argument)) {
+        return unexpected(ErrorCode::Invalid,
+                          std::format("{} 不接受取值（收到「{}」）——它是开关，不是选项",
+                                      argument, raw_argument));
+      }
+    }
 
     if (argument == "--help" || argument == "-h") {
       options.show_help = true;
@@ -87,6 +132,24 @@ auto parse_common_options(int argc, char** argv, CommonOptions& options) -> Stat
       options.app.splash = false;
     } else if (argument == "--headless") {
       options.app.headless = true;
+    } else if (argument == "--fill-work-area") {
+      // 启动时是否把窗口铺开到工作区 92%（默认 **true**，见 `AppOptions`）。
+      //
+      // 为何要能有命令行入口：它是影响**窗口最终尺寸**的一个开关，而“我要一个指定
+      // 尺寸的窗口”是脚本/验证/截图最常见的要求——旧版本只能改应用源码（
+      // 各应用自己写 `app_options.fill_work_area = false`），于是
+      // `--width 900 --height 640` 看上去像不起作用（实际被铺开盖掉了）。
+      // 实测：`tools/x11_double_buffer_check.py` 一直拿不到 900×640 的窗口，
+      // 它那条“局部上屏面积 < 半屏”的判据于是永远不成立。
+      auto parsed = value(argument);
+      if (!parsed) return forward_error(parsed.error());
+      const std::string& mode = *parsed;
+      // 白名单：拼错就报错（与 --renderer/--text-lcd 同口径，不静默落回默认）
+      if (mode != "on" && mode != "off") {
+        return unexpected(ErrorCode::Invalid,
+                          std::format("--fill-work-area 只接受 on / off，收到「{}」", mode));
+      }
+      options.app.fill_work_area = mode == "on";
     } else if (argument == "--backend") {
       auto parsed = value(argument);
       if (!parsed) return forward_error(parsed.error());
@@ -225,6 +288,18 @@ auto parse_common_options(int argc, char** argv, CommonOptions& options) -> Stat
       auto parsed = value(argument);
       if (!parsed) return forward_error(parsed.error());
       options.app.title = *parsed;
+    } else if (argument == "--app-id") {
+      // Linux 桌面的“图标身份”（`.desktop` 名与 hicolor 图标名）——
+      // 详见 `AppOptions::app_id` 的说明。
+      auto parsed = value(argument);
+      if (!parsed) return forward_error(parsed.error());
+      if (parsed->empty()) {
+        return unexpected(ErrorCode::Invalid, "--app-id 不能为空（它是 .desktop 文件名与图标名）");
+      }
+      options.app.app_id = *parsed;
+    } else if (argument == "--install-desktop-entry") {
+      // 写用户目录（`~/.local/share`）的动作，必须显式要求。
+      options.app.install_desktop_entry = true;
     } else if (argument == "--theme") {
       auto parsed = value(argument);
       if (!parsed) return forward_error(parsed.error());
@@ -354,16 +429,64 @@ auto common_option_takes_value(std::string_view name) noexcept -> bool {
   // 新增一个通用开关却漏登这里，那条用例当场变红。
   static constexpr std::string_view kValueFlags[] = {
       "--backend",         "--width",         "--height",
+      "--fill-work-area",
       "--scale",           "--renderer",      "--text-lcd",
       "--text-fit",        "--text-fit-max-size", "--text-digit-gamma",
       "--text-letter-gamma", "--text-han-gamma", "--text-gamma",
       "--ui-font-scale",   "--title",         "--theme",
+      "--app-id",
       "--theme-file",      "--control-port",  "--control-file",
       "--shots",           "--frames",        "--ms",
       "--perf-frames",     "--perf-report",   "--log-file",
       "--log-level",       "--crash-dir",
   };
   for (const std::string_view flag : kValueFlags) {
+    if (flag == name) return true;
+  }
+  return false;
+}
+
+auto is_known_common_flag(std::string_view name) noexcept -> bool {
+  // 与 `parse_common_options` 的分支同步；由 `cli_inline_value_*` 用例守住。
+  // 为何需要单独一张表：内联值（`--x=y`）路径要区分两种错——
+  // 「认识的开关写错了形态」与「压根不认识」——前者报得具体得多。
+  static constexpr std::string_view kFlags[] = {
+      "--help",
+      "-h",
+      "--no-splash",
+      "--headless",
+      "--enable-script",
+      "--perf-exit",
+      "--decorations",
+      "--backend",
+      "--width",
+      "--height",
+      "--fill-work-area",
+      "--scale",
+      "--renderer",
+      "--text-lcd",
+      "--text-fit",
+      "--text-fit-max-size",
+      "--text-digit-gamma",
+      "--text-letter-gamma",
+      "--text-han-gamma",
+      "--text-gamma",
+      "--ui-font-scale",
+      "--title",
+      "--theme",
+      "--theme-file",
+      "--control-port",
+      "--control-file",
+      "--shots",
+      "--frames",
+      "--ms",
+      "--perf-frames",
+      "--perf-report",
+      "--log-file",
+      "--log-level",
+      "--crash-dir",
+  };
+  for (const std::string_view flag : kFlags) {
     if (flag == name) return true;
   }
   return false;
@@ -451,11 +574,25 @@ auto parse_options(int argc, char** argv, const std::vector<AppOption>& app_opti
   // 反之亦然；而错位的症状是“参数有时被吃掉、有时报错”，取决于顺序。
   // 一次遍历只有一个“认不认识”的判据，不存在两边不一致的可能。
   for (int index = 1; index < argc; ++index) {
-    const std::string_view argument = argv[index];
+    const std::string_view raw_argument = argv[index];
+    // 与 `parse_common_options` 同一方言：`--name=value` 等价于 `--name value`。
+    // 这一层必须先拆：否则 `--backend=x11` 会首字匹配不到任何登记项，
+    // 然后被归为“未知参数”（现象与应用自己直接调 `parse_common_options` 时一致）。
+    const SplitArgument split = split_inline_value(raw_argument);
+    const std::string_view argument = split.name;
     if (const AppOption* matched = find_app_option(app_options, argument); matched != nullptr) {
       std::vector<std::string> collected{};
       collected.reserve(matched->value_count);
-      for (std::size_t slot = 0; slot < matched->value_count; ++slot) {
+      if (split.has_inline) {
+        // 内联值占第一个槽；剩下的（多值参数）继续吃下一个 argv。
+        if (matched->value_count == 0) {
+          return unexpected(ErrorCode::Invalid,
+                            std::format("{} 不接受取值（收到「{}」）——它是开关，不是选项",
+                                        argument, raw_argument));
+        }
+        collected.emplace_back(split.inline_value);
+      }
+      for (std::size_t slot = collected.size(); slot < matched->value_count; ++slot) {
         if (index + 1 >= argc) {
           return unexpected(ErrorCode::Invalid, std::format("{} 缺少取值", argument));
         }
@@ -496,7 +633,11 @@ auto parse_options(int argc, char** argv, const std::vector<AppOption>& app_opti
     // 另写一份“哪些开关带值”的局面（两份必分家）。
     const bool takes_value = common_option_takes_value(argument);
     auto status = ok();
-    if (takes_value) {
+    if (split.has_inline) {
+      // 原样把带等号的整个参数交给它（它自己会拆）——不必在这里重建字符串。
+      char* single[2]{const_cast<char*>("app"), const_cast<char*>(argv[index])};
+      status = parse_common_options(2, single, common);
+    } else if (takes_value) {
       if (index + 1 >= argc) {
         return unexpected(ErrorCode::Invalid, std::format("{} 缺少取值", argument));
       }

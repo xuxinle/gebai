@@ -72,7 +72,22 @@ class XImage(ctypes.Structure):
 
 def load_x11():
     name = ctypes.util.find_library("X11")
-    return ctypes.CDLL(name) if name else None
+    if not name:
+        return None
+    x11 = ctypes.CDLL(name)
+    # ⚠ **必须声明 `XOpenDisplay` 的返回类型**（2026-11-29 修的真缺陷）。
+    #
+    # ctypes 的默认返回类型是 C `int`（32 位有符号），而 `Display*` 是 **64 位指针**：
+    # 返回时高 32 位被截掉，得到一个“看着像地址、实际不是”的数。
+    # 后果不是报错，而是**段错误**——实测 `find_window` 里的 `XQueryTree` 直接 SIGSEGV，
+    # 整个验证脚本以 returncode=139 死掉、没有任何断言输出，看上去像“后端崩了”。
+    #
+    # 与本轮真缺陷 2.2（XErrorEvent 字段偏移写错）同一类：**声明写错不会编译失败、
+    # 只会让工具长期骗人**。它只在真桌面跑，所以一直没被暴露。
+    x11.XOpenDisplay.restype = ctypes.c_void_p
+    x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    return x11
 
 
 def grab_pixels(x11, display, wid, w, h):
@@ -228,10 +243,24 @@ def main() -> int:
     if control_file.exists():
         control_file.unlink()
     log_path = OUT_DIR / "gallery-x11-dbuf.log"
+    # ⚠ `--control-port 0` 必须显式给：没有它应用不会写控制文件，
+    # 下面“等控制通道就绪”永远超时（旧版本靠默认值碰巧能跑）。
+    #
+    # ⚠ 尺寸：gallery 是 `fill_work_area = true` 的主窗口应用，会**铺开到工作区 92%**——
+    # 于是“900×640”只是初始值，最终窗口是整屏大小，而后面“hover 的送显面积
+    # 应小于半屏”那个判据就永远不成立（实测 2704×1532 下每个按钮都算“大面积”）。
+    # 本脚本验的是**局部上屏机制**，需要一个尺寸由自己说了算的窗口，
+    # 所以改用 `--fill-work-area=false` 类语义：这里通过控制通道不现实（尺寸已定），
+    # 因此直接用一个固定尺寸的应用语义——保留 gallery 但显式关掉铺开。
+    #
+    # 关掉的开关是 `fill_work_area`：它没有命令行入口，由各应用自己设；
+    # 所以这里靠**显式尺寸 + 不触发自适应**的路径：见下方 `--width/--height`
+    # 与 `--no-splash`（启动卡会引入第二次尺寸重建，让“送显面积”判据混入噪声）。
     with open(log_path, "w", encoding="utf-8") as log:
         proc = subprocess.Popen(
-            [str(exe), "--backend", "x11", "--scale", "1", "--width", "900", "--height", "640",
-             "--control-file", str(control_file)],
+            [str(exe), "--backend", "x11", "--scale", "1", "--no-splash",
+             "--width", "900", "--height", "640", "--fill-work-area", "off",
+             "--control-port", "0", "--control-file", str(control_file)],
             stdout=log, stderr=subprocess.STDOUT, env=env, cwd=str(ROOT))
     try:
         info = {}
@@ -289,23 +318,39 @@ def main() -> int:
             # —— ② 一串**局部**改动：hover 划过真实控件的中心，让两块槽各自吃到
             #     不同的局部区域（坐标从 `find` 拿真 bounds——硬编坐标会落在空白处，
             #     而“没脏区就不重绘”会让送显面积仍是上一次的整屏，看起来像没生效）
+            #
+            # ⚠ **采样必须紧跟 hover 且多点连采**（2026-11-29 修）。
+            # 局部上屏只在**过渡帧**发生：悬浮动画 `hover_duration` 默认 0.07 秒，
+            # 过渡结束后那帧无损坏区 → `use_full` 回落整帧（这是**正确**行为：
+            # 没脏区时整帧更划算）。旧实现 `sleep(0.08)` 后只读一次——那正好
+            # 落在动画刚结束之后，读到的恒是整屏面积，于是“局部上屏没生效”
+            # 这个假红永远存在（实测：同一窗口、同一按钮，紧跟 move 采样
+            # 读到 290×95 / 777×181，而 80ms 之后读到 900×640）。
             call("wait", {"for": "stable", "stable_ms": 250, "timeout_ms": 3000}, timeout=10)
             found = call("find", {"selector": "Button", "limit": 12}, timeout=20).get("result") or {}
             targets = [m["bounds"] for m in (found.get("matches") or []) if m.get("visible")]
             partials_seen = 0
             tried = 0
+            # 先把指针移到空白处：不制造这个“离开”边界的话，连续 hover 同一行按钮时
+            # 第二个按钮可能本来就已经与第一个不同脏区——但那不是稳定的前提。
+            call("input.mouse", {"kind": "move", "x": 5, "y": 630}, timeout=10)
+            time.sleep(0.3)
             for bounds in targets[:8]:
                 cx = bounds["x"] + bounds["width"] / 2.0
                 cy = bounds["y"] + bounds["height"] / 2.0
                 call("input.mouse", {"kind": "move", "x": cx, "y": cy}, timeout=10)
-                time.sleep(0.08)
-                note_now = call("metrics", {}).get("result", {}).get("present_note", "")
-                area = re.search(r"上帧送显 (\d+)x(\d+)", note_now)
                 tried += 1
-                if area:
-                    w_partial, h_partial = int(area.group(1)), int(area.group(2))
-                    if w_partial * h_partial < width * height // 2:
-                        partials_seen += 1
+                # 连采 6 个点（每个 ~12ms）：覆盖整个过渡窗口，
+                # 只要其中一帧报了局部面积，就证明局部上屏这条路通了。
+                for _ in range(6):
+                    note_now = call("metrics", {}).get("result", {}).get("present_note", "")
+                    area = re.search(r"上帧送显 (\d+)x(\d+)", note_now)
+                    if area:
+                        w_partial, h_partial = int(area.group(1)), int(area.group(2))
+                        if w_partial * h_partial < width * height // 2:
+                            partials_seen += 1
+                            break   # 这个按钮已经证成了，下一个
+                    time.sleep(0.012)
             if tried == 0:
                 failures.append("找不到可 hover 的按钮（夹具失效，不能据此下结论）")
             elif partials_seen < 2:

@@ -141,6 +141,7 @@
 | [`jianmu.md`](jianmu.md) | **jianmu 应用**：three.js 实时预览器（热重载 + 轨道相机 + 拾取高亮）、操作表、图标三条链路、控制通道驱动、e2e 验收 | 速查 | 活 |
 | [`cross_platform.md`](cross_platform.md) | 跨平台会怎么错、提交前逐条自查什么（含 §8 Linux 真桌面验证与平台行为差异表）| 速查 | 活 |
 | [`LINUX_DESKTOP_ADAPTATION_20261124.md`](LINUX_DESKTOP_ADAPTATION_20261124.md) | **Linux 真机适配轮**：五个真缺陷（X11 参数顺序 / 错误处理器偏移 / 首帧不上屏 / 双缓冲丢底图）+ X11 能力补齐（图标·剪贴板·光标·工作区·置底）+ GNOME 自动最大化时序 + 三个真机验证工具（含三处逆向验证）| 详读 | 活 |
+| [`LINUX_WAYLAND_DEFECTS_20261129.md`](LINUX_WAYLAND_DEFECTS_20261129.md) | **Linux 适配第二轮（Wayland 协议层 + 运行时 DPI）**：十二个真缺陷（`st` 自举编不过 / CLI 不认 `--x=y` / 缺 `set_buffer_scale` 致界面被放大一倍 / `set_window_geometry` 传物理坐标 / 建窗未锁尺寸 / `configure_bounds` 被丢弃 / 无头把自身当工作区 / 验证工具三个假红 / **运行时 DPI 四条：`wl_output.scale` 只记不用·分数缩放未 bind·X11 未订根属性·应用层缓存不跟**）+ 三后端尺寸语义对齐实测表 + 含逆向验证的 DPI 工具 | 详读 | 活·**接口** |
 | [`declarative.md`](declarative.md) | 声明式 UI（`st::ui::dsl` + `declarative.js`）的设计与**调用方契约** | 详读 | 活·**接口** |
 | [`perceptual_changes.md`](perceptual_changes.md) | 观感类改动怎么做：正交量、量尺三坑、八步循环 | 详读 | 活 |
 | [`PITFALLS.md`](PITFALLS.md) | **坑位速查**：按**发生场景**索引"这类事以前踩过什么" | 档案 | 活·索引 |

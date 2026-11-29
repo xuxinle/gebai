@@ -73,6 +73,10 @@ extern const Interface kxdg_toplevel;
 extern const Interface kxdg_popup;
 extern const Interface kzxdg_decoration_manager_v1;
 extern const Interface kzxdg_toplevel_decoration_v1;
+extern const Interface kwp_fractional_scale_manager_v1;
+extern const Interface kwp_fractional_scale_v1;
+extern const Interface kwp_cursor_shape_manager_v1;
+extern const Interface kwp_cursor_shape_device_v1;
 
 // ————————————————————————————————————————————————————————————————————————————
 // 类型表（所有消息共用一张扁平表；表首是 8 个空槽 = 官方 `null_run_length`）
@@ -204,6 +208,10 @@ inline const Interface* const kTypes[] = {
     nullptr,
     &kzxdg_toplevel_decoration_v1,
     &kxdg_toplevel,
+    &kwp_fractional_scale_v1,
+    &kwl_surface,
+    &kwp_cursor_shape_device_v1,
+    &kwl_pointer,
 };
 
 inline constexpr int kNullRun = 8;
@@ -724,6 +732,53 @@ inline const Interface kzxdg_toplevel_decoration_v1 = {
     "zxdg_toplevel_decoration_v1", 2,
     3, kzxdg_toplevel_decoration_v1Requests,
     1, kzxdg_toplevel_decoration_v1Events,
+};
+
+inline const Message kwp_fractional_scale_manager_v1Requests[] = {
+    {"destroy", "", detail::kTypes + 0},
+    {"get_fractional_scale", "no", detail::kTypes + 123},
+};
+
+inline const Interface kwp_fractional_scale_manager_v1 = {
+    "wp_fractional_scale_manager_v1", 1,
+    2, kwp_fractional_scale_manager_v1Requests,
+    0, nullptr,
+};
+
+inline const Message kwp_fractional_scale_v1Requests[] = {
+    {"destroy", "", detail::kTypes + 0},
+};
+
+inline const Message kwp_fractional_scale_v1Events[] = {
+    {"preferred_scale", "u", detail::kTypes + 0},
+};
+
+inline const Interface kwp_fractional_scale_v1 = {
+    "wp_fractional_scale_v1", 1,
+    1, kwp_fractional_scale_v1Requests,
+    1, kwp_fractional_scale_v1Events,
+};
+
+inline const Message kwp_cursor_shape_manager_v1Requests[] = {
+    {"destroy", "", detail::kTypes + 0},
+    {"get_pointer", "no", detail::kTypes + 125},
+};
+
+inline const Interface kwp_cursor_shape_manager_v1 = {
+    "wp_cursor_shape_manager_v1", 2,
+    2, kwp_cursor_shape_manager_v1Requests,
+    0, nullptr,
+};
+
+inline const Message kwp_cursor_shape_device_v1Requests[] = {
+    {"destroy", "", detail::kTypes + 0},
+    {"set_shape", "uu", detail::kTypes + 0},
+};
+
+inline const Interface kwp_cursor_shape_device_v1 = {
+    "wp_cursor_shape_device_v1", 2,
+    2, kwp_cursor_shape_device_v1Requests,
+    0, nullptr,
 };
 
 }  // namespace st::shell::wayland::proto

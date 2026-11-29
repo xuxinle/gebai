@@ -109,6 +109,9 @@ python3 tools/st_visual_check.py     # gallery + gbcode 视觉与稳定性双档
 服务器上没装 `libx11-dev`/`libwayland-dev` 也能编、能跑；探测不到就如实报
 `Unsupported` 并（自动选择时）回退 headless，而不是链接期失败。
 
+参数两种写法等价（`--backend=x11` 与 `--backend x11`；GNU 长选项惯例，2026-11-29 起都接）。
+要一个**严格按 `--width/--height` 的窗口**（不铺满工作区）：加 `--fill-work-area off`。
+
 真窗口验证（可自起一个无 WM 的私有 X 显示，坐标确定、不干扰桌面）：
 
 ```bash

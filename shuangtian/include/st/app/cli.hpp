@@ -92,6 +92,13 @@ auto finish_with_report(Application& app, const CommonOptions& options) -> bool;
 /// 所以这里把那个知识从实现里导出来，而不是让调用方猜。
 [[nodiscard]] auto common_option_takes_value(std::string_view name) noexcept -> bool;
 
+/// 是不是一个**已知**的通用开关（不论吃不吃值）。
+///
+/// 为什么要单独问一句：`--name=value` 形式要先判断「这个是开关、但被硬塞了值」
+/// （应报“不接受取值”）还是「压根不认识」（应报“未知参数”）。两者都能拦住，
+/// 但报错指向的东西不同——前者是用法，后者是拼写。
+[[nodiscard]] auto is_known_common_flag(std::string_view name) noexcept -> bool;
+
 // ————————————————————————————————————————————————————————————————————————————
 // 应用的**自有参数**：声明式登记，由框架统一解析
 // ————————————————————————————————————————————————————————————————————————————

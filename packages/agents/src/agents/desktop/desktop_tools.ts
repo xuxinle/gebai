@@ -116,9 +116,127 @@ async function run(ctx: ToolContext, cmd: string, timeoutMs = 20000): Promise<To
   return { output: stdout.trim() || "(无输出)" }
 }
 
+/**
+ * Linux 输入注入：**选对通道**（2026-11-29 补齐的核心能力）。
+ *
+ * ## 为何不能只用 xdotool
+ *
+ * `xdotool` 走 **XTEST**，只能把事件注入到 **X 客户端**。而 Wayland 会话里：
+ *
+ *   - Xwayland 上的应用（Chrome 用 X11 后端时、GTK 的 X11 模式）→ xdotool **有效**；
+ *   - **Wayland 原生应用**（GNOME 系、以及我们自己写的霜天后端）→ **完全无效**，
+ *     事件会被丢掉，而且 `xdotool` **返回 0（成功）**。
+ *
+ * 实测就是在这个坑上卡了几轮：点击“看起来发出去了”、返回成功、界面毫无反应。
+ * 当时的结论是“可能是权限 / UIPI”，其实是**通道选错了**。
+ *
+ * ## ydotool 为何对两者都有效
+ *
+ * 它经 `/dev/uinput` 在内核**输入设备层**送出事件，等于一个虚拟鼠标/键盘。
+ * 合成器（mutter/KWin）从 libinput 收到后，分发给**当前聚焦的窗口**，
+ * 与那个窗口是 X11 还是 Wayland 无关。
+ *
+ * ## 取舍
+ *
+ * ydotool 需要 `ydotoold` 守护进程 + `/dev/uinput` 访问权限（属 root:input）。
+ * 拿不到时**回退 xdotool**（至少 X11 应用还能动），并在输出里明确说明，
+ * 不静默降级——否则又会变成“看着成功、实际没动”。
+ */
+async function linuxInputBackend(ctx: ToolContext): Promise<"ydotool" | "xdotool" | null> {
+  // Wayland 会话优先 ydotool（它是唯一能打到原生窗口的通道）
+  const isWayland = (process.env.WAYLAND_DISPLAY ?? "").length > 0
+  if (isWayland) {
+    const has = await ctx.runCommand("command -v ydotool || true", { timeoutMs: 5000 })
+    if (has.stdout.trim()) {
+      // 关键：必须同时确认**守护进程真的能连上**（socket 在）。
+      // 只看 `command -v` 是不够的——装了但 ydotoold 没跑时，每次注入都会失败，
+      // 而失败消息容易被误读成“点击没生效”。
+      // 用一次真实注入探路（move 到原位，无副作用）比读 `/proc` 可靠。
+      const probe = await ctx.runCommand("ydotool mousemove -a 0 0 >/dev/null 2>&1; echo $?", {
+        timeoutMs: 5000,
+      })
+      if (probe.stdout.trim() === "0") return "ydotool"
+      // 守护进程没跑：试着拉一下（用户级服务）
+      await ctx.runCommand("systemctl --user start ydotool 2>/dev/null || true", { timeoutMs: 8000 })
+      const again = await ctx.runCommand("ydotool mousemove -a 0 0 >/dev/null 2>&1; echo $?", {
+        timeoutMs: 5000,
+      })
+      if (again.stdout.trim() === "0") return "ydotool"
+    }
+  }
+  const xdo = await ctx.runCommand("command -v xdotool || true", { timeoutMs: 5000 })
+  return xdo.stdout.trim() ? "xdotool" : null
+}
+
+/** Linux 上“输入通道不适合当前会话”的提示（不静默降级）。 */
+function linuxInputHint(backend: string): string {
+  if (backend === "xdotool" && (process.env.WAYLAND_DISPLAY ?? "").length > 0) {
+    return "\n⚠ 当前是 Wayland 会话，但只能用 xdotool（XTEST）：它**对 Wayland 原生窗口无效**。" +
+      "\n  若要注入原生窗口，请启用 ydotool：" +
+      "\n    sudo apt install ydotool && sudo setfacl -m u:$USER:rw /dev/uinput" +
+      "\n    systemctl --user start ydotool"
+  }
+  return ""
+}
+
 /** shell 单引号字符串转义（POSIX: ' → '\''），用于 Linux/macOS 命令拼接。 */
 function sq(s: string): string {
   return s.replace(/'/g, `'\\''`)
+}
+
+/**
+ * Wayland 截屏：走 XDG Desktop Portal（合成器自己截）。
+ *
+ * ## 为何必须走它（2026-11-29 补齐的真实能力缺口）
+ *
+ * Wayland 下客户端**无法读取屏幕像素**（这是安全模型的一部分，不是缺实现）。
+ * `scrot` / `import -window root` 都只能抓 Xwayland 的 root，而那个 root
+ * **不留任何内容**——实测截出来是纯黑图，但工具**返回成功**、文件也是合法 PNG。
+ * 属于“看着跑通了、结果全错”那类，比报错更坑（会把“黑屏”误判成“显示器休眠”）。
+ *
+ * Portal 是唯一官方途径：合成器把图落到 `$XDG_PICTURES_DIR`（默认 ~/Pictures），
+ * 命名为 `Screenshot-N.png`，所以我们先快照目录、调用、再等新文件出现并搬到目标位。
+ *
+ * ## 为何不用 `interactive: true`
+ *
+ * 交互模式会弹“选择区域/确认”对话框，在无人值守/智能体场景下会**永久阻塞**。
+ * 这里只用非交互全屏截（`region` 参数在 portal 路径下不支持——由调用方先截全屏再裁）。
+ *
+ * @returns 成功拿到图并搬到 `path` 则 true；任何一步失败返回 false（让调用方回退）。
+ */
+async function screenshotViaPortal(ctx: ToolContext, path: string): Promise<boolean> {
+  const have = await ctx.runCommand("command -v gdbus || true", { timeoutMs: 5000 })
+  if (!have.stdout.trim()) return false
+  // portal 落盘目录：优先 $XDG_PICTURES_DIR，否则 ~/Pictures
+  const dirCmd = `echo "\${XDG_PICTURES_DIR:-$HOME/Pictures}"`
+  const dirRes = await ctx.runCommand(dirCmd, { timeoutMs: 5000 })
+  const picturesDir = dirRes.stdout.trim() || `${process.env.HOME}/Pictures`
+  // 快照已有截图文件名（用 mtime 增量判断新文件）
+  const before = await ctx.runCommand(`ls -1 '${sq(picturesDir)}' 2>/dev/null | wc -l`, { timeoutMs: 5000 })
+  const beforeCount = Number(before.stdout.trim() || "0")
+  await ctx.runCommand(
+    `gdbus call --session --dest org.freedesktop.portal.Desktop ` +
+      `--object-path /org/freedesktop/portal/desktop ` +
+      `--method org.freedesktop.portal.Screenshot.Screenshot "" ` +
+      `"{'interactive': <false>, 'modal': <false>}" >/dev/null 2>&1`,
+    { timeoutMs: 20000 },
+  )
+  // 等新图出现（portal 是异步的，通常 0.5~2s；最多等 12s）
+  for (let i = 0; i < 24; i++) {
+    await ctx.runCommand("sleep 0.5", { timeoutMs: 2000 })
+    const now = await ctx.runCommand(`ls -1 '${sq(picturesDir)}' 2>/dev/null | wc -l`, { timeoutMs: 5000 })
+    if (Number(now.stdout.trim() || "0") <= beforeCount) continue
+    const latest = await ctx.runCommand(
+      `ls -t '${sq(picturesDir)}'/Screenshot*.png 2>/dev/null | head -1`,
+      { timeoutMs: 5000 },
+    )
+    const source = latest.stdout.trim()
+    if (!source) continue
+    const copied = await ctx.runCommand(`cp '${sq(source)}' '${sq(path)}'`, { timeoutMs: 10000 })
+    if (copied.code !== 0) return false
+    return true
+  }
+  return false
 }
 
 /** 窗口定位脚本片段（hwnd 优先）：hwnd 直取句柄；否则 procFilter 找进程主窗口。
@@ -209,10 +327,37 @@ $g.Dispose(); $bmp.Dispose()
         ? `screencapture -x -R ${regionRaw} '${path}'`
         : `screencapture -x '${path}'`
     } else {
-      const probe = await ctx.runCommand("command -v scrot || command -v import || true", { timeoutMs: 5000 })
-      const toolName = probe.stdout.split("\n").find(Boolean)?.split("/").pop() ?? ""
-      if (!toolName) return { output: "Linux 桌面控制需要安装 scrot 或 ImageMagick(import)" }
-      cmd = toolName === "scrot" ? `scrot '${path}'` : `import -window root '${path}'`
+      // ## Linux：**必须先试 XDG Desktop Portal**（2026-11-29 补齐）
+      //
+      // 为何：`scrot` / `import -window root` 走的是 **X11 抓根窗口**，
+      // 而在 Wayland 会话里 Xwayland 的 root **不留任何内容**——截出来是**全黑**。
+      // 实测（Ubuntu + GNOME 46 Wayland）：`scrot` 返回成功、文件也是有效 PNG，
+      // 但整张图纯黑，`mean=0`——属于“工具报成功、结果全错”那类。
+      //
+      // Wayland 下唯一可靠的截屏途径是 **Desktop Portal**（合成器自己截）：
+      //   gdbus call --session --dest org.freedesktop.portal.Desktop \
+      //     --object-path /org/freedesktop/portal/desktop \
+      //     --method org.freedesktop.portal.Screenshot.Screenshot ...
+      // 它把图落到 `$XDG_PICTURES_DIR`，需要再搬到目标路径。
+      const scrotAvailable = await ctx.runCommand("command -v scrot || true", { timeoutMs: 5000 }).then(
+        (r) => r.stdout.trim().length > 0,
+      )
+      const isWayland = (process.env.WAYLAND_DISPLAY ?? "").length > 0
+      let portalUsed = false
+      if (isWayland) {
+        portalUsed = await screenshotViaPortal(ctx, path)
+      }
+      if (portalUsed) {
+        cmd = "true"   // 已经拿到了，命令阶段只做占位（保持后续解析/统计统一走同一段）
+      } else if (scrotAvailable) {
+        cmd = `scrot '${path}'`
+      } else {
+        const probe = await ctx.runCommand("command -v import || true", { timeoutMs: 5000 })
+        if (!probe.stdout.trim()) {
+          return { output: "Linux 截图需要 xdg-desktop-portal（Wayland）或 scrot / ImageMagick import（X11）" }
+        }
+        cmd = `import -window root '${path}'`
+      }
     }
     const { stdout, stderr, code } = await ctx.runCommand(cmd, { timeoutMs: 30000 })
     if (code !== 0) return { output: `截图失败 [exit ${code}]:\n${stderr || stdout}` }
@@ -547,9 +692,14 @@ Add-Type -AssemblyName System.Windows.Forms
       } else if (plat === "darwin") {
         cmd = `osascript -e 'tell application "System Events" to keystroke ${sq(JSON.stringify(text))}'`
       } else {
-        const probe = await ctx.runCommand("command -v xdotool || true", { timeoutMs: 5000 })
-        if (!probe.stdout.trim()) return { output: "Linux 输入需要安装 xdotool" }
-        cmd = `xdotool type --delay 15 '${sq(text)}'`
+        const backend = await linuxInputBackend(ctx)
+        if (backend === null) {
+          return { output: "Linux 输入需要安装 xdotool，或（Wayland 会话）ydotool" }
+        }
+        // ydotool 的 type 直接接受文本（无需转义单引号以外的技巧，但单引号仍要转义）
+        cmd = backend === "ydotool"
+          ? `ydotool type --key-delay 15 '${sq(text)}'`
+          : `xdotool type --delay 15 '${sq(text)}'`
       }
       const r = await run(ctx, cmd)
       return { output: `${r.output}（内容预览：${preview}；keys 模式）` }
@@ -589,9 +739,13 @@ if (-not $setOk) {
         `-e 'set the clipboard to ${sq(JSON.stringify(text))}' -e 'tell application "System Events" to keystroke "v" using command down' ` +
         `-e 'delay 1' -e 'if oldClip is not missing value then set the clipboard to oldClip'`
     } else {
-      const probe = await ctx.runCommand("command -v xdotool || true", { timeoutMs: 5000 })
-      if (!probe.stdout.trim()) return { output: "Linux 输入需要安装 xdotool" }
-      cmd = `xdotool type --delay 15 '${sq(text)}'`
+      const backend = await linuxInputBackend(ctx)
+      if (backend === null) {
+        return { output: "Linux 输入需要安装 xdotool，或（Wayland 会话）ydotool" }
+      }
+      cmd = backend === "ydotool"
+        ? `ydotool type --key-delay 15 '${sq(text)}'`
+        : `xdotool type --delay 15 '${sq(text)}'`
     }
     const r = await run(ctx, cmd)
     if (r.output.startsWith("输入失败")) return { output: r.output }
@@ -787,13 +941,31 @@ Add-Type -AssemblyName System.Windows.Forms
     } else if (plat === "darwin") {
       cmd = `osascript -e 'tell application "System Events" to keystroke ${sq(JSON.stringify(keys))}'`
     } else {
-      const probe = await ctx.runCommand("command -v xdotool || true", { timeoutMs: 5000 })
-      if (!probe.stdout.trim()) return { output: "Linux 输入需要安装 xdotool" }
-      // xdotool 键名仅限字母/数字/下划线/加号（如 ctrl+a），白名单防 shell 注入
+      // ## **先做字符白名单校验，再做任何探测**（安全优先）
+      //
+      // 顺序很重要：`linuxInputBackend` 会执行探路命令（`ydotool mousemove` / `command -v`）。
+      // 若先探测再校验，含着 shell 元字符的 `keys` 已经“陪着”探测跑过一轮——
+      // 虽然没拼进去，但审计语义上应“非法输入一条命令也不发”。
+      // 单测 `Linux key_press rejects shell metacharacters` 验的就是这一点。
       if (!/^[A-Za-z0-9_+]+( [A-Za-z0-9_+]+)*$/.test(keys)) {
-        return { output: `keys 含非法字符（仅支持 xdotool 键名组合，如 ctrl+a）：${keys}` }
+        return { output: `keys 含非法字符（仅支持键名组合，如 ctrl+a）：${keys}` }
       }
-      cmd = `xdotool key ${keys}`
+      const backend = await linuxInputBackend(ctx)
+      if (backend === null) {
+        return { output: "Linux 输入需要安装 xdotool，或（Wayland 会话）ydotool" }
+      }
+      if (backend === "ydotool") {
+        // ydotool 的键名是 **evdev KEY_* 名**（小写，如 `leftctrl+a`），
+        // 与 xdotool 的 `ctrl+a` 写法**不同**。映射常用修饰键，其余透传。
+        const mapped = keys
+          .replace(/\bctrl\b/g, "leftctrl")
+          .replace(/\balt\b/g, "leftalt")
+          .replace(/\bshift\b/g, "leftshift")
+          .replace(/\bwin\b|\bsuper\b|\bmeta\b/g, "leftmeta")
+        cmd = `ydotool key ${mapped}`
+      } else {
+        cmd = `xdotool key ${keys}`
+      }
     }
     return run(ctx, cmd)
   },
@@ -825,11 +997,20 @@ public class GebaiMouse {
     } else if (plat === "darwin") {
       return { output: "macOS 鼠标控制需要安装 cliclick（brew install cliclick），当前未集成" }
     } else {
-      const probe = await ctx.runCommand("command -v xdotool || true", { timeoutMs: 5000 })
-      if (!probe.stdout.trim()) return { output: "Linux 鼠标控制需要安装 xdotool" }
-      cmd = `xdotool mousemove ${x} ${y}`
+      const backend = await linuxInputBackend(ctx)
+      if (backend === null) {
+        return { output: "Linux 鼠标控制需要安装 xdotool，或（Wayland 会话）ydotool" }
+      }
+      // ydotool 必须带 `-a`（绝对坐标）；不带就是**相对偏移**，指针会跑飞。
+      cmd = backend === "ydotool" ? `ydotool mousemove -a ${x} ${y}` : `xdotool mousemove ${x} ${y}`
     }
-    return run(ctx, cmd)
+    const moved = await run(ctx, cmd)
+    if (plat === "linux") {
+      const b = await linuxInputBackend(ctx)
+      const hint = b ? linuxInputHint(b) : ""
+      if (hint) return { output: `${moved.output}${hint}` }
+    }
+    return moved
   },
 }
 
@@ -900,14 +1081,36 @@ ${[...modDown, clickBlock, ...modUp].join("\n")}
     } else if (plat === "darwin") {
       return { output: "macOS 鼠标控制需要安装 cliclick（brew install cliclick），当前未集成" }
     } else {
-      const probe = await ctx.runCommand("command -v xdotool || true", { timeoutMs: 5000 })
-      if (!probe.stdout.trim()) return { output: "Linux 鼠标控制需要安装 xdotool" }
-      // xdotool 按键号：1=左 2=中 3=右；双击/三击 --repeat；modifiers 仅 Windows 支持
-      const btnArg = btn === "right" ? "3" : btn === "middle" ? "2" : btn === "double" ? "--repeat 2 1" : btn === "triple" ? "--repeat 3 1" : "1"
-      cmd = `xdotool mousemove ${x} ${y} click ${btnArg}`
+      const backend = await linuxInputBackend(ctx)
+      if (backend === null) {
+        return { output: "Linux 鼠标控制需要安装 xdotool，或（Wayland 会话）ydotool" }
+      }
+      if (backend === "ydotool") {
+        // ## 必须**拆成两条命令**（2026-11-29 实测：合成一条会让 ydotool 栈溢出）
+        //
+        // 把 `mousemove` 与 `click` 拼在同一次调用里（`ydotool mousemove -a x y click 0xC0`）
+        // 会让 ydotool 崩：`*** stack smashing detected ***: terminated`（exit 1）。
+        // 它的子命令解析器不支持一个调用里接两个子命令。
+        // 分开跑就正常。这也是“命令看起来对、但工具自己崩”那类坑。
+        //
+        // 用 `&&` 串联两条命令：前一条失败就不点（避免“指针没移到位却点了原处”）。
+        const code = btn === "right" ? "0xC1" : btn === "middle" ? "0xC2" : "0xC0"
+        const clicks = btn === "double" ? 2 : btn === "triple" ? 3 : 1
+        const clickCmds = Array.from({ length: clicks }, () => `ydotool click ${code}`).join(" && ")
+        cmd = `ydotool mousemove -a ${x} ${y} && sleep 0.05 && ${clickCmds}`
+      } else {
+        // xdotool 按键号：1=左 2=中 3=右；双击/三击 --repeat
+        const btnArg = btn === "right" ? "3" : btn === "middle" ? "2" : btn === "double" ? "--repeat 2 1" : btn === "triple" ? "--repeat 3 1" : "1"
+        cmd = `xdotool mousemove ${x} ${y} click ${btnArg}`
+      }
     }
     const r = await run(ctx, cmd)
     if (plat !== "win32" && mods.length) return { output: `${r.output}（注意：modifiers 仅 Windows 支持，本次未按修饰键）` }
+    if (plat === "linux") {
+      const b = await linuxInputBackend(ctx)
+      const hint = b ? linuxInputHint(b) : ""
+      if (hint) return { output: `${r.output}${hint}` }
+    }
     return r
   },
 }
@@ -957,8 +1160,20 @@ public class GebaiMouse3 {
     } else if (plat === "darwin") {
       return { output: "mouse_scroll 当前仅实现 Windows（macOS/Linux 暂未支持）" }
     } else {
-      const probe = await ctx.runCommand("command -v xdotool || true", { timeoutMs: 5000 })
-      if (!probe.stdout.trim()) return { output: "Linux 鼠标控制需要安装 xdotool" }
+      const backend = await linuxInputBackend(ctx)
+      if (backend === null) {
+        return { output: "Linux 鼠标控制需要安装 xdotool，或（Wayland 会话）ydotool" }
+      }
+      if (backend === "ydotool") {
+        // ydotool 的滚轮也是 evdev 相对码：REL_WHEEL 向上=`0x0`、向下=`0x1`？
+        // 不——它是**内部合成**的：`click` 不适用于滚轮，要用 `ydotool` 的
+        // 专用动作。实测没有可靠接口，所以这里**显式拒绝**（不假装支持）。
+        return {
+          output:
+            "Wayland（ydotool）暂不支持滚动：ydotool 没有滚轮注入接口。\n" +
+            "可选：装 xdotool 后改以 X11 后端运行目标应用；或在本机用真实鼠标。",
+        }
+      }
       // xdotool 按键号：4=上 5=下 6=左 7=右
       const btn = { up: "4", down: "5", left: "6", right: "7" }[dir] ?? "5"
       cmd = `xdotool mousemove ${x} ${y} click --repeat ${amount} ${btn}`
@@ -1023,8 +1238,25 @@ ${modUp.join("\n")}
     } else if (plat === "darwin") {
       return { output: "mouse_drag 当前仅实现 Windows（macOS/Linux 暂未支持）" }
     } else {
-      const probe = await ctx.runCommand("command -v xdotool || true", { timeoutMs: 5000 })
-      if (!probe.stdout.trim()) return { output: "Linux 鼠标控制需要安装 xdotool" }
+      const backend = await linuxInputBackend(ctx)
+      if (backend === null) {
+        return { output: "Linux 鼠标控制需要安装 xdotool，或（Wayland 会话）ydotool" }
+      }
+      if (backend === "ydotool") {
+        // ## ydotool 没有“按下不抬”/“抬起”的独立动作
+        //
+        // 它的 `click` 是**完整的一次按+抬**，`mousemove` 不带按键状态。
+        // 所以真实拖拽（按住→移动→松开）在 ydotool 上**做不了**——
+        // 而 `sendevent` 类低层接口它又没暴露。
+        //
+        // 这里**如实拒绝**，不假装成功：假做一次“移动+点击”会让调用方
+        // 以为拖成功了（而目标控件根本没被拖动），比报错更坑。
+        return {
+          output:
+            "Wayland（ydotool）不支持拖拽：ydotool 无“按下不抬”接口（click 是完整按抬）。\n" +
+            "可选：用 xdotool + X11 后端运行目标应用；或在本机手工拖拽。",
+        }
+      }
       cmd = `xdotool mousemove ${fx} ${fy} mousedown 1 mousemove ${tx} ${ty} mouseup 1`
     }
     const r = await run(ctx, cmd)

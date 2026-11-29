@@ -100,3 +100,57 @@ ST_TEST(cli_usage_documents_driver_contract) {
   }
   ST_CHECK(usage.find("myapp") != std::string::npos);
 }
+
+/// ⑤ `--name=value` 与 `--name value` 必须等价。
+///
+/// 真实事故（Linux 适配轮）：README 的启动示例与 `tools/x11_win_check.py`
+/// 都写 `--backend=x11`，而解析器只认空格形式——验证工具一跑就是
+/// 「未知参数: --backend=x11」，看上去像 X11 后端坏了，实际是命令行方言不兼容。
+/// 外部驱动方写熟的是 GNU 长选项形式，这条契约不能只靠改文档。
+ST_TEST(cli_accepts_inline_value_form) {
+  CommonOptions spaced;
+  ST_CHECK(parse({"--backend", "x11", "--width", "900", "--theme", "dark"}, spaced)
+               .has_value());
+  CommonOptions inline_form;
+  const auto status = parse({"--backend=x11", "--width=900", "--theme=dark"}, inline_form);
+  ST_CHECK(status.has_value());
+  // 不只是“能解析”：每个字段都要落到与空格形式**相同**的值
+  ST_CHECK_EQ(inline_form.app.backend, spaced.app.backend);
+  ST_CHECK_EQ(inline_form.app.width, spaced.app.width);
+  ST_CHECK_EQ(static_cast<int>(inline_form.app.theme), static_cast<int>(spaced.app.theme));
+}
+
+/// ⑥ 内联值里带 `--` 不得被当成下一个开关（值就是值）。
+///
+/// 反例：把 `--title=--width` 拆开后把值重新塞回参数流，就会多认一个 `--width`
+/// 并报“缺少取值”——用户给的标题被当成参数处理，现象很迷人。
+ST_TEST(cli_inline_value_is_not_reparsed_as_flag) {
+  CommonOptions options;
+  const auto status = parse({"--title=--width", "--headless"}, options);
+  ST_CHECK(status.has_value());
+  ST_CHECK_EQ(options.app.title, std::string("--width"));
+  ST_CHECK(options.app.headless);
+}
+
+/// ⑦ 不带值的开关写成 `--x=v` 必须报错，而不是静默地当开关生效。
+///
+/// 静默接受的后果：`--headless=0` 的用户以为关掉了无头，实际开着无头——
+/// “我明明写了 =0”变成谜案。
+ST_TEST(cli_rejects_inline_value_on_boolean_flag) {
+  CommonOptions options;
+  const auto status = parse({"--headless=0"}, options);
+  ST_CHECK(!status.has_value());
+  ST_CHECK(status.error().code == st::ErrorCode::Invalid);
+  ST_CHECK(status.error().message.find("--headless") != std::string::npos);
+}
+
+/// ⑧ 不认识的 `--x=v` 仍按“未知参数”报，且错误里点名那个开关。
+ST_TEST(cli_rejects_unknown_inline_flag) {
+  CommonOptions options;
+  const auto status = parse({"--them=dark"}, options);
+  ST_CHECK(!status.has_value());
+  ST_CHECK(status.error().code == st::ErrorCode::Invalid);
+  // 点名的口径是**开关名**（`--them`），不是带值的整串：用户要看到的是“哪个开关不认识”，
+  // 而`=dark` 部分对定位无贡献（拼错的总是那个名字）。
+  ST_CHECK(status.error().message.find("--them") != std::string::npos);
+}

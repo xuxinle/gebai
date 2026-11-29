@@ -194,6 +194,37 @@ class Host {
   [[nodiscard]] virtual auto viewport() const -> math::Size = 0;
   /// 逻辑尺寸（= viewport）；`viewport` 即逻辑像素，物理像素 = 逻辑 × device_scale。
   [[nodiscard]] virtual auto device_scale() const -> float = 0;
+  /// **系统基准缩放**（桌面环境给的参考值；应用内切档不改它）。
+  ///
+  /// 应用内“切 DPI”的**下限**：低于它就会比同屏其他应用小一圈
+  /// （2026-11-29 用户报“DPI 1x 怎么那么小”）。
+  ///
+  /// 默认实现 = `device_scale()`：实现方不知道基准时，就把当前值当基准
+  /// （无头/测试环境就是这个语义——没有“系统缩放”这回事）。
+  [[nodiscard]] virtual auto base_scale() const -> float { return device_scale(); }
+  /// **缓冲倍率**：每逻辑像素对应多少缓冲像素（Wayland 的 `buffer_scale`）。
+  ///
+  /// ## 为何它不能等同于 `device_scale()`（2026-11-29）
+  ///
+  /// `device_scale` 是**系统缩放**（本机 1.25）；而缓冲倍率是
+  /// `ceil(scale)` = 2（协议只收整数）。两者不等。
+  ///
+  /// 控制通道报告几何时必须用**真实的**缓冲倍率，否则报出一个跟实际缓冲
+  /// 对不上的 `physical_width`——工具据此算出的期望值全是错的，
+  /// 于是“工具报红、而应用其实是对的”（我自己就踩了这个坑）。
+  ///
+  /// 默认 = `device_scale()`（无头/无分数缩放概念的后端两者相等）。
+  [[nodiscard]] virtual auto buffer_scale() const -> float { return device_scale(); }
+  /// **自检：把合成器给的原始指针坐标换算成 UI 逻辑坐标**（验证工具用）。
+  ///
+  /// 为何不直接叫验证工具去点：控制通道 `input.mouse` 收的是**逻辑坐标**，
+  /// 它绕过换算直接写 `event.position`——用它验证坐标换算是“自己验证自己”。
+  /// 而真实鼠标注入在无 xdotool 的机器上做不了。所以把换算本身暴露出来。
+  ///
+  /// 默认实现 = 恒等（无头/无缩放概念）。
+  [[nodiscard]] virtual auto pointer_to_logical(math::Point surface) const -> math::Point {
+    return surface;
+  }
   virtual auto set_device_scale(float scale) -> Status = 0;
   [[nodiscard]] virtual auto metrics() const -> Metrics = 0;
   /// **性能诊断**（控制通道 `perf` 方法用）。

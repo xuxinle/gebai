@@ -388,6 +388,33 @@ struct AppOptions {
   /// 而应用已经是单文件交付——它用 `b::embed<>` 把 PNG 嵌进来，这里只收字节。
   /// 空 = 不设（保持系统默认图标）。后端不支持时只记告警，不阻止启动。
   std::vector<std::uint8_t> window_icon_png{};
+  /// **应用标识**（Linux 桌面用它认应用：`.desktop` 文件名与 hicolor 图标名）。
+  ///
+  /// ## 为何需要它（2026-11-29：“Linux 也要支持运行时图标与文件管理器图标”）
+  ///
+  /// Wayland 没有“设置窗口图标”协议。Linux 的唯一标准路径是：
+  ///
+  /// ```
+  /// 窗口声明 app_id -> 合成器找同名 .desktop -> 从其 Icon= 取图标
+  /// ```
+  ///
+  /// 所以 `app_id` 直接决定三件事：dock/任务栏图标、概览里的应用名、
+  /// 以及**窗口能不能被归到正确的应用**（而不是“一个孤立的未知窗口”）。
+  ///
+  /// 命名按 freedesktop 规范：**反向域名，且与 `.desktop` 同名**。
+  /// 空 = 用后端的默认值（现为 `shuangtian`，多个应用会挤到同一身份）。
+  std::string app_id{};
+  /// 是否在启动时安装/刷新 `~/.local/share` 下的 `.desktop` 与 hicolor 图标。
+  ///
+  /// ## 为什么默认关（而非默认开）
+  ///
+  /// 它会**写入用户目录**（`~/.local/share/applications` 与 `icons/hicolor`）。
+  /// 一个桌面向应用悄悄往用户的“应用列表”里塞条目、且可能长期残留，
+  /// 这是需要用户知情的行为——所以做成显式开关（`--install-desktop-entry`）。
+  ///
+  /// 开的时候同时解决“运行时窗口图标”与“文件管理器/应用列表图标”。
+  /// 仅在 Linux/Wayland 有意义（其他平台忽略）。
+  bool install_desktop_entry{false};
   /// 启用系统托盘（常驻类应用的形态）。
   ///
   /// 默认关：只有“想常驻”的应用才要托盘，普通应用多一个孤立图标只是噪音。
@@ -490,6 +517,16 @@ class Application final : public control::Host, public ui::WindowControl {
   [[nodiscard]] auto headless() const -> bool override;
   [[nodiscard]] auto viewport() const -> math::Size override { return root_.viewport(); }
   [[nodiscard]] auto device_scale() const -> float override;
+  /// 系统基准缩放（桌面环境给的参考值；应用内切档不改它）。
+  ///
+  /// 应用内“切 DPI”的**下限**：低于它就会比同屏其他应用小一圈
+  /// （2026-11-29 用户报“DPI 1x 怎么那么小”）。
+  [[nodiscard]] auto base_scale() const -> float override;
+  /// 缓冲倍率（每逻辑像素多少缓冲像素）。与 `device_scale` 不等：
+  /// 后者是系统缩放（1.25），前者是协议整数倍（ceil(scale) = 2）。
+  [[nodiscard]] auto buffer_scale() const -> float override;
+  /// 自检：把合成器给的原始指针坐标换算成逻辑坐标（透传给后端）。
+  [[nodiscard]] auto pointer_to_logical(math::Point surface) const -> math::Point override;
   auto set_device_scale(float scale) -> Status override;
   /// 当前显示器**工作区**的逻辑尺寸（已扣任务栏/系统栏）。
   ///

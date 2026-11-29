@@ -35,6 +35,26 @@ struct WindowOptions {
   int work_area_height{0};
   float scale{1.0f};    ///< DPI 缩放（物理像素 = 逻辑 × scale；1.0 = 传统 96dpi）
   std::string title{"霜天应用"};
+  /// **应用标识**（Linux 桌面环境用它认出“这是哪个应用”）。
+  ///
+  /// ## 为何必须有它（2026-11-29，用户：“Linux 也要支持运行时图标与文件管理器图标”）
+  ///
+  /// Wayland **没有“设置窗口图标”的协议**（`xdg-toplevel-icon-v1` 至今未进
+  /// wayland-protocols，GNOME 50 也没有）。Linux 桌面的标准做法是：
+  ///
+  /// ```
+  /// 客户端声明 app_id -> 合成器按它找同名 .desktop 文件 -> 从 Icon= 取图标
+  /// ```
+  ///
+  /// 即：**图标不在协议里，在 `.desktop` + hicolor 图标主题里**。
+  /// 而没有可配的 `app_id`，一切图标机制都无从建立（旧代码把它写死成
+  /// `"shuangtian"`，于是所有霜天应用在 dock/任务栏里都是同一张图标，
+  /// 也无法与各自的 `.desktop` 对应上）。
+  ///
+  /// 命名约定与规范一致：**反向域名，且与 `.desktop` 文件同名**
+  /// （`com.example.Foo` ↔ `com.example.Foo.desktop`）。
+  /// 空 = 后端用默认值（见各后端）。
+  std::string app_id{};
   bool headless{false};
   /// 是否可缩放（拖边改尺寸）。
   ///
@@ -336,6 +356,59 @@ class Backend {
   }
   /// 后端是否真能设置窗口图标（供宿主决定是否上报/提示）。
   [[nodiscard]] virtual auto supports_window_icon() const noexcept -> bool { return false; }
+  /// **自检：把合成器给的原始指针坐标换算成 UI 逻辑坐标**（供验证工具断言）。
+  ///
+  /// ## 为何要把它做成接口（2026-11-29，一个真实的验证困境）
+  ///
+  /// 修完 `to_logical()` 多除一次 `scale_` 的缺陷后，我发现**无法验证**：
+  /// - 控制通道 `input.mouse` 收的是**逻辑坐标**，直接写 `event.position`，
+  ///   不经过 `to_logical` —— 用它测是“自己验证自己”；
+  /// - 真实鼠标注入依赖 `xdotool`，本机没装；
+  /// - 进程内截图看不到指针。
+  ///
+  /// 我做了逆向验证（把旧 bug 改回去跑一遍工具）——**工具居然全绿**，
+  /// 证明它根本没测到那条路径。所以加这个自检入口：验证工具可以直接问
+  /// “把 (sx,sy) 换算后是多少”，与期望值逐点对比。
+  ///
+  /// 默认实现 = 恒等（无头/无缩放概念的后端：物理即逻辑）。
+  [[nodiscard]] virtual auto pointer_to_logical(math::Point surface) const noexcept
+      -> math::Point {
+    return surface;
+  }
+  /// **自检：把合成器给的原始指针坐标换算成 UI 逻辑坐标**（供验证工具断言）。
+  ///
+  /// ## 为何要把它做成接口（2026-11-29，一个真实的验证困境）
+  ///
+  /// 当时修完 `to_logical()` 多除一次 `scale_` 的缺陷后，我发现**没法验证**：
+  /// - 控制通道 `input.mouse` 收的是**逻辑坐标**，直接写进 `event.position`，
+  ///   根本不经过 `to_logical` —— 用它测是“自己验证自己”；
+  /// - 真实鼠标注入依赖 `xdotool`，机器上没装；
+  /// - 进程内截图看不到指针。
+  ///
+  /// 于是做了个逆向验证：把旧 bug 改回去，跑一遍工具——**工具居然全绿**。
+  /// 那说明那个工具根本没在测这条路径。所以加了这个自检入口：
+  /// 验证工具可以直接问“把 (sx,sy) 换算后是多少”，与期望值逐点对比。
+  ///
+  /// 默认实现 = 恒等（无头/无缩放概念的后端：物理即逻辑）。
+  /// 安装桌面集成（`.desktop` + 图标主题），让**文件管理器/应用列表**也能看到图标。
+  ///
+  /// ## 为何它是独立能力，而不夹在 `set_window_icon` 里
+  ///
+  /// 在 Linux 上两者是**同一个资源的不同面**：
+  /// - `set_window_icon`：运行时窗口（dock/任务栏的正在运行图标）；
+  /// - 本方法：安装后的静态入口（Nautilus/GNOME 应用列表里的图标）。
+  /// 它们靠同一个 `app_id` 与同一套 hicolor 图标串起来。
+  ///
+  /// 而它是**写用户目录**的动作，必须由应用显式要求（不能隐藏在“设个图标”里），
+  /// 所以单开一个接口。
+  ///
+  /// 默认实现返回 `Unsupported`：非 Linux 平台走自己的原生图标机制，不需要它。
+  [[nodiscard]] virtual auto install_desktop_entry(std::span<const std::uint8_t> png,
+                                                   std::string_view executable) -> Status {
+    (void)png;
+    (void)executable;
+    return unexpected(ErrorCode::Unsupported, "该平台不需要（或未实现）桌面入口安装");
+  }
 
   // ── 系统托盘（可选能力，默认不支持）──
   //
@@ -468,6 +541,23 @@ class Backend {
   [[nodiscard]] virtual auto frame_count() const noexcept -> std::uint64_t = 0;
   /// 当前 DPI 缩放（物理像素 / 逻辑像素）。
   [[nodiscard]] virtual auto device_scale() const noexcept -> float = 0;
+  /// **系统基准缩放**（桌面环境给的参考值，不受应用内档位切换影响）。
+  ///
+  /// ## 为何需要它（2026-11-29，用户报“DPI 1x 怎么那么小”）
+  ///
+  /// `device_scale()` 是**当前生效值**（可能被应用内切过），而本值是**基准**。
+  /// 应用内循环切档必须以它为**下限**：系统缩放 1.25 时给用户一个 1.0x 档，
+  /// 按下去窗口里的字就比旁边的终端/文件管理器小一圈（绝对倍率低于系统基准）。
+  ///
+  /// 默认实现返回 `device_scale()`（“不知道基准，就把当前值当基准”）：
+  /// 无头后端就是这个语义（它没有“系统缩放”这个概念）。
+  [[nodiscard]] virtual auto base_scale() const noexcept -> float { return device_scale(); }
+  /// **缓冲倍率**：每逻辑像素对应多少缓冲像素。
+  ///
+  /// 与 `device_scale()` 不等：后者是系统缩放（1.25），而缓冲倍率在 Wayland 下
+  /// 必须是 `ceil(scale)` = 2（协议 `set_buffer_scale` 只收 int）。
+  /// 两者混用会导致几何报告与实际缓冲对不上（实测：tool 期望值全错）。
+  [[nodiscard]] virtual auto buffer_scale() const noexcept -> float { return device_scale(); }
   /// 当前实际使用的渲染器名（"software" / "gpu"）与选择理由。
   ///
   /// 为什么必须可上报：`auto` 是**按实测性能**选的，用户有权知道这一帧是谁画的、
@@ -767,6 +857,18 @@ class Backend {
 [[nodiscard]] auto has_display() noexcept -> bool;
 /// 探测可用的图形后端名（无显示时返回 "headless"）。
 [[nodiscard]] auto probe_backend() -> std::string;
+/// 当前 X 显示是否是 **Xwayland**（Wayland 会话里的 X 兼容层）。
+///
+/// ## 为何需要它（2026-11-29 用户报“不只是字体”）
+///
+/// Xwayland 以 `-rootless` 运行时，它向 X 客户端报的 `DisplayWidth/Height`
+/// **不是真实分辨率**，而是合成器划给它的一块虚拟画布。实测（GNOME 46 /
+/// 1920×1080@1.25）：`xrandr` 报 **3072×1728**（=1920×1.6，既不是 1.0 也不是 1.25，
+/// 靠猜算不出来）。应用若信它并按它建窗，合成器再把窗口压回暗屏尺寸——
+/// **整个界面（不只字）缩小到约 65%**。
+///
+/// 判据：`DISPLAY` 与 `WAYLAND_DISPLAY` **同时存在**（真 X11 会话没有后者）。
+[[nodiscard]] auto is_xwayland_session() noexcept -> bool;
 /// 系统显示缩放（物理像素 / 逻辑像素）：Windows 取主显示器 DPI/96（不声明 DPI 感知
 /// 的进程会被虚拟化为 96，因此实现里先声明感知）；其它平台无系统级缩放概念，返回 1.0。
 ///
