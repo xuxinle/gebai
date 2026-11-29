@@ -554,9 +554,11 @@ class Backend {
   [[nodiscard]] virtual auto base_scale() const noexcept -> float { return device_scale(); }
   /// **缓冲倍率**：每逻辑像素对应多少缓冲像素。
   ///
-  /// 与 `device_scale()` 不等：后者是系统缩放（1.25），而缓冲倍率在 Wayland 下
-  /// 必须是 `ceil(scale)` = 2（协议 `set_buffer_scale` 只收 int）。
-  /// 两者混用会导致几何报告与实际缓冲对不上（实测：tool 期望值全错）。
+  /// 与 `device_scale()` 不等：后者是“UI 逻辑单位 → 物理像素”的总倍率，
+  /// 而缓冲倍率是“surface-local → 缓冲像素”的那一段（Wayland 的
+  /// `wl_surface.set_buffer_scale` 只收 int，所以是整数）。两者之间差一个
+  /// **页内缩放**（`buffer_scale = device_scale × 页内缩放`，见 `set_device_scale`）。
+  /// 混用会导致几何报告与实际缓冲对不上（实测：tool 期望值全错）。
   [[nodiscard]] virtual auto buffer_scale() const noexcept -> float { return device_scale(); }
   /// 当前实际使用的渲染器名（"software" / "gpu"）与选择理由。
   ///
@@ -581,8 +583,47 @@ class Backend {
   ///
   /// 无头后端无需实现（它本来就不“上屏”，默认 0 是对的语义）。
   [[nodiscard]] virtual auto present_skipped() const noexcept -> std::uint64_t { return 0; }
-  /// 运行时切换 DPI（重分配帧缓冲；无头与窗口模式一致）。
+  // ── DPI：两条**语义不同**的路径（2026-11-29 对齐 Win32 时明确下来的）──
+  //
+  // 这两个入口名字很像、做的事完全不同，而混淆它们的后果在截图上就能看出来
+  // （内容只画在左上角 / 窗口被系统顶飞 / 字发糊），所以分开定义、分开实现：
+  //
+  // | 入口 | 触发方 | 物理客户区 | UI 逻辑视口 | 观感 |
+  // |---|---|---|---|---|
+  // | `set_device_scale` | **应用自己**（标题栏 DPI 按钮、设置面板） | **不变** | `物理 / 新scale` | 元素变大、**视野变小**（IDEA/VSCode 的 Ctrl+滚轮）|
+  // | `apply_system_scale` | **桌面环境**（拖到另一块屏、改系统缩放） | `逻辑 × 新scale` | **不变** | 一切都变大，布局不动 |
+  //
+  // 为什么不能合成一个：同一份“我收到新 scale 了”在两个场景里要的**结果相反**。
+  // 用户自己按 DPI 按钮时把窗口撑到屏幕外是错的；系统改了缩放却让窗口不变小是错的。
+  // Win32 后端早就分成两条（`set_device_scale` 只重建缓冲；`WM_DPICHANGED` 里
+  // `SetWindowPos` + 重建），但那个区分只存在于 `platform_win32.cpp` 的注释里，
+  // 于是 Linux 两端各自按自己的理解写了一遍，**三端语义各不相同**。
+
+  /// **应用内切换档位**：页面缩放（物理客户区不变，逻辑视口 = 物理 / 新 scale）。
+  ///
+  /// 语义细则（与 `platform_win32.cpp::set_device_scale` 逐字同源）：
+  ///
+  /// ```
+  /// 物理客户区 A = 常量（不动窗口）
+  /// UI 逻辑视口 U = A / scale     ← 放大一档 U 变小 → 视野变小
+  /// 绘制倍率   d = A / U = scale
+  /// ```
+  ///
+  /// 为什么**不能**改窗口尺寸：工作区放不下时窗口会被系统卡住，而 `scale` 已经变了
+  /// ⇒ 布局按「画布 / 新 scale」算出的逻辑尺寸比真实可用空间小 ⇒ 内容只占左上角
+  /// （实测：窗口 3533×1921、scale=2.0 ⇒ 布局按 1766 逻辑宽，内容只画到 2650 处，
+  /// 右边与下边各空 25%）。
   virtual auto set_device_scale(float scale) -> Status = 0;
+
+  /// **桌面环境改了缩放**：跟随它（逻辑视口不变，物理客户区 = 逻辑 × 新 scale）。
+  ///
+  /// 应用不该主动调它——调用方是后端自己（Win32 的 `WM_DPICHANGED`、X11 的
+  /// `Xft.dpi` 变化、Wayland 的 `preferred_scale` / `wl_output.scale` 变化）。
+  ///
+  /// 默认实现 = 退回 `set_device_scale`：那是“两条路径还没分开”的老语义，
+  /// 对**不区分系统缩放与页面缩放**的后端（无头）完全正确，且保证既有后端
+  /// 一行不改就继续可用（降级不伤主体）。真窗口后端应各自覆盖。
+  virtual auto apply_system_scale(float scale) -> Status { return set_device_scale(scale); }
   /// 逻辑视口尺寸（窗口尺寸，不含 DPI 放大）。
   [[nodiscard]] virtual auto logical_size() const noexcept -> math::Size = 0;
   /// 当前显示器上**可用工作区的逻辑尺寸**（已扣除任务栏/系统栏）。

@@ -455,6 +455,61 @@ class Canvas {                      // 像素缓冲（RGBA8888 预乘 alpha）
 回归：`tests/text_glyph_integrity_test.cpp` 的 `app_runtime_dpi_switch_matches_startup_dpi`
 走真实 `Application` 链路，要求两条到达路径**逐像素相同**。
 
+### 4.2.1a 两条 DPI 路径（**语义相反**，2026-11-29 明确）
+
+同一句“我收到新 scale 了”在两个场景里要的**结果相反**，所以是两个接口而不是一个
+（并列声明在 `shell::Backend` 上，`shell.hpp` 里有对照表）：
+
+| 入口 | 触发方 | 物理客户区 | UI 逻辑视口 | 观感 |
+|---|---|---|---|---|
+| `set_device_scale` | **应用自己**（DPI 按钮 / 设置面板） | **不变** | `物理 / 新scale` | 元素变大、**视野变小**（IDEA/VSCode 的 Ctrl+滚轮）|
+| `apply_system_scale` | **桌面环境**（改系统缩放 / 拖到另一屏） | `逻辑 × 新scale` | **不变** | 一切都变大，布局不动 |
+
+- **为何不能合成一个**：用户按 DPI 按钮时把窗口撑到屏幕外是错的；系统改了缩放却让
+  窗口不变小是错的。Win32 后端早就是这个结构（`set_device_scale` 只重建缓冲，
+  `WM_DPICHANGED` 里才 `SetWindowPos`），但那个区分只存在于注释里，于是 Linux 两端
+  各自按自己的理解写了一遍——**三端语义曾各不相同**（X11/Wayland 把 `set_device_scale`
+  写成了系统缩放，“页面缩放”这条在 Linux 上根本不存在）。
+- **应用内档位是绝对倍率：不与系统缩放叠加**（用户 2026-11-29 口径）。应用调过
+  `set_device_scale` 后，后端的 `apply_system_scale` **只记录不应用**——按钮写 2x，
+  那就是 2x，而不是 `2 × 系统 1.25 = 2.5`。与 Win32 的 `explicit_scale` 同一条规则。
+- **Wayland 的三个尺寸**（推导在 `platform_wayland.cpp::sync_buffers_to_client`）：
+  `物理面积 A = 逻辑视口 U × device_scale`；协议铁等式 `缓冲 = surface-local × K`
+  （K 只能整数）；所以 `K = max(1, round(max(系统缩放, d)))`、`缓冲 = L × K`
+  （**不含页内缩放**）、`画布倍率 = K / zoom`、`set_window_geometry` 用 **surface-local**。
+  历史实现错成 `缓冲 = (L × zoom) × K`，后果是物理面积随档位变 + 绘制写出缓冲边界（窗口秒退）。
+- **验证**：`tools/linux_backend_parity_check.py`（两条路径的方向 + 不叠加，逐后端）、
+  `tools/linux_dpi_popup_check.py`（主题弹窗内的缩放区 + 0.25 档点选 + **松手才生效**）；
+  两套都做过**逆向验证**（把实现改回旧版必须变红）。
+  实测报告：`docs/LINUX_BACKEND_PARITY_20261129.md`。
+
+### 4.2.1b DPI 控件住在主题弹窗里（2026-11-29）
+
+主题与缩放是同一件事的两半——“这套配色看起来多大”。旧形态是标题栏两个独立入口
+（刷子弹色卡墙、文字弹 DPI 面板），用完一个要关掉再开另一个，两个浮层还会叠在一起。
+现状：`ThemePanel` 上半是色卡墙（自绘拼色缩略图），下半是“显示缩放”区
+（真控件：`Slider` + 9 个 `Button`，1.0～3.0、0.25 一档）。
+
+**两条硬约束**（都是用户在真机上提出的，都不是“看起来更好”那类主观项）：
+
+1. **松手才生效**。DPI 会重排整个界面，而滑杆自己也在重排范围内——`on_change` 里落地
+   会让拇指追着布局跑（拖到一半布局变了、轨道变短、拇指相对位置又变），用户根本对不准
+   目标。所以 `Slider` 分两道回调：`on_change` 只做**轻量预览**（数字/高亮），
+   `on_commit`（松手）才真正落地。
+2. **位置不因缩放而跳**。`ThemePanel` 的定位基准在**首次 `arrange` 时锁定**
+   （`anchor_viewport_height_`），不跟随当前逻辑视口。因为页内缩放会改逻辑视口
+   （物理 900×600 在 1.67x 下是 540×360，2.5x 下只剩 360×240），而色卡墙本身 258px 高——
+   用实时视口算居中，每换一档就跳一次（实测首卡 y 从 239 跳到 439/539）。
+
+属性面：`ThemePanel` 开三个**只读**属性供验证工具观测自绘几何—— `panel`（卡片矩形）、
+`card0`（首卡 y，弹窗位置代理）、`scale`。色卡是自绘的、没有元素 id，不开这三个口
+“弹窗位置不动”这条判据就没有观测点。
+
+> ⚠ 两个踩过的坑：① 快照里字段名是 **`props`**（不是 `properties`），写错就是永远读到空；
+> ② 覆写 `readonly_property_names` 时，基类表（动画/交互态）与通用表
+> （`kUniversalReadonlyNames`）**各漏一半**，必须两份合并——`with_universal_readonly`
+> 只并入后者。
+
 ### 4.2.2 填充语义（血泪条款）
 
 填充**必须隐式闭合每条子路径**（与 PostScript/SVG/TrueType 一致）。字体轮廓的 charstring 通常

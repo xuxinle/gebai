@@ -38,6 +38,8 @@
 #include "st/perf/report.hpp"
 #include "st/perf/startup.hpp"
 #include "st/ui/components/basic.hpp"
+#include "st/ui/components/popover.hpp"  // Popover：DPI 弹窗的容器（点外 / Esc 关闭，内容为真子元素）
+#include "st/ui/components/slider.hpp"   // Slider：DPI 弹窗里的连续拖动
 #include "st/ui/components/scroll.hpp"
 #include "st/ui/components/window_frame.hpp"   // 自绘外壳（标题栏 + 内容槽 + 缩放边缘）
 #include "st/ui/dsl.hpp"   // 声明式页的宿主（`dsl::mount_into`）
@@ -489,14 +491,30 @@ class GalleryNativeHostSource final : public gallery::NativeHostSource {
   return std::format("DPI {}x", text);
 }
 
-/// 下一档缩放。非整比例（如系统默认的 1.25x）先收报到 1.0，再走 1.5 / 2.0 三档循环。
-[[nodiscard]] auto next_scale(float current) -> float {
-  if (!(current > 0.0f)) return 1.0f;
-  if (current < 1.25f) return 1.5f;
-  if (current < 1.75f) return 2.0f;
-  return 1.0f;
-}
-
+// —— DPI 弹窗（弹窗 + 连续拖动 + 0.25 间隔选点，2026-11-29 用户口径）——
+//
+// ## 为何不再用“点一下直接到下一档”
+//
+// 旧实现是**破坏性循环**：点一次就按 `next_scale` 跳一档且**不可逆**（绕一圈才回来）。
+// 用户要的是“**能在 1～3 之间连续拖，也能在 0.25 间隔的点上精确选一档**”——
+// 那是一次**可能来回微调**的选取，不是“下一步”。两者交互形状不同，不该共用一个按钮。
+//
+// ## 形态与实现选择
+//
+// - 容器用 `ContextMenu`（它已经做好“面板外点击 / Esc 关闭 → 摘除 overlay”的链路，
+//   而弹窗如果不关，下一次点按钮就会叠出第二个）；
+// - 连续拖动用 `Slider`（它按 `MouseDown` + `MouseMove` 即时回调）；
+// - 0.25 间隔的点用一排小按钮：点一下**精确**到那个值。滑杆负责连续、按钮负责离散，
+//   两者写的是同一个 `apply` 回调，所以不会出现“拖到 1.83 而按钮显示 1.75”的分叉。
+//
+// ## 为何范围是 1.0～3.0
+//
+// 低于 1.0 在系统已放大时会让界面比同屏应用都小（用户报过“DPI 1x 怎么那么小”），
+// 而高于 3.0 在常见分辨率下窗口里就放不下东西了。两个边界都是经验值，
+// 但它们只影响**控件范围**，不改变后端能力。
+inline constexpr float kDpiMin{1.0f};
+inline constexpr float kDpiMax{3.0f};
+inline constexpr float kDpiStep{0.25f};
 }  // namespace
 
 /// 渲染基准（性能优化的可重复标尺）：连续 `frames` 帧**强制全量重绘**，
@@ -713,22 +731,21 @@ auto run_app(int argc, char** argv) -> int {
   // 它与色卡墙是同一个能力的两个入口，而两档按钮只是内置主题库的子集，
   // 两个入口并存会让人以为“只有两档可切”。
   //
-  // 按钮标签与**实际缩放**必须同一份事实：`dpi_label()` 是唯一入口，
-  // 初值也由它给出（写死 "DPI 1x" 与后端解析出的 scale 无关，启动即错）。
-  auto scale_button =
-      std::make_unique<Button>(dpi_label(app.device_scale()), Button::Variant::Neutral,
-                               Button::Size::Small);
-  scale_button->set_id("dpi-toggle");
-  scale_button->set_icon("cpu");
-  auto* scale_button_ptr = scale_button.get();
+  // ## DPI 入口已并入主题弹窗（2026-11-29 用户要求）
+  //
+  // 旧形态是标题栏一个独立按钮 + 自己的 Popover。现在色卡墙底部有“显示缩放”区
+  // （滑杆 + 9 个 0.25 档点选），两者是同一件事的两半——“这套配色看起来多大”，
+  // 分在两处就要来回关一个开一个，两个弹层还会叠在一起。
+  //
+  // ⚠ 不再有 `#dpi-toggle`：验证工具改为直接驱动 `#theme-scale-*` 与
+  // `ThemePicker` 的 `open` 属性（见 `tools/linux_dpi_popup_check.py`）。
   auto shot_button = std::make_unique<Button>("截图", Button::Variant::Primary, Button::Size::Small);
   shot_button->set_id("btn-capture");
   shot_button->set_icon("image");
   auto* shot_button_ptr = shot_button.get();
 
-  // 两个按钮进标题栏尾部槽（顺序：DPI · 截图，与控制按钮同排不重叠）。
+  // 截图按钮进标题栏尾部槽（与窗口控制按钮同排不重叠）。
   if (frame_ptr->title_bar() != nullptr) {
-    frame_ptr->title_bar()->add_trailing(std::move(scale_button));
     frame_ptr->title_bar()->add_trailing(std::move(shot_button));
   }
 
@@ -975,26 +992,55 @@ auto run_app(int argc, char** argv) -> int {
   // 这里只设高亮、不改状态栏文案：启动时"就绪"比"已切到「概览」"更合适。
   nav_ptrs[0]->set_variant(Button::Variant::Soft);
 
-  scale_button_ptr->on_click = [app_ptr, scale_button_ptr, status_ptr, status_right_ptr,
-                                refresh_runtime, root_ptr]() {
-    const float current = app_ptr->device_scale();
-    const float next = next_scale(current);
-    if (auto status = app_ptr->set_device_scale(next); status.has_value()) {
-      // 标签取**切换后回读**的实际值，而不是把 `next` 再格式化一遍：
-      // 两者一旦分叉（改档位却忘了改标签），界面就会自相矛盾。
-      scale_button_ptr->set_label(dpi_label(app_ptr->device_scale()));
-      status_ptr->set_content(std::format("DPI {:.1f}x · 字形已按物理分辨率重栅格化",
-                                          static_cast<double>(app_ptr->device_scale())));
+  // ── DPI 入口：**并进了主题弹窗的底部“显示缩放”区**（2026-11-29 用户要求）──
+  //
+  // 标题栏不再有独立的 DPI 按钮/弹窗。合进主题色卡墙的理由：两者是同一件事的
+  // 两半——“这套配色看起来多大”——而分成两处就要来回关一个开另一个，
+  // 两个弹层还会叠在一起。
+  //
+  // 交互约定（用户明确要求）：**拖动中只预览，松手才落地**。
+  // DPI 会重排整个界面，而滑杆自己也在重排范围内，边拖边生效会让拇指
+  // 向着反方向跑、根本对不准目标。拖动中只改面板里的数字与档位高亮。
+  //
+  // ## 为什么切换后要刷三处（缩放区 / 概览统计卡 / 状态栏）
+  //
+  // 这几处显示的值都来自 `app.device_scale()`（后端回读），不是我们手上的 `target`：
+  // 后端可能拒绝或修正某个值，拿 `target` 写界面就会出现“说已到 2x、实际还是 1.5x”。
+  st::ui::ThemePicker* theme_picker_ptr =
+      frame_ptr->title_bar() != nullptr ? frame_ptr->title_bar()->theme_picker() : nullptr;
+
+  auto apply_dpi = [app_ptr, status_ptr, status_right_ptr,
+                    refresh_runtime, root_ptr, theme_picker_ptr](float target) {
+    if (auto status = app_ptr->set_device_scale(target); status.has_value()) {
+      const float actual = app_ptr->device_scale();
+      // 回写**回读的实际值**（后端可能拒绝/修正某个值，拿 target 写界面就会出现
+      // “说已到 2x、实际还是 1.5x”）。
+      if (theme_picker_ptr != nullptr) theme_picker_ptr->set_scale(actual);
+      status_ptr->set_content(std::format("DPI {:.2f}x · 字形已按物理分辨率重栅格化",
+                                          static_cast<double>(actual)));
       // 概览页的「DPI 缩放」统计卡与底部右侧字段都是**运行时事实**，
       // 切档后必须刷新——否则界面显示 1.5x 而实际已是 2.0x（实测复发过）。
       refresh_runtime();
-      status_right_ptr->set_content(std::format("DPI {:.1f}x · 字形已按物理分辨率重栅格化",
-                                                static_cast<double>(app_ptr->device_scale())));
+      status_right_ptr->set_content(std::format("DPI {:.2f}x · 字形已按物理分辨率重栅格化",
+                                                static_cast<double>(actual)));
     } else {
       status_ptr->set_content("DPI 切换失败: " + status.error().message);
+      // 失败也要把界面拉回**实际值**（不能让面板里的标题停在被拒的目标上）。
+      if (theme_picker_ptr != nullptr) theme_picker_ptr->set_scale(app_ptr->device_scale());
     }
     root_ptr->mark_dirty_all();
   };
+
+  // 接上主题弹窗里的“显示缩放”区：用户拖动滑杆**松手**或点了档位按钮时到这里。
+  // 面板每次 `open` 新建，所以回调必须挂在 `ThemePicker` 上（它会转给新面板）。
+  if (theme_picker_ptr != nullptr) {
+    theme_picker_ptr->set_scale(app.device_scale());
+    // 无窗口后端（headless）没有“运行时重建绘制面”的能力——此时禁用控件，
+    // 而不是让用户拖了半天没反应（那比没有控件更让人困惑）。
+    theme_picker_ptr->set_scale_enabled(!app.headless());
+    theme_picker_ptr->on_scale_change = apply_dpi;
+  }
+
   shot_button_ptr->on_click = [app_ptr, status_ptr, root_ptr]() {
     auto saved = app_ptr->capture_to_file("", {});
     if (saved.has_value()) {
@@ -1054,9 +1100,9 @@ auto run_app(int argc, char** argv) -> int {
                                             app.backend_name(), app.headless(),
                                             static_cast<double>(app.device_scale()),
                                             app.control_port()));
-  // **启动后回读实际 DPI 再写标签**：`scale` 在构造时还是 0（“自动”由后端解析，
-  // 无头模式下按系统缩放得到 1.0/1.25/1.5），拿它算出来的标签会与画面不符。
-  if (scale_button_ptr != nullptr) scale_button_ptr->set_label(dpi_label(app.device_scale()));
+  // **启动后回读实际 DPI 再同步给缩放区**：`scale` 在构造时还是 0（“自动”由后端解析，
+  // 无头模式下按系统缩放得到 1.0/1.25/1.5），拿它算出来的位置会与画面不符。
+  if (theme_picker_ptr != nullptr) theme_picker_ptr->set_scale(app.device_scale());
   refresh_runtime();
   app.root().mark_dirty_all();
   app.render_frame();

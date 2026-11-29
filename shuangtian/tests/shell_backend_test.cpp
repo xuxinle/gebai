@@ -62,6 +62,12 @@ ST_TEST(backend_surface_size_always_matches_logical_times_scale) {
 }
 
 ST_TEST(backend_dpi_change_keeps_logical_size_and_rescales_physical) {
+  // ── `apply_system_scale`：**系统缩放**语义（逻辑视口不变、物理变大）──
+  //
+  // 2026-11-29 对齐 Win32 时把两个入口拆开（`shell.hpp` 里那张表）：
+  //   `set_device_scale`   = 页内缩放（物理不变、视野变小）
+  //   `apply_system_scale` = 系统缩放（逻辑不变、物理变大）
+  // 本用例测后者（旧用例名与新断言内容不符，但这正是它的真实职责）。
   auto backend = make_headless();
   ST_CHECK(backend != nullptr);
   if (backend == nullptr) return;
@@ -73,10 +79,10 @@ ST_TEST(backend_dpi_change_keeps_logical_size_and_rescales_physical) {
   options.renderer = "software";
   if (auto status = backend->create_window(options); !status) return;
 
-  // 逐档改 DPI：**逻辑尺寸不变、物理尺寸按比例变**。
+  // 逐档改：**逻辑尺寸不变、物理尺寸按比例变**。
   // 早先的缺陷正是"只改了其中一半"——窗口那侧没动，于是两者的比例关系被破坏。
   for (const float scale : {1.5f, 2.0f, 1.0f, 1.25f}) {
-    if (auto status = backend->set_device_scale(scale); !status) {
+    if (auto status = backend->apply_system_scale(scale); !status) {
       ST_CHECK(false);   // 改 DPI 不该失败（除非参数非法，而这里都是合法值）
       continue;
     }
@@ -87,6 +93,42 @@ ST_TEST(backend_dpi_change_keeps_logical_size_and_rescales_physical) {
     const int expected_h = static_cast<int>(std::lround(800.0 * static_cast<double>(scale)));
     ST_CHECK_EQ(backend->framebuffer().physical_width(), expected_w);
     ST_CHECK_EQ(backend->framebuffer().physical_height(), expected_h);
+  }
+}
+
+ST_TEST(backend_page_zoom_keeps_physical_size_and_shrinks_viewport) {
+  // ── `set_device_scale`：**页内缩放**语义（物理不变、逻辑视口反比变小）──
+  //
+  // 这是 Win32 那条路径的契约（`platform_win32.cpp::set_device_scale` 的注释里
+  // 写着“页面缩放不改窗口尺寸”）。无头必须同口径：它是所有 e2e/视觉用例的基准，
+  // 两头不一致会让“切档后内容铺满”这类判据在两个后端得出相反结论。
+  auto backend = make_headless();
+  ST_CHECK(backend != nullptr);
+  if (backend == nullptr) return;
+
+  WindowOptions options;
+  options.width = 1280;
+  options.height = 800;
+  options.scale = 1.0f;
+  options.renderer = "software";
+  if (auto status = backend->create_window(options); !status) return;
+  const int base_w = backend->framebuffer().physical_width();
+  const int base_h = backend->framebuffer().physical_height();
+  ST_CHECK_EQ(base_w, 1280);
+  ST_CHECK_EQ(base_h, 800);
+
+  for (const float scale : {1.25f, 2.0f, 1.5f, 1.0f}) {
+    if (auto status = backend->set_device_scale(scale); !status) {
+      ST_CHECK(false);
+      continue;
+    }
+    ST_CHECK_EQ(backend->device_scale(), scale);
+    // ① 物理尺寸**一点都没变**（不动窗口、不重分配）
+    ST_CHECK_EQ(backend->framebuffer().physical_width(), base_w);
+    ST_CHECK_EQ(backend->framebuffer().physical_height(), base_h);
+    // ② 逻辑视口 = 物理 / scale（放大一档 → 视野变小）
+    ST_CHECK(std::abs(backend->logical_size().width - static_cast<float>(base_w) / scale) < 0.01f);
+    ST_CHECK(std::abs(backend->logical_size().height - static_cast<float>(base_h) / scale) < 0.01f);
   }
 }
 

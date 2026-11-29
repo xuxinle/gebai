@@ -2148,6 +2148,21 @@ class Win32Backend final : public Backend {
 
   [[nodiscard]] auto device_scale() const noexcept -> float override { return scale_; }
 
+  /// 自检：窗口给的**物理客户区坐标** → UI 逻辑坐标。
+  ///
+  /// 与 `to_logical(LPARAM)` 同一公式（那是事件路径用的），这里把公式**暴露出去**
+  /// 供验证工具断言。为何需要单独暴露（2026-11-29，一个真实的验证困境）：
+  /// 控制通道 `input.mouse` 收的就是逻辑坐标（直接写 `event.position`，
+  /// 不经过换算），用它测等于“自己验证自己”；而真实鼠标注入需要额外工具。
+  ///
+  /// 默认实现是恒等（无头/无缩放概念的后端），在 1.25/1.5 这些**非整数**缩放下
+  /// 恒等 = 错，而那个错在 scale=1.0 下数学上不可见——所以它必须可被单独量到。
+  [[nodiscard]] auto pointer_to_logical(math::Point surface) const noexcept
+      -> math::Point override {
+    const float s = scale_ > 0.0f ? scale_ : 1.0f;
+    return math::Point{surface.x / s, surface.y / s};
+  }
+
   // ── 原生子窗口宿主的几何工具 ──
 
   /// 逻辑像素矩形 → 父窗口客户区物理矩形。

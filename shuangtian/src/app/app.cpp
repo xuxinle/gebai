@@ -5,7 +5,10 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <format>
+#include <fstream>
+#include <iterator>
 #include <string>
 
 #include "st/codec/png.hpp"
@@ -38,6 +41,66 @@ namespace {
 }  // namespace
 
 namespace {
+
+/// 桌面入口的“指纹”，用于判断能不能跳过重装。
+///
+/// ## 为何需要它（2026-11-29）
+///
+/// 桌面入口安装从默认关改成默认开后，这段就跑在**每次启动**路径上。
+/// 它做的事包括 8 档图标重编码、PNG 压缩、调 `gio` 子进程——实测 ~9ms，
+/// 对“双击就开”是不必要的延迟；而且每次都写 `~/.local/share`，
+/// 桌面环境的目录监视器会跟着重扫。
+///
+/// 它写的东西只在两处会变：**可执行文件路径**与**图标字节**。
+/// 两者任一变了就重装；都不变就直接跳过。
+///
+/// 指纹落盘位置：`$TMP/.st-desktop-<app_id>.txt`（与启动卡记忆同一姿态——
+/// 纯启发值，丢了最坏后果是多装一次，不值得为它建一套应用数据目录约定）。
+[[nodiscard]] auto desktop_entry_stamp_path(std::string_view app_id) -> std::string {
+  std::string safe(app_id);
+  for (char& ch : safe) {
+    const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                    (ch >= '0' && ch <= '9') || ch == '-' || ch == '_';
+    if (!ok) ch = '-';
+  }
+  const auto base = std::filesystem::temp_directory_path();
+  return (base / std::format(".st-desktop-{}.txt", safe.empty() ? "app" : safe)).string();
+}
+
+/// 简单稳定的 64 位哈希（FNV-1a）：只用于“变没变”的比对，不用于安全。
+[[nodiscard]] auto fingerprint64(std::span<const std::uint8_t> bytes) -> std::uint64_t {
+  std::uint64_t hash = 1469598103934665603ULL;
+  for (const std::uint8_t byte : bytes) {
+    hash ^= byte;
+    hash *= 1099511628211ULL;
+  }
+  return hash;
+}
+
+/// 这个应用的桌面入口需不需要重装（见 `desktop_entry_stamp_path` 的说明）。
+///
+/// 判据只有两条：**可执行文件路径**与**图标字节哈希**都没变就不装。
+/// 读不到旧指纹（首次启动 / 临时目录被清）一律算“需要装”。
+[[nodiscard]] auto needs_desktop_entry_refresh(std::string_view app_id,
+                                               std::string_view executable,
+                                               std::span<const std::uint8_t> icon_png) -> bool {
+  const std::string stamp_path = desktop_entry_stamp_path(app_id);
+  const std::string fresh = std::format("{}\n{}\n", executable, fingerprint64(icon_png));
+  std::error_code error;
+  const bool exists = std::filesystem::exists(stamp_path, error);
+  if (exists && !error) {
+    std::ifstream reader(stamp_path);
+    if (reader) {
+      std::string current((std::istreambuf_iterator<char>(reader)),
+                          std::istreambuf_iterator<char>());
+      if (current == fresh) return false;
+    }
+  }
+  // 写回指纹（失败不算错：下次会再装一次，功能不受影响）。
+  std::ofstream writer(stamp_path, std::ios::trunc);
+  if (writer) writer << fresh;
+  return true;
+}
 
 /// 启动卡自适应的**跨启动记忆**文件路径。
 ///
@@ -900,6 +963,28 @@ auto Application::window_control() -> ui::WindowControl* {
     return true;
   }
 
+  [[nodiscard]] auto Application::window_fit_to_monitor() -> bool {
+    if (impl_->backend == nullptr) return false;
+    if (auto status = impl_->backend->fit_window_to_monitor(); !status) {
+      ST_LOG_WARN("铺满显示器失败：{}", status.error().message);
+      return false;
+    }
+    root_.set_viewport(impl_->backend->logical_size());
+    root_.mark_dirty_all();
+    return true;
+  }
+
+  [[nodiscard]] auto Application::window_set_system_taskbar_visible(bool show) -> bool {
+    if (impl_->backend == nullptr) return false;
+    if (auto status = impl_->backend->set_system_taskbar_visible(show); !status) {
+      // 非 Windows 上这是**常态**（没有“系统任务栏”这个概念）——记 info 而不是 warn，
+      // 但必须记：否则“为什么那个开关点了没反应”又要重新猜。
+      ST_LOG_INFO("系统任务栏显隐：{}", status.error().message);
+      return false;
+    }
+    return true;
+  }
+
   [[nodiscard]] auto Application::window_stay_at_bottom(bool enabled) -> bool {
     return set_stay_at_bottom(enabled).has_value();
   }
@@ -1414,6 +1499,38 @@ auto Application::set_device_scale(float scale) -> Status {
   return ok();
 }
 
+auto Application::apply_system_scale(float scale) -> Status {
+  if (impl_->backend == nullptr) return unexpected(ErrorCode::Invalid, "应用未启动");
+  if (scale <= 0.0f) return unexpected(ErrorCode::Invalid, "DPI 缩放必须为正数");
+  // ## 系统缩放路径：与 `set_device_scale` 共用全部**应用层**善后工作
+  //
+  // 两者在应用层要做的三件事完全相同（超采样跟新、视口同步、全树标脏）：
+  //   - 字形超采样：同一个入口（会清字形缓存，不会混用旧密度位图）；
+  //   - 视口：以**后端改完之后的真实视口**为准（不要拿请求值回写，
+  //     `device_scale` 与取整都可能让它差 1px）；
+  //   - 标脏：否则这一帧还在画旧尺寸的内容。
+  //
+  // 差异只存在于后端（一个改窗口尺寸、一个不改）。所以不能简单转调 `set_device_scale`
+  // （那会走后端“不改窗口”的路），而是先调后端的 `apply_system_scale`，再走同一套善后。
+  if (auto status = impl_->backend->apply_system_scale(scale); !status) {
+    return forward_error(status.error());
+  }
+  impl_->device_scale = impl_->backend->device_scale();
+  if (impl_->renderer != nullptr) impl_->renderer->set_supersample(impl_->device_scale);
+  const math::Size viewport_after = impl_->backend->logical_size();
+  if (viewport_after.width > 0.0f && viewport_after.height > 0.0f) {
+    root_.set_viewport(viewport_after);
+  }
+  root_.mark_dirty_all();
+  ST_LOG_INFO("系统缩放已跟随为 {}（物理 {}×{} · 逻辑视口 {}×{}）",
+              static_cast<double>(impl_->device_scale),
+              impl_->backend->framebuffer().physical_width(),
+              impl_->backend->framebuffer().physical_height(),
+              static_cast<double>(viewport_after.width),
+              static_cast<double>(viewport_after.height));
+  return ok();
+}
+
 auto Application::capture_pixels(math::IntRect region) -> Result<control::PixelView> {
   if (impl_->backend == nullptr) {
     return unexpected(ErrorCode::Invalid, "应用未启动（无帧缓冲）");
@@ -1706,10 +1823,24 @@ auto Application::start() -> Status {
     auto executable = process::executable_path();
     if (!executable) {
       ST_LOG_WARN("桌面入口未安装：读不到可执行文件路径（{}）", executable.error().message);
-    } else if (auto status =
-                   impl_->backend->install_desktop_entry(options_.window_icon_png, *executable);
-               !status) {
-      ST_LOG_WARN("桌面入口未安装：{}", status.error().message);
+    } else if (needs_desktop_entry_refresh(options_.app_id, *executable,
+                                                    options_.window_icon_png)) {
+      // ## 只有在“内容会变”时才写（2026-11-29）
+      //
+      // 默认从关改成开后，这段就跑在**每次启动**路径上。而它做的事包括
+      // 8 档图标重编码 + PNG 压缩 + 调 `gio` 子进程——实测 ~9ms，
+      // 对“双击应用就开”是个不必要的延迟，且每次都洪峰写 `~/.local/share`
+      //（磁盘写入 + 桌面环境的目录监视器跟着重扫）。
+      //
+      // 而它写的东西只在两处会变：① 换了可执行文件位置；② 图标资源变了。
+      // 两者任一变化就重写，否则直接跳过。
+      if (auto status =
+              impl_->backend->install_desktop_entry(options_.window_icon_png, *executable);
+          !status) {
+        ST_LOG_WARN("桌面入口未安装：{}", status.error().message);
+      }
+    } else {
+      ST_LOG_INFO("桌面入口已是最新，跳过重装（省一次 8 档图标重编码）");
     }
   }
 

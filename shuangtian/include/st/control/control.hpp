@@ -226,6 +226,20 @@ class Host {
     return surface;
   }
   virtual auto set_device_scale(float scale) -> Status = 0;
+  /// **系统缩放跟随**（桌面环境改了缩放）。
+  ///
+  /// 与 `set_device_scale` 语义**相反**（见 `shell.hpp` 里那张表）：
+  /// 这个保持逻辑视口、把物理尺寸按比例变；那个保持物理尺寸、把视野变小。
+  ///
+  /// 为何要让外部能驱动它：两条路径在截图上是**相反**的形态（一个少显示内容、
+  /// 一个只是变大），而没有入口的话验证工具只能去真改系统设置
+  /// （那会影响同机其它程序，且 Wayland 要走 D-Bus 协商——工具不该有那种副作用）。
+  ///
+  /// 默认实现报 Unsupported（假宿主不需要它：这是“没有这条路”而不是“降级”）。
+  [[nodiscard]] virtual auto apply_system_scale(float scale) -> Status {
+    (void)scale;
+    return unexpected(ErrorCode::Unsupported, "该宿主未实现系统缩放路径");
+  }
   [[nodiscard]] virtual auto metrics() const -> Metrics = 0;
   /// **性能诊断**（控制通道 `perf` 方法用）。
   ///

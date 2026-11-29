@@ -105,6 +105,18 @@ class WindowControl {
   ///
   /// 同 `window_restore` 的姿态：不支持就返回 `false`，不静默无效。
   [[nodiscard]] virtual auto window_stay_at_bottom(bool /*enabled*/) -> bool { return false; }
+
+  /// 铺满**它所在那块显示器**（含任务栏条带；桌面壳用）。
+  ///
+  /// 与 `window_fit_to_work_area` 的区别：那个是“工作区的 92%”（普通主窗口），
+  /// 这个要整块屏（桌面壳/屏保/展示）。两件事在后端各有入口
+  /// （`fill_monitor` / `fill_work_area_on_create`），这里只是把第二个也暴露给外部验证。
+  [[nodiscard]] virtual auto window_fit_to_monitor() -> bool { return false; }
+
+  /// 系统任务栏显/隐（仅 Windows 桌面壳有意义；其他平台如实 `false`）。
+  [[nodiscard]] virtual auto window_set_system_taskbar_visible(bool /*show*/) -> bool {
+    return false;
+  }
 };
 
 }  // namespace st::ui

@@ -1305,10 +1305,75 @@ auto UiRoot::dispatch(Event& event) -> bool {
       // 拖选都要），子元素自己的 `pressed_` 与 UiRoot 的 `pressed_`（指针归属）
       // 是**两个**东西。
       target->set_pressed(true);
+      // ## 浮层“点外面关闭”这一手势要**整个吞掉**（2026-11-29 实测缺陷）
+      //
+      // 若本次按下命中的是**某个浮层自身**（= 弹窗的遮罩），那这次按放属于
+      // “关闭面板”而不是“点面板后面那个控件”。而浮层的 `on_close` 会当场
+      // `remove_overlay`（同步、就在下面的 `dispatch_to` 里），于是后续的
+      // `MouseUp`/`Click` **已经找不到它**——会回落到下层的导航控件并 `activate()` 它
+      // （实测：点外关闭顺手切了页）。
+      //
+      // ## ⚠ 判据必须在 `dispatch_to` **之前**求值（本轮实测踩到的坑）
+      //
+      // 我先把这段写在 `dispatch_to` 之后，结果永远不生效：`on_close` 在派发
+      // **期间**就把浮层摘掉了，事后遍历 `overlays_` 已经是空的（日志证据：
+      // `down target=dpi-popup overlay_count=0`——命中是浮层，但列表里已经没有它）。
+      // 这类“先派发、后判据”的顺序错误不会报错，只会让修法静默无效。
+      //
+      // ## 为何只认“命中的就是浮层自身”，不认“在浮层子树里”
+      //
+      // 弹窗里的**按钮与滑杆**也在同一个子树里，按子树判会把正常选档的收尾一起吞掉
+      // （实测：点 `1.25x` 只生效到 1.0、标题与按钮标签分叉）。真正的信号是：
+      // 命中的就是那个拦截层本身。
+      //
+      // ## ⚠ 但“命中浮层自身”还不够，必须再加一条“**它真的关了**”（本轮实测踩到）
+      //
+      // `MenuPanel`（菜单面板）与 `Popover`（弹窗）都是“填满视口的拦截层”，也都
+      // 命中自身——但**点它们的条目是正常交互**，条目激活后面板才关。若只按
+      // “命中浮层自身”就吞掉 `MouseUp`/`Click`，菜单项的点击就永远不生效
+      // （实测：`ST_CHECK_EQ(actions.size(), 1U)` 得 0，紧接着 `actions.front()`
+      // 越界 —— 一个断言失败被下一个未定义行为掩成了 SIGSEGV）。
+      //
+      // 真正的区分是：**这一下按下是不是把那个浮层弄没了**。
+      // 用“派发前后该浮层是否还在 `overlays_` 里”判（摘除是同步的，见上）。
+      Element* pressed_overlay = nullptr;
+      for (const auto& overlay : overlays_) {
+        if (overlay.get() == target) {
+          pressed_overlay = overlay.get();
+          break;
+        }
+      }
+      const bool pressed_on_overlay = pressed_overlay != nullptr;
       handled = dispatch_to(*target, event);
+      // 派发后该浮层已不在列表里 ⇒ 这是一次“关闭手势”，收尾事件必须吐掉。
+      // 否则（菜单项被点、面板仍在）就让它走正常路径。
+      bool overlay_dismissed = false;
+      if (pressed_on_overlay) {
+        overlay_dismissed = true;
+        for (const auto& overlay : overlays_) {
+          if (overlay.get() == pressed_overlay) {
+            overlay_dismissed = false;
+            break;
+          }
+        }
+      }
+      press_consumed_by_overlay_ = pressed_on_overlay && handled && overlay_dismissed;
       break;
     }
     case EventKind::MouseUp: {
+      // **“关闭浮层”那一手势的收尾**：直接吞掉（见 `press_consumed_by_overlay_` 的注释）。
+      //
+      // 不派发是有意的：这次按放已经在 `MouseDown` 时由浮层处理完了，收尾不应
+      // 再落到任何其他控件上（那会变成“关个弹窗顺便点到了后面的东西”）。
+      if (press_consumed_by_overlay_) {
+        if (pressed_ != nullptr) {
+          pressed_->set_pressed(false);
+          pressed_->mark_dirty();
+        }
+        pressed_ = nullptr;
+        handled = true;
+        break;
+      }
       // **拖拽归属（释放侧）**：按下时锁定的元素**先**收 MouseUp——
       // 拖出手柄/滑块后释放不再丢失（SplitView 拖分栏、ScrollBar 拖滑块同属此类；
       // 与上方 MouseMove 的 `pressed_` 分支同一契约：拖拽语义属于「按下的那个元素」）。
@@ -1347,6 +1412,13 @@ auto UiRoot::dispatch(Event& event) -> bool {
     case EventKind::Click:
     case EventKind::DoubleClick:
     case EventKind::TripleClick: {
+      // “关闭浮层”那一手势的**最后一步**：同样吞掉，随后清标记（一次按放一个周期）。
+      if (press_consumed_by_overlay_) {
+        press_consumed_by_overlay_ = false;
+        mouse_down_target_ = nullptr;
+        handled = true;
+        break;
+      }
       // ## 目标 = **按下时锁定的那个元素**，而不是“按落点重新命中的那个”
       //
       // 真实缺陷（用户 2026-11-08）：“gallery 点最大化，DPI 从 1.5x 变 2x”。三件事叠起来：

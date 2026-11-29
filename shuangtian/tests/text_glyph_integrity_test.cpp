@@ -381,8 +381,25 @@ ST_TEST(text_supersample_change_rebuilds_glyph_bitmaps) {
 ///
 /// 判据用**同 DPI 的两条到达路径必须等价**：
 /// - 路径 A：启动即 2.0；
-/// - 路径 B：启动 1.0，再 `set_device_scale(2.0)`。
+/// - 路径 B：启动 1.0，再 `apply_system_scale(2.0)`。
 /// 两者最终 `device_scale` 相同，画面也应逐像素相同。
+///
+/// ## 为何 B 用 `apply_system_scale` 而不是 `set_device_scale`（2026-11-29 修正）
+///
+/// DPI 拆成了**两条语义相反**的路径（见 `DESIGN.md` §4.2）：
+///
+/// | 入口 | 物理客户区 | 逻辑视口 |
+/// |---|---|---|
+/// | `set_device_scale`（应用自己切档） | **不变** | `物理/新scale`（放大一档看得更少）|
+/// | `apply_system_scale`（环境改缩放） | `逻辑×新scale` | **不变** |
+///
+/// “启动即 `options.scale = 2.0`”得到的是 **320×160 逻辑 + 640×320 物理**（尺寸就是按
+/// 这个倍率建的），所以它的等价物是 `apply_system_scale`；而 `set_device_scale` 会让物理
+/// 面停在 320×160、逻辑缩到 160×80——那**本就不是同一个终态**，比像素相等没有意义。
+///
+/// 这条用例要验的东西（“切 DPI 时超采样跟着走”）不依赖走哪条路径：两条都会先
+/// 改后端的 `device_scale` 再 `set_supersample`。所以换路径不降低它的判别力；
+/// 而继续用旧路径就会把一个正确实现判成红的（实测：`dense.size() != switched.size()`）。
 ST_TEST(app_runtime_dpi_switch_matches_startup_dpi) {
   if (st::text::FontStack::system_default().has_value() == false) return;
 
@@ -453,7 +470,7 @@ ST_TEST(app_runtime_dpi_switch_matches_startup_dpi) {
   app_b.set_content(make_content());
   if (auto status = app_b.start(); !status) return;
   app_b.render_frame();
-  if (auto status = app_b.set_device_scale(2.0f); !status) return;
+  if (auto status = app_b.apply_system_scale(2.0f); !status) return;
   app_b.render_frame();
   auto pixels_b = app_b.capture_pixels({});
   if (!pixels_b.has_value()) return;

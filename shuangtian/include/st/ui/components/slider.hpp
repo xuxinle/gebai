@@ -61,8 +61,19 @@ class Slider : public Element {
   [[nodiscard]] auto invoke_action(std::string_view action, std::string_view argument)
       -> bool override;
 
-  /// 取值变化回调。
+  /// 取值变化回调（拖拽过程中**逐次**触发，键盘也逐次）。
   std::function<void(float)> on_change{};
+  /// **一次拖拽/一次按放结束**时回调（值为最终取值）。
+  ///
+  /// ## 为何需要它与 `on_change` 共存（2026-11-29）
+  ///
+  /// 有些取值“改了就生效”代价极大：DPI 缩放会重排整个界面。若跟着 `on_change`
+  /// 逐帧落地，用户拖到一半时布局就在脚下变——控件跟着缩放跑、拇指与内容
+  /// 互相追着变，根本无法对准目标。
+  ///
+  /// 所以分成两道：`on_change` 做**轻量预览**（改个数字/高亮），
+  /// `on_commit` 做**真正落地**（重建绘制面）。用户松手时看到的就是最终结果。
+  std::function<void(float)> on_commit{};
 
  private:
   [[nodiscard]] auto track_rect(const RenderContext& context) const -> math::Rect;

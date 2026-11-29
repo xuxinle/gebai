@@ -199,10 +199,19 @@ auto Slider::on_event(const RenderContext& context, Event& event) -> bool {
     case EventKind::Click:
     case EventKind::DoubleClick:
     case EventKind::TripleClick:
-    case EventKind::MouseUp:
       // 按下/点击即跳到该位置；随后按住移动继续跟随。
       // 双击/三击也当一次点击（一次按放只来一条点击族事件，旧写法把它们吃掉）
       set_value(value_at_x(context, event.position.x), true);
+      // 点击/双击/三击**本身就是一次完整按放**（没有单独的 MouseUp 跟进），
+      // 所以当场提交。而 `MouseDown` 不是——它后面还有拖动与 MouseUp。
+      if (event.kind != EventKind::MouseDown && on_commit) on_commit(value_);
+      return true;
+    case EventKind::MouseUp:
+      // 松手才提交（见 `on_commit` 的说明）。
+      //
+      // ⚠ 不在这里重算取值：拖拽中最后一个 `MouseMove` 已经写好了，再算一次
+      // 只会把“拖到轨道外松手”的取值又拉回边界内（那是真差异，不是无害重复）。
+      if (on_commit) on_commit(value_);
       return true;
     case EventKind::MouseMove:
       if (!pressed_) return false;  // 仅在按压拖动中响应

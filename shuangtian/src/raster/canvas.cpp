@@ -373,20 +373,46 @@ void box_blur_pass(std::span<std::uint8_t> values, int width, int height, int ra
   }
 }
 
-/// 预乘 RGBA 的一维盒式模糊（滑动窗口），就地修改 `pixels` 的一行/一列。
+/// 预乘 RGBA 的一维盒式模糊（滑动窗口）。
 ///
 /// 与上面的单通道版分开实现而不是泛化：那个跑在 `Mask`（阴影遮罩）的局部坐标里，
 /// 这个跑在画布的**物理像素区**，要同时处理四通道且边界夹取方式不同。
 /// 硬揉成一个模板会让两边都变难读。
-void box_blur_rgba_pass(std::uint32_t* origin, int stride, int width, int height, int radius,
-                        bool horizontal) {
+///
+/// ## ⚠ 读与写必须分开两块内存（2026-11-29 修的真缺陷：弹层出现竖向彩色条纹）
+///
+/// 旧实现是**就地**做的：
+///
+/// ```cpp
+/// base[position*step] = 模糊结果;        // ① 先写
+/// take(base[(position-radius)*step]);    // ② 再减“滑出窗口”的
+/// add(base[(position+radius+1)*step]);   // ③ 再加“新进窗口”的
+/// ```
+///
+/// ①②③ 用的是**同一块** `base`。于是 ②③ 取到的可能已经是 ① 刚写下的**模糊值**
+///（而不是原始像素）——误差沿该行单向累积，形成规律竖条。
+/// 实测症状：主题弹窗的毛玻璃背景上出现一片 1px 宽的彩色竖条
+///（像素序列 `(31,31,39) → (32,31,39) → (34,31,39) → …`，逐像素单调变化且每行一致）。
+///
+/// 而调用处（`blur_region`）**已经**备了一份 `patch` 副本——它防的是“污染画布”，
+/// **没防“污染自己的输入”**。两份责任要分开：本函数保证“输出不依赖已写的结果”，
+/// 调用方保证“不动画布原像素”。
+///
+/// 所以现在：`source` 是本趟的只读输入，`target` 是本趟的输出。
+/// 代价是多一块 `width*height` 临时区——而正确性上这是必需的：
+/// 单缓冲的滑动窗口模糊不可能既读到原像素又写到目标位置。
+void box_blur_rgba_pass(const std::uint32_t* source, std::uint32_t* target, int stride,
+                        int width, int height, int radius, bool horizontal) {
   if (radius <= 0 || width <= 0 || height <= 0) return;
   const auto divisor = static_cast<std::uint32_t>(2 * radius + 1);
   const int lines = horizontal ? height : width;
   const int span = horizontal ? width : height;
   const int step = horizontal ? 1 : stride;
   for (int line = 0; line < lines; ++line) {
-    std::uint32_t* base = origin + static_cast<std::ptrdiff_t>(line) * (horizontal ? stride : 1);
+    const std::uint32_t* src_base =
+        source + static_cast<std::ptrdiff_t>(line) * (horizontal ? stride : 1);
+    std::uint32_t* dst_base =
+        target + static_cast<std::ptrdiff_t>(line) * (horizontal ? stride : 1);
     std::uint32_t sr = 0;
     std::uint32_t sg = 0;
     std::uint32_t sb = 0;
@@ -404,14 +430,17 @@ void box_blur_rgba_pass(std::uint32_t* origin, int stride, int width, int height
       sa -= (px >> 24U) & 0xFFU;
     };
     for (int offset = -radius; offset <= radius; ++offset) {
-      add(base[static_cast<std::ptrdiff_t>(std::clamp(offset, 0, span - 1)) * step]);
+      add(src_base[static_cast<std::ptrdiff_t>(std::clamp(offset, 0, span - 1)) * step]);
     }
     for (int position = 0; position < span; ++position) {
-      base[static_cast<std::ptrdiff_t>(position) * step] =
+      // 读**全程**只碰 `src_base`，写只碰 `dst_base`。
+      dst_base[static_cast<std::ptrdiff_t>(position) * step] =
           ((sa / divisor) << 24U) | ((sb / divisor) << 16U) | ((sg / divisor) << 8U) |
           (sr / divisor);
-      take(base[static_cast<std::ptrdiff_t>(std::clamp(position - radius, 0, span - 1)) * step]);
-      add(base[static_cast<std::ptrdiff_t>(std::clamp(position + radius + 1, 0, span - 1)) * step]);
+      take(src_base[static_cast<std::ptrdiff_t>(std::clamp(position - radius, 0, span - 1)) *
+                   step]);
+      add(src_base[static_cast<std::ptrdiff_t>(
+              std::clamp(position + radius + 1, 0, span - 1)) * step]);
     }
   }
 }
@@ -2320,9 +2349,17 @@ auto Canvas::blur_region(math::Rect rect, float radius) -> bool {
   }
 
   // 三遍 [水平+垂直]：单遍盒式模糊在边缘会有方向性台阶，三遍后近似高斯。
+  //
+  // 每趟都往**另一块**缓冲写（见 `box_blur_rgba_pass` 文件头那段：就地做会让
+  // 滑动窗口把自己刚写的模糊值当成原像素，误差累积成竖条）。
+  // 奇数趟后结果落在 `scratch`，偶数趟落回 `patch`——三遍×2 方向 = 6 趟，
+  // 恰好偶数，所以最终结果在 `patch` 里（下面写回读的就是它）。
+  std::vector<std::uint32_t> scratch(patch.size());
+  std::uint32_t* current = patch.data();
+  std::uint32_t* other = scratch.data();
   for (int pass = 0; pass < 3; ++pass) {
-    box_blur_rgba_pass(patch.data(), area.width, area.width, area.height, box, true);
-    box_blur_rgba_pass(patch.data(), area.width, area.width, area.height, box, false);
+    box_blur_rgba_pass(current, other, area.width, area.width, area.height, box, true);
+    box_blur_rgba_pass(other, current, area.width, area.width, area.height, box, false);
   }
 
   // ## 写回必须遵守**遮罩裁剪**，不能只管矩形

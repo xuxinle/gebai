@@ -828,6 +828,26 @@ class UiRoot : public HostFocus {
   /// 只在**有先导 down/up** 时才有值；无先导的 Click（控制通道
   /// `input.mouse{kind:"click"}`、单测夹具）仍走按位置命中——那是协议语义。
   Element* mouse_down_target_{nullptr};
+  /// 本次按放是否**属于一个已被摘除的浮层**（关闭面板的那一下）。
+  ///
+  /// ## 为何必须有它（2026-11-29 实测的真实缺陷）
+  ///
+  /// 弹窗的“点面板外关闭”是一个**按放**（`MouseDown → MouseUp → Click`），
+  /// 而 `on_close` 会当场 `remove_overlay`，于是实测得到：
+  ///
+  /// ```
+  /// down : hit=dpi-popup      handled=true   ← 浮层还在，它消费了并请求关闭
+  /// up   : hit=nav-components handled=false  ← 浮层已不在树上，回落到下层导航
+  /// click: hit=nav-components handled=true   ← 下层导航被 activate → 切页
+  /// ```
+  ///
+  /// 用户只是“点外面把弹窗关掉”，却顺手切了页面。只消费 down 不够：
+  /// **后两个事件已经找不到那个浮层了**（它被摘除了），谁也拦不住。
+  ///
+  /// 所以在 `MouseDown` 被浮层（或它的拦截层）消费时置位，在 `MouseUp` 与
+  /// 后续点击族上**丢弃**这两个事件（不派发，但报 `handled=true`——
+  /// 它们确实属于一次“关闭手势”）。
+  bool press_consumed_by_overlay_{false};
   /// 「拖动过」的位移阈值（逻辑 px）：超过它就不再把这次松手当点击。
   ///
   /// 取手柄命中区的同一量级（SplitView 手柄 8px）：太小会把手抖误判成拖动

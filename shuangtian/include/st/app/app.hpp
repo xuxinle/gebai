@@ -406,15 +406,20 @@ struct AppOptions {
   std::string app_id{};
   /// 是否在启动时安装/刷新 `~/.local/share` 下的 `.desktop` 与 hicolor 图标。
   ///
-  /// ## 为什么默认关（而非默认开）
+  /// ## 默认**开**（2026-11-29 改为开；旧值关）
   ///
-  /// 它会**写入用户目录**（`~/.local/share/applications` 与 `icons/hicolor`）。
-  /// 一个桌面向应用悄悄往用户的“应用列表”里塞条目、且可能长期残留，
-  /// 这是需要用户知情的行为——所以做成显式开关（`--install-desktop-entry`）。
+  /// 旧默认为关、还要手传 `--install-desktop-entry`，理由是“写用户目录需要知情”。
+  /// 但实际后果是：**默认跑起来的应用根本没图标**——dock 里是占位方块、
+  /// 应用列表里没有它、文件管理器里是齿轮。用户报的“不像 win32 那样有全套图标”
+  /// 根因就在这里：能力写了，却默认不启用。
   ///
-  /// 开的时候同时解决“运行时窗口图标”与“文件管理器/应用列表图标”。
-  /// 仅在 Linux/Wayland 有意义（其他平台忽略）。
-  bool install_desktop_entry{false};
+  /// 而“知情”这件事在 Linux 桌面上本就是**默认期待**：每个装了应用的用户都预期
+  /// 它出现在应用列表里（安装器（.deb/RPM/Flatpak）**全都会**装一份 `.desktop`）。
+  /// 霜天应用是单文件交付，没有安装器这个环节，所以只能在首次运行时自己补。
+  ///
+  /// 退出机制留了：`--no-desktop-entry`（不想被写用户目录时显式关掉）。
+  /// 仅 Linux 有意义（其他平台不需要，后端默认 `Unsupported`，静默忽略）。
+  bool install_desktop_entry{true};
   /// 启用系统托盘（常驻类应用的形态）。
   ///
   /// 默认关：只有“想常驻”的应用才要托盘，普通应用多一个孤立图标只是噪音。
@@ -528,6 +533,10 @@ class Application final : public control::Host, public ui::WindowControl {
   /// 自检：把合成器给的原始指针坐标换算成逻辑坐标（透传给后端）。
   [[nodiscard]] auto pointer_to_logical(math::Point surface) const -> math::Point override;
   auto set_device_scale(float scale) -> Status override;
+  /// **系统缩放跟随**（两条 DPI 路径中的第二条，见 `shell.hpp` 里那张表）。
+  ///
+  /// 保持逻辑视口、把物理尺寸按比例变（桌面环境改了缩放时走这条）。
+  [[nodiscard]] auto apply_system_scale(float scale) -> Status override;
   /// 当前显示器**工作区**的逻辑尺寸（已扣任务栏/系统栏）。
   ///
   /// 应用用它把窗口初始尺寸**夹到屏幕范围内**——写死逻辑尺寸（如 1280×800）
@@ -637,6 +646,10 @@ class Application final : public control::Host, public ui::WindowControl {
   [[nodiscard]] auto window_fit_to_work_area() -> bool override;
   /// 设为/取消钉在最底层。
   [[nodiscard]] auto window_stay_at_bottom(bool enabled) -> bool override;
+  /// 铺满整块显示器（外部验证用）。
+  [[nodiscard]] auto window_fit_to_monitor() -> bool override;
+  /// 系统任务栏显/隐（外部验证用；非 Windows 一律如实 `false`）。
+  [[nodiscard]] auto window_set_system_taskbar_visible(bool show) -> bool override;
   /// `control::Host` 的窗口控制端口（返回自身——本类同时实现了这两个接口）。
   [[nodiscard]] auto window_control() -> ui::WindowControl* override;
 

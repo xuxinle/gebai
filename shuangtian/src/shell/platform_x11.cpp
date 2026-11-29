@@ -53,6 +53,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#include <cctype>
 #include <deque>
 #include <format>
 #include <functional>
@@ -82,6 +83,7 @@
 #include "st/ui/window_control.hpp"
 #include "backend_util.hpp"
 #include "click_gesture.hpp"
+#include "desktop_entry.hpp"
 
 namespace st::shell {
 namespace {
@@ -442,6 +444,12 @@ struct XlibApi {
   int (*define_cursor)(XDisplay*, XId, XId);
   int (*undefine_cursor)(XDisplay*, XId);
   int (*free_cursor)(XDisplay*, XId);
+  /// `XChangeWindowAttributes`：运行时改窗口属性（`set_window_background` 用它）。
+  ///
+  /// 为何要进符号表而不是直接调：本文件对 libX11 是 `dlopen` 运行时加载（§10 第 1 条），
+  /// 写 `XChangeWindowAttributes(...)` 在没链 libX11 的情况下是**未声明标识符**
+  /// （而不是“链接时才错”——这一条本轮真踩了）。
+  int (*change_window_attributes)(XDisplay*, XId, unsigned long, XSetWindowAttributes*);
 
   /// `XMoveResizeWindow`：铺开/居中要用它**一次改位置与尺寸**。
   /// 分开调 `XMoveWindow` + `XResizeWindow` 会在中间态让 WM 做一次布局决策
@@ -458,13 +466,78 @@ struct XlibApi {
 
   /// `XDeleteProperty`：清 `_NET_WM_STATE` 里的某一项（置底/最大化的 remove 路径）。
   int (*delete_property)(XDisplay*, XId, XId);
+
+  /// `XQueryPointer`：**现场取指针**（`begin_move`/自检用）。
+  ///
+  /// 旧实现用“最近一次输入事件的根坐标”代替它（语义等价且省一次往返），
+  /// 但那在“应用刚起来、还没收到任何输入”时是 (0,0)——而自检入口
+  /// `pointer_to_logical` 要能对任一点算，不依赖历史。补上。
+  int (*query_pointer)(XDisplay*, XId, XId*, XId*, int*, int*, int*, int*, unsigned int*);
 };
+
 
 template <typename Fn>
 [[nodiscard]] auto load_symbol(void* handle, const char* name, Fn& out) -> bool {
   out = reinterpret_cast<Fn>(::dlsym(handle, name));  // lint-allow: L6 dlopen 符号
   return out != nullptr;
 }
+
+// ————————————————————————————————————————————————————————————————————————————
+// libXcursor（可选）：**主题光标**
+// ————————————————————————————————————————————————————————————————————————————
+//
+// ## 为何要它（2026-11-29，对齐 Win32 的观感）
+//
+// Win32 侧 `set_cursor` 用的是系统光标（`IDC_ARROW`/`IDC_HAND`/`IDC_SIZEWE`）——
+// 也就是**用户主题里的那套**，与桌面上其他程序一模一样。而 X11 侧一直是
+// **字体光标**（`XCreateFontCursor(XC_*)`）：它是 1980 年代的点阵图，
+// 形状与主题光标差异明显（箭头黑边粗、手型是白手套），在 GNOME/KDE 桌面上
+// 一眼就能看出“这个应用的鼠标不一样”。
+//
+// ## 为何仍保留字体光标当兼底
+//
+// `libXcursor` 是**可选**库：没装、或 `Xcursor.theme` 指向的主题不在本机、
+// 或该主题里没有我们需要的那个名字，`XcursorLibraryLoadCursor` 会返回 0。
+// 那种情况下的表现是“光标不见了”（用户报的形态），比“光标不好看”严重得多。
+//
+// 所以：**探测到 libXcursor 且加载成功就用主题光标，否则逐个形状退回字体光标**，
+// 并在日志里如实说用的是哪一条（不然“为什么这台机器鼠标不一样”又要重新猜）。
+namespace xcursor {
+
+/// `XcursorLibraryLoadCursor(Display*, const char* name)` —— 按主题名字取光标。
+using LoadCursorFn = XId (*)(XDisplay*, const char*);
+
+struct Api {
+  void* handle{nullptr};
+  LoadCursorFn load_cursor{nullptr};
+  std::string library{};
+
+  [[nodiscard]] auto ok() const noexcept -> bool { return load_cursor != nullptr; }
+};
+
+/// 探测并加载 `libXcursor`（**缓存一次**：三个调用点问的是同一件事）。
+[[nodiscard]] auto xcursor_library() -> const Api& {
+  static const Api instance = [] {
+    Api api;
+    const std::string name = detail::library_available("libXcursor.so.1:libXcursor.so");
+    if (name.empty()) return api;
+    void* handle = ::dlopen(name.c_str(), RTLD_LAZY | RTLD_LOCAL);
+    if (handle == nullptr) return api;
+    LoadCursorFn load = nullptr;
+    if (!load_symbol(handle, "XcursorLibraryLoadCursor", load) || load == nullptr) {
+      ::dlclose(handle);
+      return api;
+    }
+    api.handle = handle;
+    api.load_cursor = load;
+    api.library = name;
+    return api;
+  }();
+  return instance;
+}
+
+}  // namespace xcursor
+
 
 /// 探测并加载 libX11。
 ///
@@ -533,6 +606,8 @@ template <typename Fn>
         load_symbol(handle, "XFreeCursor", api.free_cursor) &&
         load_symbol(handle, "XMoveResizeWindow", api.move_resize_window) &&
         load_symbol(handle, "XConvertSelection", api.convert_selection) &&
+        load_symbol(handle, "XQueryPointer", api.query_pointer) &&
+        load_symbol(handle, "XChangeWindowAttributes", api.change_window_attributes) &&
         load_symbol(handle, "XDeleteProperty", api.delete_property);
     if (!ok) {
       ::dlclose(handle);
@@ -900,6 +975,8 @@ class X11Backend final : public Backend {
     // 实测：GNOME（Mutter）尊重它——设置后 `_NET_FRAME_EXTENTS` 不再存在，
     // 即 WM 不为该窗口画任何边框。`decorations=true`（宿主显式要系统窗框）时不设。
     if (!decorations_) apply_no_decorations();
+    // `app_id` 先落盘：`make_class_hint()` 要读它（见那个函数的说明）。
+    app_id_ = options.app_id;
     x.set_class_hint(display_, window_, make_class_hint());
     x.store_name(display_, window_, options.title.empty() ? "霜天应用" : options.title.c_str());
     set_wm_protocols();
@@ -1042,6 +1119,90 @@ class X11Backend final : public Backend {
     return window_ != 0;
   }
 
+  // ── 启动期“先把窗口显出来再画”的配套能力（与 Win32 同名同契约）──
+  //
+  // 为何 Linux 也要这一套（2026-11-29 对齐 Win32）：启动卡那条路的核心是
+  // “窗口先映射、用**一次 fill** 铺底色、等首帧就绪再换成真界面”。
+  // 旧 X11/Wayland 后端没有 `show_early`/`set_window_background`，于是应用侧的
+  // 启动卡分支整段跳过——用户看到的就是“几百毫秒空白窗口”（`app.cpp` 里
+  // 记着 Win32 实测 700~900ms 的卡时长，Linux 一直是 0）。
+
+  /// 先把窗口映射出来（**不**等首帧），并填一帧主题底色。
+  ///
+  /// 与 `show_when_ready` 的分工：后者要等“首帧画完”才映射；本方法只保证
+  /// “窗口在屏幕上、底色正确”。两者幂等且互不干扰（`shown_` 只置一次）。
+  void show_early() override {
+    if (window_ == 0 || shown_) return;
+    const XlibApi& x = x11_library();
+    shown_ = true;
+    x.map_window(display_, window_);
+    x.flush(display_);
+    // 映射后立刻用主题底色填一帧：X11 下窗口背景色由 `background_pixel` 决定
+    // （建窗时写的是黑），不重填就会看到一块黑底直到首帧——比白闪更刺眼。
+    fill_background_frame();
+    size_dirty_ = true;
+  }
+
+  /// 启动期内容变了：把**当前画布**整块送一次。
+  ///
+  /// 为何需要它（Win32 同名方法的理由）：启动卡是“先画卡、再画环、再显图标”
+  /// 分几步画完的，而 `present` 的节奏由应用主循环控制；没有这个入口时，
+  /// 中间那几帧只能在下一帧才上屏（用户看到卡在动画中间停一下）。
+  void refresh_early() override {
+    if (window_ == 0 || !shown_ || surface_ == nullptr) return;
+    (void)sync_buffers_to_client();
+    slot_primed_.fill(false);  // 段可能刚重建，内容是新的
+    blit();
+    size_dirty_ = true;
+  }
+
+  /// 窗口底色（**跟随主题**）。
+  ///
+  /// 与 Win32 同名方法同一职责：应用在启动**最早期**就告诉后端“本主题的底色是
+  /// 什么”，后端用它填映射后、首帧前的那一块。X11 的落点是窗口的
+  /// `background_pixel`——WM 在映射窗口时会用它填初始区域（不设就是黑）。
+  void set_window_background(math::Color color) override {
+    background_color_ = color;
+    if (display_ == nullptr || window_ == 0) return;
+    // `background_pixel` 是 24/32 位的 `0x00RRGGBB`（与像素重排同一口径，
+    // 见 `blit` 里那段：X11 的 ZPixmap 不带 alpha 字节）。
+    const unsigned long pixel = (static_cast<unsigned long>(color.r) << 16U) |
+                                (static_cast<unsigned long>(color.g) << 8U) |
+                                static_cast<unsigned long>(color.b);
+    XSetWindowAttributes attributes{};
+    attributes.background_pixel = pixel;
+    if (const XlibApi& x = x11_library(); x.change_window_attributes != nullptr) {
+      (void)x.change_window_attributes(display_, window_, kCWBackPixel, &attributes);
+      x.flush(display_);
+    }
+  }
+
+  /// 用主题底色填一帧（`show_early` 的视觉连续手段）。
+  ///
+  /// 为何不直接改窗口 `background_pixel`：那个属性由 WM 在**映射那一刻**使用，
+  /// 已映射的窗口不会因此重绘（实测：改了属性屏幕没任何变化）。所以这里
+  /// 真填一块：先按客户区大小画满画布，再走正常 `blit` 上屏。
+  ///
+  /// 代价：一次全尺寸 fill（1080p 约 0.3ms）+ 一次上屏（MIT-SHM 约 1ms）。
+  /// 而它换来的是“窗口一露就是主题底色而不是黑块”。
+  void fill_background_frame() {
+    if (window_ == 0 || surface_ == nullptr) return;
+    if (auto status = sync_buffers_to_client(); !status) return;
+    surface_->clear(background_color_);
+    slot_primed_.fill(false);
+    blit();
+  }
+
+  /// 事件泵（只把服务器侧事件搬进队列，**不**派发）。
+  ///
+  /// 与 `poll_event` 的分工：那个每次只取一条、由应用消费；本方法只做
+  /// “把已到达的事件读进 `events_`”，不返回任何东西——用于启动期等就绪、
+  /// 模态循环间隙（与 Win32 的 `pump_messages` 同一条理由）。
+  void pump_events() override { pump_events_impl(); }
+
+  [[nodiscard]] auto present_skipped() const noexcept -> std::uint64_t override {
+    return present_skipped_;
+  }
   [[nodiscard]] auto minimize() -> Status override {
     if (window_ == 0) return unexpected(ErrorCode::Io, "窗口未创建");
     if (wm_change_state_ == 0) {
@@ -1126,6 +1287,18 @@ class X11Backend final : public Backend {
 
   [[nodiscard]] auto maximized() const noexcept -> bool override { return maximized_; }
 
+  /// 自检：**X 服务器给的物理客户区坐标** → UI 逻辑坐标。
+  ///
+  /// 与事件路径的 `to_logical(XInputEvent)` 同一公式；暴露出来是为了可验证：
+  /// 控制通道 `input.mouse` 收的就是逻辑坐标（不经过换算），用它测等于
+  /// “自己验证自己”；而`scale=1.0` 下任何换算错都数学上不可见。
+  /// 验证工具可以拿一组物理坐标问“换算后是多少”，逐点断言。
+  [[nodiscard]] auto pointer_to_logical(math::Point surface) const noexcept
+      -> math::Point override {
+    const float s = scale_ > 0.0f ? scale_ : 1.0f;
+    return math::Point{surface.x / s, surface.y / s};
+  }
+
   /// 运行时改变窗口逻辑尺寸（物理像素内由 `scale_` 换算）。
   ///
   /// 画布重建不在这里做：`ConfigureNotify` 会把 `size_dirty_` 置位，下一帧
@@ -1205,28 +1378,101 @@ class X11Backend final : public Backend {
     return ok();
   }
 
-  /// 指针形态：字体光标（`XC_*`）。
+  /// 指针形态：**优先主题光标**（`libXcursor`），拿不到就退回字体光标（`XC_*`）。
   ///
-  /// 为何不每次新建光标：`XCreateFontCursor` 是一次服务端资源分配，而
-  /// `set_cursor` 在鼠标移动路径上会被频繁调到（hover 切换）。所以按形态**缓存**：
-  /// 每种只用建一次，之后只是 `XDefineCursor`（一次轻量请求）。
+  /// ## 光标句柄的缓存键（2026-11-29 修）
+  ///
+  /// 旧实现用 `glyph % 256` 当数组下标——字体字形的编号（52/60/68/88/108/116/134/136）
+  /// 互不相同，所以当时恰好没碰撞；但这只是**运气**：`XC_*` 有 100 多种、
+  /// 相邻编号相距 2（如 12 与 14），哪天多映射两个形状就会悄悄串型
+  /// （`ResizeNWSE` 变成 `ResizeNESW` 这种）。现在直接用枚举值当下标。
+  ///
+  /// 为何不每次新建光标：`XCreateFontCursor`/`XcursorLibraryLoadCursor` 都是
+  /// 服务端资源分配，而 `set_cursor` 在鼠标移动路径上会被频繁调到（hover 切换）。
   void set_cursor(ui::MouseCursor cursor) override {
     if (window_ == 0 || display_ == nullptr) return;
     if (cursor == cursor_kind_ && cursor_ != 0) return;
-    const XlibApi& x = x11_library();
-    if (x.create_font_cursor == nullptr) return;
-    const unsigned int glyph = cursor_glyph(cursor);
-    const int slot = static_cast<int>(glyph % 256U);  // 以字形号做键，不必再查表
-    XId handle = cursor_cache_[static_cast<std::size_t>(slot)];
-    if (handle == 0) {
-      handle = x.create_font_cursor(display_, glyph);
-      cursor_cache_[static_cast<std::size_t>(slot)] = handle;
-    }
+    const XId handle = cursor_handle(cursor);
     if (handle == 0) return;
     cursor_kind_ = cursor;
     cursor_ = handle;
-    x.define_cursor(display_, window_, handle);
-    x.flush(display_);
+    x11_library().define_cursor(display_, window_, handle);
+    x11_library().flush(display_);
+  }
+
+  /// 取（必要时创建）某个语义光标的服务端句柄。
+  ///
+  /// 先试主题光标（与 Win32 的“用系统光标”对齐），失败/无库则退回字体光标。
+  /// 两者都失败返回 0（调用方保持上一个光标——比“变成隐形”好）。
+  [[nodiscard]] auto cursor_handle(ui::MouseCursor cursor) -> XId {
+    if (theme_cursor_usable()) return theme_cursor_handle(cursor);
+    return font_cursor_handle(cursor);
+  }
+
+  [[nodiscard]] auto font_cursor_handle(ui::MouseCursor cursor) -> XId {
+    const XlibApi& x = x11_library();
+    if (x.create_font_cursor == nullptr) return 0;
+    const auto key = static_cast<std::size_t>(cursor);
+    if (key >= cursor_cache_.size()) return 0;
+    XId& slot = cursor_cache_[key];
+    if (slot == 0) slot = x.create_font_cursor(display_, cursor_glyph(cursor));
+    return slot;
+  }
+
+  [[nodiscard]] auto theme_cursor_handle(ui::MouseCursor cursor) -> XId {
+    const auto key = static_cast<std::size_t>(cursor);
+    if (key >= theme_cursor_cache_.size()) return 0;
+    XId& slot = theme_cursor_cache_[key];
+    if (slot != 0) return slot;
+    const char* name = cursor_theme_name(cursor);
+    if (name == nullptr) return 0;
+    slot = xcursor::xcursor_library().load_cursor(display_, name);
+    if (slot == 0) {
+      // 主题里没这个名字（如某些主题没有 `move`）：退回字体光标，并只警告一次。
+      if (!theme_cursor_warned_) {
+        theme_cursor_warned_ = true;
+        ST_LOG_INFO("x11 主题光标缺形状 `{}`（主题缺该名字）—— 该形状退回字体光标", name);
+      }
+      return 0;
+    }
+    return slot;
+  }
+
+  /// 是否用主题光标（= libXcursor 可用**且至少成功加载过一个形状**）。
+  [[nodiscard]] auto theme_cursor_usable() -> bool {
+    if (!xcursor::xcursor_library().ok()) return false;
+    // 先试默认箭头：连它都拿不到就说明主题不可用（Xcursor 内部会回兼默认主题）。
+    if (theme_probe_done_) return theme_available_;
+    theme_probe_done_ = true;
+    const XId probe = xcursor::xcursor_library().load_cursor(display_, "default");
+    theme_available_ = probe != 0;
+    if (theme_available_) {
+      ST_LOG_INFO("x11 光标：使用主题光标（libXcursor {}）", xcursor::xcursor_library().library);
+    } else {
+      ST_LOG_INFO("x11 光标：主题光标不可用（libXcursor {} 已加载但主题里没有 default）"
+                  "—— 用字体光标 XC_*",
+                  xcursor::xcursor_library().library);
+    }
+    return theme_available_;
+  }
+
+  /// 语义光标 → 主题里的标准名字（CSS/Xcursor 通用命名）。
+  [[nodiscard]] static auto cursor_theme_name(ui::MouseCursor cursor) -> const char* {
+    switch (cursor) {
+      case ui::MouseCursor::Arrow: return "default";
+      case ui::MouseCursor::Hand: return "pointer";
+      case ui::MouseCursor::Text: return "text";
+      case ui::MouseCursor::ResizeH: return "ew-resize";
+      case ui::MouseCursor::ResizeV: return "ns-resize";
+      case ui::MouseCursor::ResizeNWSE: return "nwse-resize";
+      case ui::MouseCursor::ResizeNESW: return "nesw-resize";
+      case ui::MouseCursor::Move: return "move";
+      case ui::MouseCursor::Crosshair: return "crosshair";
+      case ui::MouseCursor::NotAllowed: return "not-allowed";
+      // 滚动条：与 Win32 同一口径，用系统默认箭头（与 VSCode 一致，不是 I 形）
+      case ui::MouseCursor::Scroll: return "default";
+    }
+    return "default";
   }
 
   /// 逻辑形态 → `XC_*` 字形号（与 Win32 的 `OCR_*` 映射一一对应）。
@@ -1271,6 +1517,8 @@ class X11Backend final : public Backend {
   /// 任务栏用 24~32px、窗口切换器用 48~64px、概览用 128px。只给一张源图时
   /// 桌面环境会自己缩（双线性，糊），而给多档就各取所需。
   [[nodiscard]] auto set_window_icon(std::span<const std::uint8_t> png) -> Status override {
+    // 存一份：`install_desktop_entry` 需要它（应用可以只给图标、让后端决定装到哪）。
+    window_icon_png_.assign(png.begin(), png.end());
     if (window_ == 0) return unexpected(ErrorCode::Io, "窗口未创建");
     if (net_wm_icon_ == 0) {
       return unexpected(ErrorCode::Unsupported,
@@ -1312,6 +1560,31 @@ class X11Backend final : public Backend {
                       reinterpret_cast<const unsigned char*>(icon_data.data()),  // lint-allow: L6
                       static_cast<int>(icon_data.size()));
     x.flush(display_);
+    return ok();
+  }
+
+  // —— 桌面集成（hicolor 图标 + `.desktop` + 文件管理器图标）——
+  //
+  // 实现与 Wayland **同一份**（`desktop_entry.cpp`）：在 Linux 上这两个后端的
+  // 桌面集成机制完全一样（都是 freedesktop 规范那一套），差异只在“身份串从哪来”。
+  //
+  // ## 为何 X11 以前没这个能力（以及它造成的半成品状态）
+  //
+  // X11 有自己的“设置窗口图标”协议（`_NET_WM_ICON`），所以只做了那一半。
+  // 但 `.desktop` 与 hicolor 与窗口协议**无关**，它们是“应用入口”的图标：
+  // dock、GNOME 应用列表、文件管理器全都读那套。
+  // 实测症状：X11 会话下 dock 认得这个窗口（靠 `_NET_WM_ICON`），
+  // 但**应用列表里根本没有它**，文件管理器里可执行文件仍是齿轮。
+  [[nodiscard]] auto install_desktop_entry(std::span<const std::uint8_t> png,
+                                          std::string_view executable) -> Status override {
+    detail::DesktopEntryResult result;
+    if (auto status = detail::install_linux_desktop_entry(png, app_id_, executable, &result);
+        !status) {
+      return status;
+    }
+    ST_LOG_INFO("桌面入口已安装：{}（图标 {}/{} 档已写，文件管理器图标：{}）",
+                result.desktop_path, result.icon_root, result.icons_written,
+                result.file_manager_icon ? "已设" : "未设");
     return ok();
   }
 
@@ -1574,20 +1847,67 @@ class X11Backend final : public Backend {
     return math::Size{logical_width_exact_, logical_height_exact_};
   }
 
+  /// **应用内切档位**：页内缩放（**不 resize 窗口**，只重算逻辑视口）。
+  ///
+  /// ## 为何不能像旧实现那样 resize（2026-11-29 对齐 Win32）
+  ///
+  /// 旧实现把客户区改成 `逻辑 × 新 scale`——那是**系统缩放**语义。后果与 Win32
+  /// 那边修过的同一个缺陷逐字相同：工作区放不下时 WM 会卡住尺寸，而 `scale_` 已换
+  /// ⇒ 布局按“画布 / 新 scale”算出的逻辑尺寸小于真实可用空间 ⇒ 内容只占左上角。
+  /// 而用户按 DPI 按钮要的是“放大页面”（视野变小），不是“把窗口撞到屏幕外”。
+  ///
+  /// 现在：**客户区一个像素都不动**，`sync_buffers_to_client` 以实际客户区重算
+  /// `逻辑 = 物理 / scale_` —— 于是元素变大、能看到的东西变少。
+  ///
+  /// ## 应用内档位是绝对倍率：不与系统缩放叠加（2026-11-29 用户口径）
+  ///
+  /// 置 `app_scale_override_` 后，`Xft.dpi` 的变化（`refresh_scale_from_resources`）
+  /// 只记录、不再改渲染——与 Win32 的 `explicit_scale` 同一条规则。
   auto set_device_scale(float scale) -> Status override {
     if (scale <= 0.0f) return unexpected(ErrorCode::Invalid, "DPI 缩放必须为正数");
-    const XlibApi& x = x11_library();
+    app_scale_override_ = true;
     scale_ = scale;
-    // 与 Win32 同一口径：**客户区是唯一真源**。改 DPI 要先改窗口尺寸
-    //（逻辑 × 新 scale），再以实际客户区重建缓冲——只改一半就会"画布与客户区不符"。
+    // 客户区是唯一真源：不碰窗口，只以它重建缓冲与逻辑尺寸。
+    return sync_buffers_to_client();
+  }
+
+  /// **桌面环境改了缩放**：跟随它（逻辑视口不变、物理客户区 = 逻辑 × 新 scale）。
+  ///
+  /// 触发方是根窗口 `RESOURCE_MANAGER`（`Xft.dpi`）的变化——GNOME/KDE 改缩放时
+  /// 写的就是它（见 `refresh_scale_from_resources`）。与上面那条的区别是“谁不变”：
+  /// 系统改缩放不能让界面少显示几行，所以尺寸要跟着改。
+  ///
+  /// 但**应用已经选过档位就不动**（不叠加，见 `set_device_scale` 的注释）。
+  auto apply_system_scale(float scale) -> Status override {
+    if (scale <= 0.0f) return unexpected(ErrorCode::Invalid, "DPI 缩放必须为正数");
+    const float previous = scale_ > 0.0f ? scale_ : 1.0f;
+    if (explicit_scale_ || app_scale_override_) {
+      // 只记基准（`base_scale_` 已经被 `refresh_scale_from_resources` 那边处理），
+      // 不改渲染：按钮上写的 2x 就是 2x，不乘系统缩放。
+      if (std::abs(previous - scale) > 0.001f) {
+        ST_LOG_INFO("x11 系统缩放变 {}，但应用内档位 {} 接管——不叠加",
+                    static_cast<double>(scale), static_cast<double>(previous));
+      }
+      return ok();
+    }
+    scale_ = scale;
+    // 以**当前逻辑视口**为锚点重算物理客户区：这也是 WM_DPICHANGED 那条路
+    // （Win32 用系统给的 suggested rect，X11 只能自己算）。
+    const math::Size viewport = logical_size();
     if (window_ != 0) {
+      const XlibApi& x = x11_library();
       const int physical_width = std::max(1, static_cast<int>(std::lround(
-          static_cast<double>(logical_width_) * static_cast<double>(scale_))));
+          static_cast<double>(viewport.width) * static_cast<double>(scale_))));
       const int physical_height = std::max(1, static_cast<int>(std::lround(
-          static_cast<double>(logical_height_) * static_cast<double>(scale_))));
+          static_cast<double>(viewport.height) * static_cast<double>(scale_))));
       x.resize_window(display_, window_, static_cast<unsigned int>(physical_width),
                       static_cast<unsigned int>(physical_height));
       x.flush(display_);
+    }
+    if (std::abs(previous - scale_) > 0.001f) {
+      ST_LOG_INFO("x11 系统缩放跟随：{} → {}（逻辑视口保持 {}x{}）",
+                  static_cast<double>(previous), static_cast<double>(scale_),
+                  static_cast<double>(viewport.width), static_cast<double>(viewport.height));
     }
     return sync_buffers_to_client();
   }
@@ -1993,12 +2313,38 @@ class X11Backend final : public Backend {
     }
   }
 
-  static auto make_class_hint() -> XClassHint* {
-    // `XSetClassHint` 要的是**可写** `char*`（传字面量是 UB）。静态缓冲：进程内唯一。
-    static char res_name[] = "shuangtian";
-    static char res_class[] = "Shuangtian";
-    static XClassHint hint{res_name, res_class};
-    return &hint;
+  /// `WM_CLASS`：从 `options.app_id` 推，不再是硬编码的 `shuangtian`。
+  ///
+  /// ## 为何它必须跟 app_id 走（2026-11-29）
+  ///
+  /// Linux 桌面靠 `.desktop` 的 `StartupWMClass=` 把“正在运行的窗口”归到
+  /// “哪个启动器”名下。旧实现把 res_name/res_class 写死成 `shuangtian`/`Shuangtian`
+  /// （静态缓冲，进程内唯一），于是：
+  ///
+  /// - 写了 `StartupWMClass=dev.shuangtian.Gallery` 的 `.desktop` **永远对不上号**；
+  /// - dock 里会出现**两个**图标（一个是启动器、一个是“未知应用”的运行窗口）。
+  ///
+  /// 这正是“装了桌面入口却没生效”在 X11 上的真因——它不在图标那份代码里。
+  ///
+  /// ## 为什么 res_class 要首字母大写
+  ///
+  /// ICCCM 惯例：`res_name` 是**实例名**（小写、程序名），`res_class` 是**类名**
+  /// （首字母大写）。有些 WM 用前者匹配、有些用后者，两个都给一致的值最稳。
+  /// 而 `StartupWMClass` 匹配的是**两者之一**（规格允许任一），所以只要
+  /// `.desktop` 里写的就是 app_id，res_name 与它逐字相等即可命中。
+  auto make_class_hint() -> XClassHint* {
+    // 缓冲必须活下去（Xlib 不拷贝字符串）—— 存在 Impl 里，跟窗口同寿命。
+    class_name_buf_ = app_id_.empty() ? std::string{"shuangtian"} : app_id_;
+    class_class_buf_ = class_name_buf_;
+    // 首字母大写作 res_class（ICCCM 惯例；app_id 形如 `dev.shuangtian.Gallery`
+    // 时只动第一个字符，不拆点号——点号是身份的一部分）。
+    if (!class_class_buf_.empty()) {
+      class_class_buf_[0] = static_cast<char>(
+          std::toupper(static_cast<unsigned char>(class_class_buf_[0])));
+    }
+    class_hint_.res_name = class_name_buf_.data();
+    class_hint_.res_class = class_class_buf_.data();
+    return &class_hint_;
   }
 
   void resolve_atoms() {
@@ -2126,9 +2472,33 @@ class X11Backend final : public Backend {
 
   /// 取指针的**根窗口**坐标（`_NET_WM_MOVERESIZE` 的两个 data 字段要求它）。
   ///
-  /// 实现取「最近一次真实输入事件的根坐标」——那正是 WM 用来校验 `data.l[4]` 时间戳
-  /// 所对应的位置，语义上等价于现场 `XQueryPointer`，且省一次往返（符号表里也没有它）。
-  [[nodiscard]] auto query_pointer_root() const -> math::Point { return last_input_root_; }
+  /// ## 为何优先现场 `XQueryPointer`（2026-11-29 补齐）
+  ///
+  /// 旧实现取「最近一次真实输入事件的根坐标」——那在拖动场景下**语义等价**
+  /// （WM 校验的正是同一事件的时间戳与坐标），且省一次往返。但它有一个真空服：
+  /// **应用刚起来、还没收到任何输入事件时它是 (0,0)**，于是“刚启动就拖窗口”
+  /// 会把窗口拖向屏幕左上角（用户报的“窗口跳一下”）。
+  ///
+  /// 现在：符号表里有 `XQueryPointer` 就现场取；拿不到（极老服务端/符号缺失）
+  /// 才退回历史值。
+  [[nodiscard]] auto query_pointer_root() const -> math::Point {
+    const XlibApi& x = x11_library();
+    if (x.query_pointer == nullptr || display_ == nullptr) return last_input_root_;
+    XId root_return = 0;
+    XId child_return = 0;
+    int root_x = 0;
+    int root_y = 0;
+    int win_x = 0;
+    int win_y = 0;
+    unsigned int mask = 0;
+    if (x.query_pointer(display_, window_, &root_return, &child_return, &root_x, &root_y, &win_x,
+                        &win_y, &mask) == 0) {
+      // 指针不在本窗口上：返回最近的已知位置（比 (0,0) 安全）。
+      return last_input_root_;
+    }
+    // 只有指针真在本窗口上时，win_x/win_y 才是“窗口内坐标”；根坐标总是有效的。
+    return math::Point{static_cast<float>(root_x), static_cast<float>(root_y)};
+  }
 
   /// 读 X resource 里的 `Xft.dpi` 得到显示缩放。
   ///
@@ -2200,7 +2570,13 @@ class X11Backend final : public Backend {
     const float next = query_display_scale();
     if (std::abs(next - scale_) <= 0.01f) return;
     const float previous = scale_;
-    if (auto status = set_device_scale(next); !status) {
+    // ## 走 `apply_system_scale` 而不是 `set_device_scale`（2026-11-29 拆分）
+    //
+    // 两条路要的**结果相反**：系统改缩放时要跟（逻辑视口不变、物理变大），
+    // 而应用内切档是页面缩放（物理不变、视野变小）。旧实现两者共用一个入口，
+    // 于是“改系统缩放”会用错语义——windows 被 resize 成 `逻辑×新scale`，
+    // 而用户改系统缩放本来就应该看到同样的布局变大。
+    if (auto status = apply_system_scale(next); !status) {
       ST_LOG_WARN("DPI 变化后重建失败（{}）：{} → {}", status.error().message,
                   static_cast<double>(previous), static_cast<double>(next));
       return;
@@ -2708,7 +3084,7 @@ class X11Backend final : public Backend {
 
   // —— 事件泵 ——
 
-  void pump_events() {
+  void pump_events_impl() {
     const XlibApi& x = x11_library();
     if (display_ == nullptr) return;
     // 先倒出等待完成事件期间“挟”住的其它事件：它们比队列里现有的更早，
@@ -3059,6 +3435,8 @@ class X11Backend final : public Backend {
   bool explicit_scale_{false};
   /// 系统基准缩放（启动时的值；应用内切档不改它）——见 `base_scale()`。
   float base_scale_{0.0f};
+  /// 应用是否已显式选过档位（= 它接管了绘制倍率，系统缩放不再叠加）。
+  bool app_scale_override_{false};
   XId net_wm_state_{0};
   XId net_wm_state_maximized_horz_{0};
   XId net_wm_state_maximized_vert_{0};
@@ -3067,6 +3445,19 @@ class X11Backend final : public Backend {
   XId net_wm_state_below_{0};
   XId net_wm_icon_{0};
   XId motif_wm_hints_{0};
+  // —— 桌面集成（与 Wayland 同一套身份串）——
+  /// 应用标识（同 `WindowOptions::app_id`）。
+  ///
+  /// 它决定三件事，三者必须逐字一致：`WM_CLASS`（窗口身份）、
+  /// `.desktop` 文件名、hicolor 图标名。任何一处对不上就是“装了入口却没图标”。
+  std::string app_id_{};
+  /// `WM_CLASS` 的字符串缓冲。**必须与本对象同寿命**：`XSetClassHint`
+  /// 不拷贝字符串，传局部缓冲会在窗口活着的期间变成悬垂指针。
+  std::string class_name_buf_{};
+  std::string class_class_buf_{};
+  XClassHint class_hint_{nullptr, nullptr};
+  /// `set_window_icon` 收到的 PNG（留给 `install_desktop_entry` 用）。
+  std::vector<std::uint8_t> window_icon_png_{};
   XId utf8_string_{0};
   /// 根窗口的 `RESOURCE_MANAGER`（`Xft.dpi` 所在处）：变了就说明系统缩放变了。
   XId resource_manager_{0};
@@ -3083,7 +3474,15 @@ class X11Backend final : public Backend {
   XId selection_target_{kNone};
 
   /// 指针形态缓存（以 `XC_*` 字形号取模索引，避免每次 hover 切换都新建光标）。
-  std::array<XId, 256> cursor_cache_{};
+  std::array<XId, 11> cursor_cache_{};       ///< 字体光标（按 `MouseCursor` 枚举下标）
+  std::array<XId, 11> theme_cursor_cache_{}; ///< 主题光标（同上）
+  bool theme_probe_done_{false};
+  bool theme_available_{false};
+  bool theme_cursor_warned_{false};
+  /// 主题底色（`show_early` 与 `set_window_background` 用）。
+  math::Color background_color_{0, 0, 0, 255};
+  /// “本该上屏却没上屏”的数量（与 Win32 同名计数同口径）。
+  std::uint64_t present_skipped_{0};
   XId cursor_{0};
   ui::MouseCursor cursor_kind_{ui::MouseCursor::Arrow};
   /// 是否处于“钉在最底层”状态（由 `_NET_WM_STATE_BELOW` 维持，仅作如实上报）。

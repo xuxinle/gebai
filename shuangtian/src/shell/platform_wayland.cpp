@@ -74,6 +74,7 @@
 #include "st/ui/window_control.hpp"
 #include "backend_util.hpp"
 #include "click_gesture.hpp"
+#include "desktop_entry.hpp"
 #include "wayland_protocol.hpp"
 
 namespace st::shell {
@@ -417,6 +418,35 @@ class WaylandBackend final : public Backend {
   [[nodiscard]] auto request_close() -> Status override;
   [[nodiscard]] auto begin_move() -> Status override;
   [[nodiscard]] auto begin_resize(WindowEdge edge) -> Status override;
+  /// 从最小化/后台恢复到前台。
+  ///
+  /// ## Wayland 做不到“把自己提到前台”（如实上报，不假装成功）
+  ///
+  /// `xdg_toplevel` 只有 `set_minimized`，**没有**“去最小化”与“聚焦”请求。
+  /// 这是协议的**有意设计**：防止后台应用抢用户注意力（focus stealing）。
+  /// 能做的只有 `set_minimized(0)`（对已被最小化的窗口，部分合成器接受）。
+  ///
+  /// 为何不“假装做了”：那样调用方（相期的弹卡）会以为卡片已经弹到人眼前
+  /// 而实际没有——“要紧的事弹到人眼前”是那个应用的**全部价值**，
+  /// 静默失败比报错严重得多。Win32 靠三层抢前台，X11 靠 `_NET_ACTIVE_WINDOW`，
+  /// 到 Wayland 这条路**不存在**。
+  [[nodiscard]] auto restore() -> Status override;
+  /// 把窗口铺满**它所在那块显示器**（含面板/任务栏条带；桌面壳用）。
+  ///
+  /// xdg-shell 没有“铺满某块显示器”的请求，也不能指定位置。但有一组等价手段：
+  /// `set_fullscreen`（合成器自己选“窗口当前所在输出”并铺满它）——那正是
+  /// 桌面壳想要的语义。所以这条路**能做**，且多屏时比 X11 拿根窗口尺寸更准。
+  [[nodiscard]] auto fit_window_to_monitor() -> Status override;
+  /// 置底：**xdg-shell 没有这个概念**，如实 `Unsupported`。
+  ///
+  /// X11 有 `_NET_WM_STATE_BELOW`（一个持续的 WM 状态）——桌面壳靠它钉在最底层。
+  /// Wayland 的 `xdg_toplevel` 状态表只有 maximized/fullscreen/minimized/
+  /// activated，**没有 below/above**：层序完全由合成器决定，客户端无权干涉
+  /// （与“不能指定位置”同一类设计）。所以此能力在 Wayland 上**不存在**。
+  [[nodiscard]] auto set_stay_at_bottom(bool enabled) -> Status override;
+  /// 系统任务栏：Wayland 没有“系统任务栏”这个概念（任务栏是桌面壳自己的事）。
+  /// 与 X11 侧同一口径地如实拒绝。
+  [[nodiscard]] auto set_system_taskbar_visible(bool show) -> Status override;
   [[nodiscard]] auto maximized() const noexcept -> bool override { return maximized_; }
   [[nodiscard]] auto clipboard_text() -> Result<std::string> override;
   [[nodiscard]] auto set_clipboard_text(std::string_view text) -> Status override;
@@ -456,6 +486,9 @@ class WaylandBackend final : public Backend {
     return math::Size{logical_width_exact_, logical_height_exact_};
   }
   auto set_device_scale(float scale) -> Status override;
+  /// 系统缩放跟随（合成器发来的 `wl_output.scale` / `preferred_scale`）。
+  /// 语义与 `set_device_scale`（页内缩放）区分，见 `shell.hpp` 里那张表。
+  auto apply_system_scale(float scale) -> Status override;
   /// 运行时改变窗口逻辑尺寸。
   ///
   /// xdg-shell 没有“把窗口改成 N×M”的直接请求，只能通过**尺寸约束**表达：
@@ -676,8 +709,18 @@ class WaylandBackend final : public Backend {
   /// 保证窗口在屏幕上的物理占用不变、元素随倍率变大变小。
   /// 若改用“当前逻辑 × buffer_scale”当输入，会自我循环、算回原值（实测踩过）。
   /// 页面缩放倍率：`系统缩放 / 应用缩放`。1.0 = 不缩放；<1 = 放大页面（视野变小）。
-  /// 由 `set_device_scale` 维护，`sync_buffers_to_client` 据此判断是否采用算好的逻辑尺寸。
+  /// 由 `set_device_scale` / `apply_system_scale` 维护，`sync_buffers_to_client`
+  /// 据此判断是否采用算好的逻辑尺寸。
   float zoom_{1.0f};
+  /// **页内缩放因子**（`device_scale / 系统缩放`）——只是**参考值**，不参与渲染。
+  ///
+  /// 为何不拿它去抵消系统缩放（2026-11-29 用户口径“不要和系统DPI叠加”）：
+  /// 应用内那个按钮写的是**绝对倍率**（“2x”就是 2x），不该随系统缩放漂移。
+  /// 真正起作用的判据是 `app_scale_override_`：只要应用调过 `set_device_scale`，
+  /// 之后的系统缩放变化就只记录（与 Win32 的 `explicit_scale` 同一条规则）。
+  float page_factor_{1.0f};
+  /// 应用是否已显式选过档位（= 它接管了绘制倍率，系统缩放不再叠加）。
+  bool app_scale_override_{false};
   /// 每个 surface 一个分数缩放对象；`preferred_scale` 回调给出 120 分之一单位的值。
   WlProxy* fractional_scale_{nullptr};
   WlProxy* frame_callback_{nullptr};
@@ -756,6 +799,13 @@ class WaylandBackend final : public Backend {
 
   int logical_width_{1280};
   int logical_height_{720};
+  /// **surface-local 尺寸**（合成器说了算，不含页内缩放）。
+  ///
+  /// 为何要单独存：`logical_width_` 是 **UI 逻辑视口**（= surface × zoom_），
+  /// 而 `set_window_geometry` 与 `to_logical` 的折算比都必须用 **surface-local**。
+  /// 旧实现只有一个 `logical_width_` 兼两职，于是页内缩放一开，几何声明就跟着偏。
+  int surface_width_{0};
+  int surface_height_{0};
   /// 发给 `set_buffer_scale` 的**整数**倍率（= ceil(scale_)）。
   /// 分数缩放时它与 `scale_` 不同：前者是协议要求的整数，后者是真实倍率。
   int buffer_scale_{1};
@@ -1142,6 +1192,10 @@ auto WaylandBackend::create_window(const WindowOptions& options) -> Status {
   // 显式 `--scale`/`ST_SCALE` 完全接管——与 win32/x11 同一语义（0 = 未指定）。
   explicit_scale_ = options.scale > 0.0f;
   scale_ = explicit_scale_ ? options.scale : 1.0f;
+  // surface-local 初始值 = 请求的逻辑尺寸（拿到 configure 后才换成真值）。
+  // 页内缩放未生效时两者相等，所以这不改变既有行为。
+  surface_width_ = logical_width_;
+  surface_height_ = logical_height_;
   // app_id 在**建窗一开始**就定下（不只给 `set_app_id` 用）：
   // 图标安装（hicolor 文件名）、`.desktop` 文件名、窗口 app_id **三处必须是同一个字符串**，
   // 否则合成器反查不到 .desktop，图标就不出（这正是本轮要修的那个现象）。
@@ -1156,6 +1210,10 @@ auto WaylandBackend::create_window(const WindowOptions& options) -> Status {
   // 它只是整数上限，所以在分数缩放下会偏大——下面 `create_xdg_window` 里
   // 会等 `preferred_scale` 回来再修正（那一刻才是真值）。
   if (!explicit_scale_ && server_scale_ > 0.0f) scale_ = server_scale_;
+  // 基准 = 启动时的值（= 系统缩放，或用户显式给的那个）——它**不随应用内切档变**，
+  // 否则页内缩放循环拿不到稳定的参照系（与 X11 的 `base_scale_` 同一理由）。
+  if (!(server_scale_ > 0.0f)) server_scale_ = scale_;
+  zoom_ = 1.0f;
 
   if (auto status = create_xdg_window(options); !status) {
     teardown();
@@ -1164,8 +1222,10 @@ auto WaylandBackend::create_window(const WindowOptions& options) -> Status {
 
   WindowOptions resolved = options;
   resolved.scale = scale_;
-  resolved.width = logical_width_;
-  resolved.height = logical_height_;
+  // 初始画布按 **surface-local** 建（不是 UI 逻辑尺寸）：页内缩放时两者不等，
+  // 而缓冲 = surface × buffer_scale（见 `sync_buffers_to_client`）。
+  resolved.width = surface_width_ > 0 ? surface_width_ : logical_width_;
+  resolved.height = surface_height_ > 0 ? surface_height_ : logical_height_;
   detail::SurfaceChoice choice = detail::create_surface(resolved, renderer_);
   if (choice.surface == nullptr) {
     teardown();
@@ -1568,100 +1628,82 @@ void WaylandBackend::release_buffers() {
 
 auto WaylandBackend::sync_buffers_to_client() -> Status {
   if (canvas_ == nullptr) return ok();
-  // 真源与 X11 不同：X11 可随时问服务端，Wayland 的尺寸**只能来自 configure**。
+  // ###########################################################################
+  // ## 三个尺寸的真值链（2026-11-29 按 Win32 契约重推，换掉了旧的四段矛盾注释）
   //
-  // ## 但“页面缩放”例外：`logical_*` 可以**小于** configure 给的尺寸
+  // 本后端同时受两个外部因约束：合成器给的 **surface-local 尺寸 L**，
+  // 和桌面环境的 **系统缩放 S**。它们共同决定“窗口在屏上占多少物理像素”：
   //
-  // 应用内切 DPI 走的是“窗口物理面积不变、逻辑视口按 1/scale 缩小”的语义
-  // （见 `set_device_scale`）。此时 `logical_*_exact_` 是**算出来的**，
-  // 而 `configure_*` 只是合成器给的上限——用它会把刚算好的逻辑尺寸覆盖掉，
-  // 于是三档 DPI 又回到“完全没变化”。
+  //     A(物理面积) = L × S        ← S 是合成器拿 surface-local 到屏上的倍率
   //
-  // 判据：**算出来的逻辑尺寸比 configure 小**（= 处于页面放大状态）时用它自己；
-  // 否则（首次 configure / 用户拉窗）以 configure 为准。
-  // 应用内切过 DPI（页面缩放）时，逻辑尺寸由 `set_device_scale` 算好，不能再被覆盖。
-  // 判据用“是否偏离 configure”而不是大小比较：缩小时也可能大于，方向不固定。
-  const bool zoomed = zoom_ != 1.0f;
-  const int width = zoomed ? logical_width_
-                            : (configure_width_ > 0 ? configure_width_ : logical_width_);
-  const int height = zoomed ? logical_height_
-                             : (configure_height_ > 0 ? configure_height_ : logical_height_);
-  // ## 等式只有一个：**缓冲像素数 = 逻辑尺寸 × buffer_scale**（2026-11-29 实测定论）
+  // 而应用要的两个语义是：
   //
-  // Wayland 的核心关系：
-  //
-  //     可见尺寸(surface-local) = 缓冲像素数 / buffer_scale
-  //
-  // `set_buffer_scale` 的参数是 **int**，所以缓冲像素数必须是它的整数倍。
-  // 两边必须用**同一个** `buffer_scale` 算，且它就是 `ceil(scale_)`：
-  //
-  //   - 声明 2、缓冲只有 1.5 倍 → 合成器按“÷2”得 0.75 倍，**界面被缩小、右下黑底**；
-  //   - 声明 1、缓冲是 2 倍     → 合成器按“÷1”得双倍窗口，**界面被放大一倍**。
-  // 两种错法都在真实桌面上实测到过（前者：按钮切 1.5x 时界面缩到四分之一；
-  // 后者：第一轮没调 `set_buffer_scale` 时 2× 屏上整体放大一倍）。
-  //
-  // 而 `width/height` 是**逻辑**尺寸（= 物理客户区 / scale_，见 `set_device_scale`
-  // 里与 Win32 对齐的“页面缩放”语义）：
-  //   - 物理客户区不变 → 逻辑尺寸变小 → 缓冲像素数不变（仅重排布局，视野变小）。
-  // 这就是为什么这里不能用 `logical × scale_`（那会随缩放反复改变窗口像素数）。
-  const int buffer_scale = std::max(1, static_cast<int>(std::ceil(static_cast<double>(scale_))));
-  // ## 缓冲像素数用 `scale_`（真实比例），**不是** `buffer_scale`（已改回，附原因）
-  //
-  // 我曾把这里改成 `width * buffer_scale`（1.25 缩放下 = ×2），理由是“声明的
-  // buffer_scale 是 2，缓冲就该是 2 倍，否则两边不一致”。**结果是界面点不动**。
-  //
-  // 不变量是这三个量必须**互相配套**，而不是“各自看起来正确”：
-  //
-  // ```
-  // physical = 逻辑 × scale_           定位缓冲多大
-  // to_logical(surface) = surface / scale_   把指针坐标换回逻辑
-  // 不调 canvas->set_device_scale（画布 1:1 写像素）
-  // ```
-  //
-  // 若把缓冲放大到 ×2 而 `to_logical` 仍除 1.25，命中区就整体偏 1.6 倍——
-  // 界面就在眼前但怎么点都不中；若再把画布 scale 也改成 2 以“配套”，
-  // 则变成绘制越界崩溃（实测窗口秒退）。
-  //
-  // 而 `buffer_scale` 与缓冲尺寸在分数缩放下**本来就不相等**（声明 2、实做 1.25），
-  // 那是协议只收整数倍率导致的已知折中（观感上略小），不影响功能。
-  // ## 缓冲像素必须按 **buffer_scale** 算，不能按 `scale_`（2026-11-29 窗口不显示的真因）
-  //
-  // 协议铁等式：**surface-local 尺寸 = 缓冲像素 / buffer_scale声明**
-  //
-  // 而 `set_buffer_scale` 只能收整数，1.25 只能声明 **2**。两种写法：
-  //
-  // | 缓冲 | 声明 | 合成器算出的 surface | 与 geometry(1351) 是否一致 |
+  // | 入口 | A | UI 逻辑视口 U | 绘制倍率 d |
   // |---|---|---|---|
-  // | 1351×1.25 = 1689 | 2 | 1689/2 = **844** | ✗ 差 507 → 合成器判定不一致 |
-  // | 1351×2    = 2702 | 2 | 2702/2 = **1351** | ✓ |
+  // | `set_device_scale(d)`（页内缩放） | **不变** | A / d | = d |
+  // | `apply_system_scale(S')`（系统缩放） | 随 S 变 | 由合成器新给的 L 决定 | = S'×zoom |
   //
-  // 旧代码是第一种：缓冲按 1.25、声明按 2，于是合成器算出的 surface 尺寸
-  // 与 `set_window_geometry` 声明的 1351 对不上——它**不归还缓冲**（`wl_buffer.release`
-  // 从不触发），两块缓冲迅速全被占住，`commit_frame` 由此每帧都拿不到空闲缓冲、
-  // 直接 return：**窗口一片空白 / 根本不出现**。
-  const int physical_width = std::max(1, width * buffer_scale);
-  const int physical_height = std::max(1, height * buffer_scale);
+  // 把 A 不变代进去，三个量就全部定下来了：
+  //
+  // ```
+  // K(声明倍率) = max(1, round(max(S, d)))    // 协议只能给整数
+  // buffer     = L × K                        // ⚠ **不含 zoom**！
+  // U          = A / d = L × S / d = L × zoom_
+  // 画布倍率 c = buffer / U = K / zoom_
+  // set_window_geometry(0, 0, L, L_h)         // surface-local，不含 zoom
+  // ```
+  //
+  // ## 旧实现错在哪里（两个真缺陷，都在真桌面上验过）
+  //
+  // ① `buffer = (L × zoom_) × K`：把页内缩放乘进了 buffers 尺寸 ⇒ **物理面积跟着档位变**，
+  //    与 Win32 的“窗口物理面积不变”直接矛盾；且 zoom_<1 时 buffer 变小而画布倍率不变，
+  //    绘制写出边界（实测窗口秒退）。
+  // ② `K = ceil(scale_)`：把“应用内档位”当成了协议倍率。1.25/1.5/2.0 全 ceil 成 2，
+  //    于是三档算出的缓冲尺寸完全相同，**界面一个像素都不变**
+  //    （用户看到的就是“点了按钮、数值变了、没有实质缩放效果”）。
+  //
+  // 而 `K` 真正该跟的是 **系统缩放 S**（它才是“surface-local → 物理”的倍率），
+  // 页内缩放只该进 `U` 与画布倍率。
+  //
+  // ## 为何 `K` 取 `max(S, d)` 而不是只取 S
+  //
+  // 放大页面时（d > S）元素物理上变大，字就该多给像素——这是 `d` 那一侧的真需求；
+  // 而 `K` 只能整数，给到 `round(d)` 等于让合成器把多出来的像素**缩小**回屏（超采样，
+  // 不会糊）。缩小页面（d < S）时保持 `K = round(S)`：仍然一像素对一像素，不偷像素。
+  //
+  // ## surface-local 尺寸从哪来
+  //
+  // Wayland 的窗口本体尺寸**只能由合成器给**（`configure`）。页内缩放**不改 L**：
+  // 它改的是“这扇窗口里能装多少逻辑单位”。所以这里不再用 `zoom_` 去夺 L 的真源。
+  const int surface_w = configure_width_ > 0 ? configure_width_ : logical_width_;
+  const int surface_h = configure_height_ > 0 ? configure_height_ : logical_height_;
+  const float system = server_scale_ > 0.0f ? server_scale_ : (scale_ > 0.0f ? scale_ : 1.0f);
+  const float draw = scale_ > 0.0f ? scale_ : system;      // 绘制倍率 d（= device_scale）
+  // `zoom_` = S / d：1 = 无页内缩放；<1 = 放大页面（视野变小）；>1 = 缩小页面。
+  zoom_ = draw > 0.0f ? system / draw : 1.0f;
+  const int buffer_scale = std::max(
+      1, static_cast<int>(std::lround(static_cast<double>(std::max(system, draw)))));
+  const int physical_width = std::max(1, surface_w * buffer_scale);
+  const int physical_height = std::max(1, surface_h * buffer_scale);
   buffer_scale_ = buffer_scale;
-  // 逻辑尺寸就是 `width/height`（不重算、不除法）：它们是 surface-local 坐标的真源，
-  // 也是 `set_window_geometry` 要的参数。
-  logical_width_exact_ = static_cast<float>(width);
-  logical_height_exact_ = static_cast<float>(height);
-  logical_width_ = width;
-  logical_height_ = height;
-  // 告诉合成器“这块缓冲是几倍渲染的”（2026-11-29 修的真缺陷）。
-  //
-  // Wayland 的缓冲区尺寸与可见尺寸是两个数：合成器按 `buffer_scale` 把
-  // 「buffer 像素」除回去，得到 surface-local 尺寸。不声明就是默认 1.0——
-  // 在 2× 缩放的屏上，一张 2 倍大的缓冲会被当成“两倍那么大的窗口”，
-  // 于是整个界面被再放大一倍（字变糊、边缘发毛、鼠标命中区错位）。
-  // 这是“看着能用、实际全错”那一类：进程内截图（取的是画布）依然锐利，
-  // 只有真屏幕上放大一倍。实测口径见 `tools/wayland_win_check.py` 的
-  // 「截图尺寸 == 帧缓冲尺寸 == 逻辑×scale」三条等式。
-  if (surface_ != nullptr) {
+  // surface-local 也存一份：`to_logical` 要用它现算折算比（不写死公式）。
+  surface_width_ = surface_w;
+  surface_height_ = surface_h;
+  // UI 逻辑视口 = A / d = L × zoom_
+  logical_width_exact_ = static_cast<float>(surface_w) * zoom_;
+  logical_height_exact_ = static_cast<float>(surface_h) * zoom_;
+  logical_width_ = std::max(1, static_cast<int>(std::lround(static_cast<double>(logical_width_exact_))));
+  logical_height_ = std::max(1, static_cast<int>(std::lround(static_cast<double>(logical_height_exact_))));
+  // 告诉合成器“这块缓冲是几倍渲染的”——两边必须用**同一个** K 算，
+  // 否则合成器算出的 surface 尺寸 ≠ `set_window_geometry` 声明的值，
+  // 它会**不归还缓冲**（`wl_buffer.release` 从不触发）→ 窗口一片空白。
+  if (surface_ != nullptr)   {
+    // `preferred_scale` 是合成器直接告诉“surface-local 到屏幕”的倍率（帧内已验），
+    // 它恰好就是我们的 `scale_` 的语义（**含**系统缩放）。所以写 `scale_`，
+    // 让 `buffer_scale = round(max(S, d))` 能把小数放大成整数缓冲（不变形）。
     const proto::Message* set_buffer_scale = find_request(proto::kwl_surface, "set_buffer_scale");
     if (set_buffer_scale != nullptr) {
       Args args;
-      // 整数（向上取整），详见上面那段：分数交给合成器换算。
       args.i(buffer_scale);
       (void)marshal(surface_, proto::kwl_surface, set_buffer_scale, nullptr, 0, args);
     }
@@ -1671,25 +1713,12 @@ auto WaylandBackend::sync_buffers_to_client() -> Status {
     if (auto status = canvas_->resize(physical_width, physical_height); !status) return status;
     canvas_->clear(math::Color{0, 0, 0, 0});
   }
-  // 画布按 `buffer_scale` 绘制：缓冲是逻辑尺寸的倍数，逻辑坐标必须同样放大才填满。
-  // （缓冲尺寸、set_buffer_scale、画布 device_scale 三者必须用**同一个**倍率；
-  //   `to_logical` 的除数则由实际几何现算，见该函数。）
+  // 画布按 `K / zoom_` 绘制：这就是“每个 UI 逻辑单位占多少缓冲像素”。
+  // 与 buffer / U 严格相等——三个量（buffer、声明倍率、画布倍率）永远同步算出来。
   if (auto* canvas = dynamic_cast<raster::Canvas*>(canvas_.get()); canvas != nullptr) {
-    canvas->set_device_scale(static_cast<float>(buffer_scale_));
+    const float canvas_scale = zoom_ > 0.0f ? static_cast<float>(buffer_scale_) / zoom_ : 1.0f;
+    canvas->set_device_scale(canvas_scale > 0.0f ? canvas_scale : 1.0f);
   }
-  // ## **不要在这里调 `Canvas::set_device_scale`**（改回原状，附崩溃原因）
-  //
-  // 我曾参照 `platform_win32.cpp` 的注释（“快路径只换缓冲尺寸，不会把新缩放
-  // 告诉画布”）在这里加了 `canvas->set_device_scale(buffer_scale)`，
-  // 理由是“缓冲按 1.25 倍建、声明却是 2，画布就该按 2 画”。**结果窗口秒退**。
-  //
-  // 原因：画布按 2 倍写像素、缓冲只有 1.25 倍大 → 绘制写出缓冲边界。
-  // 即使不崩，它也会把命中区与画面错位（`to_logical` 除的是 `scale_`）。
-  //
-  // 真相：`Canvas` 在这条路径上**必须保持默认 device_scale = 1**，
-  // 即“逻辑坐标直接当像素写”。背后三个量是一套的：
-  //   缓冲按 `scale_` 建（已含密度） + 绘制 1:1 写 + 指针除 `scale_` 换回来。
-  // 不能单独“修正”其中任何一个。
   if (auto status = ensure_buffers(); !status) return status;
   // 告诉合成器“这块内容哪部分是窗口本体”（有阴影/圆角留白时才有区别；我们的帧缓冲
   // 就是整窗）。**必须**在 attach 之前设，否则合成器按默认几何摆放（窗口位置偏移）。
@@ -1706,8 +1735,10 @@ auto WaylandBackend::sync_buffers_to_client() -> Status {
     const proto::Message* set_geometry = find_request(proto::kxdg_surface, "set_window_geometry");
     if (set_geometry != nullptr) {
       Args args;
-      // 逻辑尺寸（= 缓冲像素 / buffer_scale），与上面算出来的 `logical_width_` 同一个数。
-      args.i(0).i(0).i(logical_width_).i(logical_height_);
+      // **surface-local 尺寸**（= 缓冲像素 / buffer_scale），不是 UI 逻辑视口。
+      // 协议原文：“arguments are given in the surface-local coordinate space”。
+      // 传 UI 逻辑尺寸（含 zoom）会让合成器算出的可见尺寸与缓冲对不上 → 顶飞窗口。
+      args.i(0).i(0).i(surface_width_).i(surface_height_);
       (void)marshal(xdg_surface_, proto::kxdg_surface, set_geometry, nullptr, 0, args);
     }
   }
@@ -1954,6 +1985,67 @@ auto WaylandBackend::begin_resize(WindowEdge edge) -> Status {
   return ok();
 }
 
+auto WaylandBackend::restore() -> Status {
+  if (xdg_toplevel_ == nullptr) return unexpected(ErrorCode::Io, "窗口未创建");
+  // ## 能做的部分：解除最小化（对部分合成器有效）
+  //
+  // `set_minimized(0)` 在 Mutter 上会去最小化；在 wlroots 家族里通常是空操作
+  // （那边把“恢复”完全交给用户）。两种都不报错——但**不能声称“已提到前台”**。
+  if (const proto::Message* message = find_request(proto::kxdg_toplevel, "set_minimized");
+      message != nullptr) {
+    Args args;
+    args.i(0);
+    (void)marshal(xdg_toplevel_, proto::kxdg_toplevel, message, nullptr, 0, args);
+    (void)flush();
+  }
+  // ## 做不到的部分：抢前台（如实上报，并写清调用方该怎么降级）
+  //
+  // 协议只提供 `xdg_activation_v1`（需**由接受方提供 token**，且桌面环境不会把
+  // token 发给一个无输入的后台应用）——那需要一连串协商（请求 activation 对象 →
+  // 合成器回 activated → 应用在限定时间内 apply），而不是一个“救我回来”的接口。
+  //
+  // 所以如实报 Unsupported，并在消息里写清降级路径：相期/常驻提醒类应用在
+  // Wayland 下应该发**桌面通知**（`org.freedesktop.Notifications`），至少能被看到。
+  return unexpected(ErrorCode::Unsupported,
+                    "Wayland 不允许应用抢前台（无 xdg_activation token）；"
+                    "已尝试解除最小化，但不能保证窗口到人眼前——"
+                    "常驻提醒类应用应改用桌面通知");
+}
+
+auto WaylandBackend::fit_window_to_monitor() -> Status {
+  if (xdg_toplevel_ == nullptr) return unexpected(ErrorCode::Io, "窗口未创建");
+  // ## 为何用 `set_fullscreen` 而不是自己算一个矩形
+  //
+  // Wayland 的位置与尺寸都在合成器手里（客户端连“窗口左上角在哪”都不知道）。
+  // “铺满这块显示器”在协议里正好有一个语义对应的请求：`set_fullscreen`
+  // （output 传 NULL = 当前所在输出）。面板/任务栏的避让也由合成器按自己的策略管。
+  //
+  // 而 Win32 用 `rcMonitor`、X11 用根窗口尺寸——那两边能自己算，所以更“控制型”
+  // （桌面壳想要的就是“连任务栏那条带子一起要”）。三者在这里收敛到
+  // “合成器说了算”：差别不在能力，而在谁决定。
+  if (const proto::Message* message = find_request(proto::kxdg_toplevel, "set_fullscreen");
+      message != nullptr) {
+    Args args;
+    args.obj(nullptr);  // output = NULL：由合成器选“窗口当前所在”的那块
+    (void)marshal(xdg_toplevel_, proto::kxdg_toplevel, message, nullptr, 0, args);
+    (void)flush();
+    return ok();
+  }
+  return unexpected(ErrorCode::Unsupported, "xdg_toplevel 无 set_fullscreen");
+}
+
+auto WaylandBackend::set_stay_at_bottom(bool enabled) -> Status {
+  (void)enabled;
+  return unexpected(ErrorCode::Unsupported,
+                    "xdg-shell 无“置底”状态（层序完全由合成器决定）");
+}
+
+auto WaylandBackend::set_system_taskbar_visible(bool show) -> Status {
+  (void)show;
+  return unexpected(ErrorCode::Unsupported,
+                    "Wayland 无系统任务栏概念（任务栏是桌面壳/合成器的一部分）");
+}
+
 // —— 剪贴板（wl_data_device：真跨进程）——
 //
 // ## Wayland 的剪贴板模型与 X11 的差别
@@ -2184,176 +2276,58 @@ auto WaylandBackend::framebuffer() -> raster::Surface& {
 
 auto WaylandBackend::set_device_scale(float scale) -> Status {
   if (scale <= 0.0f) return unexpected(ErrorCode::Invalid, "DPI 缩放必须为正数");
-  // ## 语义：与 Win32 **同一意图、不同实现**（2026-11-29 对齐 Win32 已修的缺陷）
-  //
-  // Win32 那边写的是“页面缩放不改窗口尺寸——放大一档就少显示一些内容”
-  //（`platform_win32.cpp::set_device_scale`）。意图是：
-  // **窗口在屏幕上占的物理面积不变，界面元素跟着变大**。
-  //
-  // 但两个平台的自由度完全不同：
-  //
-  //   - Win32：窗口像素数由 `SetWindowPos` 定 → “物理客户区不变” = 窗口不动；
-  //   - Wayland：窗口像素数由**合成器**定，客户端只能说“我的 buffer 多大、
-  //     buffer_scale 是几倍” → 要让它在屏幕上占同样大小的面积，
-  //     就得让**逻辑尺寸不变**（合成器会按系统缩放把它映射到同样的物理面积）。
-  //
-  // 所以 Wayland 的“窗口不动” = `logical` 不动（不是 `physical` 不动）：
-  //   逻辑 800×500 → 系统 1.5x → buffer = 800×ceil(1.5)=1600×1000
-  //   → 可见逻辑 = 1600/2 = 800×500 ✓ → 合成器缩放到 1.5x 屏 = 1200×750 物理
-  // 屏幕面积随系统缩放变（这是对的行为：系统 1.5x 下一切都更大）。
-  //
-  // 而“界面元素随 --scale 变大”由 `scale_` 参与布局换算实现（字体/间距乘算）。
-  // ## **切换 DPI 必须重算逻辑视口**（2026-11-29 用户：“DPI 点击切换没有实质缩放效果”）
-  //
-  // 旧实现只写 `scale_` 就调 `sync_buffers_to_client()`，而那里面：
-  //     width = configure_width_      ← 合成器给的逻辑尺寸，**固定不变**
-  //     buffer_scale = ceil(scale_)   ← 1.25/1.5/2.0 全都 ceil 成 2
-  // 于是三档算出的缓冲尺寸完全相同，**界面一个像素都不变**——
-  // 用户看到的就是“点了按钮，数值变了，但没有实质缩放效果”。
-  //
-  // 正确的语义（与 Win32 的“页面缩放”一致，见 `platform_win32.cpp::set_device_scale`）：
-  //
-  //     **窗口物理面积不变，逻辑视口 = 物理客户区 / 新 scale**
-  //
-  // 放大一档就少显示一些内容、元素变大；缩小一档内容更多、元素变小。
-  //
-  // Wayland 的实现方式：合成器给的是**逻辑**尺寸（surface-local），而物理面积
-  // = 逻辑 × buffer_scale 由我们自己控制。所以“物理不变”等价于：
-  //
-  //     new_logical = 旧物理面积 / (新 scale × 新 buffer_scale)
-  //
-  // 即让 `logical_*_exact_` 随 scale 反比变化（`configure_*` 只是上限，不强制）。
-  // ## 页面缩放的本质：**同一块 surface 上，UI 逻辑尺寸按下标反比缩**
-  //
-  // 三个尺寸必须分清（混用会得到“数值变了但界面不变”的假象）：
-  //
-  // | 量 | 含义 | 切 DPI 时 |
-  // |---|---|---|
-  // | `configure_*` | surface-local，**窗口本身多大** | **不变** |
-  // | buffer 像素 | surface × buffer_scale声明 | 不变 |
-  // | **UI 逻辑尺寸** | `UiRoot` 的布局基准（字 16px 就按 16 单位排） | **变** |
-  //
-  // 所以“窗口不动、元素变大” = `UI逻辑 = surface × (系统缩放 / 应用缩放)`：
+  // ## **页内缩放**（与 Win32 同一语义，2026-11-29 对齐）
   //
   // ```
-
-  // 系统 1.25、应用 1.25 → 逻辑 = 1351×(1.25/1.25) = 1351  （基准）
-  // 系统 1.25、应用 2.00 → 逻辑 = 1351×(1.25/2.00) =  844  （视野变小、元素变大 1.6×）
+  // 物理面积 A = L × S   （L = surface-local，S = 系统缩放）
+  // UI 逻辑视口 U = A / d = L × (S / d) = L × zoom_
+  // 绘制倍率   d = 新 scale
   // ```
   //
-  // 旧实现把 `scale_` 既当系统缩放又当应用缩放，切档改的就是这一个值，
-  // 于是要么窗口跟着变、要么什么都不变——从没有过“视野变小”这个效果。
+  // ## **应用内档位是绝对倍率：不与系统缩放叠加**（2026-11-29 用户口径）
+  //
+  // 一旦应用自己调过这个入口，它就接管了绘制倍率：`d = 新 scale`（与 Win32
+  // 完全一致——那边就是 `scale_ = 新值`），之后再来的系统缩放变化**只记录不应用**
+  // （否则用户按了 2x、系统又是 1.25，两者相乘就变成 2.5x——那不是任何一个按钮
+  // 上写着的数字）。所以这里把 `app_scale_override_` 置位，`apply_system_scale` 据此跳过。
   scale_ = scale;
-  // 系统基准（`server_scale_`）若还没设置（首帧前），就当它与当前档相等（无缩放）。
-  const float system = server_scale_ > 0.0f ? server_scale_ : scale;
-  zoom_ = scale > 0.0f ? system / scale : 1.0f;   // <1 = 放大页面
-  const int surface_w = configure_width_ > 0 ? configure_width_ : logical_width_;
-  const int surface_h = configure_height_ > 0 ? configure_height_ : logical_height_;
-  if (scale > 0.0f && surface_w > 0) {
-    const float zoom = system / scale;   // <1 表示放大页面
-    logical_width_exact_ = static_cast<float>(surface_w) * zoom;
-    logical_height_exact_ = static_cast<float>(surface_h) * zoom;
-    logical_width_ = static_cast<int>(std::lround(static_cast<double>(logical_width_exact_)));
-    logical_height_ = static_cast<int>(std::lround(static_cast<double>(logical_height_exact_)));
-  }
+  if (!(server_scale_ > 0.0f)) server_scale_ = scale;
+  app_scale_override_ = true;
+  zoom_ = server_scale_ / scale_;
   size_dirty_ = true;
-  return sync_buffers_to_client();
+  auto status = sync_buffers_to_client();
+  // 切档改了缓冲尺寸 ⇒ 必须让上层重绘一帧（画布刚被 clear 成透明，
+  // 不重绘就是“窗口一片黑、帧计数照常增长”——BACKLOG 记过这个形态）。
+  if (repaint_ != nullptr) repaint_();
+  return status;
+}
+
+auto WaylandBackend::apply_system_scale(float scale) -> Status {
+  if (scale <= 0.0f) return unexpected(ErrorCode::Invalid, "DPI 缩放必须为正数");
+  // ## **系统缩放跟随**：逻辑视口不变，物理面积随 S 变
+  //
+  // 触发方是合成器（`wl_output.scale` / `wp_fractional_scale_v1.preferred_scale`）。
+  // 用户改系统缩放时要的是“一切都变大”，而不是“少显示几行”——所以不能走
+  // `set_device_scale`（那是页内缩放，会让视野变小）。
+  server_scale_ = scale;
+  // ## 应用内档位接管后，系统缩放**只记录不应用**（不叠加）
+  //
+  // 与 Win32 同一条规则（那边 `explicit_scale` 一旦为真，`WM_DPICHANGED`
+  // 也只重建缓冲、不改 `scale_`）：应用里那个按钮写的“2x”就该是 2x，
+  // 而不是“2x × 系统 1.25 = 2.5x”。
+  if (explicit_scale_ || app_scale_override_) return ok();
+  const float previous = scale_;
+  scale_ = scale;
+  zoom_ = server_scale_ / scale_;   // = 1（两者刚被设成同一个值）
+  size_dirty_ = true;
+  auto status = sync_buffers_to_client();
+  if (std::abs(previous - scale_) > 0.01f && repaint_ != nullptr) repaint_();
+  return status;
 }
 
 // ── 应用标识与图标（Linux 桌面集成）──
 
 namespace {
-
-/// 纯 CPU 的**区域平均降采样**（RGBA8、非预乘）。
-///
-/// 为何自己做而不依赖外部工具（ImageMagick / rsvg-convert）：
-/// 图标安装是启动路径上的一步，不能假定用户装了那些包（实测本机就没有）。
-/// 而图标只需要“缩小”，盒式平均在缩小时质量足够（比最近邻干净得多），
-/// 且代码量不到五十行——这比多一个运行时依赖划算。
-///
-/// 放大不支持（图标永远从源图缩小）：源图比目标小就直接返回原图。
-[[nodiscard]] auto downscale_rgba(const codec::PngImage& source, std::uint32_t target_w,
-                                  std::uint32_t target_h) -> codec::PngImage {
-  if (target_w == 0 || target_h == 0 || source.width == 0 || source.height == 0 ||
-      target_w >= source.width || target_h >= source.height) {
-    return source;
-  }
-  codec::PngImage out;
-  out.width = target_w;
-  out.height = target_h;
-  out.rgba.assign(static_cast<std::size_t>(target_w) * target_h * 4, 0);
-  for (std::uint32_t y = 0; y < target_h; ++y) {
-    // 目标像素 y 对应的源纵向区间 [sy0, sy1)
-    const auto sy0 = static_cast<std::uint32_t>(
-        static_cast<std::uint64_t>(y) * source.height / target_h);
-    auto sy1 = static_cast<std::uint32_t>(
-        static_cast<std::uint64_t>(y + 1) * source.height / target_h);
-    if (sy1 <= sy0) sy1 = sy0 + 1;
-    for (std::uint32_t x = 0; x < target_w; ++x) {
-      const auto sx0 = static_cast<std::uint32_t>(
-          static_cast<std::uint64_t>(x) * source.width / target_w);
-      auto sx1 = static_cast<std::uint32_t>(
-          static_cast<std::uint64_t>(x + 1) * source.width / target_w);
-      if (sx1 <= sx0) sx1 = sx0 + 1;
-      // alpha 加权平均：**透明的像素不能参与颜色平均**，否则边缘发黑
-      //（这是图标缩小最典型的脏点：深色背景上出现一圈脏边）。
-      std::uint64_t sum_a = 0;
-      std::uint64_t sum_r = 0;
-      std::uint64_t sum_g = 0;
-      std::uint64_t sum_b = 0;
-      std::uint64_t count = 0;
-      for (std::uint32_t sy = sy0; sy < sy1 && sy < source.height; ++sy) {
-        for (std::uint32_t sx = sx0; sx < sx1 && sx < source.width; ++sx) {
-          const std::size_t index =
-              (static_cast<std::size_t>(sy) * source.width + sx) * 4;
-          const std::uint32_t a = source.rgba[index + 3];
-          sum_a += a;
-          sum_r += static_cast<std::uint64_t>(source.rgba[index]) * a;
-          sum_g += static_cast<std::uint64_t>(source.rgba[index + 1]) * a;
-          sum_b += static_cast<std::uint64_t>(source.rgba[index + 2]) * a;
-          ++count;
-        }
-      }
-      const std::size_t target = (static_cast<std::size_t>(y) * target_w + x) * 4;
-      if (count == 0 || sum_a == 0) continue;   // 保持全透明
-      out.rgba[target] = static_cast<std::uint8_t>(sum_r / sum_a);
-      out.rgba[target + 1] = static_cast<std::uint8_t>(sum_g / sum_a);
-      out.rgba[target + 2] = static_cast<std::uint8_t>(sum_b / sum_a);
-      out.rgba[target + 3] = static_cast<std::uint8_t>(sum_a / count);
-    }
-  }
-  return out;
-}
-
-/// 把字节写入文件（失败返回错误，不抛）。
-[[nodiscard]] auto write_bytes(const std::filesystem::path& path, std::span<const std::uint8_t> data)
-    -> bool {
-  std::error_code error;
-  std::filesystem::create_directories(path.parent_path(), error);
-  if (error) return false;
-  // 原子写：先写临时文件再 rename——避免用户同时在读时读到半截图标。
-  auto temporary = path;
-  temporary += ".tmp";
-  {
-    std::FILE* file = std::fopen(temporary.c_str(), "wb");  // lint-allow: L14 平台边界
-    if (file == nullptr) return false;
-    const std::size_t written = std::fwrite(data.data(), 1, data.size(), file);
-    std::fclose(file);                                              // lint-allow: L14
-    if (written != data.size()) return false;
-  }
-  std::filesystem::rename(temporary, path, error);
-  return !error;
-}
-
-[[nodiscard]] auto home_dir() -> std::filesystem::path {
-  if (const auto* home = std::getenv("HOME"); home != nullptr && *home != '\0') {  // lint-allow: L14
-    return std::filesystem::path{home};
-  }
-  if (const auto* xdg = std::getenv("XDG_DATA_HOME"); xdg != nullptr && *xdg != '\0') {  // lint-allow: L14
-    return std::filesystem::path{xdg};
-  }
-  return {};
-}
 
 }  // namespace
 
@@ -2367,87 +2341,19 @@ auto WaylandBackend::set_window_icon(std::span<const std::uint8_t> png) -> Statu
 
 auto WaylandBackend::install_desktop_entry(std::span<const std::uint8_t> png,
                                            std::string_view executable) -> Status {
-  if (png.empty()) return unexpected(ErrorCode::Invalid, "图标数据为空");
-  if (executable.empty()) {
-    return unexpected(ErrorCode::Invalid, "缺少可执行文件路径（.desktop 的 Exec= 需要它）");
+  // 实现已抽到 `desktop_entry.cpp`（共享给 X11——那份后端以前**根本没实现这个
+  // 方法**，于是 X11 会话下 dock 认得应用、文件管理器里却是齿轮）。
+  //
+  // 本后端只负责一件事：**身份串从哪来**（`app_id_` 是建窗时给合成器的那个，
+  // 它必须与 `.desktop` 文件名、hicolor 图标名逐字一致，否则合成器反查不到）。
+  detail::DesktopEntryResult result;
+  if (auto status = detail::install_linux_desktop_entry(png, app_id_, executable, &result);
+      !status) {
+    return status;
   }
-  const std::string id = app_id_.empty() ? std::string{"shuangtian"} : app_id_;
-  const auto home = home_dir();
-  if (home.empty()) return unexpected(ErrorCode::Io, "读不到 HOME，无法安装桌面入口");
-
-  auto decoded = codec::png_decode(png);
-  if (!decoded) return forward_error(decoded.error());
-  const codec::PngImage& source = *decoded;
-
-  // ## hicolor 图标主题：每个尺寸一张
-  //
-  // 为何不只写一张：dock 用 48~64、概览用 128、设置列表用 32。
-  // 只给一张时桌面会自己缩（双线性，糊），给多档才各取所需。
-  // 尺寸集合按 hicolor 目录约定（这些是实际存在的档位）。
-  for (const std::uint32_t size : {16U, 24U, 32U, 48U, 64U, 128U, 256U, 512U}) {
-    const codec::PngImage scaled = downscale_rgba(source, size, size);
-    auto encoded = codec::png_encode(scaled);
-    if (!encoded) {
-      ST_LOG_WARN("图标 {}px 编码失败：{}", size, encoded.error().message);
-      continue;
-    }
-    const auto path = home / ".local/share/icons/hicolor" /
-                      std::format("{}x{}", size, size) / "apps" / std::format("{}.png", id);
-    if (!write_bytes(path, *encoded)) {
-      ST_LOG_WARN("图标写入失败：{}", path.string());
-    }
-  }
-
-  // ## .desktop 条目：`Icon=` 指向上面那套图标
-  //
-  // 这一步同时解决两件事（用户的诉求就是两件）：
-  //   1. **运行时窗口图标**：合成器按窗口 app_id 反查同名 .desktop → 取 Icon；
-  //   2. **文件管理器/应用列表图标**：Nautilus、GNOME 应用列表都读这个。
-  const std::string desktop =
-      std::format("[Desktop Entry]\n"
-                  "Type=Application\n"
-                  "Name={0}\n"
-                  "Exec={1}\n"
-                  "Icon={0}\n"
-                  "Terminal=false\n"
-                  "Categories=Development;\n"
-                  "StartupWMClass={0}\n",
-                  id, executable);
-  const auto desktop_path = home / ".local/share/applications" / std::format("{}.desktop", id);
-  const auto* begin = reinterpret_cast<const std::uint8_t*>(desktop.data());  // lint-allow: L6
-  if (!write_bytes(desktop_path, std::span<const std::uint8_t>(begin, desktop.size()))) {
-    return unexpected(ErrorCode::Io, std::format("写入 {} 失败", desktop_path.string()));
-  }
-
-  // ## 文件管理器里“可执行文件本身的图标”（用户的第二个诉求）
-  //
-  // 上面那套 hicolor 图标解决的是**应用入口**（dock / 应用列表 / .desktop 文件）。
-  // 而 Nautilus 看一个可执行文件时用的是 **MIME 类型图标**
-  //（`application/x-executable` → 通用齿轮），**跟 .desktop 毫无关系**。
-  // 实测：装完 .desktop 后 `gallery` 在文件管理器里仍是齿轮。
-  //
-  // 让单个文件显示自定义图标，GNOME 系的机制是 **`metadata::custom-icon`**
-  // （GVfs metadata，写在 `~/.local/share/gvfs-metadata/`，不是文件本身）：
-  //
-  // ```
-  // gio set <file> metadata::custom-icon file:///path/to/icon.png
-  // ```
-  //
-  // 注意它是**按文件路径**记的元数据，不是类型级的——所以只影响这一个可执行文件
-  // （这正是我们想要的：不给系统上所有 ELF 换图标）。
-  // 实现上直接调 `gio`（不手写 GVfs metadata 二进制格式：那是私有格式，
-  // 且它由 gvfsd-metadata 进程托管，直接改文件会被覆盖）。
-  std::string icon_uri = std::format("file://{}",
-      (home / ".local/share/icons/hicolor/256x256/apps" / std::format("{}.png", id)).string());
-  std::string command = std::format("gio set '{}' metadata::custom-icon '{}' 2>/dev/null",
-                                    executable, icon_uri);
-  // 失败不重要（可能没装 gio / 文件系统不支持 xattr）：图标是外观资源。
-  if (std::system(command.c_str()) == 0) {  // lint-allow: L14 平台边界
-    ST_LOG_INFO("文件管理器图标已设置：{} -> {}", executable, icon_uri);
-  } else {
-    ST_LOG_INFO("文件管理器图标未设置（gio 不可用或元数据服务未启动）");
-  }
-  ST_LOG_INFO("桌面入口已安装：{}（图标 {}，id={}）", desktop_path.string(), id, id);
+  ST_LOG_INFO("桌面入口已安装：{}（图标 {}/{} 档已写，文件管理器图标：{}）",
+              result.desktop_path, result.icon_root, result.icons_written,
+              result.file_manager_icon ? "已设" : "未设");
   return ok();
 }
 
@@ -2701,17 +2607,23 @@ void WaylandBackend::on_toplevel_configure(std::int32_t width, std::int32_t heig
   }
   maximized_ = maximized;
   if (configure_width_ > 0 && configure_height_ > 0) {
-    const int previous_w = logical_width_;
-    const int previous_h = logical_height_;
-    logical_width_exact_ = static_cast<float>(configure_width_);
-    logical_height_exact_ = static_cast<float>(configure_height_);
-    logical_width_ = configure_width_;
-    logical_height_ = configure_height_;
+    const int previous_w = surface_width_;
+    const int previous_h = surface_height_;
+    // ## 只记 **surface-local**，逻辑视口交给 `sync_buffers_to_client` 算
+    //
+    // 旧实现直接把 configure 写进 `logical_*_`——那在“无页内缩放”时恰好相等，
+    // 于是看不出错；一旦页内缩放（zoom_ ≠ 1），逻辑视口 = surface × zoom_，
+    // 而这里会把 zoom 抹掉（表现为“拉一下窗口，页面缩放就没了”）。
+    surface_width_ = configure_width_;
+    surface_height_ = configure_height_;
     size_dirty_ = true;
+    (void)sync_buffers_to_client();
     // 尺寸真变了才驱动重绘（与 X11 的 ConfigureNotify 同姿态：拖动/缩放在合成器侧
     // 是模态的，主循环可能被堵住，这里是唯一的执行机会）。
-    if ((configure_width_ != previous_w || configure_height_ != previous_h) &&
-        repaint_ != nullptr && !resizing_) {
+    const bool changed = configure_width_ != previous_w || configure_height_ != previous_h;
+    // ⚠ 首次 configure（`previous_* == 0`）也算“变了”：窗口刚拿到真实尺寸，
+    // 日志与首帧都要据此走一遍（旧实现在这里也会重绘，不要因重写而漏掉）。
+    if ((changed || previous_w == 0 || previous_h == 0) && repaint_ != nullptr && !resizing_) {
       resizing_ = true;
       repaint_();
       resizing_ = false;
@@ -2852,8 +2764,12 @@ void WaylandBackend::on_fractional_preferred_scale(std::uint32_t scale_120) {
   // 去覆盖（`on_output_scale` 那边有对应的“已被分数协议接管”判据）。
   fractional_seen_ = true;
   if (std::abs(fractional - scale_) <= 0.01f) return;
-  server_scale_ = fractional;
-  (void)set_device_scale(fractional);
+  // ## 走 `apply_system_scale`（2026-11-29 拆分两条 DPI 路径）
+  //
+  // 合成器发来的缩放是**系统缩放**：它要的是“一切变大、布局不变”，
+  // 而不是页内缩放那条（“元素变大、视野变小”）。旧实现两者共用一个入口，
+  // 于是改系统缩放会走错语义（视野跟着变小）。
+  (void)apply_system_scale(fractional);
   size_dirty_ = true;
   if (repaint_ != nullptr) repaint_();
 }
@@ -3115,11 +3031,12 @@ void WaylandBackend::on_output_scale(std::int32_t factor) {
   // 所以：一旦收到过 `preferred_scale`，就不再让 `wl_output.scale` 定值；
   // 它只在“拿不到分数协议”（老合成器 / 未 bind 成功）时充当兼底。
   if (fractional_seen_) return;
-  if (scale_ == server_scale_) return;
+  if (std::abs(scale_ - server_scale_) <= 0.01f) return;
   // 换缩放 = 换整块缓冲尺寸，且要让合成器知道新的 `buffer_scale`。
-  // 走 `set_device_scale` 而不是自己改字段：它同时负责重建画布/缓冲/`set_buffer_scale`
-  // 与 `set_window_geometry` 三件事——分开写必有一处漏（那正是上面那些症状）。
-  (void)set_device_scale(server_scale_);
+  // **走 `apply_system_scale`**（2026-11-29 拆分两条 DPI 路径）：合成器发来的
+  // 是系统缩放（“一切变大、布局不变”），不是页内缩放（“元素变大、视野变小”）。
+  // 它内部统一负责重建画布/缓冲/`set_buffer_scale`/`set_window_geometry` 四件事。
+  (void)apply_system_scale(server_scale_);
   size_dirty_ = true;
   // 告诉上层“界面尺寸变了”：驱动一次重绘，否则新尺寸的画布要等下一次别的原因
   // 才会被画（表现为“改了缩放后窗口停在上一个缩放的内容上，回一下才正常”）。
@@ -3127,35 +3044,30 @@ void WaylandBackend::on_output_scale(std::int32_t factor) {
 }
 
 auto WaylandBackend::to_logical(std::int32_t sx, std::int32_t sy) const -> math::Point {
-  // ## 除数 = (实际缓冲宽 / 声明倍率) / 逻辑宽 —— **从真实数据现算**
+  // ## 换算方向：surface-local → 逻辑 是**乘** `zoom_`（不是除）
   //
-  // 协议铁律：`wl_pointer` 给的 `sx/sy` 是 **surface-local 坐标**，而
+  // 协议铁律：`wl_pointer` 给的 `sx/sy` 是 **surface-local 坐标**。而我们定义的
   //
-  //     surface-local 尺寸 = 缓冲像素 / buffer_scale声明
+  //     UI 逻辑视口 U = L × zoom_     （zoom_ = S / d，见 `sync_buffers_to_client`）
   //
-  // 所以“surface → UI 逻辑”的倍率是：
+  // 于是同一个相对位置要满足：
   //
-  //     除数 = (缓冲 / 声明) / 逻辑
+  //     sx / L = 逻辑x / U   ⇒   逻辑x = sx × (U / L) = sx × zoom_
   //
-  // 注意它**随缓冲与声明怎么建而变**——写死常量只在某一种组合下成立。
-  // 我之前在 `scale_` / `buffer_scale_` / 恒等之间反复改，每次都对某种组合
-  // 自洽、对别的组合错，根源就是把它当常量。
+  // ## 为何不是除（本轮改回的一个真缺陷，由 `linux_backend_parity_check` 抳到）
   //
-  // 当前组合（缓冲=逻辑×2、声明=2）算出除数 = (2/2) = **1**（恒等）；
-  // 若哪天改回缓冲=逻辑×1.25、声明=1，除数自动变成 1.25，无需再改这里。
-  const float true_buffer_scale =
-      (buffer_width_ > 0 && logical_width_ > 0)
-          ? static_cast<float>(buffer_width_) / static_cast<float>(logical_width_)
-          : 1.0f;
-  const float declared = buffer_scale_ > 0 ? static_cast<float>(buffer_scale_) : 1.0f;
-  const float divisor_x = true_buffer_scale / declared;
-  const float true_buffer_scale_y =
-      (buffer_height_ > 0 && logical_height_ > 0)
-          ? static_cast<float>(buffer_height_) / static_cast<float>(logical_height_)
-          : true_buffer_scale;
-  const float divisor_y = true_buffer_scale_y / declared;
-  return math::Point{static_cast<float>(sx) / (divisor_x > 0.0f ? divisor_x : 1.0f),
-                     static_cast<float>(sy) / (divisor_y > 0.0f ? divisor_y : 1.0f)};
+  // 我先写成了 `sx / zoom_`，并把注释写得振振有词（“把窗口中间那一点换到逻辑坐标”）。
+  // 实测（页内放大一档，surface 800、逻辑 640）算出 **1000**，而正确答案是 640：
+  // 乘与除的方向刚好反了。这种错在 `zoom == 1` 时**完全不可见**（两边都是恒等），
+  // 只有“页内缩放 + 真实指针”同时成立才暴露——所以必须由工具拓住。
+  //
+  // ## 为何不再“从缓冲现算”（旧写法）
+  //
+  // 旧实现算 `(缓冲 / 声明) / 逻辑`——三个量都是它自己接的口径，
+  // 一对不上就自己打自己（历史上在 `scale_` / `buffer_scale_` / 恒等之间反复改）。
+  // 现在三个量都在 `sync_buffers_to_client` 里一次算出来，这里只需一个比率。
+  const float factor = zoom_ > 0.0f ? zoom_ : 1.0f;
+  return math::Point{static_cast<float>(sx) * factor, static_cast<float>(sy) * factor};
 }
 
 void WaylandBackend::teardown() {

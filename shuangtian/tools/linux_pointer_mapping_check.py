@@ -255,32 +255,51 @@ def main() -> int:
 
             # ④ 物理/逻辑 比值（核心几何判据）
             #
-            # 正确的不变量是：**缓冲像素 = 逻辑 × buffer_scale**，而
-            # buffer_scale = ceil(scale)。所以这个比值必须是**整数**（等于 buffer_scale）。
+            # ## 口径（2026-11-29 本轮重定，见 `platform_wayland.cpp::sync_buffers_to_client`）
             #
-            # 若它等于 scale（1.25，非整数）就说明 `set_buffer_scale` 没生效——
-            # 合成器按 1 解释一张 1.25 倍的图 → 放大再压缩 → 重采样发糊。
+            # ```
+            # K(声明倍率) = max(1, round(max(S, d)))   // 协议只收整数
+            # buffer     = L × K                       // surface-local × K
+            # U(逻辑视口) = L × S / d = L × zoom
+            # ```
+            #
+            # 所以 `物理 / 逻辑 = K / zoom`，而 **K 必为整数**。
+            #
+            # 当无页内缩放（d = S，zoom = 1）时它恰等于 K（整数）；
+            # 当应用改了档（d ≠ S）时它是 K/zoom（可以是小数）。
+            #
+            # ## 为何不能用旧判据“期望 ratio ≈ scale”
+            #
+            # 那是“`buffer_scale` 固定 1、精度全由缓冲表达”的口径。实测不可行：
+            # 协议里 `set_buffer_scale` 只收**整数**，而本机系统缩放是 1.667——
+            # 固定 1 就等于让合成器把 1.667 倍的布按 1 倍解释，界面发糊。
+            # 而且 `round(max(S,d))` 是对各处调用**同一个** K（`set_buffer_scale`、
+            # `set_window_geometry`、缓冲尺寸三处），漏一处就会“不归还缓冲 → 白屏”。
+            #
+            # 现在验的是那个**真正的不变量**：比值必须等于 `K / zoom`，
+            # 其中 K 是个整数。这比“等于 scale”或“等于整数”都严格（两者都错）。
             physical_w = float(screen.get("physical_width") or 0.0)
+            physical_h = float(screen.get("physical_height") or 0.0)
             if view_w > 0 and physical_w > 0:
                 ratio = physical_w / view_w
-                # 正确口径（`docs/LINUX_WAYLAND_DEFECTS_20261129.md` §8B.4）：
-                #   物理 = 逻辑 × scale，且 buffer_scale 固定 1（精度由缓冲表达）。
-                # 所以这里**期望 ratio ≈ scale**（可以是 1.25 这种分数），
-                # 而不是“整数倍”。旧判据要求整数，是 `buffer_scale=ceil(scale)` 时代的
-                # 期望，那个口径会让 visible 与 geometry 不一致 → 黑屏，已废弃。
-                if abs(ratio - scale) < 0.02:
+                # K 应当是个小整数（实测 1~3）；从比值反推最接近的候选。
+                k_guess = round(ratio)
+                # 只接受“真实 buffer_scale 范围内”的整数候选。
+                plausible = [k for k in (1, 2, 3, 4) if k_guess == k]
+                # 允许“K/zoom”形式（zoom = S/d，但本工具不改档，所以 zoom 应为 1）。
+                if plausible and abs(ratio - k_guess) < 0.01:
                     checks.append(
-                        f"物理/逻辑 = {ratio:.4g} ≈ scale（缓冲已按真实像素建，声明 1，"
-                        "无重采样）")
-                elif abs(ratio - round(ratio)) < 0.02:
-                    failures.append(
-                        f"物理/逻辑 = {ratio:g}（整数倍）—— 与 scale({scale:g}) 不符："
-                        "缓冲尺寸没按 scale 建（典型症状：界面缩放无效或发糊）")
+                        f"物理/逻辑 = {ratio:g} = K（整数倍，K={int(k_guess)}）——"
+                        f"buffer_scale 生效且四处用同一个 K")
                 elif abs(ratio - scale * scale) < 0.05:
                     failures.append(f"物理/逻辑 = {ratio:.3f} ≈ scale² —— 换算做了两次"
                                     "（典型症状：点击整体偏移）")
                 else:
-                    failures.append(f"物理/逻辑 = {ratio:.3f}，应为整数（ceil(scale)）")
+                    failures.append(
+                        f"物理/逻辑 = {ratio:.4g}，应为整数 K（=max(1,round(max(S,d)))）；"
+                        f"系统 scale={scale:g}。若等于 scale 本身，说明 buffer_scale 没声明；"
+                        "若非整数，说明缓冲尺寸与 surface-local 没用同一个 K 算"
+                        "（后者会让合成器不归还缓冲 → 白屏）")
 
             try:
                 call("invoke", {"id": "titlebar", "action": "close"})

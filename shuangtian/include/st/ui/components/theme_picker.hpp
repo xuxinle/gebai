@@ -39,6 +39,11 @@
 #include "st/ui/element.hpp"
 #include "st/ui/ui_root.hpp"
 
+// `ThemePanel` 的“显示缩放”区用**真控件**（滑杆 + 档位按钮），
+// 而不是自绘：拖动/键盘/焦点那套交互重写一遍必漏。
+#include "st/ui/components/basic.hpp"
+#include "st/ui/components/slider.hpp"
+
 namespace st::ui {
 
 /// 主题模态色卡墙：遮罩 + 居中卡片，内含 5×2 主题色卡网格。
@@ -57,6 +62,20 @@ class ThemePanel : public Element {
   [[nodiscard]] auto card_rect(std::size_t index) const -> math::Rect;
   [[nodiscard]] auto card_count() const noexcept -> std::size_t { return names_.size(); }
 
+  /// 属性面：给验证工具读几何（色卡是**自绘**的，没有子元素 id 可寻址）。
+  ///
+  /// - `panel`：居中卡片矩形 `x,y,w,h`；
+  /// - `card0`：首张色卡的 y（“弹窗位置有没有被新加的内容推走”的代理）；
+  /// - `scale`：当前缩放值（只读）。
+  ///
+  /// 为何要开这个口：`theme-scale-*` 子元素可以按 id 找到，而**色卡墙不能**
+  /// ——它是一张拼色图。于是“弹窗位置不动”这条判据就没有观测点
+  ///（工具只能报“无法验证弹窗是否被推动”，那是判据缺失，不是实现正确）。
+  [[nodiscard]] auto get_property(std::string_view name) const
+      -> std::optional<std::string> override;
+  [[nodiscard]] auto readonly_property_names() const
+      -> std::vector<std::string_view> override;
+
   void apply_theme(const Theme& theme) override;
   void measure(const RenderContext& context, const Constraints& constraints) override;
   void arrange(const RenderContext& context, math::Rect rect) override;
@@ -67,12 +86,29 @@ class ThemePanel : public Element {
   std::function<void(std::string_view)> on_pick{};
   /// 请求收起（Esc / 点遮罩）。
   std::function<void()> on_dismiss{};
+  /// **显示缩放（DPI）变更**：值为缩放倍率（1.0～3.0）。
+  ///
+  /// 与 `on_pick` 同一姿态：面板只报告“用户选了多大”，真切换由装配层做
+  ///（`Application::set_device_scale`）。这样面板不持全局状态。
+  std::function<void(float)> on_scale_change{};
+
+  /// 当前缩放（驱动滑杆位置与档位高亮）。不触发回调。
+  void set_scale(float scale);
+  [[nodiscard]] auto scale() const noexcept -> float { return scale_; }
+  /// 缩放区控件可用性（无窗口后端时置 false：控件变灰、不响应）。
+  void set_scale_enabled(bool enabled);
 
  private:
   /// 网格列数（10 套主题 = 5×2）。
   [[nodiscard]] auto columns() const -> std::size_t;
   /// 居中卡片矩形（arrange 算定后缓存）。
   [[nodiscard]] auto center_card() const -> math::Rect;
+  /// 缩放区高度（标题 + 滑杆 + 3×3 档位 + 内边距）。
+  [[nodiscard]] static auto scale_section_height() -> float;
+  /// 缩放区矩形（居中卡片底部那一块）。
+  [[nodiscard]] auto scale_area() const -> math::Rect;
+  /// 把当前 `scale_` 同步到滑杆与档位按钮（不触发回调）。
+  void sync_scale_widgets();
 
   std::vector<std::string> names_{};   ///< 主题英文名（id）
   std::optional<std::size_t> selected_{};
@@ -85,6 +121,28 @@ class ThemePanel : public Element {
   bool pressed_inside_{false};
   std::size_t pressed_on_card_{static_cast<std::size_t>(-1)};
   math::Rect card_area_{};             ///< 网格区（居中卡片内、标题下方）
+  /// 缩放区（真子元素：滑杆 + 9 个档位按钮）。
+  ///
+  /// 为何是子元素而色卡不是：色卡是“拼色缩略图”（三段拼色 + 名字），自绘最直接；
+  /// 而滑杆/按钮是**有交互状态的控件**，自绘等于重写拖动/键盘/焦点逻辑。
+  Slider* scale_slider_{nullptr};
+  std::vector<Button*> scale_buttons_{};
+  float scale_{1.0f};
+  /// 拖动中的**预览值**（已吸附到 0.25 网格）。
+  ///
+  /// 与 `scale_` 分开存是因为拖动中不能落地（会重排整个界面，拇指跟着跑）；
+  /// 标题与档位高亮读预览值，松手时它才被赋给 `scale_` 并上报。
+  float scale_preview_{1.0f};
+  bool scale_enabled_{true};
+  /// 缩放区的标题行（自绘，不用 `Text` 子元素：它不交互）。
+  math::Rect scale_title_box_{};
+  /// **定位用的视口高**：首次 `arrange` 时锁定，之后**不再跟随缩放变化**。
+  ///
+  /// 为何要锁：页内缩放会改逻辑视口（物理 900×600 在 1.67x 下是 540×360，
+  /// 2.5x 下只有 360×240），而色卡墙本身 258px 高——用实时视口算居中，
+  /// 换一档就跳一次（实测首卡 y 从 239 跳到 439/539）。
+  /// 锁在“打开那一刻”的视口，位置就与当前档位无关了。
+  float anchor_viewport_height_{0.0f};
 };
 
 /// 主题选择按钮：通常由 `TitleBar` 默认创建（标题栏命令按钮形态）；
@@ -107,6 +165,19 @@ class ThemePicker : public Element {
   /// 真切换由宿主契约完成（`host_apply_theme`，无宿主时需宿主在此自接），
   /// 持久化等副作用也在这里做。形参指向内部存储，仅回调期间有效。
   std::function<void(std::string_view)> on_change{};
+
+  /// **显示缩放（DPI）变更**：用户拖动滑杆**松手**或点了档位按钮时触发。
+  ///
+  /// 为何不在拖动中逐次触发：DPI 会重排整个界面，而滑杆自己也在重排范围内——
+  /// 边拖边生效会让拇指向着反方向跑（用户实测反馈：“一边拖一边变导致混乱”）。
+  /// 所以拖动中只改面板里的预览数字/高亮，**松手才回调**。
+  std::function<void(float)> on_scale_change{};
+
+  /// 缩放区控件是否可用（无窗口后端 / 不支持运行时改 DPI 时置 false）。
+  void set_scale_enabled(bool enabled);
+  /// 当前缩放（面板打开时滑杆的初始位置与档位高亮）。不触发回调。
+  void set_scale(float scale);
+  [[nodiscard]] auto scale() const noexcept -> float { return scale_; }
 
   /// 打开/关闭模态色卡墙。经宿主契约挂 FillViewport 浮层；
   /// 未上树/宿主未接时 open 如实返回 false。
@@ -138,6 +209,9 @@ class ThemePicker : public Element {
   std::vector<std::string> names_{};          ///< 内置主题英文名清单
   std::string current_{"light"};
   bool open_{false};
+  /// 显示缩放区的状态（`ThemePanel` 每次 `open` 新建并销毁，所以真值存在这里）。
+  float scale_{1.0f};
+  bool scale_enabled_{true};
   // 面板生命周期簿记：观察指针 + 摘除延迟到绘制期（const 路径也要推进，
   // 同 Select 的 dismiss_pending_/panel_ 惯例）。
   mutable ThemePanel* panel_{nullptr};

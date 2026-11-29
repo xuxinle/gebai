@@ -2030,6 +2030,25 @@ if (action == "set_scale" || action == "scale") {
   result["physical_height"] = static_cast<double>(host.viewport().height * host.device_scale());
   return result;
 }
+if (action == "set_system_scale") {
+  // ## 两条 DPI 路径里的第二条（见 `shell.hpp` 里那张表）
+  //
+  // `set_scale` 是**页内缩放**（物理不变、视野变小）；本动作是**系统缩放跟随**
+  // （逻辑不变、物理变大）。两者语义相反——只验一个方向的验证工具会把
+  // “两条路径其实是一回事”这种缺陷放过去，所以两条都要能从外部驱动。
+  const double requested = json_get_double(params, "scale", 0.0);
+  if (requested <= 0.0) return unexpected(ErrorCode::Invalid, "set_system_scale 需要正的 scale 参数");
+  if (auto status = host.apply_system_scale(static_cast<float>(requested)); !status) {
+    return forward_error(status.error());
+  }
+  host.request_repaint();
+  Json result = Json::object();
+  result["scale"] = static_cast<double>(host.device_scale());
+  const math::Size logical = host.viewport();
+  result["logical_width"] = static_cast<double>(logical.width);
+  result["logical_height"] = static_cast<double>(logical.height);
+  return result;
+}
 if (action == "log") {
   const auto limit = static_cast<std::size_t>(json_get_i64(params, "limit", 50));
   Json lines = Json::array();
@@ -2094,6 +2113,52 @@ if (action == "fit_work_area") {
   const math::Size size = host.viewport();
   result["width"] = static_cast<double>(size.width);
   result["height"] = static_cast<double>(size.height);
+  return result;
+}
+if (action == "fit_monitor") {
+  // 与 `fit_work_area` 的区别：那个是“工作区 92%”（普通主窗口），这个要**整块屏**
+  // （桌面壳/展示）。两者后端各有入口，这里只是把第二个也暴露给外部验证。
+  if (!window_control->window_fit_to_monitor()) {
+    return unexpected(ErrorCode::Unsupported, "该后端不支持铺满显示器");
+  }
+  Json result = Json::object();
+  result["ok"] = true;
+  const math::Size size = host.viewport();
+  result["width"] = static_cast<double>(size.width);
+  result["height"] = static_cast<double>(size.height);
+  return result;
+}
+if (action == "pointer_to_logical") {
+  // ## 指针换算自检（2026-11-29，平台中立版）
+  //
+  // 为何不直接用 `hello.screen.pointer_probe`：那里面是**固定两点**（100/200），
+  // 它们落在窗口内部，验不出“窗口逆沿映射错”这种缺陷。而验证工具真正要问的是
+  // “**窗口最右边**映射到哪里”——那才同时能拓住 x11 上的“忘除 scale”
+  // 与 Wayland 上的“忘乘 zoom”。
+  //
+  // 入参 `surface` 是**后端自己的输入坐标系**（x11/win32 = 物理客户区，
+  // wayland = surface-local），回传换算后的逻辑坐标。
+  const Json& surface = params["surface"];
+  if (!surface.is_array() || surface.size() < 2) {
+    return unexpected(ErrorCode::Invalid, "pointer_to_logical 需要 surface: [x, y]");
+  }
+  const double sx = surface[0].is_number() ? surface[0].get<double>() : 0.0;
+  const double sy = surface[1].is_number() ? surface[1].get<double>() : 0.0;
+  const math::Point mapped =
+      host.pointer_to_logical(math::Point{static_cast<float>(sx), static_cast<float>(sy)});
+  Json result = Json::object();
+  result["logical"] = Json::array({static_cast<double>(mapped.x), static_cast<double>(mapped.y)});
+  return result;
+}
+if (action == "system_taskbar") {
+  const bool show = json_get_bool(params, "visible", true);
+  if (!window_control->window_set_system_taskbar_visible(show)) {
+    return unexpected(ErrorCode::Unsupported,
+                      "该平台无系统任务栏概念（仅 Windows 桌面壳有意义）");
+  }
+  Json result = Json::object();
+  result["ok"] = true;
+  result["visible"] = show;
   return result;
 }
 if (action == "restore") {

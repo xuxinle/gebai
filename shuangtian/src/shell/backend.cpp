@@ -103,8 +103,18 @@ class HeadlessBackend final : public Backend {
   [[nodiscard]] auto renderer_note() const -> std::string override { return renderer_note_; }
   [[nodiscard]] auto frame_count() const noexcept -> std::uint64_t override { return frames_; }
   [[nodiscard]] auto device_scale() const noexcept -> float override { return scale_; }
+  /// 逻辑视口（= 物理尺寸 / device_scale）——**不能**返回构造时那个 `width_`：
+  ///
+  /// 页内缩放换的是“同一个物理面上放多少逻辑单位”，构造时那个数字是
+  /// 首次创建时的逻辑尺寸，切档后它不再是当前视口。返回它会让布局停在旧视野、
+  /// 内容只画在左上角（与 win32 那边“逻辑尺寸要跟着 scale 反比变”是同一回事）。
   [[nodiscard]] auto logical_size() const noexcept -> math::Size override {
-    return math::Size{static_cast<float>(width_), static_cast<float>(height_)};
+    const float s = scale_ > 0.0f ? scale_ : 1.0f;
+    if (surface_ == nullptr) {
+      return math::Size{static_cast<float>(width_), static_cast<float>(height_)};
+    }
+    return math::Size{static_cast<float>(surface_->physical_width()) / s,
+                      static_cast<float>(surface_->physical_height()) / s};
   }
   /// 无头没有真显示器；但为了能**复现“小屏 + 高 DPI”**的场景，这里把逻辑尺寸
   /// 当作工作区（于是 `work_area_override` 能驱动真正的夹取逻辑），
@@ -169,9 +179,48 @@ class HeadlessBackend final : public Backend {
 
   auto set_device_scale(float scale) -> Status override {
     if (scale <= 0.0f) return unexpected(ErrorCode::Invalid, "DPI 缩放必须为正数");
+    // ## 语义：**页内缩放**（与 `platform_win32.cpp::set_device_scale` 逐字同源）
+    //
+    // ```
+    // 物理尺寸 A = 常量（**不重建**绘制面）
+    // 逻辑视口 U = A / scale      ← 放大一档 U 变小 → 视野变小
+    // 绘制倍率 d = A / U = scale
+    // ```
+    //
+    // 旧实现把逻辑尺寸当常量、按 `逻辑 × scale` **重建面**（那是系统缩放语义），
+    // 于是三个后端对同一个调用有三个结果，而“页面缩放”这条语义在 Linux 上
+    // 根本不存在（`tools/linux_dpi_button_check.py` 第②条判据把错的那个写成了契约）。
+    //
+    // 为何无头必须与 win32 同口径：无头是所有 e2e/视觉用例的基准，
+    // “无头与真窗口一致”是框架承诺；两条路径分家就会让“切档后内容铺满”这种判据
+    // 在两个后端得出**相反**结论。
     scale_ = scale;
     if (surface_ == nullptr) return ok();
-    // 换 DPI 就是换整块面（尺寸变了）；渲染器选择保持不变。
+    // 绘制面保持**物理尺寸不变**，只把绘制倍率换掉（逻辑视口随之变小/变大）。
+    surface_->set_device_scale(scale);
+    // 内容整帧失效（旧内容是按旧倍率画的，留着就是“字与布局两套密度”）。
+    surface_->clear(math::Color{0, 0, 0, 0});
+    // 应用接管绘制倍率：之后系统缩放只记录不叠加（见 `apply_system_scale`）。
+    app_scale_override_ = true;
+    return ok();
+  }
+
+  /// **系统缩放跟随**：逻辑视口不变，物理尺寸 = 逻辑 × 新 scale（重建绘制面）。
+  ///
+  /// 与上面那条的差别正是“谁不变”：这里不变的是**布局**（窗口里的东西不会
+  /// 因为换屏或少显示几行）。
+  ///
+  /// ⚠ 但它仍然遵守“不叠加”：应用调过 `set_device_scale` 后，本方法只记新值不改渲染
+  /// （否则用户按了 2x、系统又是 1.25，两者相乘变 2.5x——那不是任何一个按钮上的数字）。
+  auto apply_system_scale(float scale) -> Status override {
+    if (scale <= 0.0f) return unexpected(ErrorCode::Invalid, "DPI 缩放必须为正数");
+    if (app_scale_override_) {
+      // 只记新值不改渲染（不叠加）。
+      return ok();
+    }
+    scale_ = scale;
+    if (surface_ == nullptr) return ok();
+    // 逻辑尺寸是常量 ⇒ 换 DPI 就是换整块面（与旧 `set_device_scale` 同一实现）。
     WindowOptions options;
     options.width = width_;
     options.height = height_;
@@ -192,6 +241,8 @@ class HeadlessBackend final : public Backend {
   int work_area_w_{0};
   int work_area_h_{0};
   float scale_{1.0f};
+  /// 应用是否已显式选过档位（= 它接管了绘制倍率，系统缩放不再叠加）。
+  bool app_scale_override_{false};
   std::string title_{};
   std::string clipboard_{};
   std::uint64_t frames_{0};

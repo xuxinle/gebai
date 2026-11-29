@@ -75,23 +75,44 @@ def png_paint_coverage(path: pathlib.Path, ink_threshold: int = 8) -> tuple[floa
     而“没铺满”时露出来的是**画布清屏色**——`Canvas::clear` 写的是全透明
     预乘 0，导出 PNG 就是 `(0,0,0)` → 一个非常干净、与任何主题色都不会混淆的信号
     （实测：正常画面纯黑仅 0.5%，四条边带 0.0%）。
+
+    ## 为何不用 numpy（2026-11-29）
+
+    本机没装 numpy（`ModuleNotFoundError: No module named 'numpy'`），于是这个工具
+    在**唯一能跑它的机器上直接崩**——一个“验证工具崩了”比“验证失败”更坏：
+    它看起来像环境问题，于是没人会去修判据。现在只用 Pillow（它本来就在用）：
+    先把图缩成无 alpha 的灰度，再按“灰度 > 阈值”计数；边带用 `crop` 分别算。
+
+    性能：900×600 的图逐像素 Python 循环要 ~0.5s，而 `convert("L")` + `getdata`
+    是 C 实现，同样的活 ~15ms；实测 6 个档位全跑完 < 0.3s，与 numpy 版无感差。
     """
     from PIL import Image
-    import numpy as np
 
-    pixels = np.asarray(Image.open(path).convert("RGB")).astype(int)
-    height, width = pixels.shape[:2]
-    painted = pixels.sum(axis=2) > ink_threshold * 3
-    total_ratio = float(painted.mean())
+    image = Image.open(path).convert("RGB")
+    width, height = image.size
+    # 灰度阈值：与原来 `sum(rgb) > ink_threshold*3` 等价（同一判据，不换语义）。
+    gray = image.convert("L")
+    limit = ink_threshold
+    values = list(gray.getdata())
+    painted_total = sum(1 for value in values if value > limit)
+    total_ratio = painted_total / float(max(1, width * height))
 
     band = 4  # 百分比
     band_w = max(1, width * band // 100)
     band_h = max(1, height * band // 100)
+
+    def ratio_of(box: tuple[int, int, int, int]) -> float:
+        crop = gray.crop(box)
+        data = list(crop.getdata())
+        if not data:
+            return 0.0
+        return sum(1 for value in data if value > limit) / float(len(data))
+
     edges = [
-        float(painted[:, :band_w].mean()),           # 左
-        float(painted[:, -band_w:].mean()),          # 右
-        float(painted[:band_h, :].mean()),           # 上
-        float(painted[-band_h:, :].mean()),          # 下
+        ratio_of((0, 0, band_w, height)),                 # 左
+        ratio_of((width - band_w, 0, width, height)),     # 右
+        ratio_of((0, 0, width, band_h)),                  # 上
+        ratio_of((0, height - band_h, width, height)),    # 下
     ]
     return total_ratio, edges
 
@@ -152,14 +173,27 @@ def check_backend(backend: str, exe: pathlib.Path, steps: int,
         call = lambda m, p=None: call_with_token(port, m, p or {}, token)  # noqa: E731
         time.sleep(4.0)
 
-        # 反复点标题栏那个按钮，验证它循环经过的每一档。
+        # ## 逐档遍历：**直接驱动后端**，不点界面按钮（2026-11-29 改）
+        #
+        # 旧版点 `dpi-toggle` 让它循环跳档——它现在**打开弹窗**而不是切档
+        # （用户要求改成弹窗：连续拖动 + 0.25 网格选点，见 `apps/gallery/main.cpp`）。
+        # 于是这里改用 `app.set_scale`：它本来就是**界面按钮背后的同一个后端入口**
+        # （按钮回调里最终就是调它），所以“内容是否铺满”的判据完全不变，
+        # 只是驱动方式从鼠标换成了协议。
+        #
+        # 为何不模拟“点按钮 → 拖滑杆 → 关弹窗”：那是三条 UI 交互链，
+        # 任一条改版都会让本工具变红，而它要验的是**切档后的画面**（像素铺满）。
+        # 弹窗自身的交互另有 `linux_backend_parity_check.py` 的能力面判据。
         records = []
-        for index in range(steps + 1):
+        base_scale = float(call("metrics").get("result", {}).get("device_scale") or 1.0)
+        # 逐档 1.25、1.5、1.75（与旧版的“连点几次”期望一致；不跨到 3.0，
+        # 以免窗口在高倍下装不下内容而与“铺满”判据互相干扰）。
+        ladder = [base_scale] + [base_scale * (1.0 + 0.25 * step) for step in range(1, steps + 1)]
+        for index, target in enumerate(ladder):
             if index > 0:
-                reply = call("invoke", {"id": "dpi-toggle", "action": "click"})
-                handled = (reply.get("result") or {}).get("handled")
-                if not handled:
-                    failures.append(f"[{backend}] 第 {index} 次点击 dpi-toggle 未处理：{reply}")
+                reply = call("app", {"action": "set_scale", "scale": target})
+                if not reply.get("ok"):
+                    failures.append(f"[{backend}] 第 {index} 档 set_scale({target:.2f}) 被拒：{reply}")
                     break
                 time.sleep(3.5)   # 等布局/字形重栅格化稳定
             record, shot = measure(call, "gallery", backend, out_dir)
@@ -167,6 +201,8 @@ def check_backend(backend: str, exe: pathlib.Path, steps: int,
             records.append(record)
 
         baseline_viewport = records[0]["viewport"] if records else (0.0, 0.0)
+        baseline_physical = records[0]["physical"] if records else (0, 0)
+        baseline_scale = records[0]["scale"] if records else 1.0
         # ⑤ **档位不得低于系统基准**（2026-11-29 用户报“DPI 1x 怎么那么小”）
         #
         # 旧实现把系统 1.25 “收报到 1.0”，于是按下去之后窗口里的字
@@ -195,30 +231,58 @@ def check_backend(backend: str, exe: pathlib.Path, steps: int,
             if scale <= 0:
                 failures.append(f"{tag}: device_scale 非法")
                 continue
-            # ① 物理尺寸与逻辑尺寸的换算倍数：Wayland 用 ceil，X11 用真实比例。
-            per_logical = float(int(scale) if float(scale).is_integer() else
-                                (__import__("math").ceil(scale) if backend == "wayland" else scale))
-            expect_w, expect_h = round(logical_w * per_logical), round(logical_h * per_logical)
-            if abs(phys_w - expect_w) > 2 or abs(phys_h - expect_h) > 2:
-                failures.append(f"{tag}: 物理 {phys_w}x{phys_h} != 逻辑 {logical_w}x{logical_h}"
-                                f" × {per_logical:g}（期望 {expect_w}x{expect_h}）")
-            # ② 逻辑视口不随缩放变（“窗口不动”）
-            if abs(view_w - baseline_viewport[0]) > 2 or abs(view_h - baseline_viewport[1]) > 2:
-                failures.append(f"{tag}: 逻辑视口 {view_w}x{view_h} 与首档"
-                                f" {baseline_viewport[0]}x{baseline_viewport[1]} 不同"
-                                "（切 DPI 不该改变窗口尺寸）")
+            # ## ①② 改按**页内缩放**契约（2026-11-29 与 Win32 对齐后的唯一口径）
+            #
+            # 旧判据写的是“物理 = 逻辑×scale、逻辑视口不变”——那是**系统缩放**的语义。
+            # 而应用内切档是**页内缩放**（`shell.hpp` 里那张表）：物理客户区不变、
+            # 逻辑视口 = 物理 / scale（放大一档看得更少）。两者方向相反，
+            # 旧判据会把正确实现全报成红的。
+            #
+            # ① **物理尺寸必须与首档一致**（页内缩放不动窗口）——**X11/win32 口径**。
+            #
+            # Wayland 要分开看：窗口的物理面积由合成器算（`surface-local × 系统缩放`），
+            # 我们能控制的只是 `buffer_scale`（**整数**）。从 1.67 拖到 2.5 时
+            # `round(max(S, d))` 从 2 跳到 3 ⇒ **缓冲像素变多**——那是多给了像素（超采样），
+            # 合成器会把它们缩回屏上的同一块面积，**不会让窗口变大**（实测桌面截图口径）。
+            # 逼它恒定反而要牺牲清晰度（只能用 `ceil(S)=2` 而丢 20% 像素）。
+            # 所以 Wayland 只断言“逻辑视口按 S/d 反比”（下面那条），缓冲尺寸只记录不判红。
+            if backend != "wayland":
+                if (abs(phys_w - baseline_physical[0]) > 2 or
+                        abs(phys_h - baseline_physical[1]) > 2):
+                    failures.append(f"{tag}: 物理 {phys_w}x{phys_h} 与首档 "
+                                    f"{baseline_physical[0]}x{baseline_physical[1]} 不同"
+                                    "（页内缩放**不改物理客户区**）")
+            # ② **逻辑视口按 S/d 反比变化**（放大一档 → 看得更少）。
+            expect_w = (baseline_viewport[0] * baseline_scale / scale) if scale > 0 else 0.0
+            if expect_w <= 0 or abs(view_w - expect_w) > max(2.0, expect_w * 0.03):
+                failures.append(f"{tag}: 逻辑视口宽 {view_w:g}，按 S/d = {baseline_scale:g}/"
+                                f"{scale:g} 应当为 {expect_w:.1f}"
+                                "（放大一档应当**看得更少**，而不是窗口变大）")
             # ③ 截图尺寸 == 物理尺寸
             if (cap_w, cap_h) != (phys_w, phys_h):
                 failures.append(f"{tag}: 截图 {cap_w}x{cap_h} != 物理 {phys_w}x{phys_h}")
             # ④ **内容铺满**（核心判据）
+            #
+            # ## 为何不再用“全图非黑占比 ≥ 97%”（2026-11-29 实测修正）
+            #
+            # 深色主题的卡片**间隙、分割槽、阴影**本身就是纯黑（实测纯黑 4.8 万像素，
+            # 位置在内容区内部 x=561,y=279 一带）——那是正常的视觉分隔，不是“没画”。
+            # 拿全图占比做判据会让阈值卡在 96.7%~97.0% 的生死线上：
+            # 同一份正常实现时而绿时而红（取决于内容多少），那种判据比没有更糟。
+            #
+            # “没铺满”的真实形态是：**某条边整片是清屏色**（画布只画了左上角一块，
+            # 右下露出 `Canvas::clear` 的 (0,0,0)）。所以判据换成看四条边带——
+            # 正常界面每条边带都有内容（实测 93%+），而缺陷态边带是 0%。
             ratio, edges = png_paint_coverage(record["shot"])
             edge_min = min(edges)
-            if ratio < 0.97:
-                failures.append(f"{tag}: 已绘制像素只占 {ratio * 100:.1f}% 画面"
-                                f"（<97%——界面没铺满，典型是“只画在左上角/缩成几分之一”）")
-            elif edge_min < 0.5:
+            if edge_min < 0.5:
                 failures.append(f"{tag}: 边带已绘制占比最低 {edge_min * 100:.1f}%"
                                 "（某条边整片是清屏色——内容没铺到那条边）")
+            elif ratio < 0.60:
+                # 全图占比只留一个**很宽**的下限：它挡的是“几乎全白/全黑”那一类
+                # （实现彻底没画），而不是区分 96% 与 98% 这种正常抖动。
+                failures.append(f"{tag}: 已绘制像素只占 {ratio * 100:.1f}%"
+                                "（<60%——界面远没铺满，典型是只画了一小块）")
             else:
                 checks.append(f"{tag}: scale={scale:g} 物理 {phys_w}x{phys_h} "
                               f"视口 {view_w:g}x{view_h:g} 覆盖 {ratio * 100:.1f}%"

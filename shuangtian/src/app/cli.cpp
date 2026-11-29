@@ -69,6 +69,8 @@ auto common_options_usage(std::string_view program) -> std::string {
       "用法: {} [选项]\n"
       "  --headless            不创建窗口（无显示环境的默认姿态）\n"
     "  --no-splash           不开启动卡（截图/基准要确定性首帧）\n"
+      "  --app-id ID          应用身份（`.desktop` 文件名 + hicolor 图标名 + WM_CLASS）\n"
+      "  --no-desktop-entry    不向 ~/.local/share 安装 .desktop 与图标（默认会装）\n"
       "  --backend NAME        headless / win32 / x11 / wayland\n"
       "  --fill-work-area MODE on（默认，铺开到工作区 92%）/ off（严格用 width×height）\n"
       "  --width N --height N  逻辑尺寸（默认 {}x{}）\n"
@@ -298,8 +300,12 @@ auto parse_common_options(int argc, char** argv, CommonOptions& options) -> Stat
       }
       options.app.app_id = *parsed;
     } else if (argument == "--install-desktop-entry") {
-      // 写用户目录（`~/.local/share`）的动作，必须显式要求。
+      // 现在**默认就装**（见 `AppOptions::install_desktop_entry` 的说明）；
+      // 保留这个 flag 只为兼容既有脚本/文档（显式写一次不产生额外效果）。
       options.app.install_desktop_entry = true;
+    } else if (argument == "--no-desktop-entry") {
+      // 退出机制：不想让应用写 `~/.local/share` 时显式关掉。
+      options.app.install_desktop_entry = false;
     } else if (argument == "--theme") {
       auto parsed = value(argument);
       if (!parsed) return forward_error(parsed.error());
@@ -454,6 +460,8 @@ auto is_known_common_flag(std::string_view name) noexcept -> bool {
       "--help",
       "-h",
       "--no-splash",
+      "--install-desktop-entry",
+      "--no-desktop-entry",
       "--headless",
       "--enable-script",
       "--perf-exit",

@@ -193,7 +193,8 @@ def main() -> int:
         ctl.unlink()
     log = pathlib.Path("/tmp/st_window_semantics.log")
     proc = subprocess.Popen(
-        [str(exe), "--ms", "90000", "--control-port", "0", "--control-file", str(ctl)],
+        [str(exe), "--backend", "x11", "--ms", "90000", "--control-port", "0",
+         "--control-file", str(ctl)],
         stdout=log.open("wb"), stderr=subprocess.STDOUT, cwd=str(ROOT))
     failures: list[tuple[str, str]] = []
     try:
