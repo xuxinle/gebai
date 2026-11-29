@@ -277,3 +277,89 @@ ST_TEST(fs_read_bytes_and_span_roundtrip_through_ftell_fseek) {
 
   (void)st::fs::remove_file(path);
 }
+
+// ————————————————————————————————————————————————————————————————————————————
+// UTF-8 合法性校验（`fs::is_valid_utf8`）
+//
+// 缘由（2026-11-29 实测）：`shuangtian/` 下曾出现一个名为 `\xC3(` 的目录
+// ——单个字节 `0xC3` 后跟 `(`。`0xC3` 是 2 字节序列的首字节，要求后继在
+// `0x80..0xBF`，而 `(` 是 `0x28`，所以这是**非法 UTF-8**。
+// `ls` 只能把它印成 `$'\303'(\`，脚本按名字寻址全部失联。
+//
+// Linux 内核对文件名**不做编码检查**（只禁 `\0` 与 `/`），所以这类目录能真实落地；
+// 唯一能拦住它的地方就是**创建入口**（`fs::create_directories`）。
+// ————————————————————————————————————————————————————————————————————————————
+
+ST_TEST(fs_utf8_accepts_valid_sequences) {
+  // ASCII
+  ST_CHECK(st::fs::is_valid_utf8(""));
+  ST_CHECK(st::fs::is_valid_utf8("abc/DEF_123.txt"));
+  // 两/三/四字节：中文、全角逗号、emoji（4 字节，覆盖 0xF0 分支）
+  ST_CHECK(st::fs::is_valid_utf8("中文路径"));
+  ST_CHECK(st::fs::is_valid_utf8("全角，标点"));
+  ST_CHECK(st::fs::is_valid_utf8("emoji \xF0\x9F\x98\x80"));
+  // 边界码点：U+0080（2 字节最小）、U+0800（3 字节最小）、U+10000（4 字节最小）
+  ST_CHECK(st::fs::is_valid_utf8("\xC2\x80"));
+  ST_CHECK(st::fs::is_valid_utf8("\xE0\xA0\x80"));
+  ST_CHECK(st::fs::is_valid_utf8("\xF0\x90\x80\x80"));
+  // U+10FFFF（合法上界）
+  ST_CHECK(st::fs::is_valid_utf8("\xF4\x8F\xBF\xBF"));
+}
+
+ST_TEST(fs_utf8_rejects_the_ghost_directory_name) {
+  // **本轮真实出现过的那个目录名**：0xC3 后跟 '('（0x28）。
+  // 这是"半截字符"最典型的形态——某处把一个 UTF-8 字符截成了一个字节。
+  ST_CHECK(!st::fs::is_valid_utf8("\xC3("));
+  // 同类：首字节后跟 ASCII
+  ST_CHECK(!st::fs::is_valid_utf8("\xE4\xB8"));       // 3 字节序列被截断
+  ST_CHECK(!st::fs::is_valid_utf8("\xE4(\xB8\xAD"));
+}
+
+ST_TEST(fs_utf8_rejects_overlong_forms) {
+  // 超长编码：用多字节写出一个本可用单字节表示的值。
+  // 安全上必须拒——`0xC0 0x80` 与 `0x00` 同值，能绕过 NUL 检查。
+  ST_CHECK(!st::fs::is_valid_utf8("\xC0\x80"));         // overlong NUL
+  ST_CHECK(!st::fs::is_valid_utf8("\xE0\x80\x80"));     // overlong 3 字节
+  ST_CHECK(!st::fs::is_valid_utf8("\xF0\x80\x80\x80")); // overlong 4 字节
+}
+
+ST_TEST(fs_utf8_rejects_surrogates_and_out_of_range) {
+  // 代理区 U+D800..U+DFFF：UTF-8 里不应出现（那是 UTF-16 的概念）
+  ST_CHECK(!st::fs::is_valid_utf8("\xED\xA0\x80"));     // U+D800
+  ST_CHECK(!st::fs::is_valid_utf8("\xED\xBF\xBF"));     // U+DFFF
+  // 超出 Unicode 范围（U+10FFFF 之上）
+  ST_CHECK(!st::fs::is_valid_utf8("\xF4\x90\x80\x80")); // U+110000
+  ST_CHECK(!st::fs::is_valid_utf8("\xF5\x80\x80\x80"));
+  // 孤立的续字节 / 非法首字节
+  ST_CHECK(!st::fs::is_valid_utf8("\x80"));
+  ST_CHECK(!st::fs::is_valid_utf8("\xBF"));
+  ST_CHECK(!st::fs::is_valid_utf8("\xFE"));
+  ST_CHECK(!st::fs::is_valid_utf8("\xFF"));
+}
+
+ST_TEST(fs_create_directories_rejects_invalid_utf8_name) {
+  // **真实回归**：这个调用以前会成功落地一个非法名目录，现在必须如实拒绝。
+  //
+  // 判据不能只看返回值：还要确认**目录真的没被创建**——曾出现过
+  // “返回失败但副作用已发生”的形态（先建后校验），那种失败毫无意义。
+  const std::string parent = st::fs::join(st::fs::temp_dir(), "st-fs-utf8-guard-test");
+  (void)st::fs::remove_all(parent);
+  ST_REQUIRE(st::fs::create_directories(parent).has_value());
+
+  // `\xC3(` 拼在父目录后面（与那个幽灵目录同构）
+  const std::string ghost = st::fs::join(parent, "\xC3(");
+  const auto status = st::fs::create_directories(ghost);
+  ST_CHECK(!status.has_value());   // 必须拒绝
+
+  // 副作用检查：父目录里不应多出任何条目
+  const auto entries = st::fs::list_dir(parent);
+  ST_REQUIRE(entries.has_value());
+  ST_CHECK(entries->empty());
+
+  // 合法名字仍然能建（护栏不能误伤）
+  const std::string good = st::fs::join(parent, "中文目录");
+  ST_CHECK(st::fs::create_directories(good).has_value());
+  ST_CHECK(st::fs::is_directory(good));
+
+  (void)st::fs::remove_all(parent);
+}

@@ -106,6 +106,21 @@ struct DirEntry {
 [[nodiscard]] auto create_directories(std::string_view path) -> Status;
 /// 写文件前确保父目录存在。
 [[nodiscard]] auto ensure_parent(std::string_view path) -> Status;
+
+/// 路径是否为合法 UTF-8（含合法性校验，不是“能否解码”的宽松版）。
+///
+/// ## 为何需要它（2026-11-29：一个真实存在过的“幽灵目录”）
+///
+/// `shuangtian/` 下曾出现一个名为 `\xC3(` 的目录（单个字节 `0xC3` 后跟 `(`）——
+/// 它**不是合法 UTF-8**（`0xC3` 要求后继字节在 `0x80..0xBF`），所以 `ls` 只能
+/// 把它印成 `$'\303'(\`、脚本里按名寻址全部失联、`git` 里看着像乱码。
+///
+/// 根因是**没有一道门**：`fs::create_directories` 直接把字节串交给
+/// `std::filesystem`，而 Linux 内核对文件名**不做编码检查**（只禁 `\0` 与 `/`）——
+/// 于是任何“半截字符”都能落地成一个真实目录，而它一旦存在就几乎不可名状。
+///
+/// 所以把校验放在**创建入口**，而不是等到事后扫描发现。
+[[nodiscard]] auto is_valid_utf8(std::string_view text) noexcept -> bool;
 [[nodiscard]] auto remove_all(std::string_view path) -> Status;
 [[nodiscard]] auto remove_file(std::string_view path) -> Status;
 /// 重命名/移动（同盘原子；目标已存在则覆盖）。

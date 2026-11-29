@@ -498,7 +498,64 @@ auto walk(std::string_view root, std::uint32_t max_depth) -> Result<std::vector<
   return entries;
 }
 
+auto is_valid_utf8(std::string_view text) noexcept -> bool {
+  // 严格按 Unicode 标准判：拒绝超长编码、代理区、> U+10FFFF。
+  //
+  // 不用“能解码就算合法”的宽松口径：我们要的判据是“这串字节能不能当作一个名字”，
+  // 而宽松实现会把部分非法序列当合法吞下。
+  const auto* bytes = reinterpret_cast<const unsigned char*>(text.data());  // lint-allow: L6
+  const std::size_t size = text.size();
+  std::size_t index = 0;
+  while (index < size) {
+    const unsigned char lead = bytes[index];
+    if (lead < 0x80U) {   // ASCII
+      ++index;
+      continue;
+    }
+    std::size_t continuation = 0;
+    std::uint32_t codepoint = 0;
+    if ((lead & 0xE0U) == 0xC0U) {         // 110xxxxx → 2 字节
+      continuation = 1;
+      codepoint = lead & 0x1FU;
+    } else if ((lead & 0xF0U) == 0xE0U) {   // 1110xxxx → 3 字节
+      continuation = 2;
+      codepoint = lead & 0x0FU;
+    } else if ((lead & 0xF8U) == 0xF0U) {   // 11110xxx → 4 字节
+      continuation = 3;
+      codepoint = lead & 0x07U;
+    } else {
+      return false;   // 孤立续字节（0x80..0xBF）或 5/6 字节首字节
+    }
+    if (index + continuation >= size) return false;   // 截断
+    for (std::size_t offset = 1; offset <= continuation; ++offset) {
+      const unsigned char next = bytes[index + offset];
+      if ((next & 0xC0U) != 0x80U) return false;   // 后继必须 10xxxxxx
+      codepoint = (codepoint << 6U) | (next & 0x3FU);
+    }
+    // 超长编码（overlong）拒绝：`0xC0 0x80` 与 `0x00` 同值，能绕过 NUL 检查。
+    if (continuation == 1 && codepoint < 0x80U) return false;
+    if (continuation == 2 && codepoint < 0x800U) return false;
+    if (continuation == 3 && codepoint < 0x10000U) return false;
+    if (codepoint > 0x10FFFFU) return false;
+    if (codepoint >= 0xD800U && codepoint <= 0xDFFFU) return false;   // 代理区
+    index += continuation + 1;
+  }
+  return true;
+}
+
 auto create_directories(std::string_view path) -> Status {
+  // ## 建目录前拦住非法 UTF-8 名字（2026-11-29）
+  //
+  // 缘由见 `is_valid_utf8` 的声明注释：Linux 内核不管文件名编码，任何半截字符都能
+  // 落地成真实目录，而那个目录之后几乎无法用名字访问（`ls` 印成 `$'\303'(\`、
+  // 脚本按名寻址全部失联）。
+  //
+  // 这里是**成本最低的拦截点**：所有建目录都必经它（含 `ensure_parent`）。
+  // 拒绝比事后清理划算得多——名字一旦非法，连删除都得靠遍历字节才能做到。
+  if (!is_valid_utf8(path)) {
+    return unexpected(ErrorCode::Invalid,
+                      "路径不是合法 UTF-8（拒绝创建，否则会得到一个无法用名字访问的目录）");
+  }
   std::error_code ec;
   sys::create_directories(to_std_path(path), ec);
   if (ec && ec != std::errc::file_exists) {
