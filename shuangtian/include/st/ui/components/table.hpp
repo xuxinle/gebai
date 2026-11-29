@@ -31,6 +31,10 @@ struct TableColumn {
   TextAlign align{TextAlign::Start};
   /// 固定列可被压到的下限（px）；`0` = 不参与压缩（保持 `width`）。
   ///
+  /// **自适应列（`width <= 0`）也认它**：那是“这一列最低要多宽”，低于它就
+  /// 不再均分剩余宽度（否则主列会被压到 `kMinColumnWidth` = 72px，而 72px
+  /// 对提交信息只够三四个汉字——实测日志表满屏都是一排“Merge…”）。
+  ///
   /// 为何需要它：原先固定列**只拉伸不压缩**，于是窄容器里宽度全被固定列吃光，
   /// 主列（自适应那一列）被压到最小宽——实测 Git 日志表在 380px 宽时，
   /// 提交信息只剩十几字、日期被截成 `2026-11-06 ...`，而那些"背景信息列"
@@ -54,7 +58,12 @@ class Table : public Element {
   static constexpr float kScrollStep{48.0f};        ///< 横向滚轮每格距离（px）
   static constexpr float kScrollStepY{48.0f};       ///< 纵向滚轮每格距离（px）
   static constexpr float kScrollBarHeight{3.0f};    ///< 滚动指示条宽（px）
-  static constexpr float kSelectedAccentWidth{3.0f};///< 选中行左缘主色条宽（px）
+  /// 选中行左缘主色条宽（px）的**缺省值**（老调用方的口径）。
+  ///
+  /// 可以按表格调（`set_selected_accent_width`）：提交日志这类「整行就是一条
+  /// 对象、选中只表达“我在看这条”」的表格，左缘那条竖线会把行首的泳道圆点
+  /// 顶开、并在每行左端造一道与分支线同色的假边；时背景高亮就够。
+  static constexpr float kSelectedAccentWidth{3.0f};
 
   /// 泳道色（第 `lane_index` 道的连线与圆点用色）——**自动生成**。
   ///
@@ -206,6 +215,13 @@ class Table : public Element {
   inline static constexpr float kLanePitchMin = 12.0F;
   /// 泳道带两侧留白（左边缘到首道中心 / 末道中心到带右缘）。
   inline static constexpr float kLaneBandPadding = 8.0F;
+  /// 泳道带占容器宽的**上限比例**（超出时压道间距）。
+  ///
+  /// ⚠ 仅当“内容需求未知”时的粗略上限（现在带宽由内容需求算，见 `lane_inset`）；
+  /// 保留它是因为另有地方需要“不许图超过一半屏”的粗判。
+  inline static constexpr float kLaneBandMaxRatio = 0.40F;
+  /// 给**内容区**至少留多宽（px；预算不够时退回它）。
+  inline static constexpr float kLaneBandMinContent = 160.0F;
 
   /// 线宽（逻辑 px）：夹到 `[kLaneLineWidthMin, kLaneLineWidthMax]`。
   ///
@@ -299,6 +315,23 @@ class Table : public Element {
     ensure_row_offsets();
     return row_offsets_;
   }
+  /// 选中行左缘主色条宽（逻辑 px；0 = 只靠背景高亮，不画左缘条）。
+  ///
+  /// ## 为何要可调（而不是删掉）
+  ///
+  /// 两种表格的语义不同：
+  /// * **单行数据表**（提交日志）：整行就是一条对象，选中的含义是「我在看这条」，
+  ///   背景高亮已经说得足够清楚。左缘条会占掉行首 3px，与泳道图的线/圆点
+  ///   挤在一起（截图上看着像“多出一个色块”），而且泳道线本身就有颜色，
+  ///   再加一道主色竖线是两个同方向的视觉信号。
+  /// * **普通数据表**（变更文件列表等）：左缘条是「当前行」的强提示，保留。
+  ///
+  /// 缺省仍是 `kSelectedAccentWidth`（老调用方零影响）。
+  void set_selected_accent_width(float width);
+  [[nodiscard]] auto selected_accent_width() const noexcept -> float {
+    return selected_accent_width_;
+  }
+
   // —— 选中行（v0.1.5：协议可读写、语义树可断言） ——
   /// 选中行序号（`nullopt` = 无选中）。点击行不自动改选中——选中是**数据语义**，
   /// 由应用决定（与 `List::selected` 同一口径），避免"点击即选中"在多选/命令面板里错。
@@ -337,6 +370,16 @@ class Table : public Element {
   [[nodiscard]] auto max_scroll_y() const noexcept -> float;
   void set_scroll_offset_y(float offset);
   void scroll_by_y(float delta) { set_scroll_offset_y(scroll_offset_y_ + delta); }
+
+  /// 纵向滚动**变化**回调（参数为新偏移）。
+  ///
+  /// 为何要它：分页（“滚到底继续取下一批”）需要一个“用户滚了”的时机。
+  /// 没有回调就只能每帧轮询 `scroll_offset_y()`——那要么在渲染期里做 IO（起
+  /// 子进程会崩），要么每帧多一次跨界调用；而多张表并存时还会分不清是谁滚了。
+  /// 只在本表**真的**滚动时派发（`set_scroll_offset_y` 里的相等早退保证）。
+  void set_on_scroll_y(std::function<void(float)> callback) {
+    on_scroll_y_ = std::move(callback);
+  }
 
   /// 显隐**表头**（默认显示）。关掉后表头高度归 0，行区直接从顶边开始。
   ///
@@ -419,6 +462,10 @@ class Table : public Element {
  std::vector<CellTone> column_tones_{};
  std::vector<std::vector<CellTone>> cell_tones_{};
   std::function<void(std::size_t)> on_row_click_{};
+  /// 纵向滚动变化回调（见 `set_on_scroll_y`）。
+  std::function<void(float)> on_scroll_y_{};
+  /// 选中行左缘条宽（px；0 = 不画，只看背景）。
+  float selected_accent_width_{kSelectedAccentWidth};
   float total_width_{0.0f};
   float row_height_{kDefaultRowHeight};
 

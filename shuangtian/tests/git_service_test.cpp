@@ -308,14 +308,13 @@ ST_TEST(git_service_parses_log_and_detail) {
   }
   ST_CHECK(has_head_ref);
 
-  // 详情：numstat 与 diff 文本。
-  auto copy = latest;
-  const std::string diff = gbcode::read_commit_detail(repo.path(), copy);
-  ST_CHECK(!diff.empty());
-  ST_CHECK(diff.find("+line3") != std::string::npos);
+  // 详情：numstat 与 diff 文本（详情是**独立结构**，不再回写进日志条目）。
+  const st::git::CommitDetail detail = gbcode::read_commit_detail(repo.path(), latest.hash);
+  ST_CHECK(!detail.patch.empty());
+  ST_CHECK(detail.patch.find("+line3") != std::string::npos);
   bool saw_chinese = false;
   std::size_t chinese_added = 0;
-  for (const auto& [path, added, removed] : copy.files) {
+  for (const auto& [path, added, removed] : detail.files) {
     if (path == "中文.md") {
       saw_chinese = true;
       chinese_added = added;
@@ -1215,22 +1214,22 @@ ST_TEST(git_service_commit_detail_single_command_segments) {
 
   auto entries = gbcode::read_log(repo.path(), 1);
   ST_REQUIRE(!entries.empty());
-  auto entry = entries.front();
-  const std::string patch = gbcode::read_commit_detail(repo.path(), entry);
+  const auto& entry = entries.front();
+  const st::git::CommitDetail detail = gbcode::read_commit_detail(repo.path(), entry.hash);
 
   // ① 提交信息：全部三段都在（不是只剩标题）。
-  ST_CHECK(entry.message.find("标题行") != std::string::npos);
-  ST_CHECK(entry.message.find("第一段正文") != std::string::npos);
-  ST_CHECK(entry.message.find("第二段正文") != std::string::npos);
+  ST_CHECK(detail.message.find("标题行") != std::string::npos);
+  ST_CHECK(detail.message.find("第一段正文") != std::string::npos);
+  ST_CHECK(detail.message.find("第二段正文") != std::string::npos);
   // 尾部空行被剥掉（否则详情栏多一块空白）。
-  ST_CHECK(!entry.message.empty() && entry.message.back() != '\n');
+  ST_CHECK(!detail.message.empty() && detail.message.back() != '\n');
   // numstat 的制表符不能漏进提交信息（分段边界的直接判据）。
-  ST_CHECK(entry.message.find('\t') == std::string::npos);
+  ST_CHECK(detail.message.find('\t') == std::string::npos);
 
   // ② numstat：那条改动在（计数是数字、路径不带制表符）。
-  ST_REQUIRE(!entry.files.empty());
+  ST_REQUIRE(!detail.files.empty());
   bool saw_a = false;
-  for (const auto& [path, added, removed] : entry.files) {
+  for (const auto& [path, added, removed] : detail.files) {
     ST_CHECK(!path.empty());
     ST_CHECK(path.find('\t') == std::string::npos);   // 没把下一段切进来
     if (path == "a.txt") {
@@ -1243,9 +1242,9 @@ ST_TEST(git_service_commit_detail_single_command_segments) {
 
   // ③ patch：是**真 patch**（从行首 `diff --git ` 起，含增行），
   //    而且不能把 numstat 段又吐一遍（否则会出现 `<数字>\t<数字>\t`）。
-  ST_CHECK(patch.starts_with("diff --git "));
-  ST_CHECK(patch.find("+line4") != std::string::npos);
-  ST_CHECK(patch.find("\t1\t") == std::string::npos);
+  ST_CHECK(detail.patch.starts_with("diff --git "));
+  ST_CHECK(detail.patch.find("+line4") != std::string::npos);
+  ST_CHECK(detail.patch.find("\t1\t") == std::string::npos);
 }
 
 /// `read_ref_snapshot` 的多路输出与**各自单读**逐条一致（一条命令族替代五组命令）。

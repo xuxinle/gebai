@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <map>
 #include <span>
 #include <utility>
 #include <vector>
@@ -128,7 +129,7 @@ void Table::set_graph(std::vector<GraphNodeSpec> nodes, std::vector<GraphEdgeSpe
   for (const GraphEdgeSpec& edge : graph_edges_) {
     widest = std::max({widest, edge.from_lane + 1U, edge.to_lane + 1U});
   }
-  lane_count_ = widest;
+    lane_count_ = widest;
   mark_layout_dirty();
 }
 
@@ -155,6 +156,20 @@ auto Table::lane_count_used() const noexcept -> std::size_t { return lane_count_
 /// 它只够一道。若当上限用，四道就会被默默压成 8.5px——而调用方几乎不会
 /// 主动去调一个“我不想调”的参数，结果是“多道分支图一律挤成一团”。
 /// 带宽变宽的代价是首列往右移，而那正是**应该**的（画图需要地方）。
+///
+/// ## 带宽**不**按内容需求夹取（2026-11-29 结论）
+///
+/// 曾试过按“容器 − 内容需求”夹带宽，三个版本都自相矛盾，已放弃：
+///
+/// 1. “带宽 ≤ 容器 40%”：545px 的 40% 是 218px，而 7 道只需 184px——夹了等于没夹。
+/// 2. “容器 − 所有列需求”（含定长列）：单列 300px 的表也被夹，
+///    2 道场景的道间距从 24 跌到 12（节点直径 8px）。定长列本来就不承诺宽度。
+/// 3. “容器 − 定长列 − 自适应列下限”：gbcode 真实现场（545px、7 道、主列下限 180）
+///    算出 `cap=81 < floor_band=100`——**永不生效**，写了等于没写。
+///
+/// 所以这里保留 HEAD 的原语义（如实报出需求，不猜调用方预算）。
+/// 7 道 + 窄栏时主列会被挤到 77px 是**真实未解问题**，已记入 `docs/BACKLOG.md`
+/// （候选方向：让图按可用宽自己缩道数，或日志栏给最小宽）。
 [[nodiscard]] auto Table::lane_inset() const noexcept -> float {
   const std::size_t lanes = lane_count_used();
   if (lanes == 0U) return 0.0f;
@@ -223,8 +238,13 @@ void Table::paint_node_edge_graph(raster::Surface& canvas, const Palette& colors
 
   // ── 第一遍：边 ──
   //
-  // 三类：同道且相邻行（短竖线）、同道跨多行（一根连到底）、跨道（曲线）。
+  // 三类：同道（竖线）、跨道（曲线）。
   // 线**只存在于边里**——没有“某个字符说这里有线”这回事，因此不可能出现悬空线头。
+  //
+  // ⚠ **不假定 `from_row < to_row`**：按时间排序时约 1% 的边是「父在子之上」
+  // （见 `st/git/graph.hpp` 的反向边）。几何按**方向对称**实现：把路径当成
+  // 「从 `from_y` 朝 `to_y` 走」，弯曲段永远在起点侧——于是反向边的曲线形状与
+  // 正向是同一条曲线的镜像，而不是“倒过来画”产生的手柄错位。
   for (const GraphEdgeSpec& edge : graph_edges_) {
     if (edge.from_row >= rows_.size() || edge.to_row >= rows_.size()) continue;
     const std::size_t color_lane = std::max(edge.from_lane, edge.to_lane);
@@ -232,7 +252,9 @@ void Table::paint_node_edge_graph(raster::Surface& canvas, const Palette& colors
     const raster::Paint paint = raster::Paint::solid(color);
     const float from_y = row_center_y(edge.from_row);
     const float to_y = row_center_y(edge.to_row);
-    if (from_y >= clip_bottom || to_y <= clip_top) continue;
+    // 纵向剔除：**取两端的最小/最大值**判，不能假定 `from` 在上面
+    // （旧写法 `from_y >= clip_bottom || to_y <= clip_top` 会把上行边整条丢掉）。
+    if (std::max(from_y, to_y) <= clip_top || std::min(from_y, to_y) >= clip_bottom) continue;
     if (edge.from_lane == edge.to_lane) {
       const float cx = lane_x(edge.from_lane);
       if (cx >= clip_right || cx <= clip_left) continue;
@@ -241,31 +263,71 @@ void Table::paint_node_edge_graph(raster::Surface& canvas, const Palette& colors
       canvas.fill_rect(math::Rect{cx - lane_width * 0.5f, top, lane_width, bottom - top}, paint);
       continue;
     }
-    // 跨道：**弯段长度 = min(纵向跨度, K × 行高)**，两端留短竖直段，
-    // 余下全部归终点侧竖直段（见 `kLaneCurveBendRows` 的两种错法）。
+    // 跨道：**弯段贴“父提交”那一端**（2026-11-29 改）。
     //
-    // · 相邻行换道（跨度≈1 行高）：弯段铺满整条边 ⇒ 观感上就是一条贯穿的曲线；
-    // · 跨多行换道：弯段只占开头约 0.9 行高，余下全是竖直——
-    //   这就是“分叉/合入是曲线、而长距离回边不拖成一条斜线”的统一形状。
+    // ## 为何弯段在父侧，而不在子侧
+    //
+    // 边的语义是 `from` = **子提交**、`to` = **父提交**（见 `st/git/graph.hpp`
+    // 与 `src/git/graph.cpp`：父提交在下方时 `pending_of_` 挂起、等到它那一行
+    // 才落成 `(child_row → parent_row)`）。几何上就是“线从子出发、走到父”。
+    //
+    // 旧实现把弯段画在**子侧**（起点紧接弯、长斜线/长直线跑到父），实测症状：
+    // 3 条边汇到同一个父（`(0,0)→(4,0)`、`(1,2)→(4,0)`、`(2,3)→(4,0)`）时，
+    // 其中两条是**同道跨行**直竖线、第三条是曲线——而它们全在 **lane 0 的同一段
+    // 纵坐标区间**里走，于是叠成一条看不出区别的线（用户原话：“避免线重叠”）。
+    //
+    // 改到父侧后，每条边的“裸段”被压缩到只占它自己那一个行距：
+    //
+    //   · 子→父 的跨道曲线：从子出发**先直线下到父的上一行**，再在父那一行内拐道；
+    //   · 于是同一父下的多条边只在“父那一行”里汇集，不再把两条不同分支的
+    //     竖线压在同一段坐标上（它们各自在自己的道里下行）。
+    //
+    // 与参照（VS Code Git Graph / GitKraken）一致：拐点紧贴父提交那一行。
     const float from_x = lane_x(edge.from_lane);
     const float to_x = lane_x(edge.to_lane);
+    // 走向：+1 = 向下（子→父的常规情形），-1 = 向上（时间序下的反向边，
+    // 即父排在上面——几何仍然“从 `from` 朝 `to` 走”，只是符号反过来）。
+    const float direction = to_y >= from_y ? 1.0F : -1.0F;
     const float span = std::abs(to_y - from_y);
     const float row_height_now = row_height_at(0);
-    const float stub = std::min(span * 0.25F, row_height_now * metrics.curve_stub_rows);
-    const float bend = std::min(std::max(0.0F, span - stub), row_height_now * metrics.curve_bend_rows);
-    const float bend_end = from_y + stub + bend;
-    // 对称手柄：不对称会未端出现折角（实测过 0.38/0.04，黄线走水平后突然下折）。
-    const float handle = bend * metrics.curve_handle_ratio;
+    // 弯段长度 = min(可用跨度, K × 行高)。可用跨度要扣掉两端的短竖段。
+    const float end_stub = std::min(span * 0.25F, row_height_now * metrics.curve_stub_rows);
+    const float bend = std::min(std::max(0.0F, span - end_stub),
+                                row_height_now * metrics.curve_bend_rows);
+    // 拐点：**贴父提交侧**（从子出发先沿本道下行，只在父那一行内换道）。
+    //
+    // ## 为何选这个方向
+    //
+    // 边的 `from` 是**子提交**、`to` 是**父提交**；拐点贴父侧让每条边在自己
+    // 的道里走完全程，到父那一行才换道，于是同一父下的多条边各自在自己的
+    // 道里下行，不会挤在同一条道上并行。
+    //
+    // ## 已排除的两个方向（都出图对比过，不要重试）
+    //
+    // 1. **拐点贴子侧**（旧实现）：多条边拐进同一个目标道后在那条道上并行
+    //    很长一段（实测 `(0,0)→(3,1)` 在 lane0 走了 2.5 行）。
+    // 2. **按起点行排名把拐点阶梯错开**：横段确实不重叠了，但**横穿变长**
+    //    ——起点远的边横段要跨越好几条竖线，整张图成了一张缠绕的网，
+    //    比“横段压在同一行”更零。截图对比过（用 LANCZOS 放大 5×）。
+    const float bend_here = bend;
+    const float bend_end = to_y - direction * end_stub;
+    const float bend_start = bend_end - direction * bend_here;
+    // 对称手柄：不对称会在末端出现折角（实测过 0.38/0.04，黄线走水平后突然下折）。
+    const float handle = bend_here * metrics.curve_handle_ratio;
     math::Path line;
     line.move_to(math::Point{from_x, from_y});
-    // ① 起点竖直线段（很短，主要让曲线从节点处平滑起弯）。
-    line.line_to(math::Point{from_x, from_y + stub});
-    // ② 弯曲段。
+    // ① 起点侧：**长竖直线段**（一直沿本道走到弯段起点）。
+    //
+    // 当跨度很短（相邻行换道）时 `bend_start` 会非常接近 `from_y`，
+    // 这段就退化成“几乎不存在”——曲线铺满整条边，与旧观感一致。
+    line.line_to(math::Point{from_x, bend_start});
+    // ② 弯曲段（在父侧那一个行距内完成）。
     if (bend > 0.01F) {
-      line.cubic_to(math::Point{from_x, from_y + stub + handle},
-                    math::Point{to_x, bend_end - handle}, math::Point{to_x, bend_end});
+      line.cubic_to(math::Point{from_x, bend_start + direction * handle},
+                    math::Point{to_x, bend_end - direction * handle},
+                    math::Point{to_x, bend_end});
     }
-    // ③ 终点竖直线段（吸收剩余纵向距离）。
+    // ③ 终点侧：短竖直线段，垂直落进父节点。
     line.line_to(math::Point{to_x, to_y});
     canvas.stroke_path(line, paint, lane_width,
                        raster::StrokeStyle{raster::LineCap::Round, raster::LineJoin::Round});
@@ -410,6 +472,17 @@ void Table::set_scroll_offset_y(float offset) {
   // 纵向滚动是整个内容区在动（与横向的“列边界动”不同），按整块 bounds 上报。
   record_damage();
   mark_dirty();
+  // 滚动回调：**放在标记之后、回调之前**不改任何几何——回调里只允许写状态
+  // （取下一页），不能在这里改行数据（那会同步重组旧元素）。
+  if (on_scroll_y_) on_scroll_y_(clamped);
+}
+
+void Table::set_selected_accent_width(float width) {
+  // 夹取：负值无意义；超过半行高就成了色块而不是条。
+  const float clamped = std::clamp(width, 0.0f, 16.0f);
+  if (selected_accent_width_ == clamped) return;
+  selected_accent_width_ = clamped;
+  mark_dirty();
 }
 
 /// 本帧**实际在裁剪区内的行区间** `[先, 后)`（半开）；无交集时 `[首, 首)`。
@@ -545,7 +618,13 @@ void Table::recompute_columns(float available) {
     fixed_widths[index] = columns_[index].width > 0.0f ? columns_[index].width : 0.0f;
   }
   if (auto_count > 0) {
-    const float auto_floor = kMinColumnWidth * static_cast<float>(auto_count);
+    // 自适应列的**地板**：它自己的 `min_width`（没声明时用 `kMinColumnWidth`）。
+    // 有地板的列不吃“均分”——否则主列被压到 72px（日志表满屏省略号）。
+    float auto_floor = 0.0f;
+    for (const TableColumn& column : columns_) {
+      if (column.width > 0.0f) continue;
+      auto_floor += column.min_width > 0.0f ? column.min_width : kMinColumnWidth;
+    }
     float deficit = fixed_total + auto_floor - content_visible;
     if (deficit > 0.0f) {
       // 压缩顺序：`shrink` 升序（>0 的先前），同优先级按列序；`shrink == 0` 最后。
@@ -587,10 +666,14 @@ void Table::recompute_columns(float available) {
   }
 
   const auto auto_columns = static_cast<float>(auto_count);
-  float auto_width = (content_visible - fixed_total) / auto_columns;
-  if (auto_width < kMinColumnWidth) auto_width = kMinColumnWidth;
+  const float auto_width = std::max(kMinColumnWidth, (content_visible - fixed_total) / auto_columns);
   for (std::size_t index = 0; index < columns_.size(); ++index) {
-    column_widths_[index] = columns_[index].width > 0.0f ? fixed_widths[index] : auto_width;
+    if (columns_[index].width > 0.0f) {
+      column_widths_[index] = fixed_widths[index];
+      continue;
+    }
+    // 自适应列**不可低于自己声明的 `min_width`**（否则主列被压成省略号）。
+    column_widths_[index] = std::max(auto_width, columns_[index].min_width);
   }
   total_width_ = fixed_total + auto_width * auto_columns;
   if (total_width_ < content_visible) {
@@ -784,8 +867,11 @@ void Table::paint_content(const RenderContext& context, raster::Surface& canvas)
     const bool striped = !is_selected && ((zebra_ && index % 2U == 1U) || index == hovered_row_);
     if (is_selected) {
       canvas.fill_rect(row, raster::Paint::solid(colors.primary_soft));
-      const math::Rect accent{row.x, row.y, kSelectedAccentWidth, row.height};
-      canvas.fill_rect(accent, raster::Paint::solid(colors.primary));
+      // 左缘主色条：宽度可调（0 = 不画，见 `set_selected_accent_width`）。
+      if (selected_accent_width_ > 0.0f) {
+        const math::Rect accent{row.x, row.y, selected_accent_width_, row.height};
+        canvas.fill_rect(accent, raster::Paint::solid(colors.primary));
+      }
     } else if (striped) {
       canvas.fill_rect(row, raster::Paint::solid(colors.surface_alt));
     }
@@ -1049,6 +1135,7 @@ auto Table::get_property(std::string_view name) const -> std::optional<std::stri
   if (name == "column_widths") return column_widths_text();
   if (name == "lane_inset") return std::format("{}", lane_inset());
   if (name == "row_height") return std::format("{}", row_height_);
+  if (name == "selected_accent_width") return std::format("{}", selected_accent_width_);
   if (name == "zebra") return std::string(zebra_ ? kFlagTrue : "false");
   // 表头显隐（可读可写）：自动化验“日志表有没有列头”靠它。
   if (name == "show_header") return std::string(show_header_ ? kFlagTrue : "false");
@@ -1132,13 +1219,20 @@ auto Table::set_property(std::string_view name, std::string_view value) -> bool 
     set_selected_row(static_cast<std::size_t>(*parsed));
     return true;
   }
+  if (name == "selected_accent_width") {
+    const auto parsed = st::parse_f64(value);
+    if (!parsed.has_value()) return false;
+    set_selected_accent_width(static_cast<float>(*parsed));
+    return true;
+  }
   return Element::set_property(name, value);
 }
 
 auto Table::property_names() const -> std::vector<std::string_view> {
   return Element::with_universal({"columns", "rows", "row_height", "zebra", "show_header",
                                   "scroll", "max_scroll", "scroll_y", "max_scroll_y",
-                                  "selected_row", "value", "first_visible", "visible_rows"});
+                                  "selected_row", "selected_accent_width", "value",
+                                  "first_visible", "visible_rows"});
 }
 
 auto Table::property_schema() const -> std::span<const PropertyDesc> {
@@ -1163,6 +1257,12 @@ auto Table::property_schema() const -> std::span<const PropertyDesc> {
        .max_value = 100000.0f,
        .step = 1.0f,
        .summary = "选中行（-1 = 无）"},
+      {.name = "selected_accent_width",
+       .type = PropertyType::Number,
+       .min_value = 0.0f,
+       .max_value = 16.0f,
+       .step = 1.0f,
+       .summary = "选中行左缘主色条宽（0 = 不画，只看背景高亮）"},
   };
   return kDescs;
 }

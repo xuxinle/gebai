@@ -247,210 +247,90 @@ auto read_snapshot(const std::string& cwd) -> RepoSnapshot {
   return snapshot;
 }
 
-/// 把 `git log --pretty=format:` 的输出解析成条目（两个读日志的入口共用）。
-///
-/// ## 与拓扑图**共用同一次输出**（2026-11-22 性能）
-///
-/// 格式末位多了一个 `%P`（父提交列表）：展示字段照旧取前六段，
-/// 而 `%P` 同时喂给 `build_commit_graph`——于是日志与泳道图**一条命令**就都有了。
-/// 旧的“两条命令各读一遍同一段历史”正是 174 ms → 97 ms 的差值来源。
-///
-/// `revs` 非空时按**同一顺序**填回去（与 `entries` 一一对应），供 `read_log_and_graph` 用；
-/// 单要日志时传 `nullptr`（多拆一个字段的代价可忽）。
-[[nodiscard]] auto parse_log_entries(std::string_view out_view,
-                                    std::vector<CommitRev>* revs = nullptr)
-    -> std::vector<LogEntry>;
-
-auto read_log_and_graph(const std::string& cwd, std::size_t limit, const std::string& ref)
-    -> LogAndGraph {
-  LogAndGraph result;
-  // 格式定死（字段间 `\x1f` 分隔——提交信息里出现任何可打印字符都不怕）：
-  // hash\x1fshort\x1fsubject\x1fauthor\x1fdate\x1frefs\x1fparents
-  //
-  // ⚠ **不带 `--graph`**：那是给人看的渲染产物（列宽、斜线落在奇/偶格、
-  // 为一个合并插几个连接行，都由 git 的排版决定，没有稳定契约），而且它会把
-  // 拓扑编码成像素，逼着我们从字符位置反推“这笔提交有几个父、连到哪道”。
-  // 现在拓扑来自 `%P`（与 `rev-list --parents` 同源），泳道自己算。
-  //
-  // ⚠ **`--topo-order` 是必需的**（不是可有可无的排序偏好）：逐行分配泳道的前提是
-  // “子一定在父之前出现”。默认的 `--date-order` 在此不成立（它会先按日期倒序铺一层）。
-  const auto out = git(cwd,
-                       {"log", "--no-color", "--topo-order", std::format("-{}", limit),
-                        std::string("--pretty=format:%H\x1f%h\x1f%s\x1f%an\x1f%ad\x1f%D\x1f%P"),
-                        std::string("--date=format:%Y-%m-%d %H:%M"),
-                        (ref.empty() ? std::string("--all") : ref)},
-                       nullptr);
-  if (!out.has_value()) return result;
-  std::vector<CommitRev> revs;
-  result.log = parse_log_entries(*out, &revs);
-  result.graph = build_commit_graph(revs);
-  return result;
+auto read_log_page(const std::string& cwd, const std::string& ref, std::size_t skip,
+                   std::size_t limit) -> LogPage {
+  LogPage page;
+  st::git::CommitQuery query;
+  query.ref = ref;
+  query.skip = skip;
+  query.limit = limit;
+  st::git::CommitPage result = st::git::read_commit_page(cwd, query);
+  page.log = std::move(result.commits);
+  page.has_more = result.has_more;
+  return page;
 }
 
 auto read_log(const std::string& cwd, std::size_t limit, const std::string& ref)
     -> std::vector<LogEntry> {
-  // 单要日志时不多算拓扑（把 `%P` 那段当普通字段丢掉即可）。
-  const auto out = git(cwd,
-                       {"log", "--no-color", std::format("-{}", limit),
-                        std::string("--pretty=format:%H\x1f%h\x1f%s\x1f%an\x1f%ad\x1f%D"),
-                        std::string("--date=format:%Y-%m-%d %H:%M"),
-                        (ref.empty() ? std::string("--all") : ref)},
-                       nullptr);
-  if (!out.has_value()) return {};
-  return parse_log_entries(*out);
+  return read_log_page(cwd, ref, 0, limit).log;
 }
 
-auto parse_log_entries(std::string_view out_view, std::vector<CommitRev>* revs)
+auto read_commit_detail(const std::string& cwd, const std::string& hash)
+    -> st::git::CommitDetail {
+  return st::git::read_commit_detail(cwd, hash);
+}
+
+auto detail_cache() -> st::git::DetailCache& {
+  // 函数内静态：首次调用时构造（进程内一份），零静态初始化顺序依赖。
+  //
+  // 为何必须是**进程级**：提交详情要被两条线程共享——预加载在工作线程写、
+  // 点击在主线程读；只要一次预加载就能让后续十几下点击零等待。
+  // 而它不持任何业务态（只有“hash → 正文+文件统计”的快照，带容量上限），
+  // 与 L8 要拦的“业务逻辑里的可变共享状态”不是一回事（同 `icon.cpp` 的
+  // `svg_registry`）。缓存实例自身带锁，不需要外部同步。
+  // lint-allow: L8 进程级 LRU 缓存（跨线程共享、有容量上限、只存不可变快照）
+  static st::git::DetailCache cache;
+  return cache;
+}
+
+auto recent_detail_targets(std::span<const LogEntry> commits, std::size_t count)
     -> std::vector<LogEntry> {
-  std::vector<LogEntry> entries;
-  if (revs != nullptr) revs->clear();
-  // 行数先估个容量（`\n` 计数是线性的、比反复扩容便宜；200 条日志只有几次扩容，
-  // 但万条日志时差别就明显了）。
-  {
-    std::size_t lines = 0;
-    for (const char ch : out_view) {
-      if (ch == '\n') ++lines;
-    }
-    entries.reserve(lines + 1);
-    if (revs != nullptr) revs->reserve(lines + 1);
+  std::vector<LogEntry> targets;
+  if (commits.empty()) return targets;
+  const std::size_t wanted = count == 0U ? kDetailPrefetchRows : count;
+  const std::size_t limit = std::min(wanted, commits.size());
+  targets.reserve(limit);
+  // 只看 hash 字段，不拷正文（`LogEntry` 本身不大，但没必要多拷一份）。
+  for (std::size_t index = 0; index < limit; ++index) {
+    if (commits[index].hash.empty()) continue;
+    LogEntry target;
+    target.hash = commits[index].hash;
+    targets.push_back(std::move(target));
   }
-
-  for (const std::string_view line : lines_of(out_view)) {
-    if (line.empty()) continue;
-    // 拆 \x1f 字段（末位 `%P` 只在 `read_log_and_graph` 那条路上有）。
-    std::array<std::string_view, 7> fields{};
-    std::size_t count = 0;
-    std::size_t at = 0;
-    while (count < fields.size()) {
-      const std::size_t sep = line.find('\x1f', at);
-      fields[count] = line.substr(at, sep == std::string_view::npos ? std::string_view::npos
-                                                                    : sep - at);
-      ++count;
-      if (sep == std::string_view::npos) break;
-      at = sep + 1;
-    }
-    if (fields[0].empty()) continue;
-    LogEntry entry{};
-    entry.hash = std::string(fields[0]);
-    // **短哈希固定 8 位**（从完整 hash 截，不信 `%h`）：
-    //
-    // git 的 `%h` 会随仓库规模自动伸缩（小仓 7 位、大仓 8~9 位），于是同一个
-    // 列表里哈希列宽度会忽长忽短，对不齐。而“唯一性”不需要向 git 让步：
-    // 8 位在几十万提交的仓里也足够区分（前端只用于展示与筛选，操作一律用完整 hash）。
-    entry.short_hash = entry.hash.substr(0, 8);
-    entry.subject = std::string(fields[2]);
-    entry.author = std::string(fields[3]);
-    entry.date = std::string(fields[4]);
-    // refs：`HEAD -> main, origin/main` → 逐个。
-    std::string_view refs_field = fields[5];
-    if (!refs_field.empty()) {
-      std::size_t cursor = 0;
-      while (cursor <= refs_field.size()) {
-        const std::size_t comma = refs_field.find(", ", cursor);
-        const std::size_t stop = comma == std::string_view::npos ? refs_field.size() : comma;
-        std::string_view one = refs_field.substr(cursor, stop - cursor);
-        if (!one.empty() && one.front() == ' ') one.remove_prefix(1);
-        if (!one.empty()) entry.refs.emplace_back(one);
-        if (comma == std::string_view::npos) break;
-        cursor = comma + 2;
-      }
-    }
-    if (revs != nullptr) {
-      // `%P`：父提交的**完整 hash**，空格分隔（与 `rev-list --parents` 的第二列同源）。
-      CommitRev rev;
-      rev.hash = entry.hash;
-      std::string_view parents_field = fields[6];
-      while (!parents_field.empty()) {
-        const std::size_t space = parents_field.find(' ');
-        const std::string_view token =
-            space == std::string_view::npos ? parents_field : parents_field.substr(0, space);
-        if (!token.empty()) rev.parents.emplace_back(token);
-        if (space == std::string_view::npos) break;
-        parents_field.remove_prefix(space + 1);
-      }
-      revs->push_back(std::move(rev));
-    }
-    entries.push_back(std::move(entry));
-  }
-  return entries;
+  return targets;
 }
 
-auto read_commit_detail(const std::string& cwd, LogEntry& entry) -> std::string {
-  entry.files.clear();
-  entry.message.clear();
-  // ## 为何只跑一条（2026-11-22）
-  //
-  // 旧实现是三条：`show --format=%B -s`（提交信息）、`show --numstat --format=`
-  // （统计）、`show`（patch）。实测三条各 46~55 ms，而**一条命令就能同时给出三者**：
-  //
-  // | 参数 | 给出什么 |
-  // |---|---|
-  // | `--format=%B%x00` | 提交信息（`%B` = 标题+正文），尾部 NUL 当终结符 |
-  // | `--numstat` | 逐文件统计（`加\t删\t路径`；重命名是 `0\t0\told => new`） |
-  // | `-p` | patch 正文（响应字段里的 `diff`） |
-  //
-  // ⚠ 顺序是**输出顺序**：`%B` 先到（顶上的 NUL 就是它的终点），然后一段空行，
-  // 然后 numstat 区，最后 patch。三段的边界靠**第一个 NUL** 与**第一个 `diff --git`**
-  // 切：不能按空行切——`--format=` 为空时 git 仍会在 numstat 与 patch 之间插一个
-  // 空行，而 numstat 区自己不带前导空行（实测）。
-  const auto out = git(cwd, {"show", "--no-color", "--numstat", "-p", "--format=%B%x00",
-                             entry.hash});
-  if (!out.has_value()) return {};
-  std::string_view rest = *out;
+auto prefetch_recent_details(const std::string& cwd, std::span<const LogEntry> commits,
+                             std::size_t count) -> std::size_t {
+  if (cwd.empty() || commits.empty()) return 0;
+  const std::size_t wanted = count == 0U ? kDetailPrefetchRows : count;
+  const std::size_t limit = std::min(wanted, commits.size());
+  st::git::DetailCache& cache = detail_cache();
 
-  // —— ① 提交信息：到第一个 NUL 为止 ——
-  const std::size_t nul = rest.find('\0');
-  if (nul != std::string_view::npos) {
-    entry.message = std::string(rest.substr(0, nul));
-    rest.remove_prefix(nul + 1);
+  // 先把“已经在缓存里”的排除掉：剩下的才是真要读的。
+  std::vector<std::string> pending;
+  pending.reserve(limit);
+  for (std::size_t index = 0; index < limit; ++index) {
+    const std::string& hash = commits[index].hash;
+    if (hash.empty() || cache.contains(cwd, hash)) continue;
+    pending.push_back(hash);
   }
-  // 去掉尾部的多余空行（`%B` 总以换行结尾，多留几行会让渲染出的布局多一块空白）。
-  while (!entry.message.empty() &&
-         (entry.message.back() == '\n' || entry.message.back() == '\r')) {
-    entry.message.pop_back();
-  }
+  if (pending.empty()) return 0;
 
-  // —— ② patch 起点：第一个 `diff --git ` 行 ——
-  //
-  // 为何按行首找而不是 `find("diff --git")`：提交信息里的正文、numstat 里的
-  // 路径都可能包含这串字（重命名到名为 `diff --git a` 的文件是真能出现的）。
-  // 行首 + 后面跟一个空格才是真的段分隔。
-  std::size_t patch_at = std::string_view::npos;
-  {
-    std::size_t cursor = 0;
-    while (cursor < rest.size()) {
-      const std::size_t eol = rest.find('\n', cursor);
-      const std::size_t end = eol == std::string_view::npos ? rest.size() : eol;
-      if (rest.substr(cursor, end - cursor).starts_with("diff --git ")) {
-        patch_at = cursor;
-        break;
-      }
-      if (eol == std::string::npos) break;
-      cursor = eol + 1;
-    }
+  // **一条命令读一批**：逐条 `git show` 是 N 条子进程（实测 60 条 ~4 秒），
+  // 而 `git log --numstat` 一次给全部正文与统计（60 条 ~0.9 秒）。
+  const std::vector<st::git::CommitDetail> details =
+      st::git::read_commit_summaries(cwd, pending);
+  // ⚠ **按 hash 回填，不按下标**：`git log` 的输出顺序不保证等于传入顺序
+  //（实测会按它自己的遍历走），按下标回填会把 A 的正文放到 B 的 hash 下——
+  // 而那种错在界面上看不出（“有值，只是不对”）。
+  std::size_t loaded = 0;
+  for (const st::git::CommitDetail& detail : details) {
+    if (detail.hash.empty()) continue;
+    cache.put(cwd, detail.hash, detail);
+    ++loaded;
   }
-  const std::string_view stats_text =
-      patch_at == std::string_view::npos ? rest : rest.substr(0, patch_at);
-  const std::string_view diff_text =
-      patch_at == std::string_view::npos ? std::string_view{} : rest.substr(patch_at);
-
-  // —— ③ numstat：`3\t1\tsrc/a.cpp`（重命名带 `=>`，按原样显示） ——
-  for (const std::string_view line : lines_of(stats_text)) {
-    if (line.empty()) continue;
-    const std::size_t tab1 = line.find('\t');
-    const std::size_t tab2 = tab1 == std::string_view::npos ? std::string::npos
-                                                           : line.find('\t', tab1 + 1);
-    if (tab2 == std::string_view::npos) continue;
-    const auto added = static_cast<std::size_t>(
-        std::max<std::int64_t>(0, std::strtoll(std::string(line.substr(0, tab1)).c_str(),
-                                               nullptr, 10)));
-    const auto removed = static_cast<std::size_t>(
-        std::max<std::int64_t>(0, std::strtoll(std::string(line.substr(tab1 + 1, tab2 - tab1 - 1))
-                                                   .c_str(),
-                                               nullptr, 10)));
-    entry.files.emplace_back(std::string(line.substr(tab2 + 1)), added, removed);
-  }
-  return std::string(diff_text);
+  return loaded;
 }
 
 namespace {
@@ -993,16 +873,13 @@ auto read_diff_text(const std::string& cwd, const CompareOptions& options) -> st
 
 auto read_file_history(const std::string& cwd, const std::string& path, std::size_t limit)
     -> std::vector<LogEntry> {
-  std::vector<LogEntry> entries;
-  if (path.empty()) return entries;
+  if (path.empty()) return {};
   // `--follow` 跟着重命名走（“这个文件的历史”在重命名后不断）。
-  const auto out = git(cwd, {"log", "--follow", "--no-color", std::format("-{}", limit),
-                             std::string("--pretty=format:%H\x1f%h\x1f%s\x1f%an\x1f%ad\x1f%D"),
-                             std::string("--date=format:%Y-%m-%d %H:%M"), "--", path});
-  if (!out.has_value()) return entries;
-  // 解析与 `parse_log_entries` **同一份口径**（字段拆分/短哈希/refs 胶囊），
-  // 只是不带 `%P`（单文件历史不需要拓扑）。
-  return parse_log_entries(*out);
+  // 取数与解析走框架的同一个入口（口径与日志表完全一致）。
+  st::git::CommitQuery query;
+  query.limit = limit;
+  query.pathspec = path;
+  return st::git::read_commits(cwd, query);
 }
 
 namespace {
@@ -1587,16 +1464,25 @@ auto read_audit_at(const std::string& git_dir, std::size_t limit) -> std::vector
   return lines;
 }
 
+namespace {
+
+/// 首屏装载的提交条数（之后滚到底继续取，见 `CommitLog::set_on_need_more`）。
+///
+/// 为何是 300：一屏约 20 行，300 条能连续滚十几屏而不用等一下；
+/// 而成 300 条的取数在本仓实测 350ms、大仓（7600 条）约 350ms（git 侧与条数几乎无关）。
+constexpr std::size_t kLogSnapshotRows = 300;
+
+}  // namespace
+
 auto read_log_snapshot(const std::string& cwd) -> LogSnapshot {
   LogSnapshot snapshot;
   // ## 五条子进程、三条并发（2026-11-22）
   //
   // 旧实现是**12 条串行**：log、rev-list（同一段历史读两遍）、branch、tags、
   // refs、remote + 每个 remote 两条 get-url、stash、upstream、operation、audit。
-  // 实测本仓：单条 46~99 ms，整批 500 ms 量级（大仓实测 3.3 s）。
-  //
+  // 实测本仓：单条 46~99 ms，整批 500 ms 量级（大仓实测 3.3 s）。  //
   // 现在：
-  //   · log + rev-list 合并成一条（`read_log_and_graph`，`%P` 就是父列表）；
+  //   · log 一条（`read_log_page`；分页游标同列表，`has_more` 如实上报）；
   //   · branch + tags + refs 合并成一条（一条 `for-each-ref`）；
   //   · remote + 每个 get-url 合并成一条（`config --get-regexp`）；
   //   · upstream 不再单独读（分支列表里的 `%(upstream:short)` 给了**当前分支**的
@@ -1612,7 +1498,7 @@ auto read_log_snapshot(const std::string& cwd) -> LogSnapshot {
   // 用 `std::async` 配 `std::launch::async`——**必须显式带这个 launch 策略**：
   // 默认策略允许延迟执行（`deferred`），那就在这里退化成完全串行。
   auto log_future =
-      std::async(std::launch::async, [cwd] { return read_log_and_graph(cwd, 200); });
+      std::async(std::launch::async, [cwd] { return read_log_page(cwd, {}, 0, kLogSnapshotRows); });
   auto refs_future = std::async(std::launch::async, [cwd] { return read_ref_snapshot(cwd); });
   auto state_future = std::async(std::launch::async, [cwd] {
     struct Extra {
@@ -1628,9 +1514,9 @@ auto read_log_snapshot(const std::string& cwd) -> LogSnapshot {
     return extra;
   });
 
-  LogAndGraph log_and_graph = log_future.get();
-  snapshot.log = std::move(log_and_graph.log);
-  snapshot.graph = std::move(log_and_graph.graph);
+  LogPage log_page = log_future.get();
+  snapshot.log = std::move(log_page.log);
+  snapshot.has_more = log_page.has_more;
 
   RefSnapshot refs = refs_future.get();
   snapshot.branches = std::move(refs.branches);

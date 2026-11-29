@@ -40,9 +40,11 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
-#include "git_graph.hpp"
+#include "st/git/commit.hpp"
+#include "st/git/detail_cache.hpp"
 
 namespace gbcode {
 
@@ -149,69 +151,79 @@ struct RepoSnapshot {
 /// 读一份状态快照（同步、毫秒级）。`cwd` 是工作区目录。
 [[nodiscard]] auto read_snapshot(const std::string& cwd) -> RepoSnapshot;
 
-/// 日志条目（一条提交；展示用的字段）。
-struct LogEntry {
-  std::string hash{};          ///< 完整 hash（操作用）；`short_hash` 给显示
-  std::string short_hash{};
-  std::string subject{};       ///< 首行
-  /// **完整提交信息**（含标题与正文，`%B`）。读详情时才填（列表不用）。
-  ///
-  /// 为何不直接用 `subject`：提交说明常常是多段（变更动机、影响面、关联 issue），
-  /// 只显示首行就等于把“为什么改”丢了——而详情栏里的 Markdown 渲染就是为了它。
-  std::string message{};
-  std::string author{};
-  std::string date{};          ///< 原样（`%ad`，格式 `--date=format:` 已定）
-  /// refs（HEAD/分支/标签），已解析成逐个胶囊。
-  std::vector<std::string> refs{};
-  /// 该提交的增删统计（`--numstat` 段；读详情时才填，列表不填）。
-  std::vector<std::tuple<std::string, std::size_t, std::size_t>> files{};
-
-  /// 相等比较：`State<std::vector<LogEntry>>` 需要它（`State` 用相等性做变更检测，
-  /// 否则每次 `set` 都会当成“变了”而触发重组）。
-  ///
-  /// 只比**身份与展示字段**：`files` 是“读详情时才填”的重量级字段，
-  /// 把它拉进来会让比较退化成逐条统计表对账。
-  auto operator==(const LogEntry& other) const noexcept -> bool {
-    return hash == other.hash && short_hash == other.short_hash && subject == other.subject &&
-           author == other.author && date == other.date && refs == other.refs;
-  }
-};
-
-/// 读日志（`limit` 条；从 `ref` 起，空 = HEAD）。
+/// 日志条目（一条提交）。
 ///
-/// 只返回**提交**（不包含任何“行”概念）——供“按提交维度”做的逻辑（详情/选中）用。
-/// 泳道与边由 `git_graph.*` 的 `read_commit_graph` 单独提供。
+/// 现在它就是框架的 `st::git::Commit`：**取数、排序、字段口径**（短哈希定长 8 位、
+/// `\x1f` 分隔、`--date-order`）都在 `st/git/commit.hpp` 里，应用侧不再自己解析
+/// `git log` 的输出。曾经这里有一份平行定义 + 一份平行的解析循环，两份的字段顺序
+/// 一旦漂移就会“列表里作者和时间对调”——而那看着像排印问题。
+using LogEntry = st::git::Commit;
+
+/// 读日志（`limit` 条；从 `ref` 起，空 = 全部引用）。
 ///
-/// ⚠ **日志与拓扑同时要时用 `read_log_and_graph`**：它一条命令就给出两者，
-/// 而分别调本函数与 `read_commit_graph` 会让同一段历史会被读两遍
-/// （实测本仓 200 条：一条 97 ms / 两条 174 ms，纯浪费）。
+/// 只返回**提交**（不包含任何“行”概念）；泳道与边由框架的
+/// `st::git::GraphBuilder` 在展示层算（见 `st/ui/components/commit_log.hpp`）。
 [[nodiscard]] auto read_log(const std::string& cwd, std::size_t limit,
                            const std::string& ref = {}) -> std::vector<LogEntry>;
 
-/// 日志 + 拓扑图的**一次读**（日志表与泳道图共用一条子进程）。
+/// 日志 + 分页游标（刷新与“滚到底继续刷”共用这一个入口）。
 ///
-/// ## 为何能合（不是“看着一样就用”）
-///
-/// `git log --topo-order --pretty=…%P` 与 `git rev-list --parents --topo-order`
-/// 在**同一范围**上的输出是同一套拓扑遍历：提交顺序一致，`%P` 与 rev-list 的
-/// 第二列同源（都是父提交的完整 hash）。实测本仓 200 条逐条比对，hash 序与
-/// 父列表**完全一致**。
-///
-/// 这条等价性由 `tests/git_graph_test.cpp` 的
-/// `git_graph_merged_log_matches_rev_list` 钉住——将来 git 若改了 `%P`
-/// 或 `--topo-order` 的语义，那条用例会立刻变红。
-struct LogAndGraph {
-  std::vector<LogEntry> log{};
-  CommitGraph graph{};
-};
-[[nodiscard]] auto read_log_and_graph(const std::string& cwd, std::size_t limit,
-                                      const std::string& ref = {}) -> LogAndGraph;
+/// 为何不返回图：图的构造要**跨页保留状态**（泳道不能每页重算），而快照是
+/// 一次性数据块。“怎么增量地长出一张图”属于展示层（`CommitLog` 持有
+/// `GraphBuilder`），不属于数据层。
+/**
+ * 一页提交的条数（首屏与续读共用）。
+ *
+ * 为何是 300：一屏约 20 行（行高 28），300 条能连续滚十几屏而不用等；实测一页
+ * 在本仓（2054 条）与 modeltrain-be（7635 条）都是 ~350ms，**与已装载条数无关**
+ * （`git log --skip --max-count` 不随跳过量变慢）。
+ */
+constexpr std::size_t kLogPageRows = 300;
 
-/// 读一个提交的详情（变更文件 + numstat；写入 `entry.files` 与 `entry.message`，返回 patch 文本）。
+struct LogPage {
+  std::vector<LogEntry> log{};
+  bool has_more{false};
+};
+[[nodiscard]] auto read_log_page(const std::string& cwd, const std::string& ref,
+                                 std::size_t skip, std::size_t limit) -> LogPage;
+
+/// 读一个提交的详情（正文 + 逐文件统计 + patch）——见 `st::git::CommitDetail`。
+[[nodiscard]] auto read_commit_detail(const std::string& cwd, const std::string& hash)
+    -> st::git::CommitDetail;
+
+/// **提交详情缓存**（LRU，默认 100 条）。
 ///
-/// 只起**一条**子进程（`show --numstat -p --format=%B%x00`）：提交信息、逐文件计数、
-/// patch 正文三者一次拿齐（详见实现里的分段解析注释）。旧实现是三条。
-[[nodiscard]] auto read_commit_detail(const std::string& cwd, LogEntry& entry) -> std::string;
+/// 为何要在应用层持有：详情读是 `git show`（实测 46~99 ms）、而用户看历史的动作是
+/// “反复点同几条”——不缓就会一下一下地顿。缓存实例是**进程级**的（每次刷新不清），
+/// 因为“同一个 hash 的内容永不变”（见 `st/git/detail_cache.hpp`）。
+/// 切工作区时调 `detail_cache().clear()`。
+///
+/// ⚠ 缓存的条目**不含 patch（`patch` 为空）**：正文与文件清单是界面要的，
+/// 而 patch 是详情输出里最占内存的部分，“看具体改动”走两端比较。
+[[nodiscard]] auto detail_cache() -> st::git::DetailCache&;
+
+/// 预加载“最近 N 条提交”的详情进缓存（**后台线程调**）。
+///
+/// 为何要做：刷新提交后用户看的几乎总是最上面那几条——预先把它们读进缓存，
+/// 第一次点击就是命中（零等待）。已经缓存过的会跳过（不重复起子进程）。
+/// 返回**实际读取**的条数（命中不算）；`count` 传 0 用默认值（`kDetailPrefetchRows`）。
+[[nodiscard]] auto prefetch_recent_details(const std::string& cwd,
+                                          std::span<const LogEntry> commits,
+                                          std::size_t count) -> std::size_t;
+
+/// 从提交列表里挑出“最近 N 条”作为预热名单（返回**拷贝**）。
+///
+/// 为何要单独一个函数：预热跑在后台线程，而那时列表已被移交给主线程
+/// （`post_ui`）——直接把 `span` 递过去就是悬空引用。这个函数在移动之前
+/// 拍出名单，并在那里就把“已在缓存里”的过滤掉。
+[[nodiscard]] auto recent_detail_targets(std::span<const LogEntry> commits, std::size_t count)
+    -> std::vector<LogEntry>;
+
+/// 刷新后预加载的条数（缺省值）。
+///
+/// 为何是 60：缓存容量 100 条——预留一半给“用户继续往下点”的新条目，而 60 条
+/// 已覆盖“首屏 + 往下滚一两屏”的范围（一屏约 20 行）。
+constexpr std::size_t kDetailPrefetchRows = 60;
 
 /// 读分支列表（本地 + 远程；含当前标记与上游跟踪）——**单读版本的便捷入口**；
 /// 同时要标签/暂存/远程时用 `read_ref_snapshot`（一条命令族就给出全部）。
@@ -530,7 +542,6 @@ enum class RefPart : unsigned {
 /// 单文件历史（`--follow`，跨重命名）。
 [[nodiscard]] auto read_file_history(const std::string& cwd, const std::string& path,
                                      std::size_t limit = 100) -> std::vector<LogEntry>;
-
 /// 一段 blame（仅取指定行范围，供编辑器的行尾注解用）。
 struct BlameLine {
   std::size_t line{0};        ///< 1 起（文件当前内容里的行号）
@@ -714,8 +725,8 @@ enum class Danger : std::uint8_t {
 /// 再宽会把 git 自己的 index 锁竞争放大，实测没有收益）。
 struct LogSnapshot {
   std::vector<LogEntry> log;
-  /// **拓扑图**（节点 + 边，从 `rev-list --parents` 自算）——列表绘制的唯一真值源。
-  CommitGraph graph;
+  /// 首屏是否还有更多（滚到底要不要继续取）。
+  bool has_more{false};
   std::vector<BranchInfo> branches;
   std::vector<TagInfo> tags;
   std::vector<RemoteInfo> remotes;

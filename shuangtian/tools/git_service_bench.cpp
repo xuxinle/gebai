@@ -30,6 +30,7 @@
 #include "st/core/print.hpp"
 #include "st/core/process.hpp"
 #include "st/core/time.hpp"
+#include "st/git/graph.hpp"
 
 namespace {
 
@@ -103,16 +104,18 @@ int main(int argc, char** argv) {
            value.size(), &total);
   }
   {
-    const auto value = gbcode::read_log_and_graph(repo, 200);
-    report("read_log_and_graph(200)",
-           best_ms(iterations, [&] { (void)gbcode::read_log_and_graph(repo, 200); }),
+    // 分页读日志（当前入口：`--date-order` + 成一页）。
+    const auto value = gbcode::read_log_page(repo, {}, 0, 200);
+    report("read_log_page(200)",
+           best_ms(iterations, [&] { (void)gbcode::read_log_page(repo, {}, 0, 200); }),
            value.log.size(), &total);
   }
   {
-    const auto value = gbcode::read_commit_graph(repo, 200);
-    report("read_commit_graph(200)",
-           best_ms(iterations, [&] { (void)gbcode::read_commit_graph(repo, 200); }),
-           value.nodes.size(), &total);
+    // 泳道图构建（纯算法，不起子进程）：先把数据读一次，再反复量图构建。
+    const auto page = gbcode::read_log_page(repo, {}, 0, 200);
+    report("build_lane_graph(200)",
+           best_ms(iterations, [&] { (void)st::git::build_lane_graph(page.log); }),
+           page.log.size(), &total);
   }
   report("read_upstream", best_ms(iterations, [&] { (void)gbcode::read_upstream(repo); }), 0,
          &total);
@@ -226,11 +229,21 @@ int main(int argc, char** argv) {
   st::print("{:>8.1f} ms  旧 read_commit_detail（3 条）\n", legacy_commit_detail_ms);
 
   {
-    gbcode::LogEntry entry;
-    entry.hash = "HEAD";
-    const double now_ms =
-        best_ms(iterations, [&] { (void)gbcode::read_commit_detail(repo, entry); });
-    st::print("{:>8.1f} ms  新 read_commit_detail（1 条）\n", now_ms);
+    // 详情读取已经归位到框架：`st::git::read_commit_summary`（正文 + 逐文件统计，不含 patch）。
+    const double now_ms = best_ms(iterations, [&] { (void)st::git::read_commit_summary(repo, "HEAD"); });
+    st::print("{:>8.1f} ms  新 read_commit_summary（1 条）\n", now_ms);
+  }
+  {
+    // 批量：一条子进程读 60 条摘要（预加载链路用到的那条）。
+    std::vector<std::string> hashes;
+    for (const auto& commit : gbcode::read_log_page(repo, {}, 0, 60).log) {
+      hashes.push_back(commit.hash);
+    }
+    if (!hashes.empty()) {
+      const double batch_ms =
+          best_ms(3, [&] { (void)st::git::read_commit_summaries(repo, hashes); });
+      st::print("{:>8.1f} ms  read_commit_summaries({})（1 条命令）\n", batch_ms, hashes.size());
+    }
   }
 
   st::print("\n逐条串行合计（不含整批）：约 {:.1f} ms\n", total);

@@ -76,6 +76,8 @@ FAMILY: dict[str, str] = {
     # 数据展示
     "Table": "data", "TimelineView": "data", "GraphView": "data", "MermaidView": "data",
     "MindMapView": "data",
+    # 领域数据展示（`CommitLog` 是 `Table` 子类：提交行 + 泳道图 + 分页续读）
+    "CommitLog": "data",
     # 编辑器与文档视图
     "CodeEditor": "editor", "DiffView": "editor", "MergeView": "editor",
     "MarkdownView": "editor", "HtmlView": "editor", "Terminal": "editor",

@@ -29,7 +29,8 @@
     "edit",
     "lsp",
     "perf",
-    "search"
+    "search",
+    "git"
   ],
   "sources": [
     "src/core/*.cpp",
@@ -53,6 +54,7 @@
     "src/lsp/*.cpp",
     "src/perf/*.cpp",
     "src/search/*.cpp",
+    "src/git/*.cpp",
     "src/python/*.cpp",
     "src/python/mp_bridge.c",
     "third_party/micropython/shared/runtime/gchelper_generic.c",
@@ -87,10 +89,9 @@
   ],
   "tests": [
     "tests/*_test.cpp",
-    "apps/gbcode/git_graph.cpp",
     "apps/gbcode/git_refs.cpp"
   ],
-  "//tests_git_graph": "`git_graph.cpp`/`git_refs.cpp` 作为用例源直传（与 tests/* 同一处理）：\n它们是对应用侧纯数据层的实现（拓扑图、分支分类），测试直接链接它们。\n放进 `tests` 段才能被当作“用例直传”而不是归档（归档成员未被引用就不加载，链接会未定义）。\n⚠ 不能把 `git_service.cpp` 放这里：它已被 gbcode 目标编译，再直传一次就是 duplicate symbol。\n所以“测试要用的纯函数”必须住在**独立编译单元**里（`git_refs.cpp` 就是这么来的）。",
+  "//tests": "用例源 + 应用侧纯数据层的**独立编译单元**。\n\n为何需要显式列 `apps/gbcode/git_refs.cpp`：`gbcode_branches_test` 要直接测它（分类纯函数），\n而它不在 `tests/*_test.cpp` 里；这里列出才能被当作“用例直传”而不是归档（归档成员未被引用就不加载）。\n⚠ 不能把 `git_service.cpp` 列进来：它已被 gbcode 目标编译，且它要的子进程/写操作不适合在测试二进制里跑。\n\n泳道图/提交分页已搬到框架（`src/git/*.cpp`）：测试直接链接框架，不再需要应用侧源直传。",
   "flags": [
     "-fno-strict-aliasing",
     "-Wall",
@@ -824,8 +825,7 @@
     "git_graph_probe": {
       "kind": "executable",
       "sources": [
-        "tools/git_graph_probe.cpp",
-        "apps/gbcode/git_graph.cpp"
+        "tools/git_graph_probe.cpp"
       ],
       "extra_include_dirs": [
         "."
@@ -835,27 +835,12 @@
       ]
     },
     "git_service_bench": {
-      "//note": "Git 读面的性能量尺（不是测试）：逐条打出 read_snapshot / read_log_snapshot 等入口的墙钟耗时与条数。优化前后各跑一次，数字进 DESIGN.md。它直传 git_service.cpp 与 git_graph.cpp（两者都只依赖 st_core），与 gbcode 目标互不干扰。",
+      "//note": "Git 读面的性能量尺（不是测试）：逐条打出 read_snapshot / read_log_page / read_commit_summaries 等入口的墙钟耗时与条数。优化前后各跑一次，数字进 DESIGN.md。它直传 git_service.cpp 与 git_refs.cpp（两者都只依赖 st_core），与 gbcode 目标互不干扰。",
       "kind": "executable",
       "sources": [
         "tools/git_service_bench.cpp",
         "apps/gbcode/git_service.cpp",
-        "apps/gbcode/git_graph.cpp",
         "apps/gbcode/git_refs.cpp"
-      ],
-      "extra_include_dirs": [
-        "."
-      ],
-      "exclude_sources": [
-        "src/pkg/*"
-      ]
-    },
-    "git_graph_ab_probe": {
-      "//note": "泳道分配的 A/B 量尺（不是测试）：同一合成拓扑分别喂给旧实现（三处线性扇描，逐行内嵌在本文件里）与新实现，验证结果一致并量耗时。用途是把「改了算法」与「变快了」拆成两件可独立核对的事。",
-      "kind": "executable",
-      "sources": [
-        "tools/git_graph_ab_probe.cpp",
-        "apps/gbcode/git_graph.cpp"
       ],
       "extra_include_dirs": [
         "."

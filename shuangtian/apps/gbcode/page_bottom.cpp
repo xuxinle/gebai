@@ -857,165 +857,49 @@ b.set_label(std::format("{}{}  {}  {}", tag.annotated ? "⚑" : "  ", tag.name,
         };
       }, {.width = 30.0f, .height = 24.0f, .key = "log-columns"});
     });
-    // —— 多列表格（IDEA 同款）——
+    // —— 提交日志表（`CommitLog`：提交行 + 泳道图 + 分页续读）——
     //
-    // 旧形态是“一行一个 Button + 空格拼起来的字符串”，问题是：
-    // 提交信息/作者/日期挤成一串，**列不对齐**（不同长度就错位）——而日志表
-    // 恰恰是靠列对齐来扫的（“谁改的 / 什么时候” 是两列独立信息）。
-    //
-    // 泳道列由**节点-边图**（`Table::set_graph`）表示，不走文本列。
-    //
-      // 数据层只有一份提交列表（`git_log_`，过滤结果是它的下标）+ 一份拓扑图
-  //（`commit_graph`），没有任何“行”概念——字符网格通道已彻底移除。
-    (void)custom<Table>(c, [this](Table& table) {
-      table.set_id("git-log-table");
-      // **不要表头**：这四列的含意自明（提交信息/作者/日期/哈希），扫日志时
-      // 列宽固定、不依赖列名对齐；而表头要吃掉 36px 的黄金视野，还是唯一
-      // 不随滚动移动的色带（IDEA 的日志页也没有列头）。
-      table.set_show_header(false);
-      // 行 = 提交（过滤后的）。过滤会把某些提交去掉，所以行号要**重新算**：
-      // 拓扑图里的 `row` 是“未过滤拓扑序里的下标”，不能直接当表行号用。
-      // `rows` 拿到的是 `git_log_` 的**下标**（不拷贝提交本体，见 `filtered_log_indices`）。
-      const auto rows = filtered_log_indices();
-      table.clear_rows();   // 每次重组重建：日志量与过滤条件都会变
-      // 泳道带宽：默认值（28）只够画一条线，而“圆点+线”与首字之间还需要一档空白。
-      table.set_lane_column_width(34.0f);
-      const auto& graph = commit_graph();
-      std::vector<Table::GraphNodeSpec> nodes;
-      std::vector<Table::GraphEdgeSpec> edges;
-      // 行号对齐：拓扑图的 `node.row` 是“**未过滤**拓扑序里的下标”，
-      // 而过滤/仅当前分支会去掉一些提交——直接拿来当表行号会整体错位。
-      //
-      // 映射是**平面数组**（`graph_row → table_row`）而不是 hash→行的 `std::map`：
-      // 两边同序时按下标直填（零哈希、零分配），只有对不上时才退回建表。
-      // （旧写法每帧建一次 `std::map<std::string, size_t>`：200 条就是 200 次
-      // 字符串拷贝 + 树插入，而它唯一的用途是把图的行号换算成表行号。）
-      if (!graph.nodes.empty()) {
-        std::vector<std::size_t> table_row_of_graph(graph.nodes.size(), rows.size());
-        const bool aligned = graph.nodes.size() == git_log_.size();
-        if (aligned) {
-          // 同序：`rows` 里的值就是日志的全局下标，也是图的行号。
-          for (std::size_t index = 0; index < rows.size(); ++index) {
-            table_row_of_graph[rows[index]] = index;
-          }
-        } else {
-          std::unordered_map<std::string_view, std::size_t> row_of_hash;
-          row_of_hash.reserve(rows.size());
-          for (std::size_t index = 0; index < rows.size(); ++index) {
-            row_of_hash.emplace(git_log_[rows[index]].hash, index);
-          }
-          for (std::size_t index = 0; index < graph.nodes.size(); ++index) {
-            const auto found = row_of_hash.find(graph.nodes[index].hash);
-            if (found != row_of_hash.end()) table_row_of_graph[index] = found->second;
-          }
-        }
-        nodes.reserve(rows.size());
-        for (std::size_t index = 0; index < graph.nodes.size(); ++index) {
-          if (table_row_of_graph[index] >= rows.size()) continue;
-          nodes.push_back(Table::GraphNodeSpec{.row = table_row_of_graph[index],
-                                               .lane = graph.nodes[index].lane});
-        }
-        for (const auto& edge : graph.edges) {
-          if (edge.from_row >= table_row_of_graph.size() ||
-              edge.to_row >= table_row_of_graph.size()) {
-            continue;
-          }
-          const std::size_t from_row = table_row_of_graph[edge.from_row];
-          const std::size_t to_row = table_row_of_graph[edge.to_row];
-          // 被过滤掉的行（哨兵 = rows.size()）不能成边：那会在两行真实提交之间
-          // 拉一根“跳过了一堆被隐藏提交”的线，让人以为它们是直系父子。
-          if (from_row >= rows.size() || to_row >= rows.size()) continue;
-          edges.push_back(Table::GraphEdgeSpec{.from_row = from_row,
-                                               .from_lane = edge.from_lane,
-                                               .to_row = to_row,
-                                               .to_lane = edge.to_lane});
-        }
+    // 旧形态是“一行一个 Button + 空格拼起来的字符串”，问题是：提交信息/作者/日期
+    // 挤成一串、**列不对齐**——而日志表恰恰是靠列对齐来扫的。
+    // 之后再改成 `Table` + 应用侧自己算泳道图，但「图行号 ↔ 表行号」的映射、
+    // 选中按 hash 记、滚到底续读这三件事每个应用都得重写一遍（且错法一样），
+    // 所以现在收进框架组件：应用只喂数据、只决定“何时取下一页”。
+    (void)custom<CommitLog>(c, [this](CommitLog& log) {
+      log.set_id("git-log-table");   // e2e 靠它判“中栏日志在不在”
+      git_log_view_ = &log;
+      // ① 数据：整批换 vs 续读追加——按 revision 与条数判断，**不能每帧重设**
+      //（那会每次重组都清空泳道与选中，滚动位置也会被打回顶部）。
+      if (log_view_revision_ != git_log_revision_) {
+        log.set_commits(git_log_);
+        log_view_revision_ = git_log_revision_;
+        log_view_count_ = git_log_.size();
+      } else if (git_log_.size() > log_view_count_) {
+        log.append_commits(std::span<const gbcode::LogEntry>(git_log_).subspan(log_view_count_));
+        log_view_count_ = git_log_.size();
       }
-      table.set_graph(std::move(nodes), std::move(edges));
-      // 行高：全部 1.0（每行都是一笔提交；不再有“为画斜边而占的空行”）。
-      std::vector<float> scales(rows.size(), 1.0f);
-      table.set_row_scales(std::move(scales));
-      // 窄栏压缩优先级：先把哈希/日期让出去，再是作者；提交信息（主列）最后。
+      // ② 列显隐（「显示选项」面板控制）
+      CommitLog::Columns columns;
+      columns.author = log_show_author_.value();
+      columns.date = log_show_date_.value();
+      columns.hash = log_show_hash_.value();
+      log.set_columns_visible(columns);
+      // ③ 筛选：谓词交给组件（行号重排与“丢掉端点被过滤的边”是它的内部契约）。
       //
-      // 为何要显式声明：右栏把日志挤到 380px 宽时，110+130+76 = 316px 全被这三列
-      // 占满，主列只剩十几字（实测：提交信息全变成省略号，而日期/哈希一字不少）。
-      // 下限取“还看得懂”的宽度：日期 96（`2026-11-06 15:04` 约 106，再窄就不如省略）、
-      // 哈希 62（短哈希 7 位 + 一点余量）、作者 76（中文作者三四字）。
-      // 列宽：时间与哈希都 **不许缩略**（`width == min_width` 即压不动）。
-      //
-      // 为何要“压不动”：这两列的内容是**定长**的（`2026-11-17 14:20` 16 字、
-      // 哈希 8 位），缩略后变成 `2026-11-1…` / `7c0b3…`——既看不出时间，
-      // 也认不出提交，这一列等于没了。宁可窄视图触发横向滚动，也不截断它们。
-      //
-      // 宽度按**实测字宽**给，不要估算：
-      // 字号 15 下数字字形宽约 9px，`2026-11-17 14:20`（16 字）要 144px，
-      // 加左右内边距（`kCellPadding × 2` = 24）共 168px；哈希 8 字同理 96px。
-      // （实测教训：先按 6.8px/字 给 136px，结果仍然是 `2026-11-17 1…`——
-      // 估算偏小，而截断后的列看着就像“没设置过宽度”。）
-      // 列显隐（「显示选项」面板控制）：**列定义/色调/行数据三处必须同步**。
-      //
-      // 只改其中一处就会错位：例如只去掉列定义、行数据仍传四个值，
-      // 结果就是“作者列里显示的是时间”。所以下面三者都由同一组开关生成。
-      std::vector<TableColumn> columns;
-      std::vector<Table::CellTone> tones;
-      // 主列始终存在（它是这张表的主题；关掉就只剩元信息）。
-      columns.push_back({.name = "提交信息", .width = 0.0f});
-      tones.push_back(Table::CellTone::Normal);
-      if (log_show_author_.value()) {
-        columns.push_back({.name = "作者", .width = 110.0f, .align = TextAlign::Start,
-                           .min_width = 76.0f, .shrink = 3});
-        tones.push_back(Table::CellTone::Muted);
-      }
-      if (log_show_date_.value()) {
-        columns.push_back({.name = "时间", .width = 172.0f, .align = TextAlign::Start,
-                           .min_width = 172.0f, .shrink = 0});
-        tones.push_back(Table::CellTone::Muted);
-      }
-      if (log_show_hash_.value()) {
-        columns.push_back({.name = "哈希", .width = 100.0f, .align = TextAlign::Start,
-                           .min_width = 100.0f, .shrink = 0});
-        tones.push_back(Table::CellTone::Muted);
-      }
-      table.set_columns(std::move(columns));
-      // 列色调：提交信息主色（用户在看的东西）、其余弱化（背景信息）。
-      // 不这样做就只能全表一个颜色，靠列位置猜重点。
-      table.set_column_tones(std::move(tones));
-      // 行高（= 提交线的纵向间距）。
-      //
-      // 从 24 调到 28 的理由是**图而不是文字**：分支图的斜边要跨越相邻两行，
-      // 行高太矮时曲线只能压在一两个像素里完成横向位移——“换道”看上去就像
-      // 线被撞了一下（实测截图：曲线几乎看不见，只剩一个凸起）。28px 给了曲线
-      // 上下各半行的缓冲，仍能 4 屏看到 ~20 条提交（原来约 23 条）。
-      table.set_row_height(28.0f);
-      for (const std::size_t row_index : rows) {
-        const gbcode::LogEntry& entry = git_log_[row_index];
-        // refs（分支/标签胶囊）拼在提交信息尾部：它是**这条提交的身份装饰**，
-        // 单独开一列会在窄视图里把真正的内容挤没。
-        std::string subject = entry.subject;
-        if (!entry.refs.empty()) {
-          std::string refs;
-          for (const auto& ref : entry.refs) refs += " [" + ref + "]";
-          subject += refs;
-        }
-        std::vector<std::string> cells{std::move(subject)};
-        if (log_show_author_.value()) cells.push_back(entry.author);
-        if (log_show_date_.value()) cells.push_back(entry.date);
-        if (log_show_hash_.value()) cells.push_back(entry.short_hash);
-        table.add_row(std::move(cells));
-      }
-      // 选中行与左栏的“当前提交”同源（同一条高亮，不是两个独立状态）。
-      if (!git_selected_hash_.empty()) {
-        for (std::size_t index = 0; index < rows.size(); ++index) {
-          if (git_log_[rows[index]].short_hash == git_selected_hash_) {
-            table.set_selected_row(index);
-            break;
-          }
-        }
-      }
-      // 点行 = 看这条提交的详情。行下标就是 `rows` 下标（行 = 提交，无偏移）。
-      table.set_on_row_click([this, rows](std::size_t row) {
-        if (row < rows.size()) show_commit(git_log_[rows[row]]);
+      // ⚠ 必须给**签名**：声明式每帧重组都会重新交一份闭包，而组件按签名去重。
+      // 不给签名的后果是每帧全表重排（2054 条实测约 4ms/帧，帧耗时直接翻倍）。
+      log.set_filter([this](const gbcode::LogEntry& commit) { return log_entry_visible(commit); },
+                     std::format("{}|{}|{}|{}", log_filter_text_.value(),
+                                 log_filter_author_.value(), log_filter_days_.value(),
+                                 git_log_.empty() ? std::string{} : git_log_.front().date));
+      // ④ 分页：滚到底 → 置意图（**不在回调里取数**：渲染/派发期起子进程会崩）
+      log.set_has_more(git_log_has_more_);
+      log.set_loading(git_log_paging_);
+      log.set_on_need_more([this] {
+        if (git_log_has_more_ && !git_log_paging_) git_log_page_wanted_ = true;
       });
+      // ⑤ 选中与激活
+      log.set_selected_hash(git_selected_hash_);
+      log.set_on_activate([this](const gbcode::LogEntry& commit) { show_commit(commit); });
     }, {.grow = true, .id = "git-log-host"});
     // 给 e2e 用的断言面：当前可见行区间（“表格真的在显示数据”而非空壳）。
     (void)text(c, [this] {
@@ -1064,116 +948,56 @@ b.set_label(std::format("{}{}  {}  {}", tag.annotated ? "⚑" : "  ", tag.name,
     }
     return false;
   }
-  auto CodeEditorPage::filtered_log_indices() const -> std::vector<std::size_t> {
+  /// 单条提交是否通过**字段筛选**（文本 / 作者 / 日期）。
+  ///
+  /// ⚠ 这里**不含**「分支」与「仅当前分支」：那两个是**取数范围**（`git_log_ref_`），
+  /// 在读日志时就作用掉了。用「读完列表再按泳道号筛」实现过一次——道号是绘制层
+  /// 的分配结果，“道 0 = 当前分支”只在恰好看 HEAD 那条时成立（`--all` 下首行
+  /// 往往不是 HEAD），而且它与「滚到底继续取」冲突：分页边界之后的提交还没到，
+  /// 集合判定就无从谈起。改成按 ref 读，两件事一起解决。
+  auto CodeEditorPage::log_entry_visible(const gbcode::LogEntry& entry) const -> bool {
     const std::string needle = std::string(st::trim(log_filter_text_.value()));
-    const bool current_only = log_filter_current_branch_.value();
-    // 作者 / 日期两个筛选（IDEA 工具栏同形）。
+    if (!needle.empty()) {
+      const bool hit = entry.subject.find(needle) != std::string::npos ||
+                       entry.author.find(needle) != std::string::npos ||
+                       entry.short_hash.find(needle) != std::string::npos;
+      if (!hit) return false;
+    }
     const std::string author_needle = std::string(st::trim(log_filter_author_.value()));
+    if (!author_needle.empty() && !contains_ci(entry.author, author_needle)) return false;
     const int days = log_filter_days_.value();
-    // 日期筛选的**最早可接受前缀**（`YYYY-MM-DD`）：
-    //
-    // `entry.date` 是 `YYYY-MM-DD HH:MM`，ISO 格式的**字典序等于时间序**，
-    // 所以直接字符串比较就能筛“最近 N 天”，不必解析时间戳也不用引入时区
-    // （提交时间本就是作者本地时间，而用户要的是“最近几天”这类粗粒度）。
-    std::string earliest_date{};
     if (days > 0) {
-      // 用 `git` 给的同口径时间：取日志里最新一条的日期作为“今天”，
-      // 而不是系统时钟——否则**在旧仓库上导出快照/离线看历史**时，
-      // “最近 7 天”会变成空列表（实测代价：看着像“日志坏了”）。
-      // 最新一条不在头部时不猜：直接用系统日期（正常仓库都满足）。
+      // 日期筛选用**最早可接受前缀**（`YYYY-MM-DD`）：`entry.date` 是
+      // `YYYY-MM-DD HH:MM`，ISO 格式的字典序等于时间序，所以字符串比较就够。
+      //
+      // “今天”取**日志里最新一条**的日期而不是系统时钟：在旧仓库上离线看历史时，
+      // 用系统时钟会把“最近 7 天”筛成空列表（看着像“日志坏了”）。
       std::string newest = git_log_.empty() ? std::string{} : git_log_.front().date;
+      std::string earliest;
       if (newest.size() >= 10) {
         newest.resize(10);
-      } else {
-        const auto now = std::chrono::system_clock::now();
-        const std::time_t stamp = std::chrono::system_clock::to_time_t(now);
-        std::tm local{};
-#ifdef _WIN32
-        localtime_s(&local, &stamp);
-#else
-        localtime_r(&stamp, &local);
-#endif
-        newest = std::format("{:04d}-{:02d}-{:02d}", local.tm_year + 1900, local.tm_mon + 1,
-                             local.tm_mday);
+        std::tm base{};
+        base.tm_year = std::stoi(newest.substr(0, 4)) - 1900;
+        base.tm_mon = std::stoi(newest.substr(5, 2)) - 1;
+        base.tm_mday = std::stoi(newest.substr(8, 2)) - days;
+        base.tm_hour = 12;   // 正午基准：避开夏令时/零点进位边界
+        std::mktime(&base);
+        earliest = std::format("{:04d}-{:02d}-{:02d}", base.tm_year + 1900, base.tm_mon + 1,
+                               base.tm_mday);
       }
-      // 回退 N 天：用 `struct tm` 做日历运算（跨月/跨年自动进位，不用手写月末表）。
-      std::tm base{};
-      base.tm_year = std::stoi(newest.substr(0, 4)) - 1900;
-      base.tm_mon = std::stoi(newest.substr(5, 2)) - 1;
-      base.tm_mday = std::stoi(newest.substr(8, 2)) - days;
-      base.tm_hour = 12;   // 正午基准：避开夏令时/零点进位边界
-      std::mktime(&base);
-      earliest_date = std::format("{:04d}-{:02d}-{:02d}", base.tm_year + 1900, base.tm_mon + 1,
-                                  base.tm_mday);
-    }
-    // **分支筛选**（点分支列表设的那个）：按 hash 集合判，不看泳道号。
-    //
-    // 为何不能用泳道：泳道号是绘制层的分配结果，“道 0 = 当前分支”只在
-    // 恰好看 HEAD 那条时成立；用户点的是**任意一条**分支（包括远程分支），
-    // 正确的集合是 `git rev-list <ref>`。
-    const std::string& branch_ref = log_filter_branch_.value();
-    const bool by_branch = !branch_ref.empty() && !log_filter_branch_commits_.empty();
-    // 分支集合用**视图**建一次（不拷贝 200 个 40 位 hash 字符串——
-    // 旧实现是 `std::set<std::string>`：200 次分配 + 树查找）。
-    std::vector<std::string_view> branch_hashes;
-    if (by_branch) {
-      branch_hashes.reserve(log_filter_branch_commits_.size());
-      for (const std::string& hash : log_filter_branch_commits_) branch_hashes.emplace_back(hash);
-      std::ranges::sort(branch_hashes);
-    }
-    // “仅当前分支”的判据：**拓扑图里道号 0**。
-    //
-    // 道 0 的定义就是“从 HEAD 一路走第一个父提交的那条线”（见 `git_graph.cpp`），
-    // 也就是当前分支本身，所以它天然是“当前分支上的提交”这个集合。
-    // 道号要从未过滤的图里查（过滤后的行号已经重排过）。
-    //
-    // 用**平面数组**而不是 hash→lane 的 `std::map`：`LogEntry` 的 hash 是 40 位定长，
-    // 而 `git_log_` 与 `git_graph_.nodes` 在正常路径下**同序同长**（两者都是
-    // `--all --topo-order` 的同一份输出）。先试按下标直取，只有真的对不上
-    // （`ref` 变了、图被裁过）才退回建表。
-    std::unordered_map<std::string_view, std::size_t> lane_of_hash;
-    if (current_only) {
-      bool aligned = git_graph_.nodes.size() == git_log_.size();
-      for (std::size_t index = 0; aligned && index < git_log_.size(); ++index) {
-        if (git_graph_.nodes[index].hash != git_log_[index].hash) aligned = false;
-      }
-      if (!aligned) {
-        lane_of_hash.reserve(git_graph_.nodes.size());
-        for (const auto& node : git_graph_.nodes) lane_of_hash.emplace(node.hash, node.lane);
+      if (!earliest.empty() && entry.date.size() >= 10 &&
+          entry.date.compare(0, 10, earliest) < 0) {
+        return false;
       }
     }
+    return true;
+  }
+
+  auto CodeEditorPage::filtered_log_indices() const -> std::vector<std::size_t> {
     std::vector<std::size_t> out;
     out.reserve(git_log_.size());
     for (std::size_t index = 0; index < git_log_.size(); ++index) {
-      const gbcode::LogEntry& entry = git_log_[index];
-      if (by_branch &&
-          !std::ranges::binary_search(branch_hashes, std::string_view(entry.hash))) {
-        continue;
-      }
-      if (current_only) {
-        std::size_t lane = 0;
-        if (lane_of_hash.empty()) {
-          lane = index < git_graph_.nodes.size() ? git_graph_.nodes[index].lane : 1U;
-        } else {
-          const auto found = lane_of_hash.find(entry.hash);
-          if (found == lane_of_hash.end()) continue;
-          lane = found->second;
-        }
-        if (lane != 0) continue;
-      }
-      if (!needle.empty()) {
-        const bool hit = entry.subject.find(needle) != std::string::npos ||
-                         entry.author.find(needle) != std::string::npos ||
-                         entry.short_hash.find(needle) != std::string::npos;
-        if (!hit) continue;
-      }
-      if (!author_needle.empty() && !contains_ci(entry.author, author_needle)) continue;
-      // 日期筛选：字典序前缀比较（见上面的 `earliest_date` 说明）。
-      if (!earliest_date.empty() && entry.date.size() >= 10 &&
-          entry.date.compare(0, 10, earliest_date) < 0) {
-        continue;
-      }
-      out.push_back(index);
+      if (log_entry_visible(git_log_[index])) out.push_back(index);
     }
     return out;
   }
@@ -1256,7 +1080,9 @@ b.set_label(std::format("{}{}  {}  {}", tag.annotated ? "⚑" : "  ", tag.name,
             (void)custom<Text>(c, [this](Text& t) {
               t.set_id("git-commit-meta");
               // 哈希在前（它是身份，扫一眼就知道是哪笔），作者与日期随后。
-              t.set_content(std::format("{} · {} · {}", git_selected_hash_,
+              // 短哈希 8 位：完整 40 位在这里会把作者与日期挤出可见区。
+              t.set_content(std::format("{} · {} · {}",
+                                        git_selected_hash_.substr(0, 8),
                                         git_selected_author_, git_selected_date_));
               t.set_tone(Tone::Muted);
               t.set_font_size(12.0f);
@@ -1497,18 +1323,8 @@ b.set_label(std::format("{}{}  {}  {}", tag.annotated ? "⚑" : "  ", tag.name,
       status_.set("先选中一条提交，再 cherry-pick");
       return;
     }
-    // 拿完整 hash：`git_selected_hash_` 存的是 8 位短哈希（展示用），
-    // 而 `git cherry-pick` 接受短哈希也能工作——但从日志里取完整值更稳
-    //（目标仓巨大时 8 位在极端情况下可能不唯一）。
-    std::string ref = git_selected_hash_;
-    for (const gbcode::LogEntry& entry : git_log_) {
-      if (entry.short_hash == git_selected_hash_) {
-        ref = entry.hash;
-        break;
-      }
-    }
-    ask_write({.op = gbcode::WriteOp::CherryPick, .ref = ref},
-              std::format("Cherry-pick 提交 {}", git_selected_hash_),
+    ask_write({.op = gbcode::WriteOp::CherryPick, .ref = git_selected_hash_},
+              std::format("Cherry-pick 提交 {}", git_selected_hash_.substr(0, 8)),
               "会在当前分支上**新建一笔提交**；冲突时仓库进入 cherry-pick 状态（可继续/跳过/中止）。");
   }
 
@@ -1621,48 +1437,27 @@ b.set_label(std::format("{}{}  {}  {}", tag.annotated ? "⚑" : "  ", tag.name,
   }
 
 
-  /// 按分支筛日志（**不检出**，见头文件里的取舍说明）。
+  /// 按分支筛日志（**不检出**）：切**取数范围**，由泵按新 ref 重读。
+  ///
+  /// 为何是“重读数据”而不是“读完再过滤”：分支的提交集合是 `git rev-list <ref>`，
+  /// 而列表是**分页**的——本地只装载了前几页，用本地集合过滤会把“还没取到的
+  /// 那条分支的提交”全判成不命中（实测：点 `origin/dev-finops` → 日志空，
+  /// 而状态栏说 252 条提交）。按 ref 读就没有这个问题，且与「滚到底继续取」同源。
   void CodeEditorPage::filter_log_by_branch(const gbcode::BranchInfo& branch) {
     const std::string ref = branch.name;
-          // 再点同一条 = 取消（筛选开关的常见词形，与侧栏视图按钮一致）。
-      if (log_filter_branch_.value() == ref) {
-        clear_log_branch_filter();
-        // 回到“全部提交”的范围：**同步**重读（与筛选时同一做法）。
-        //
-        // 为何不用 `git_log_loaded_ = false` 走异步泵：那会留下一帧“筛选已取消、
-        // 但列表还是旧数据”的中间态（实测：标题写 master、第一行却是别的分支的提交）。
-        // 同步读 200 条实测 ~100 ms，代价可以接受。
-        //
-        // 日志与拓扑**一条命令拿齐**（`read_log_and_graph`）：分别调
-        // `read_log` 与 `read_commit_graph` 会把同一段历史读两遍。
-        auto both = gbcode::read_log_and_graph(workspace_, 200);
-        git_log_ = std::move(both.log);
-        git_graph_ = std::move(both.graph);
-        status_.set("日志：已取消分支筛选");
-        return;
-      }
-    const std::vector<std::string> commits =
-        gbcode::read_branch_commits(workspace_, ref, git_log_.size() + 200U);
-    if (commits.empty()) {
-      // 读不到就不改状态（而不是“筛成空列表”让用户以为那条分支没提交）。
-      status_.set(std::format("日志：读不到分支 {}", gbcode::short_branch_name(branch)));
+    // 再点同一条 = 取消。
+    if (log_filter_branch_.value() == ref) {
+      clear_log_branch_filter();
+      log_filter_current_branch_.set(false);
+      reload_log(std::string{});
+      status_.set("日志：已取消分支筛选");
       return;
     }
-    log_filter_branch_commits_ = commits;
     log_filter_branch_.set(ref);
-    // 两个筛选**二选一**：“仅当前分支”开关与“具体某条分支”表达的是同一件事，
-    // 同时生效会让结果变成两者的交集（用户看到的是“点了一条分支却没几条提交”）。
+    // 两个筛选**二选一**：“仅当前分支”与“具体某条分支”表达同一件事，
+    // 同时生效会让结果变成交集（用户看到的是“点了一条分支却没几条提交”）。
     log_filter_current_branch_.set(false);
-
-    // ⚠ **必须重新读日志**，不能只靠本地已加载的那批（默认 200 条 `--all`）。
-    // 实测：点 `origin/dev-finops`（它的提交全在 200 条之外）→ 本地集合里一个
-    // 都不命中 → 日志表空、而状态栏说“252 条提交”。用户看到的是“这条分支没提交”。
-    // `read_log` 支持 `ref` 参数，直接按该分支重取就是正确范围。
-    auto both = gbcode::read_log_and_graph(workspace_, 200, ref);
-    git_log_ = std::move(both.log);
-    git_graph_ = std::move(both.graph);
-    status_.set(std::format("日志：只看 {}（{} 条提交）",
-                            gbcode::short_branch_name(branch), git_log_.size()));
+    reload_log(ref);
   }
 
   void CodeEditorPage::clear_log_branch_filter() {
@@ -1670,21 +1465,50 @@ b.set_label(std::format("{}{}  {}  {}", tag.annotated ? "⚑" : "  ", tag.name,
     log_filter_branch_commits_.clear();
   }
 
+  /// 重读日志（换 ref / 清筛选时用）。
+  ///
+  /// **同步**读首屏（一页的量，实测 300 条约 350ms；大仓也在这个量级），
+  /// 因为异步会留一帧“筛选已改、列表还是旧数据”的中间态——那正是旧实现
+  /// 那个「标题写 master、第一行却是别的分支」缺陷的形态。
+  void CodeEditorPage::reload_log(const std::string& ref) {
+    git_log_ref_ = ref;
+    gbcode::LogPage page = gbcode::read_log_page(workspace_, ref, 0, gbcode::kLogPageRows);
+    git_log_ = std::move(page.log);
+    git_log_has_more_ = page.has_more;
+    git_log_paging_ = false;
+    git_log_page_wanted_ = false;
+    // 换了取数范围：把最近的详情预热进缓存（与首次装载同一条路）。
+    (void)gbcode::prefetch_recent_details(workspace_, git_log_, gbcode::kDetailPrefetchRows);
+    ++git_log_revision_;
+    git_revision_.set(git_revision_.value() + 1);
+  }
 
   /// 查看一个提交：与它的**父提交**逐文件并列对比（首个提交则与空树比）。
   void CodeEditorPage::show_commit(const gbcode::LogEntry& entry) {
-    git_selected_hash_ = entry.short_hash;
-    auto copy = entry;
-    const std::string diff = gbcode::read_commit_detail(workspace_, copy);
+    // 选中按 **完整 hash** 记（列表按它反推行号；短 hash 只用于展示）。
+    git_selected_hash_ = entry.hash;
+    // 详情走 **LRU 缓存**（默认 100 条）：用户反复点同几条时不重复起 `git show`。
+    // 刷新日志后已把最近一批预热进去（`prefetch_recent_details`），首次点击即命中。
+    const std::string hash = entry.hash;
+    const std::size_t hits_before = gbcode::detail_cache().hits();
+    const std::int64_t started_ms = st::time::now_ms();
+    const st::git::CommitDetail detail = gbcode::detail_cache().get_or_load(workspace_, hash);
+    // 只在**未命中**时记账：命中是零成本的正常路径，不必每点一次打一行日志
+    // （而“未命中却很快”反而需要一眼看见——那意味着缓存根本没在起作用）。
+    if (gbcode::detail_cache().hits() == hits_before) {
+      st::log::out("[gbcode] 提交详情未命中缓存：{}（{} ms，缓存 {}/{} 条）\n",
+                   hash.substr(0, 8), st::time::now_ms() - started_ms,
+                   gbcode::detail_cache().size(), gbcode::detail_cache().capacity());
+    }
     std::size_t added = 0;
     std::size_t removed = 0;
-    for (const auto& [path, plus, minus] : copy.files) {
+    for (const auto& [path, plus, minus] : detail.files) {
       (void)path;
       added += plus;
       removed += minus;
     }
     // 增删总量另行保存：它属于**统计层**，不属于标题（见上面的说明）。
-    git_selected_stat_ = {.files = copy.files.size(), .added = added, .removed = removed};
+    git_selected_stat_ = {.files = detail.files.size(), .added = added, .removed = removed};
     // 标题 = **提交信息原文**（它回答“这笔提交干了什么”）。
     //
     // 为什么不能拼上 hash/统计：那些是**另一类信息**（身份与体量），
@@ -1695,10 +1519,10 @@ b.set_label(std::format("{}{}  {}  {}", tag.annotated ? "⚑" : "  ", tag.name,
     git_selected_author_ = entry.author;
     git_selected_date_ = entry.date;
     // 完整提交信息（含正文）：详情栏按 Markdown 渲它。
-    // 为空时回退到 subject（`write_args`/假数据路径可能没填 message）。
-    git_commit_message_ = copy.message.empty() ? entry.subject : copy.message;
+    // 为空时回退到 subject（空提交/根提交可能没有正文）。
+    git_commit_message_ = detail.message.empty() ? entry.subject : detail.message;
     // 文件清单存下来（渲染期只消费）：它是“看具体改动”的入口。
-    git_commit_files_ = copy.files;
+    git_commit_files_ = detail.files;
     status_.set("提交 " + entry.short_hash + "：" + entry.subject.substr(0, 40));
   }
 

@@ -222,18 +222,20 @@ ST_TEST(table_lane_metrics_match_reference_proportions) {
   ST_CHECK(max_row_width <= 14);
 }
 
-/// **跨多行的换道曲线也只在靠近终点那一小段弯**（三段模型的核心）。
+/// **弯段贴父提交那一端**：长边（跨多行换道）的拐点必须落在**终点（父）侧**
+/// 的一个行距内，而不是起点（子）侧。
 ///
-/// ## 这条守的是一个“看不见”的缺陷
+/// ## 为何这样定（2026-11-29 用户报“线重叠”）
 ///
-/// 若把整条边画成一条贝塞尔（手柄按跳距或按行高都算错），跨多行时曲线会被
-/// 拉成一条贯穿全程的缓斜线——而参照实测：“弯曲段长度固定在约 0.55 行高，
-/// 与跨了几行无关，多出来的距离全归到终点侧竖直段”。
+/// 边的 `from` 是**子提交**、`to` 是**父提交**。旧实现把弯段画在子侧，
+/// 于是 3 条边汇到同一个父时（`(0,0)→(4,0)`、`(1,2)→(4,0)`、`(2,3)→(4,0)`）
+/// 它们全在 **lane 0 的同一段纵坐标区间**里走——两条直的 + 一条弯的叠成一条，
+/// 看不出到底是几支。改到父侧后，每条边只在“父那一行”里汇集。
 ///
-/// 实测过两种错法（都红）：
-/// · `handle = span × 0.5`：跨度 180px 时 0.5 行处只走 **6%**（参照 ≥50%）；
-/// · `handle = 0.31 × 行高`：两个手柄加起来才占跨度 12%，同样是缓斜线。
-ST_TEST(table_lane_curve_bends_within_one_row_even_for_long_edges) {
+/// ⚠ 旧用例（`…bends_within_one_row_even_for_long_edges`）用的是**旧语义**
+/// （断言 1 行处已完成换道）——它也守过真缺陷（斜跨全长的缓斜线），
+/// 但方向错了。本用例把判据翻到父侧，同时保留“必须在一个行距内完成”这条。
+ST_TEST(table_lane_curve_bends_at_the_parent_end) {
   const Theme theme = Theme::dark();
   std::vector<TableColumn> columns{TableColumn{.name = "提交信息", .width = 300.0f}};
   Table table(std::move(columns));
@@ -268,20 +270,20 @@ ST_TEST(table_lane_curve_bends_within_one_row_even_for_long_edges) {
   const double at_one_row = progress_at_row(1.0F);
   const double at_two_rows = progress_at_row(2.0F);
   const double at_four_rows = progress_at_row(4.0F);
-  st::log::out(
-      "[table] 跨5行边：0.5行→{:.2f}  1行→{:.2f}  2行→{:.2f}  4行→{:.2f}\n", at_half_row,
-      at_one_row, at_two_rows, at_four_rows);
-  for (const double value : {at_half_row, at_one_row, at_two_rows, at_four_rows}) {
+  const double at_five_rows = progress_at_row(5.0F);
+  st::log::out("[table] 跨5行边（父侧拐）：0.5行→{:.2f}  1行→{:.2f}  2行→{:.2f}  4行→{:.2f}  5行→{:.2f}\n",
+               at_half_row, at_one_row, at_two_rows, at_four_rows, at_five_rows);
+  for (const double value : {at_half_row, at_one_row, at_two_rows, at_four_rows, at_five_rows}) {
     ST_REQUIRE(value > -0.5);
   }
 
-  // 弯曲段在 0.06H + 0.92H = 0.98 行高内完成 ⇒ 1 行处应已基本贴住。
-  // （旧错法：按跳距取手柄时 1 行处只有 ~0.19。）
-  ST_CHECK(at_half_row >= 0.25);
-  ST_CHECK(at_one_row >= 0.90);
-  // 之后全部是竖直段（贴住目标道，不再动）。
-  ST_CHECK(at_two_rows >= 0.95);
-  ST_CHECK(at_four_rows >= 0.95);
+  // ① **前四个行距全部留在原道**（拐点不许在子侧）：旧实现这里是 0.98。
+  ST_CHECK(at_half_row <= 0.10);
+  ST_CHECK(at_one_row <= 0.10);
+  ST_CHECK(at_two_rows <= 0.10);
+  ST_CHECK(at_four_rows <= 0.10);
+  // ② **到父那一行才拐到目标道**（弯曲在一个行距内完成）。
+  ST_CHECK(at_five_rows >= 0.90);
 }
 
 /// **节点尺寸自检（量尺基准用例）**：把节点直径钉在参照口径上（10~11px）。

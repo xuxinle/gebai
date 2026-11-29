@@ -126,6 +126,8 @@ namespace gbcode_ui {
     // 主动探一次（`refresh_git` 会消费 `git_first_probe_`，不写状态栏盖掉打开反馈）。
     if (git_first_probe_ && !workspace_.empty() && !git_probed_) refresh_git();
     ensure_git_log();
+    // 分页续读：滚到底之后的下一次泵就把下一页读进来（回调只置了意图）。
+    ensure_git_log_page();
     // `--open`：首帧之后打开（见 `set_pending_open_path` 的说明）。
     flush_pending_open();
     ensure_diff();

@@ -1256,6 +1256,45 @@ void CodeEditorPage::load_active_text() {
     status_.set(std::format("Git：{}{} · {} 项变更", git_.branch, flow, git_.changes.size()));
   }
 
+  /// 取下一页提交（帧首泵；**接续**已装载的那批）。
+  ///
+  /// ## 为什么必须分页
+  ///
+  /// 一次读完整个历史在真实仓库上是上万条：`git log` 本身只要 ~400ms（与条数
+  /// 几乎无关），但**解析 + 建行 + 画图**是线性的，界面会卡住的不是 git 而是我们。
+  /// 而用户实际只看得到前几十屏，所以首屏取一页、滚到底再取——实测 300 条/页
+  /// 在 7600 条的仓库上每次取数都在 350ms 量级（不随页数变慢）。
+  ///
+  /// ## 为什么在帧首泵而不在滚动回调里
+  ///
+  /// 滚动回调跑在**事件派发栈**上：那里起子进程会 fork + 阻塞读管道，而任何
+  /// 重入（状态 set 触发同步重组）都会踩坏声明式树（`ensure_git_log` 的头注释
+  /// 记着同一个坑：实测崩点就在渲染期/派发期的同步 git 读）。
+  /// 所以回调只置 `git_log_page_wanted_`，读在这里落地。
+  void CodeEditorPage::ensure_git_log_page() {
+    if (!git_log_page_wanted_ || git_log_paging_ || !git_log_has_more_) return;
+    if (workspace_.empty()) return;
+    git_log_page_wanted_ = false;
+    git_log_paging_ = true;
+    gbcode::LogPage page =
+        gbcode::read_log_page(workspace_, git_log_ref_, git_log_.size(), gbcode::kLogPageRows);
+    git_log_paging_ = false;
+    if (page.log.empty()) {
+      // 读不到（或真的到头了）：如实收尾，别让滚动回调反复触发。
+      git_log_has_more_ = false;
+      status_.set(std::format("日志：已到底（{} 条提交）", git_log_.size()));
+      return;
+    }
+    git_log_.insert(git_log_.end(), std::make_move_iterator(page.log.begin()),
+                    std::make_move_iterator(page.log.end()));
+    git_log_has_more_ = page.has_more;
+    // 追加**不改** `git_log_revision_`：列表控件按条数差走「只追加」那条路
+    //（前页的泳道与选中都不该重算）。
+    git_revision_.set(git_revision_.value() + 1);
+    status_.set(std::format("日志：已装载 {} 条提交{}", git_log_.size(),
+                            git_log_has_more_ ? "（继续下滑加载更多）" : "（已到底）"));
+  }
+
   /// 同步版（无调度器时的退路，行为与旧实现逐行一致）。
   void CodeEditorPage::refresh_git_sync() {
     const bool write_status = !git_first_probe_;
@@ -1468,17 +1507,38 @@ void CodeEditorPage::load_active_text() {
     tasks->run_async([this, tasks, workspace](std::stop_token) {
       // 后台只算数据（纯 git 子进程，不碰 UI 树）。
       gbcode::LogSnapshot snapshot = gbcode::read_log_snapshot(workspace);
-      // 回主线程落地（`snapshot` 是局部变量，移动进去）。
+      // 预热名单要先拍下来（`snapshot.log` 马上会被移交给主线程）。
+      const std::vector<gbcode::LogEntry> prefetch_list = gbcode::recent_detail_targets(
+          snapshot.log, gbcode::kDetailPrefetchRows);
+      // ⚠ **先把日志交给主线程，再预热详情**。
+      //
+      // 旧写法把预热排在 `post_ui` 之前，实测后果：预热 60 条要 ~0.9 秒，
+      // 而列表要等它做完才显示——界面上一行提交都没有（写着“（没有提交，或
+      // 读取失败）”），而状态栏说“已装载 300 条”。列表是用户要看的东西，
+      // 不能给它垫一个“可选的加速步骤”。
       tasks->post_ui([this, snapshot = std::move(snapshot)]() mutable {
         adopt_git_log(std::move(snapshot));
       });
+      // 预热详情缓存：用户看的几乎总是最上面那几条，提前读进 LRU，
+      // 第一次点击就是命中（零等待）。缓存自身带锁，主线程读是安全的。
+      const std::size_t prefetched =
+          gbcode::prefetch_recent_details(workspace, prefetch_list, prefetch_list.size());
+      if (prefetched > 0U) {
+        st::log::out("[gbcode] 已预热 {} 条提交详情（LRU 容量 {}）\n", prefetched,
+                     gbcode::detail_cache().capacity());
+      }
     });
   }
 
   /// 把一批 git 快照落到成员上（**主线程**；只有 `ensure_git_log` 与退路会调）。
   void CodeEditorPage::adopt_git_log(gbcode::LogSnapshot snapshot) {
-  git_log_ = std::move(snapshot.log);
-  git_graph_ = std::move(snapshot.graph);
+    git_log_ = std::move(snapshot.log);
+    git_log_has_more_ = snapshot.has_more;
+    git_log_ref_.clear();
+    git_log_paging_ = false;
+    git_log_page_wanted_ = false;
+    // 整批换了：自增版本号让列表控件**重设**（而不是按条数差当作续读）。
+    ++git_log_revision_;
     git_branches_ = std::move(snapshot.branches);
     git_tags_ = std::move(snapshot.tags);
     git_remotes_ = std::move(snapshot.remotes);
@@ -1502,7 +1562,12 @@ void CodeEditorPage::load_active_text() {
 
   /// 同步版（无调度器时的退路，行为与旧实现逐行一致）。
   void CodeEditorPage::load_git_log_sync() {
-    adopt_git_log(gbcode::read_log_snapshot(workspace_));
+    gbcode::LogSnapshot snapshot = gbcode::read_log_snapshot(workspace_);
+    // 退路也要预热（同一份数据、同一条路径），否则单测/嵌入式环境的点击体验
+    // 与正式路径不一致——而那会让“为什么测试里不卡”与“为什么这里卡”互相套不上去。
+    (void)gbcode::prefetch_recent_details(workspace_, snapshot.log,
+                                         gbcode::kDetailPrefetchRows);
+    adopt_git_log(std::move(snapshot));
   }
 
 
@@ -2096,6 +2161,9 @@ void CodeEditorPage::load_active_text() {
     git_remotes_.clear();
     git_stashes_.clear();
     git_ = gbcode::RepoSnapshot{};
+    // **详情缓存也清**：缓存的 key 含 cwd（所以旧条目不会被误命中），但它们会
+    // 占着容量直到被淘汰 —— 切仓库时用户不会再点到旧仓库的提交，留着只是浪费。
+    gbcode::detail_cache().clear();
     // 立即重探测一次新工作区的 git 状态（不再等首帧/手动点按钮）；
     // refresh_git 内部会 `git_revision_.set(...)` 触发重组，变更面板跟着刷新。
     refresh_git();

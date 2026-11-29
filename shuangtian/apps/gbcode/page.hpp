@@ -25,10 +25,12 @@
 #include "page_data.hpp"
 #include "session_store.hpp"
 #include "st/core/async.hpp"  // Tasks（慢内容异步排版的调度器）
+#include "st/core/time.hpp"   // `now_ms`（性能日志的时间基准）
 #include "st/search/search.hpp"  // 工作区文件枚举/内容搜索基础库
 #include "st/ui/components/basic.hpp"
 #include "st/ui/components/code_editor.hpp"
 #include "st/ui/components/command_palette.hpp"
+#include "st/ui/components/commit_log.hpp"
 #include "st/ui/components/diff_view.hpp"
 #include "st/ui/components/feedback.hpp"
 #include "st/ui/components/input.hpp"
@@ -483,17 +485,31 @@ struct CodeEditorPage : Component {
   State<std::size_t> bottom_tab_{static_cast<std::size_t>(BottomSlot::Terminal)};
   /// 日志/分支已读（帧首泵读；git 操作后置 false 重读）。
   bool git_log_loaded_{false};
-  /// **正在后台读**（防止把同一个读任务每帧重复提交）。
+  /// **正在后台读首屏**（防止把同一个读任务每帧重复提交）。
   bool git_log_loading_{false};
   /// 需要读日志（Git 标签可见或状态栏入口点过；泵里消费）。
   bool git_log_wanted_{false};
+  /// 当前已装载的提交（列表的**唯一真值源**；泳道图由 `CommitLog` 自己维护）。
   std::vector<gbcode::LogEntry> git_log_{};
-  /// **拓扑图**（从 `rev-list --parents` 自算）：日志表泳道图的**唯一**真值源。
-  gbcode::CommitGraph git_graph_{};
-  /// 拓扑图的只读访问（`build_*` 与测试用；未读到时返回空图）。
-  [[nodiscard]] auto commit_graph() const -> const gbcode::CommitGraph& { return git_graph_; }
+  /// 首屏之后还有没有更多（由 `LogSnapshot::has_more` 给）。
+  bool git_log_has_more_{false};
+  /// **正在取下一页**（防滚动回调连发多次取数）。
+  bool git_log_paging_{false};
+  /// 要取下一页的意图（帧首泵消费——渲染期起子进程会崩）。
+  bool git_log_page_wanted_{false};
+  /// 当前分页范围（切分支/清筛选时重置）。
+  std::string git_log_ref_{};
+  /// 当前列表控件的裸指针（每帧重组重建；只在事件回调那一帧有效——
+  /// 回调体只能写标志，不能直接改它的行数据）。
+  st::ui::CommitLog* git_log_view_{nullptr};
+  /// `git_log_` 的版本号（整批换数据时自增；续读靠条数差判）。
+  std::size_t git_log_revision_{0};
+  /// 控件上次装载的版本/条数（判“要不要重设 / 只追加”）。
+  std::size_t log_view_revision_{static_cast<std::size_t>(-1)};
+  std::size_t log_view_count_{0};
   std::vector<gbcode::BranchInfo> git_branches_{};
-  /// 选中的提交（详情摘要与高亮用）。
+  /// 选中的提交（**完整 hash**：详情/cherry-pick/选中高亮三处共用，
+  /// 列表控件按它反推行号——短 hash 只用于展示）。
   std::string git_selected_hash_{};
   State<std::string> git_commit_summary_{};
   /// 选中提交的**增删总量**（详情栏右缘那一行）。
@@ -1265,11 +1281,15 @@ auto open_recent(const std::string& path) -> void;
     /// 过滤后的日志（提交信息 / 作者 / 日期 / 分支四个条件都作用在同一条上）。
   ///
   /// 返回的是 `git_log_` 里的**下标**而不是拷贝：这个函数在重组时每帧要调两次
-  /// （表格一次 + e2e 断言面一次），而 200 条日志的 `LogEntry` 带 hash/标题/作者/
+  /// （表格一次 + e2e 断言面一次），而 300 条日志的 `LogEntry` 带 hash/标题/作者/
   /// 日期/refs 五个字符串——拷贝一份就是上千次分配。而调用方要的只是
-  /// “这一行是哪笔提交”。返回下标就退化成一串 `size_t`（与 IDEA 的
-  /// `VcsLogFilterCollection` → `List<CommitId>` 同一思路：过滤产出引用，不产值）。
+  /// “这一行是哪笔提交”。
+  ///
+  /// ⚠ 行号映射（图行号 ↔ 表行号）**不在应用层做**：过滤会改行号，而泳道图按行号
+  /// 画——那套映射现在是 `CommitLog` 的内部契约（见 `st/ui/components/commit_log.hpp`）。
   auto filtered_log_indices() const -> std::vector<std::size_t>;
+  /// 单条提交是否通过**字段筛选**（文本/作者/日期；不含分支——那是取数范围）。
+  [[nodiscard]] auto log_entry_visible(const gbcode::LogEntry& entry) const -> bool;
 
 
   /// 右栏：**选中提交的内容**（元信息 + 汇总 + 文件清单；点文件开并列差异）。
@@ -1760,6 +1780,12 @@ auto shutdown() -> void;
 
   /// 同步读一遍（无调度器时的退路：单测/嵌入式）。
   void load_git_log_sync();
+
+  /// 取下一页提交（帧首泵；接续已装载的那批）。
+  void ensure_git_log_page();
+
+  /// 重读日志首屏（换 ref / 清筛选时用）。
+  void reload_log(const std::string& ref);
 
 
   /// 比较视图的数据读取：已下线但函数体保留（见 page_actions.cpp；无泵调用）。
