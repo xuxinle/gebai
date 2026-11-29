@@ -59,6 +59,7 @@
 #include "st/ui/components/tabs.hpp"
 #include "st/ui/components/terminal.hpp"
 #include "st/ui/components/time_picker.hpp"
+#include "st/ui/components/commit_log.hpp"
 #include "st/ui/components/timeline_view.hpp"
 #include "st/ui/components/mermaid_view.hpp"
 #include "st/ui/components/mind_map_view.hpp"
@@ -154,6 +155,7 @@ using st::ui::Tabs;
 using st::ui::Terminal;
 using st::ui::Text;
 using st::ui::TextAlign;
+using st::ui::CommitLog;
 using st::ui::TimelineView;
 using st::ui::TimePicker;
 using st::ui::MermaidView;
@@ -2203,6 +2205,7 @@ struct ExhibitSlot {
   merge_card->add_child(std::move(merge_state));
   attach("editor", std::move(merge_card), "三方合并（MergeView）", "MergeView");
 
+
   // —— 菜单栏（MenuBar）：顶部标题条 + 下拉面板（overlay；锚点惰性跟标题）——
   auto menubar_card = make_card("card-menubar", "菜单栏（MenuBar）");
   menubar_card->add_child(make_caption(
@@ -2984,6 +2987,95 @@ struct ExhibitSlot {
   mindmap->style().height = 360.0f;
   mindmap_card->add_child(std::move(mindmap));
   page->add_child(std::move(mindmap_card));
+
+  // —— 提交日志（CommitLog）：表格 + 泳道图的组合件 ——
+  //
+  // ## 为何卡里用**写死的假数据**而不是读真 git
+  //
+  // 这张卡的职责是“展示组件形态”，不是“展示当前仓库”。读真 git 会让卡内容
+  // 随仓库状态变（提交数、作者、分支名）——那对“控件全集”是无益变量：
+  // 截图对账不稳定、e2e 断言写不准、别人机器上看到的不一样。
+  // 而泳道图的重点恰是**拓扑形态**（分叉/合流），用手搭的几行就能说清。
+  //
+  // 数据形状对齐 `st::git::Commit` 的真实字段，且 **parents 必须真实成链**：
+  // `GraphBuilder` 靠它算泳道，填错就退化成“每行一条新道”。
+  auto commitlog_card = make_card("card-commitlog", "提交日志（CommitLog）");
+  commitlog_card->add_child(make_caption(
+      "表格 + 泳道图的组合件：分叉/合流按 parents 真拓扑算；列（作者/日期/hash）可显隐；"
+      "选中按 hash 记（不按行号，刷新后不会跳到别的提交）；"
+      "控制通道：get commit_count·graph_edges·selected_hash，invoke select"));
+  auto commitlog_demo = std::make_unique<CommitLog>();
+  commitlog_demo->set_id("demo-commitlog");
+  {
+    // 六个提交构成“一次分叉 + 一次合流”的拓扑：
+    //
+    //   A ← B ← C ← E(merge)   主线
+    //        ↖ D ↙            分支（D 从 B 分出，合进 E）
+    //
+    // 为何分叉与合流各要一次：只给一条直线的话泳道图退化成竖线，
+    // 这张卡就看不出“它到底会不会画多道”。
+    using st::git::Commit;
+    const auto make_commit = [](std::string hash, std::string subject, std::string author,
+                                std::string date, std::int64_t timestamp,
+                                std::vector<std::string> refs,
+                                std::vector<std::string> parents) {
+      Commit commit;
+      commit.hash = std::move(hash);
+      commit.short_hash = commit.hash.substr(0, 8);   // 与真实一致：从完整 hash 截
+      commit.subject = std::move(subject);
+      commit.author = std::move(author);
+      commit.date = std::move(date);
+      commit.timestamp = timestamp;
+      commit.refs = std::move(refs);
+      commit.parents = std::move(parents);
+      return commit;
+    };
+    const std::vector<Commit> demo_commits = {
+        // 新 → 旧（与 `git log` 同序：首行是最新）。
+        // 合并提交有**两个** parents —— 那是合流的唯一信号。
+        make_commit("e7a1c4f2", "合并分支 feature/lane：泳道图在合流处收道", "许鑫乐",
+                    "2026-11-29 22:10", 1796067000, {"HEAD -> master"},
+                    {"c9b0d3e1", "d4f2a8b7"}),
+        make_commit("c9b0d3e1", "提交日志分页无限续读 + 详情 LRU 缓存", "许鑫乐",
+                    "2026-11-29 21:40", 1796065200, {}, {"b3e7c105"}),
+        make_commit("d4f2a8b7", "分支上的改动：泳道应当自动向右让开一列", "林晓",
+                    "2026-11-29 21:05", 1796063100, {"feature/lane"}, {"b3e7c105"}),
+        make_commit("b3e7c105", "Table 泳道图：跨道曲线的拐点改到父提交侧", "许鑫乐",
+                    "2026-11-29 20:30", 1796061000, {}, {"a1d9f6b4"}),
+        make_commit("a1d9f6b4", "把 git 读面从 gbcode 归位到框架 st::git", "许鑫乐",
+                    "2026-11-29 19:55", 1796058900, {"v0.9.0"}, {"9f2c81d6"}),
+        make_commit("9f2c81d6", "初始化：组件画廊骨架", "许鑫乐",
+                    "2026-11-28 10:00", 1795946400, {}, {}),   // 根提交：无父
+    };
+    commitlog_demo->set_commits(demo_commits);
+    // 默认选中中间一条：让“按 hash 记选中”在截图里直接可见
+    //（否则跑完卡是空的，看不出选中态长什么样）。
+    commitlog_demo->set_selected_hash("c9b0d3e1");
+  }
+  commitlog_demo->style().height = 220.0f;
+  auto* commitlog_ptr = commitlog_demo.get();
+  commitlog_card->add_child(std::move(commitlog_demo));
+  auto commitlog_state = std::make_unique<Text>("（装载后回显提交数/边数/选中）");
+  commitlog_state->set_id("commitlog-state");
+  commitlog_state->set_tone(Tone::Faint);
+  commitlog_state->set_scale(Text::Scale::Xs);
+  auto* commitlog_state_ptr = commitlog_state.get();
+  commitlog_card->add_child(std::move(commitlog_state));
+  // 选中变化 → 回显（证明回调真的接通了，而不是“设了但没人知道”）。
+  commitlog_ptr->set_on_selection_changed(
+      [commitlog_state_ptr, commitlog_ptr](const std::string& hash) {
+        commitlog_state_ptr->set_content(
+            std::format("{} 条提交 · {} 条泳道边 · 选中 {}", commitlog_ptr->commit_count(),
+                        commitlog_ptr->graph_edges_count(),
+                        hash.empty() ? "（无）" : hash.substr(0, 8)));
+      });
+  // 首帧就把回显写上（不依赖用户先点一下）。
+  commitlog_state_ptr->set_content(std::format("{} 条提交 · {} 条泳道边 · 选中 {}",
+                                               commitlog_ptr->commit_count(),
+                                               commitlog_ptr->graph_edges_count(),
+                                               commitlog_ptr->selected_hash().substr(0, 8)));
+  page->add_child(std::move(commitlog_card));
+
   return page;
 }
 

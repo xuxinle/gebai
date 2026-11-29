@@ -2,6 +2,7 @@
 
 #include "st/git/detail_cache.hpp"
 
+#include <format>
 #include <list>
 #include <mutex>
 #include <optional>

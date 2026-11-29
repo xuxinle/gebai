@@ -19,12 +19,21 @@ using st::memory::has_stats;
 using st::memory::page_fault_count;
 using st::memory::working_set_bytes;
 
-ST_TEST(memory_stats_are_monotonic_and_non_negative) {
+ST_TEST_SLOW(memory_stats_are_monotonic_and_non_negative) {
   if (!has_stats()) {
     ST_SKIP("本平台不支持内存统计（两个查询恒返回 0）");
     return;
   }
 
+  // ## 为何标 `ST_TEST_SLOW`（2026-11-29）
+  //
+  // 本用例断言“触碰 8MB 后缺页计数**严格增长**”（`faults_after > faults_before`）。
+  // 缺页来自 `/proc/self/stat` 这类**进程级累计计数器**：在 8 路分片并发时，
+  // 调度器可能把本线程迁到另一个 CPU，而那段时间的计数归属与读取时序都不在
+  // 本进程掌控内——多次全量跑里实测偶发 `+0`（代码没变、邻居影响）。
+  //
+  // 它是**量环境**的用例，不是“代码对不对”的用例，所以归 `slow`
+  //（框架语义见 `TestCase::slow`）。默认不跑，`--slow` 时独占跑。
   const std::uint64_t faults_before = page_fault_count();
   const std::uint64_t resident_before = working_set_bytes();
 

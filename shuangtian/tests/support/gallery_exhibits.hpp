@@ -61,7 +61,7 @@ namespace gallery {
 /// 与 apps/gallery/{pages,main}.cpp 的实例化点一一对应。
 /// 「直接实例化」含两种形态：建卡时实例化，以及懒创建组件经按钮触发构造后挂
 /// 叠加层（后者另列 kGalleryLazy；树自检时两类都在场断言里放行）。
-inline constexpr std::array<std::string_view, 78> kGalleryExhibits{
+inline constexpr std::array<std::string_view, 79> kGalleryExhibits{
     "Panel",       "Text",       "Heading",     "Icon",        "Button",
     "Card",        "Divider",    "KeyValueRow", "Input",       "TextArea",
     "Checkbox",    "Radio",      "Switch",      "Slider",      "Select",
@@ -71,6 +71,9 @@ inline constexpr std::array<std::string_view, 78> kGalleryExhibits{
     "Tree",        "Tooltip",    "ColorPicker", "Viewport",
     "CodeEditor",  "DiffView",   "CompletionPopup", "CommandPalette",
     "TimelineView", "MergeView", "MenuBar",     "ContextMenu", "FileDialog",
+    // 2026-11-29 补：表 + 泳道图的组合件（与 Table/TimelineView/DiffView 同族，
+    // 一直漏登记——`CommitLog` 早在组件注册表里，但既没卡也没豁免，对账一直红）。
+    "CommitLog",
     "Terminal",    "ThemePicker",
     // 2026-11-08 补全包一 · 导航与定位
           "Breadcrumb",  "Pagination", "Steps",       "SegmentedControl",

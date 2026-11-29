@@ -1517,7 +1517,16 @@ ST_TEST(code_editor_ctrl_click_without_callback_falls_back_to_plain_click) {
 // 大文档的性能不变式（2026-10-18 实测驱动）
 // ————————————————————————————————————————————————————————————————————————————
 
-ST_TEST(code_editor_edit_frame_cost_does_not_scale_with_line_count) {
+ST_TEST_SLOW(code_editor_edit_frame_cost_does_not_scale_with_line_count) {
+  // ## 为何标 `ST_TEST_SLOW`（2026-11-29）
+  //
+  // 它量的是**两个规模的成本比**（`large <= small * 4.0 + 2.0`）。比值判据本意是
+  // 抵消机器差异，但当 `small` 极快（实测修复后 ~1ms 级）时，8 路分片并发下
+  // 别的分片抢 CPU 会让 `large` 偶然被拖慢到超标——**代码没退化，报的是“这台机器
+  // 此刻忙不忙”**。
+  //
+  // 框架的 `slow` 语义正是为它准备的（见 `TestCase::slow` 的注释：“量机器性能的
+  // 用例…在共享机器上还会被邻居抬高而偶发红灯”）。默认不跑，`--slow` 时独占跑。
   // **编辑一帧的成本不得随文档行数增长**（回归：5465 行文档打一个字 90ms）。
   //
   // 缺陷形态（实测）：`TextRenderer` 的**宽度缓存**在条目数超 4096 时做
