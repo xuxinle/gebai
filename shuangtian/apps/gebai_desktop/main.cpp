@@ -346,15 +346,32 @@ struct PayloadReadResult {
 ///
 /// 入参是 `string_view`（`b::embed` 给的就是这个形态）：逐字节 `static_cast` 成
 /// `uint8_t`，比转指针干净（也不需要 `reinterpret_cast`）。
-[[nodiscard]] auto make_icon_png(std::string_view rgba, std::uint32_t size)
+/// ## ⚠ 必须收**指针+长度**，不能用 `str()`（2026-11-29 修的真缺陷）
+///
+/// `b::embed` 的 `EmbeddedFile::str()` 实现是 `return m_data.data();`——
+/// 它用 `data()` 构造 `std::string`，**遇 `\0` 就截断**。
+///
+/// 图标 PNG 里不会有大量 `\0`（压缩过的字节序列），所以以前一直没暴露；
+/// 而这份 `.rgba` 是**裸像素**，左上角圆角处就是 16 个 `0x00`，
+/// 于是 `str()` 返回空串 → 编码失败 → 图标为空。
+///
+/// 实测证据：`len=4096`（嵌入正确）而 `rgba=0`（拷进图像的是空）——
+/// 两个数字差在这里，就说明中间被截断了。
+[[nodiscard]] auto make_icon_png(const char* rgba, std::size_t length, std::uint32_t size)
     -> std::vector<std::uint8_t> {
   st::codec::PngImage image;
-  image.width = static_cast<int>(size);
-  image.height = static_cast<int>(size);
-  image.rgba.reserve(rgba.size());
-  for (const char value : rgba) image.rgba.push_back(static_cast<std::uint8_t>(value));
+  image.width = size;
+  image.height = size;
+  image.rgba.reserve(length);
+  for (std::size_t index = 0; index < length; ++index) {
+    image.rgba.push_back(static_cast<std::uint8_t>(rgba[index]));
+  }
   auto encoded = st::codec::png_encode(image);
-  if (!encoded) return {};
+  if (!encoded) {
+    ST_LOG_WARN("图标编码失败（{}×{}，{} 字节）：{}", size, size, length,
+                encoded.error().message);
+    return {};
+  }
   return *encoded;
 }
 
@@ -418,8 +435,20 @@ auto run_app(int argc, char** argv) -> int {
   // 为何不现画：这个宿主的身份就是"歌白本身"，图标应当与 `gebai.exe`、Web UI favicon 一致。
   if (const auto icon = b::embed<"apps/gebai_desktop/assets/gebai-icon32.rgba">();
       icon.length() == 32U * 32U * 4U) {
-    options.window_icon_png = make_icon_png(icon.str(), 32U);
+    // 传 data()+length()：**不能用 str()**（按 C 字符串截断，RGBA 开头就是 0x00）。
+    options.window_icon_png = make_icon_png(icon.data(), icon.length(), 32U);
+  } else {
+    ST_LOG_WARN("歌白桌面端：内嵌图标尺寸不符（{} 字节，期望 {}），窗口图标将为空",
+                icon.length(), 32U * 32U * 4U);
   }
+
+  // Linux 桌面的“图标身份”：反向域名，**必须与 `.desktop` 文件名、hicolor 图标名
+  // 逐字一致**（合成器按 app_id 反查同名 .desktop -> 取其 Icon=）。
+  //
+  // 为何每个应用都必须自己设（不能靠后端默认）：后端在 app_id 为空时会回退到
+  // 一个公共值（`shuangtian`），于是**所有应用在 dock 里挤成同一个图标**、
+  // 概览里也分不清谁是谁——那正是“图标没适配”的真实成因。
+  if (options.app_id.empty()) options.app_id = "dev.shuangtian.GebaiDesktop";
 
   Application app(kAppName, "0.1.0", options);
 

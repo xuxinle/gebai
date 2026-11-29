@@ -465,6 +465,14 @@ auto run_app(int argc, char** argv) -> int {
   // 窗口/任务栏图标 + 标题栏品牌标记（两份素材，用途不同——见 app_icon.hpp）。
   //
   // 两条链路不会自动互通：`st.pkg` 里的 `.ico` 只进 PE 资源（资源管理器看），
+  // Linux 桌面的"图标身份"：反向域名，**必须与 `.desktop` 文件名、hicolor 图标名
+  // 逐字一致**（合成器按 app_id 反查同名 .desktop -> 取其 Icon=）。
+  //
+  // 为何每个应用都必须自己设（不能靠后端默认）：后端在 app_id 为空时会回退到
+  // 一个公共值（`shuangtian`），于是**所有应用在 dock 里挤成同一个图标**、
+  // 概览里也分不清谁是谁——那正是"图标没适配"的真实成因。
+  if (app_options.app_id.empty()) app_options.app_id = "dev.shuangtian.Jianmu";
+
   // 任务栏上是窗口的 `WM_SETICON`，只能由这里的 PNG 给。
   st::app::icon::attach_png(app_options.window_icon_png,
                             b::embed<"apps/jianmu/assets/jianmu-icon.png">());

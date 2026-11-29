@@ -804,6 +804,14 @@ void apply_shell_options(st::app::AppOptions& options) {
   //
   // 桌面壳窗口铺满整屏且置底，平时看不到这些地方——但它仍是一个**普通窗口**，
   // 在 Alt-Tab 切窗、任务管理器、以及“任务栏隐藏”被意外恢复时都会露出图标。
+  // Linux 桌面的"图标身份"：反向域名，**必须与 `.desktop` 文件名、hicolor 图标名
+  // 逐字一致**（合成器按 app_id 反查同名 .desktop -> 取其 Icon=）。
+  //
+  // 为何每个应用都必须自己设（不能靠后端默认）：后端在 app_id 为空时会回退到
+  // 一个公共值（`shuangtian`），于是**所有应用在 dock 里挤成同一个图标**、
+  // 概览里也分不清谁是谁——那正是"图标没适配"的真实成因。
+  if (options.app_id.empty()) options.app_id = "dev.shuangtian.StDesktop";
+
   // 不设就是系统默认的空白图标（与 `st_desktop.ico` 里那个不是同一个东西）。
   st::app::icon::attach_png(options.window_icon_png,
                             b::embed<"apps/st_desktop/assets/st_desktop-icon.png">());

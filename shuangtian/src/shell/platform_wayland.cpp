@@ -1199,6 +1199,18 @@ auto WaylandBackend::create_window(const WindowOptions& options) -> Status {
   // app_id 在**建窗一开始**就定下（不只给 `set_app_id` 用）：
   // 图标安装（hicolor 文件名）、`.desktop` 文件名、窗口 app_id **三处必须是同一个字符串**，
   // 否则合成器反查不到 .desktop，图标就不出（这正是本轮要修的那个现象）。
+  //
+  // ## 为空时**大声告警**，而不是静默回退（2026-11-29）
+  //
+  // 回退值是 `shuangtian`——一个**所有霜天应用共用**的身份。后果不是“少一个图标”，
+  // 而是所有应用在 dock/概览里**挤成同一个图标**、彼此分不清。
+  // 实测：框架 11 个应用里只有 gallery 设了 app_id，其余全在静默共用这个值，
+  // 而现象看起来像“图标功能没实现”——排查方向一开始就会错。
+  if (options.app_id.empty()) {
+    ST_LOG_WARN("app_id 为空，回退到公共身份 `shuangtian`：dock/概览里会与其他霜天应用"
+                "挤成同一个图标。每个应用都应在 AppOptions::app_id 里给反向域名（如 "
+                "`dev.shuangtian.Gallery`），且与 `.desktop` 文件名逐字一致");
+  }
   app_id_ = options.app_id.empty() ? std::string{"shuangtian"} : options.app_id;
 
   if (!bind_globals()) {

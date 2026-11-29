@@ -319,6 +319,43 @@ click: hit=nav-components handled=true    ← 下层导航被 activate → 切�
 > 看起来像“组件没实现属性面”）；② 覆写 `readonly_property_names` 时基类表与通用表
 > **各漏一半**——`with_universal_readonly` 只并入通用名，必须两份合并。
 
+
+### 6.7 全部应用逐个适配（同日）
+
+用户：“所有应用的图标都适配下 linux”。
+
+盘点结果：框架 11 个应用里 **只有 gallery 设了 `app_id`**，其余 9 个全空
+（`cefu` 无 main.cpp）。空值的后果不是“少一个图标”，而是后端回退到**公共身份
+`shuangtian`**——所有应用在 dock/概览里**挤成同一个图标**，而现象看起来像
+“图标功能没实现”，排查方向一开始就会错。
+
+修法：
+
+1. **每个应用补 `app_id`**（反向域名，与 `.desktop` 文件名、hicolor 图标名逐字一致）：
+   `dev.shuangtian.{Caiyun,Gbcode,Gedou,Jianmu,Louyue,StDesktop,Xiangqi,Xiaobai,GebaiDesktop}`
+2. **后端加告警**：`app_id` 为空时明确 log warn 说明会与其他霜天应用挤成同一个图标
+   （Wayland / X11 两侧同口径），不再静默退化
+3. **修一个潜伏的真缺陷（gebai_desktop）**：它的图标是程序化生成的
+   （`assets/gebai-icon32.rgba` 裸像素 → `png_encode`），而代码用了
+   `b::embed` 的 `EmbeddedFile::str()`——**那个实现是 `return m_data.data();`，
+   按 C 字符串截断**。PNG 图标不受影响（压缩字节里少 `\0`），而裸 RGBA
+   左上角圆角处就是 16 个 `0x00`，于是 `str()` 返回空串 → 编码失败 → 图标为空
+4. 核查结论：`xiangqi` / `gebai_desktop` 的图标是程序化生成的（不是资源文件），
+   `louyue` 的 `sample.png` 是文档样例、**不是**图标（真图标 `louyue-icon.png` 一直对）
+
+#### 验证：`tools/linux_app_icons_check.py`（10 个应用逐个，3 项各）
+
+清掉旧产物后启动每个应用，断言：
+
+| # | 判据 | 漏掉会怎样 |
+|---|---|---|
+| 1 | `.desktop` 存在且 `Icon=` / `StartupWMClass=` == `app_id` | dock 认不出窗口属于哪个应用 |
+| 2 | hicolor **8 档齐全**（16/24/32/48/64/128/256/512） | 缺档时桌面自己缩（双线性，糊） |
+| 3 | `gio metadata::custom-icon` 已设 | 文件管理器里可执行文件仍是齿轮 |
+
+实测 **10 应用全部通过**（每个 .desktop + 8 档图标 + 文件管理器图标），
+系统里 `~/.local/share/applications` 下 10 个独立身份、无一共用 `shuangtian`。
+
 ## 7. 本轮踩到的方法论坑
 
 ### 7.1 改 `UiRoot` 时“命中浮层自身”不等于“关闭手势”（真回归，被测试抓到）

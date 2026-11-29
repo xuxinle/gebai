@@ -192,6 +192,14 @@ auto run_app(int argc, char** argv) -> int {
   // 想要浅色就跑 `--theme-file <浅色主题>`（主题文件的优先级高于这里的默认）。
   app_options.theme = st::ui::ThemeMode::Dark;
 
+  // Linux 桌面的"图标身份"：反向域名，**必须与 `.desktop` 文件名、hicolor 图标名
+  // 逐字一致**（合成器按 app_id 反查同名 .desktop -> 取其 Icon=）。
+  //
+  // 为何每个应用都必须自己设（不能靠后端默认）：后端在 app_id 为空时会回退到
+  // 一个公共值（`shuangtian`），于是**所有应用在 dock 里挤成同一个图标**、
+  // 概览里也分不清谁是谁——那正是"图标没适配"的真实成因。
+  if (app_options.app_id.empty()) app_options.app_id = "dev.shuangtian.Gedou";
+
   // 窗口/任务栏图标 + 标题栏品牌标记（两份素材，用途不同——见 app_icon.hpp）。
   st::app::icon::attach_png(app_options.window_icon_png,
                             b::embed<"apps/gedou/assets/gedou-icon.png">());

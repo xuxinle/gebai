@@ -976,6 +976,13 @@ class X11Backend final : public Backend {
     // 即 WM 不为该窗口画任何边框。`decorations=true`（宿主显式要系统窗框）时不设。
     if (!decorations_) apply_no_decorations();
     // `app_id` 先落盘：`make_class_hint()` 要读它（见那个函数的说明）。
+    //
+    // 为空时的告警与 Wayland 侧同口径：回退到公共值 `shuangtian` 会让所有应用
+    // 在 dock/概览里挤成同一个图标，而现象看起来像“图标功能没实现”。
+    if (options.app_id.empty()) {
+      ST_LOG_WARN("app_id 为空，WM_CLASS 回退到公共身份 `shuangtian`：dock 里会与其他"
+                  "霜天应用挤成同一个图标（也匹配不到自己的 .desktop 的 StartupWMClass）");
+    }
     app_id_ = options.app_id;
     x.set_class_hint(display_, window_, make_class_hint());
     x.store_name(display_, window_, options.title.empty() ? "霜天应用" : options.title.c_str());

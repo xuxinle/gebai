@@ -1552,6 +1552,14 @@ auto run_app(int argc, char** argv) -> int {
     // 计算量随边长平方增长。实测 256px 曾让「参数解析+图标生成」多花 **3693 ms**，
     // 而 256 在本机根本用不上（面板图标最大显示 48px）。128px 是
     // 「缩下去仍然锐利」与「启动不要有感知延迟」的平衡点。
+  // Linux 桌面的"图标身份"：反向域名，**必须与 `.desktop` 文件名、hicolor 图标名
+  // 逐字一致**（合成器按 app_id 反查同名 .desktop -> 取其 Icon=）。
+  //
+  // 为何每个应用都必须自己设（不能靠后端默认）：后端在 app_id 为空时会回退到
+  // 一个公共值（`shuangtian`），于是**所有应用在 dock 里挤成同一个图标**、
+  // 概览里也分不清谁是谁——那正是"图标没适配"的真实成因。
+  if (app_options.app_id.empty()) app_options.app_id = "dev.shuangtian.Xiangqi";
+
     app_options.window_icon_png = make_xiangqi_icon_png(128);
     // 托盘图标是 16px 量级，**按目标尺寸直接绘制**（走小尺寸极简式）——
     // 不走「画大再缩」，这是「图标糊」的根治办法（详见 make_xiangqi_icon_png 说明）。
