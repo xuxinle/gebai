@@ -506,6 +506,136 @@ ST_TEST(ui_create_and_remove_elements) {
   ST_CHECK_EQ(find_reply["result"]["matches"].size(), 0U);
 }
 
+ST_TEST(find_pages_and_compacts_large_result_sets) {
+  TokenFixture fx;
+  Probe probe(fx.port, fx.token);
+  ST_REQUIRE(probe.call("hello").value("ok", false));
+  // 造 12 个按钮（同类型，个数刚好能验分页）
+  for (int index = 0; index < 12; ++index) {
+    Json params = Json::object();
+    params["type"] = "Button";
+    params["id"] = "page-btn-" + std::to_string(index);
+    Json props = Json::object();
+    props["label"] = "B" + std::to_string(index);
+    params["props"] = props;
+    ST_REQUIRE(probe.call("ui.create", params).value("ok", false));
+  }
+
+  // ① 分页：offset 能真正翻到尾部（旧实现只能拿到前 limit 条，后面的永远取不到）
+  Json page1 = Json::object();
+  page1["selector"] = "#page-btn-0";
+  page1["compact"] = true;
+  const Json single = probe.call("find", page1);
+  ST_REQUIRE(single.value("ok", false));
+  ST_CHECK_EQ(single["result"]["count"].get<std::size_t>(), 1U);
+  ST_CHECK(single["result"]["matches"][0].get<std::string>().find("page-btn-0") !=
+           std::string::npos);
+
+  // 用带前缀的选择器只圈本用例创建的元素（宿主夹具里还有自己的按钮）
+  const auto findPage = [&probe](std::size_t offset, std::size_t limit) -> Json {
+    Json params = Json::object();
+    params["selector"] = "Button[id^=page-btn-]";
+    params["limit"] = limit;
+    params["offset"] = offset;
+    params["compact"] = true;
+    return probe.call("find", params);
+  };
+  const Json r1 = findPage(0, 5);
+  ST_REQUIRE(r1.value("ok", false));
+  ST_CHECK_EQ(r1["result"]["count"].get<std::size_t>(), 5U);
+  ST_CHECK_EQ(r1["result"]["total"].get<std::size_t>(), 12U);
+  ST_CHECK(r1["result"].value("has_more", false));
+  ST_CHECK(r1["result"]["matches"][0].get<std::string>().find("page-btn-0") != std::string::npos);
+
+  // 翻到第三页：内容与第一页不同（真分页，不是重复回同一批），且到头后 has_more=false
+  const Json r3 = findPage(10, 5);
+  ST_REQUIRE(r3.value("ok", false));
+  ST_CHECK_EQ(r3["result"]["count"].get<std::size_t>(), 2U);
+  ST_CHECK(!r3["result"].value("has_more", true));
+  ST_CHECK(r3["result"]["matches"][0].get<std::string>() != r1["result"]["matches"][0].get<std::string>());
+  ST_CHECK_EQ(r3["result"]["offset"].get<std::size_t>(), 10U);
+  ST_CHECK(r3["result"]["matches"][1].get<std::string>().find("page-btn-11") != std::string::npos);
+  // 越界 offset：回空批而不是报错（分页调用方不必特判）
+  const Json beyond = findPage(100, 5);
+  ST_REQUIRE(beyond.value("ok", false));
+  ST_CHECK_EQ(beyond["result"]["count"].get<std::size_t>(), 0U);
+
+  // ② 紧凑形态：同结果集体积降一个量级（旧形态 50 条就过万字符，必被输出护标截断）
+  Json compact = Json::object();
+  compact["selector"] = "Button[id^=page-btn-]";
+  compact["limit"] = 50;
+  compact["compact"] = true;
+  const Json rc = probe.call("find", compact);
+  ST_REQUIRE(rc.value("ok", false));
+  Json verbose = compact;
+  verbose.erase("compact");
+  const Json rv = probe.call("find", verbose);
+  ST_REQUIRE(rv.value("ok", false));
+  ST_CHECK_EQ(rc["result"]["matches"].size(), rv["result"]["matches"].size());
+  ST_CHECK(rc["result"].value("format", std::string()) == "compact");
+  const std::size_t compact_chars = rc["result"]["matches"].dump().size();
+  const std::size_t verbose_chars = rv["result"]["matches"].dump().size();
+  ST_CHECK(compact_chars * 2 < verbose_chars);
+}
+
+ST_TEST(tree_and_visual_shrink_before_truncation) {
+  TokenFixture fx;
+  Probe probe(fx.port, fx.token);
+  ST_REQUIRE(probe.call("hello").value("ok", false));
+  Json panel = Json::object();
+  panel["type"] = "Panel";
+  panel["id"] = "shrink-root";
+  ST_REQUIRE(probe.call("ui.create", panel).value("ok", false));
+  for (int index = 0; index < 8; ++index) {
+    Json button = Json::object();
+    button["type"] = "Button";
+    button["parent"] = "shrink-root";
+    button["id"] = "shrink-btn-" + std::to_string(index);
+    Json props = Json::object();
+    props["label"] = "S" + std::to_string(index);
+    button["props"] = props;
+    ST_REQUIRE(probe.call("ui.create", button).value("ok", false));
+  }
+
+  // ① compact：同树体积远小于全量 JSON（全量在真实界面上必被工具输出护标截断）
+  const Json verbose = probe.call("tree", Json::object({{"depth", 0}}));
+  ST_REQUIRE(verbose.value("ok", false));
+  const Json compact = probe.call("tree", Json::object({{"depth", 0}, {"compact", true}}));
+  ST_REQUIRE(compact.value("ok", false));
+  ST_CHECK(compact["result"].value("format", std::string()) == "compact");
+  const std::string compact_text = compact["result"]["text"].get<std::string>();
+  ST_CHECK(compact_text.find("shrink-btn-3") != std::string::npos);
+  ST_CHECK(compact["result"]["chars"].get<std::size_t>() < verbose["result"]["tree"].dump().size());
+
+  // ② types：只留指定类型（按钮与它们的祖先链），无关节点不出现
+  const Json only_buttons =
+      probe.call("tree", Json::object({{"depth", 0}, {"compact", true}, {"types", Json::array({"Button"})}}));
+  ST_REQUIRE(only_buttons.value("ok", false));
+  const std::string button_text = only_buttons["result"]["text"].get<std::string>();
+  ST_CHECK(button_text.find("[Button]") != std::string::npos);
+  ST_CHECK(button_text.find("[Panel]") == std::string::npos);
+  ST_CHECK(only_buttons["result"]["node_count"].get<std::size_t>() > 0U);
+
+  // ③ max_chars：超限**报错并指路**，不返回不完整的树（半棵树比不给更危险）
+  const Json too_big =
+      probe.call("tree", Json::object({{"depth", 0}, {"compact", true}, {"max_chars", 8}}));
+  ST_CHECK(too_big.contains("error"));
+  if (too_big.contains("error")) {
+    const std::string message = too_big["error"].value("message", std::string());
+    ST_CHECK(message.find("max_chars") != std::string::npos);
+    ST_CHECK(message.find("types") != std::string::npos);
+  }
+
+  // ④ visual 同一套裁剪口径（视觉树比语义树还大）
+  const Json visual_compact = probe.call("visual", Json::object({{"compact", true}}));
+  ST_REQUIRE(visual_compact.value("ok", false));
+  ST_CHECK(visual_compact["result"].value("format", std::string()) == "compact");
+  ST_CHECK(visual_compact["result"]["text"].get<std::string>().find("shrink-btn-0") !=
+           std::string::npos);
+  const Json visual_too_big = probe.call("visual", Json::object({{"compact", true}, {"max_chars", 8}}));
+  ST_CHECK(visual_too_big.contains("error"));
+}
+
 ST_TEST(methods_before_hello_are_rejected) {
   TokenFixture fx;
   Probe probe(fx.port, fx.token);

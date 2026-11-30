@@ -18,6 +18,10 @@ summary: 按"取值空间"选控件：无界文本、有界数值、连续量、
 | 打分 | `Rating`（星标、半星、只读、键盘可调） | `allow_half` 打开才是半星 |
 | 颜色 | `ColorPicker`（色相条 + SV 块 + 十六进制 + 吸管） | 吸管需要平台能力，无头下不可用 |
 | 一组标签 | `TagInput`（Chip + 末尾空位） | `max` 到限要给出提示，否则用户以为卡了 |
+| 日期 | `DatePicker`（日历面板 + 手输，`value` 为 ISO 日期串） | 无值时 `has_explicit_value=false`，不要把空串当“选了” |
+| 时间 | `TimePicker`（时分秒输入 + 区间） | 同上：区间由 `min`/`max` 夹取 |
+| 日期 + 时间 | `DateTimeField`（两个子控件复合） | 复合控件的属性面在字段级，不在子控件上改 |
+| 月历/日期面板（嵌自定义） | `CalendarPanel`（纯面板，不自带输入框） | 需要输入框时用 `DatePicker` |
 
 **表单里一律用 `FormRow` 包**：左侧标签、可选说明/错误、三档标签宽度策略——自己排会出现
 "标签宽度不一致、错误提示挤在一起"。
@@ -42,11 +46,13 @@ summary: 按"取值空间"选控件：无界文本、有界数值、连续量、
 ## 本族清单
 
 `Input` · `TextArea` · `SearchBox` · `NumberInput` · `Slider` · `Rating` · `ColorPicker` · `TagInput` ·
-`SegmentedControl` · `FormRow`
+`SegmentedControl` · `FormRow` · `DatePicker` · `TimePicker` · `DateTimeField` · `CalendarPanel`
 
 - 逐个：`components/input/Input.md` · `components/input/TextArea.md` · `components/input/SearchBox.md` · `components/input/NumberInput.md`
 - 逐个：`components/input/Slider.md` · `components/input/Rating.md` · `components/input/ColorPicker.md` · `components/input/TagInput.md`
 - 逐个：`components/input/SegmentedControl.md` · `components/input/FormRow.md`
+- 逐个：`components/input/DatePicker.md` · `components/input/TimePicker.md` · `components/input/DateTimeField.md` ·
+  `components/input/CalendarPanel.md`
 
 ## 更细
 

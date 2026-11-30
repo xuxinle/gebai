@@ -1607,15 +1607,17 @@ auto UiRoot::find(std::string_view id) -> Element* {
   return found_visible != nullptr ? found_visible : found_any;
 }
 
-auto UiRoot::query(const Selector& selector, std::size_t limit) -> std::vector<Element*> {
+auto UiRoot::query(const Selector& selector, std::size_t limit, std::size_t offset) -> std::vector<Element*> {
   // 同 find(id)：选择器也要覆盖叠加层，否则 `Dialog`/`Toast`/`Select 面板` 全部选不到。
   std::vector<Element*> matches;
+  // 先跳过 offset 条再收集 limit 条：分页的一部分。早退条件因此要算上 offset。
+  const std::size_t want = limit == 0 ? 0 : offset + limit;
   const auto walk = [&](auto&& self, Element& element) -> void {
-    if (limit != 0 && matches.size() >= limit) return;
+    if (want != 0 && matches.size() >= want) return;
     if (selector.matches_with_ancestors(element)) matches.push_back(&element);
     for (std::size_t index = 0; index < element.children().size(); ++index) {
       self(self, *element.child_at(index));
-      if (limit != 0 && matches.size() >= limit) return;
+      if (want != 0 && matches.size() >= want) return;
     }
   };
   if (content_ != nullptr) walk(walk, *content_);
@@ -1623,7 +1625,9 @@ auto UiRoot::query(const Selector& selector, std::size_t limit) -> std::vector<E
     if (overlay == nullptr) continue;
     walk(walk, *overlay);
   }
-  return matches;
+  if (offset == 0) return matches;
+  if (offset >= matches.size()) return {};
+  return {matches.begin() + static_cast<std::ptrdiff_t>(offset), matches.end()};
 }
 
 void UiRoot::prune_stale_pointers() {

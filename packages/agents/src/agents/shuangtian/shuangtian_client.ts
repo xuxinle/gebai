@@ -141,11 +141,22 @@ function encode_frame(payload: unknown): Buffer {
  * **自动握手**：服务端要求每连接首帧必须是 `hello`（或 ping；未握手连接调用其他方法会被拒并断连），
  * 且默认要求 `hello.params.token` 与控制文件一致。本函数在需要时**把 hello 与用户请求同批写出**——
  * 不额外等一个往返（同一条 TCP 流内服务端按序处理）；hello 的响应被过滤，不进入调用方结果。
+ *
+ * **两种发送节奏**（`options.sequential`）：
+ * - 默认（undefined）：所有帧一次性写出。适合“一堆互相独立的快操作”，最快。
+ * - `sequential`：发一条、等回包、再发下一条。只有这样才能真的**中途停住**——
+ *   `stop_on_error` 时首条失败后剩下的指令根本不会下发。批量编排需要这个语义：
+ *   后续指令通常依赖前一条的效果，全发出去只会让错误借位传播。
  */
 export async function call_control(
   target: ControlTarget,
   requests: Array<{ method: string; params?: Record<string, unknown> }>,
-  options: { timeout_ms?: number; keep_events?: boolean; subscribe?: string[] } = {},
+  options: {
+    timeout_ms?: number
+    keep_events?: boolean
+    subscribe?: string[]
+    sequential?: { stop_on_error?: boolean }
+  } = {},
 ): Promise<ControlResult[]> {
   const timeout_ms = options.timeout_ms ?? 10_000
   if (requests.length === 0) return []
@@ -181,6 +192,19 @@ export async function call_control(
   const expected = requests.length
   /** 合成的 hello 是否已被服务端接受（未前置 hello 时为 true——没有握手可等）。 */
   let handshake_ok = !prepend_hello
+  // 串行节奏：帧逐条下发的游标（非串行时不用）。
+  const sequential = options.sequential
+  const stopOnError = sequential?.stop_on_error === true
+  let sent_frames = 0
+  // 帧下标与调用方请求下标的对应（hello 占 0）：收到第 N 个调用方响应后才能发第 N+1 条
+  const send_next = (socket: ReturnType<typeof connect>): void => {
+    while (sent_frames < frames.length) {
+      const frame = frames[sent_frames]
+      sent_frames += 1
+      socket.write(encode_frame(frame))
+      return
+    }
+  }
 
   const done = new Promise<void>((resolve, reject) => {
     /**
@@ -213,6 +237,10 @@ export async function call_control(
     }
 
     socket.on("connect", () => {
+      if (sequential) {
+        send_next(socket)
+        return
+      }
       for (const frame of frames) socket.write(encode_frame(frame))
     })
 
@@ -251,9 +279,24 @@ export async function call_control(
               return
             }
             handshake_ok = true
+            // 串行节奏：握手回包到了才发第一条（不串行时帧早已全部写出）
+            if (sequential) send_next(socket)
             continue
           }
           results.push(message as unknown as ControlResult)
+          // 串行 + 遇错即停：未下发的指令**真的不会发出**（在客户端就拦住了，
+          // 而不是“全发出去再在结果里标红”）——后续指令往往依赖前一条的效果，
+          // 错误借位传播比直接停住难查得多。
+          if (sequential) {
+            if (stopOnError && message.ok === false) {
+              settled = true
+              clearTimeout(timer)
+              socket.destroy()
+              resolve()
+              return
+            }
+            send_next(socket)
+          }
           if (results.length >= expected) finish()
         } catch (error) {
           settled = true

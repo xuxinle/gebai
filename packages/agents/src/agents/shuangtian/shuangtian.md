@@ -17,6 +17,7 @@
 | 判断这台机器能干什么 | §0 形态 |
 | 查组件/协议/坑位/写法 | §1 文档 |
 | 从一个需求走到交付 | §2 工作循环 |
+| **一次改多处 / 连贯时序怎么发** | §2.1 `batch` |
 | 建独立工程 / 分发形态怎么摆文件 | §3 独立工程 |
 | 坐标、目标、协议、截图的规矩 | §4 硬性约定 |
 | 构建档、增量、测试、lint | §5 构建与验证 |
@@ -130,6 +131,35 @@ shuangtian_doc(path="docs/PITFALLS.md", max_chars=4000, offset=12000)  # 旧文�
 
 ---
 
+### 2.1 一次做一组动作：`batch`
+
+真实的界面改动几乎总是**连贯时序**：设属性 → 触发动作 → 等条件成立 → 截图。
+逐次工具调用会把这件事拆成四个独立回合（四次往返、四次审批、中间态看不见）。
+`batch` 把它们放进**同一条连接**按序执行：
+
+```jsonc
+shuangtian_batch({ actions: [
+  { method: "set",    params: { id: "#search", props: { text: "霜天" } } },
+  { method: "invoke", params: { id: "#btn-search" } },
+  { method: "wait",   params: { for: "property", selector: "#result-count", property: "text", value: "3" } }
+]})
+```
+
+两条语义必须记住：
+
+- **默认遇错即停，而且是真的停**——首条失败后剩下的指令**根本不会下发**（客户端串行等待）。
+  后续指令通常依赖前一条的效果，全发出去只会让错误借位传播。
+  输出会明确写「后 N 条未下发」（这跟「执行失败了」是两回事）。
+- `continue_on_error: true` 用于**互相独立**的一批改动（如同时改五个元素的文本），跑完逐条标红绿。
+
+**结果判定看每一行的 ✓/✗ 与告警行，不要只看「batch 完成」。** 静默失败（属性被拒、动作没人接、
+点击落空、等待超时）会被提到输出顶部——它们不影响 `ok`，但意味着你的目的没达成。
+
+**什么时候不该用 `batch`**：需要用前一条的**返回值**才能决定后一条参数时（batch 不做插值）；
+需要看中间画面时（截图与视觉断言不在 batch 里，分开调用并在中间出图）。
+
+---
+
 ## 3 独立工程：你负责全链路（**仅源码形态**）
 
 > **本节与 §5～§6、§9～§11 的框架开发内容只在 `source` 形态适用。**
@@ -185,8 +215,16 @@ shuangtian_doc(path="docs/PITFALLS.md", max_chars=4000, offset=12000)  # 旧文�
    （DPI 缩放由框架内部处理）。`metrics` 里的 `device_scale` 只用于解释「物理分辨率 = 逻辑 × scale」。
 2. **先定位再操作**：`set`/`invoke`/`click` 前先用 `find`（选择器，如 `Button[text~=保存]`、`#tool-bold`、
    `Input:focused`）或 `tree` 拿到确切 id。用 `invoke`（动作）比用坐标点击更稳，除非你就是要验证真实点击路径。
-3. **多步编排写一段脚本**：多个动作优先用全局 `js` 工具写成一段脚本（脚本内可直接 `await shuangtian_*`），
-   避免逐轮往返；脚本里保持审批默认值。
+   - **`click` 能直接传 `id`**（服务端取该元素布局后的中心）：比「`find` 拿 bounds 再手算中心」可靠得多，
+     而且会如实拒绝未找到/未布局/不可见的元素。只有要验证坐标路径本身时才手填 `x/y`。
+   - 拖拽用 `click(kind="drag", to_x, to_y)`；滚动用 `click(kind="wheel", delta)`。不要再自己拆
+     `down → move → up` 三步（拖拽控件往往在 move 路径上响应，缺中间帧就不认）。
+   - **大结果集必须裁剪**：`tree`/`visual` 传 `compact=true`（整树 10 万 → 8~10 千）、必要时加 `types`；
+     `find` 传 `compact=true` 并用 `offset` 翻页（`count < total` 就是还有没拿到）。
+     全量输出会被工具输出护标截成「首段 + 尾段」，**中间整段消失且看上去像完整数据**。
+3. **多步编排：能批量就别逐次**：连贯时序（设属性 → 触发动作 → 等条件）用 **`batch`** 一次下发（§2.1），
+   互相独立、需要中间看图的步骤才分开调。需要真写代码逻辑（循环/取返回值）时用全局 `js` 工具编排
+   （脚本内可直接 `await shuangtian_*`），脚本里保持审批默认值。
 4. **别猜端口，也别自己写协议客户端**：`run(action=start)` 会把控制文件写在会话目录
    `.shuangtian/<app>-control.json`，后续工具**省略 target 即可**（自动选中本会话唯一存活实例；
    多个才需要 `app="<名字>"` 指定）。
@@ -225,7 +263,7 @@ shuangtian_doc(path="docs/PITFALLS.md", max_chars=4000, offset=12000)  # 旧文�
    - **用比例关系反推 DPI 因果**：看到「内容只占一部分、周边空白/黑框」时，先算两侧尺寸比值——
      若恰好等于 `metrics.device_scale`（如 1280/1920 = 1/1.5），就是尺寸/DPI 不同步，而不是绘制错误。
      这是定位启动类问题的快车道。
-6. **收尾干净**：改动式操作后如需保持环境整洁，用 `run(action=stop)` 结束常驻应用
+7. **收尾干净**：改动式操作后如需保持环境整洁，用 `run(action=stop)` 结束常驻应用
    （它会先尝试控制通道 `shutdown` 优雅退出）。
 ---
 
@@ -780,13 +818,19 @@ phone / computer / camera / car / plane / robot / man / woman（+ `gltf/CesiumMa
 | 调一档参数要不要重编 | 不用。`Style` 的**全部字段**都进了属性面：`set <字段名>=<值>`（或 `set style="blur 16, ring 1.2"` 批量）。⚠ 属性名与样式串键名是**两套**（`backdrop_blur` vs `blur`、`highlight_top` vs `edge_top`、`highlight_width` vs `ring`），单字段 `set` 两套都认；`get` 读的是**实际生效值**。详见 `shuangtian_doc(path="overview/control-protocol.md")` |
 | DPI 生效 | `metrics.device_scale`、`metrics.physical_width/height`（= 逻辑 × scale） |
 | 帧率/卡顿 | `metrics.frame_p50_ms` / `frame_p95_ms` / `frames` |
-| 组件是否存在 | `find` 的 `count`；或 `wait for=element` |
-| 点击是否命中 | `click` 返回的 `hit` 与 `handled` |
-| 文本/值是否变了 | `get` 的 `props.value`；或 `wait for=text` |
+| 组件是否存在 | `find` 的 `count`（本次条数）/ `total`（命中总数）/ `has_more`；或 `wait for=element` |
+| **结果太多看不全** | `find` 加 `compact=true`（同内容小 4~5 倍）+ `offset` 翻页；`tree`/`visual` 加 `compact=true` 与 `types=[...]`。**别直接拉全量**：真实界面整树十万字符，会被工具输出护标截成断在中间的 JSON |
+| 点击是否命中 | `click` 返回的 `hit` 与 `handled`——**输出顶部有告警行就是没命中** |
+| 文本/值是否变了 | `get` 的 `props`；或 `wait for=property`（等“就是刚才那个值”） |
+| 属性写进去了没 | `set` 回包的 `rejected`——**工具输出首行会给告警**；`changed` 里没有的名字就是没写进去 |
+| 动作真的被执行了吗 | `invoke` 的 `handled`（**权威答复**；`ok=true` 只说明元素在）；要强行对隐藏元素发点击传 `force=true` |
+| 应用自己报了什么错 | `app(action=log)`（读应用日志尾部；无头下看不到 stdout 时尤其有用） |
+| 主题到底生效了吗 | `theme`（`mode`/`name`；加 `tokens=true` 拿全量 token 校对） |
 | 哪些元素变了（推送） | `wait_event` 的 `events[].data.changed`（变更 id 清单，不用整树重拉） |
 | 画面变了没有（快） | `capture_hash`——同区域两次哈希一致 = 逐像素完全一致 |
 | 画面差多少（对基线） | `visual_diff`——`diff_ratio` / `diff_bounds` / `max_diff` 量化断言 |
 | 应用是否开了脚本能力 | `hello` 的 `capabilities` 里有没有 `script`（默认没有） |
+| 复制/粘贴到底生效了吗 | `clipboard(action=get)` 看应用剪贴板内容（写完再 `key(Ctrl+V)` 回测回环）；宿主机剪贴板不归本工具管 |
 | 布局/对齐到底对不对 | `tree` 看**父子元素的 `bounds` 数值**（如右对齐：最右子元素右缘 ≈ 容器宽 − 内边距），不要只凭截图目测 |
 | 绘制出来的东西是什么 | `visual` 树（与语义树分开：自绘内容只在语义树里看不到） |
 

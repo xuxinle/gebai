@@ -541,11 +541,72 @@ async function controlCall(
     // 注意：`request()` 内部已做 ok/error 解包（成功返回 result，失败抛 ControlError）。
     // 这里不要再 `unwrap` 一次——对已解包的结果二次解包会把成功误判为失败。
     const result = await request<Json>(resolved, method, params, timeout_ms)
-    return { ok: true, text: JSON.stringify(result, null, 2), data: result }
+    // 静默失败形态（rejected / handled=false / 空 hit / satisfied=false）提到首行：
+    // 走本入口的所有工具自动受益，无需各自记得处理。
+    return { ok: true, text: withAlerts(JSON.stringify(result, null, 2), result), data: result }
   } catch (error) {
     const message = error instanceof ControlError ? `${error.code}: ${error.message}` : String(error)
     return { ok: false, text: `控制通道调用失败（${method}）：${message}` }
   }
+}
+
+/**
+ * 把「拿回了结果、目的却没达成」的形态翻成首行告警。
+ *
+ * 四种**静默失败**都藏在成功回包里（调用方只读 `ok`/`handled` 就会误判）：
+ * - `set` 的 `rejected`：属性名拼错或值非法被跳过，`changed` 里根本没有它；
+ * - `invoke` 的 `handled=false`：元素在、动作没人接（拼错动作名 / 组件不实现）；
+ * - 输入类的空 `hit`：坐标没落在任何元素上，点了也白点；
+ * - `wait` 的 `satisfied=false`：条件没等到，后续断言全在拿旧画面。
+ *
+ * 这些字段都在回包深处，而工具输出是被模型**一次读完**的一段文本——
+ * 所以统一提到第一行，原始 JSON 完整保留在后面（不丢细节）。
+ */
+function alertsOf(data: unknown): string[] {
+  if (typeof data !== "object" || data === null) return []
+  const record = data as Json
+  const alerts: string[] = []
+  // set：被拒属性
+  const rejected = record.rejected
+  if (Array.isArray(rejected) && rejected.length > 0) {
+    const items = rejected.map((item) => {
+      const entry = (item ?? {}) as Json
+      return `${String(entry.name ?? "?")}（${String(entry.reason ?? "?")}）`
+    })
+    alerts.push(`属性被拒，未生效：${items.join("、")}——名字拼错时不会报错，只会悄悄不生效`)
+  }
+  // invoke：动作没人接
+  if (record.handled === false) {
+    alerts.push(
+      typeof record.error === "string"
+        ? `动作未执行：${record.error}`
+        : "动作未执行（handled=false）：元素在，但这个动作没人处理——确认动作名（组件页「动作面」是权威清单）",
+    )
+  }
+  // 输入类：没命中任何元素。服务端未命中时回 `hit` 为**空对象**（不是缺省/null），
+  // 所以“有没有 id”才是判据——判 null 会放过最常见的形态。
+  if ("hit" in record) {
+    const hit = record.hit
+    const hitId =
+      typeof hit === "object" && hit !== null ? (hit as Json).id : undefined
+    const missed = hit === undefined || hit === null || (typeof hit === "object" && !hitId)
+    if (missed) {
+      alerts.push("该坐标没有命中任何元素（点击落空）：坐标是逻辑像素，与 capture 截图一致；也可直接传 id")
+    }
+  }
+  // wait：条件没等到
+  if (record.satisfied === false) {
+    const detail = typeof record.detail === "string" ? `（${record.detail}）` : ""
+    alerts.push(`条件未满足${detail}：超时返回 satisfied=false，不要把它当成「已就绪」`)
+  }
+  return alerts
+}
+
+/** 把告警行提到输出顶部；无告警时原样返回。 */
+function withAlerts(text: string, data: unknown): string {
+  const alerts = alertsOf(data)
+  if (alerts.length === 0) return text
+  return `${alerts.map((line) => `⚠ ${line}`).join("\n")}\n---\n${text}`
 }
 
 /** 便捷构造只读工具。 */
@@ -1182,38 +1243,97 @@ const appsTool = readTool(
 
 const treeTool = readTool(
   "tree",
-  "取应用组件树快照（语义树）：节点 id/type/role/bounds/text/value/状态位。自动化定位的起点——先 tree 或 find 拿到 id，再 get/set/invoke。depth 控制深度（0=不限）。",
-  schema({ depth: { type: "number", description: "最大深度（0=不限）" }, target: { type: "string", description: "host:port 或控制文件路径" } }, []),
+  "取应用组件树快照（语义树）：节点 id/type/role/bounds/text/状态位。自动化定位的起点——先 tree 或 find 拿到 id，再 get/set/invoke。" +
+    "**大量输出必须走 compact**：真实界面整树动辄十万字符（实测 119 节点 = 10 万），全量 JSON 会在输出护标处被截成**断在中间的 JSON**（前后各 4K，中间整段消失）。" +
+    "compact=true 回紧凑层级文本（同内容小一个量级，实测 10 万 → 8.6 千）；types 只保留这些类型及其祖先链（如 [\"Button\",\"Input\"]）；max_chars 是硬上限（超了直接报错并指路，不会给你半棵树）。",
+  schema(
+    {
+      depth: { type: "number", description: "最大深度（0=不限；默认 3——全树请配 compact=true）" },
+      compact: {
+        type: "boolean",
+        description:
+          "true = 回紧凑层级文本（`data.text` 一条一行，只留非缺省字段）。全树/大界面必用",
+      },
+      types: {
+        type: "array",
+        description: '只保留这些类型的节点及其祖先链（如 ["Button","Input"]）；配合 compact 最省',
+        items: { type: "string" },
+      },
+      max_chars: {
+        type: "number",
+        description: "输出字符硬上限：超出则报错并给出收窄建议（不返回不完整的树）",
+      },
+      target: { type: "string", description: "host:port 或控制文件路径" },
+    },
+    [],
+  ),
   async (args, ctx) => {
-    const result = await controlCall(ctx, args, "tree", { depth: asNumber(args, "depth", 3) }, 10_000)
+    const params: Json = { depth: asNumber(args, "depth", 3) }
+    if (asBool(args, "compact")) params.compact = true
+    if (Array.isArray(args.types) && args.types.length > 0) {
+      params.types = args.types.filter((item): item is string => typeof item === "string")
+    }
+    if (typeof args.max_chars === "number") params.max_chars = args.max_chars
+    const result = await controlCall(ctx, args, "tree", params, 10_000)
     return { output: result.text, data: result.data }
   },
+  // 两种形态字段不同：普通回 `tree`（嵌套节点），compact 回 `text`/`chars`/`node_count`。
+  // 两套都列（required 为空）——编排前能一眼看出该读哪个字段，而不是靠试。
+  schema(
+    {
+      tree: { type: "object", description: "普通形态：嵌套语义树（id/type/role/bounds/text/state/children）" },
+      version: { type: "number", description: "树版本号（变了说明结构改过）" },
+      format: { type: "string", description: "compact=true 时为 \"compact\"" },
+      text: { type: "string", description: "compact 形态：紧凑层级文本（一条一行，缩进表达层级）" },
+      chars: { type: "number", description: "compact 形态：文本字符数" },
+      node_count: { type: "number", description: "compact 形态：输出节点数" },
+    },
+    [],
+  ),
 )
 
 const findTool = readTool(
   "find",
   "选择器查询组件（比 tree 更适合大界面）：支持 #id、Type、[text~=关键词]、:focused 等；返回匹配节点的 id/bounds/text。" +
-    "**返回结构是 `{selector, count, total, matches[]}`**（不是裸数组）——取 id 要读 `matches[i].id`；" +
-    "`count` = 本次返回条数（受 limit 限制），`total` = 命中总数（不受 limit 影响）——两者不等就是被截断了。" +
+    "**返回结构是 `{selector, count, total, offset, has_more, matches[]}`**——取 id 要读 `matches[i].id`；" +
+    "`count` = 本次返回条数（受 limit 限制），`total` = 命中总数（不受 limit/offset 影响）——两者不等就是还有没拿到。" +
+    "**分页**：count < total 时用 offset 翻页（offset=5 从第 6 条开始），`has_more` 直接告诉还有没有。" +
+    "**compact=true** 回紧凑行文本（同内容小 4~5 倍，实测 50 条 14.8 千 → 3 千），大结果集必用。" +
     "动态列表的 id 形如 `tasks/ListItem@task-42`（业务 key 在 `@` 后，与位置无关）：刷新后按 key 定位，别按索引。",
   schema(
     {
-      selector: { type: "string", description: "选择器，如 'Button[text~=保存]'、'#btn-save'、'Input:focused'" },
-      limit: { type: "number", description: "最多返回条数（默认 20）" },
+      selector: { type: "string", description: "选择器，如 'Button[text~=保存]'、'#btn-save'、'Input:focused'（**纯 id 要带 `#`**）" },
+      limit: { type: "number", description: "本页最多返回条数（默认 20）" },
+      offset: { type: "number", description: "跳过前 N 条（分页用；count < total 时用它翻页）" },
+      compact: { type: "boolean", description: "true = 一条匹配一行（只留非缺省字段），大结果集必用" },
       target: { type: "string", description: "host:port 或控制文件路径（缺 token 的写法会自动从控制文件补齐）" },
     },
     ["selector"],
   ),
   async (args, ctx) => {
-    const result = await controlCall(
-      ctx,
-      args,
-      "find",
-      { selector: asString(args, "selector"), limit: asNumber(args, "limit", 20) },
-      10_000,
-    )
+    const params: Json = { selector: asString(args, "selector"), limit: asNumber(args, "limit", 20) }
+    if (typeof args.offset === "number") params.offset = args.offset
+    if (asBool(args, "compact")) params.compact = true
+    const result = await controlCall(ctx, args, "find", params, 10_000)
     return { output: result.text, data: result.data }
   },
+  schema(
+    {
+      selector: { type: "string" },
+      count: { type: "number", description: "本次返回条数（受 limit 限制）" },
+      total: { type: "number", description: "命中总数（不受 limit/offset 影响）" },
+      offset: { type: "number", description: "本次跳过的条数" },
+      has_more: { type: "boolean", description: "true = 后面还有（继续用 offset 翻页）" },
+      format: { type: "string", description: "compact 时为 \"compact\"" },
+      matches: {
+        type: "array",
+        description:
+          "默认形态每项是节点对象 {id,type,role,bounds,visible,effective_visible,enabled,text?,value?}；compact 形态每项是一行文本（如 `btn-ok [Button] 12,86 200x34 \"确定\"`）",
+        items: { type: ["object", "string"] },
+      },
+    },
+    ["selector", "count", "total", "matches"],
+  ),
 )
 
 const getTool = readTool(
@@ -1224,16 +1344,72 @@ const getTool = readTool(
     const result = await controlCall(ctx, args, "get", { id: asString(args, "id") }, 8000)
     return { output: result.text, data: result.data }
   },
+  // `props` 是动态键值对（每个组件自己声明），只能声明成 object；但固定的几个外层字段要列——
+  // 模型靠 `props.text` / `bounds` 写断言分支。
+  schema(
+    {
+      id: { type: "string" },
+      type: { type: "string", description: "组件类型（Button/Panel/Input…）" },
+      role: { type: "string" },
+      bounds: {
+        type: "object",
+        description: "逻辑像素矩形 {x,y,width,height}（未布局时为 0）",
+        properties: { x: { type: "number" }, y: { type: "number" }, width: { type: "number" }, height: { type: "number" } },
+      },
+      visible: { type: "boolean", description: "自身可见性（不含祖先）" },
+      effective_visible: { type: "boolean", description: "观众实际看不看得见（含祖先链）" },
+      enabled: { type: "boolean" },
+      text: { type: "string", description: "语义文本（若有）" },
+      value: { type: "string", description: "语义值（若有）" },
+      props: {
+        type: "object",
+        description:
+          "属性面键值对（键随组件而变，值统一按字符串承载；如 text/label/value/checked/rows/first_visible_line）。**写回失败不会在这里体现——要看 set 的 rejected**",
+      },
+    },
+    ["id", "type", "bounds"],
+  ),
 )
 
 const visualTool = readTool(
   "visual",
-  "取视觉树（实际绘制层：bounds/填充色/圆角/文本/命中目标）——用于「看起来对不对」的核对，与语义树互补。",
-  schema({ target: { type: "string", description: "host:port 或控制文件路径" } }, []),
+  "取视觉树（实际绘制层：bounds/填充色/圆角/文本色与字号/命中目标）——用于「看起来对不对」的核对，与语义树互补。" +
+    "视觉树比语义树更大（实测 119 节点 = 9.4 万字符），全量 JSON 会被输出护标截断：大界面用 compact=true（同内容 1 万字符级）与 types 收窄。",
+  schema(
+    {
+      compact: { type: "boolean", description: "true = 紧凑层级文本（只留非缺省字段）" },
+      types: {
+        type: "array",
+        description: '只保留这些类型的节点及其祖先链（如 ["Button","Text"]）',
+        items: { type: "string" },
+      },
+      max_chars: { type: "number", description: "输出字符硬上限：超出则报错并给出收窄建议" },
+      target: { type: "string", description: "host:port 或控制文件路径" },
+    },
+    [],
+  ),
   async (args, ctx) => {
-    const result = await controlCall(ctx, args, "visual", {}, 10_000)
+    const params: Json = {}
+    if (asBool(args, "compact")) params.compact = true
+    if (Array.isArray(args.types) && args.types.length > 0) {
+      params.types = args.types.filter((item): item is string => typeof item === "string")
+    }
+    if (typeof args.max_chars === "number") params.max_chars = args.max_chars
+    const result = await controlCall(ctx, args, "visual", params, 10_000)
     return { output: result.text, data: result.data }
   },
+  // 与 tree 同形：普通回 `tree`，compact 回 `text`/`chars`/`node_count`。
+  schema(
+    {
+      tree: { type: "object", description: "普通形态：嵌套视觉树（bounds/fill/radius/text/text_color/font_size/font_weight/hit_target）" },
+      version: { type: "number" },
+      format: { type: "string", description: "compact=true 时为 \"compact\"" },
+      text: { type: "string", description: "compact 形态：一条一行，带 fill=/r=/text=/w=/ 等绘制层专属量" },
+      chars: { type: "number" },
+      node_count: { type: "number" },
+    },
+    [],
+  ),
 )
 
 const metricsTool = readTool(
@@ -1272,71 +1448,149 @@ const setTool: Tool = {
     )
     return { output: result.text, data: result.data }
   },
+  // `rejected` 是**最容易被忽略又最贵**的字段：属性名拼错时 `ok=true`、`changed` 为空，
+  // 不读它就会以为“设了”。
+  outputSchema: schema(
+    {
+      changed: { type: "array", description: "真正生效的属性名清单", items: { type: "string" } },
+      rejected: {
+        type: "array",
+        description: "被拒的属性（仅在有被拒项时出现）：{name, reason}；reason 如 unknown_name/invalid_value/unfocusable",
+        items: { type: "object" },
+      },
+    },
+    ["changed"],
+  ),
 }
 
 const invokeTool: Tool = {
   name: "invoke",
-  description: '触发组件动作（不走真实鼠标）：action=click/activate/focus/blur/toggle/select/submit 等。常用于"点按钮看看回调做了什么"。',
+  description:
+    '触发组件动作（不走真实鼠标）：action=click/activate/focus/blur/toggle/select/submit 等，也可调组件自定义动作（如 CodeEditor 的 undo/set_text/goto_line/scroll_to_line）。**权威答复是 handled**：handled=false 时动作未发生（回包顶层还会带 error 说明原因），不要只看 ok。常用于"点按钮看看回调做了什么"。',
   parameters: schema(
     {
       id: { type: "string", description: "组件 id" },
-      action: { type: "string", description: "动作名（默认 click）" },
+      action: {
+        type: "string",
+        description:
+          "动作名（默认 click）。组件支持哪些动作见 shuangtian_doc 的组件页「动作面」（拼错只会 handled=false，不会报错）",
+      },
       argument: { type: "string", description: "可选参数（如选项值）" },
+      force: {
+        type: "boolean",
+        description:
+          "click 类动作对「看不见的元素」（自己或祖先 visible=false）默认拒绝——那会变成「回调执行了、界面没变」。确实要强行触发时传 true",
+      },
       target: { type: "string", description: "host:port 或控制文件路径" },
     },
     ["id"],
   ),
   requiresApproval: true,
   execute: async (args, ctx) => {
-    const result = await controlCall(
-      ctx,
-      args,
-      "invoke",
-      { id: asString(args, "id"), action: asString(args, "action", "click"), argument: asString(args, "argument") },
-      8000,
-    )
+    const params: Json = {
+      id: asString(args, "id"),
+      action: asString(args, "action", "click"),
+      argument: asString(args, "argument"),
+    }
+    if (asBool(args, "force")) params.force = true
+    const result = await controlCall(ctx, args, "invoke", params, 8000)
     return { output: result.text, data: result.data }
   },
+  // `handled` 是**权威答复**（ok=true 只说明元素在）；`state` 是动作后的属性快照（省一次 get）。
+  outputSchema: schema(
+    {
+      handled: { type: "boolean", description: "**权威判据**：false = 动作没发生（动作名拼错/组件不实现）" },
+      action: { type: "string" },
+      id: { type: "string" },
+      error: { type: "string", description: "handled=false 时的原因（仅此时出现）" },
+      visible: { type: "boolean" },
+      enabled: { type: "boolean" },
+      state: { type: "object", description: "动作后的属性面快照（键随组件而变）" },
+    },
+    ["handled"],
+  ),
 }
 
 const clickTool: Tool = {
   name: "click",
   description:
-    "在逻辑坐标处注入真实鼠标事件（坐标与 capture 截图一致；无头模式下这是唯一的点击通道）。kind=click/dblclick/down/up/move，支持 ctrl/shift/alt 修饰键。",
+    "在逻辑坐标处注入真实鼠标事件（坐标与 capture 截图一致；无头模式下这是唯一的点击通道）。两种定位方式：给 id（点该元素**布局后的中心**，服务端会拒绝未找到/未布局/不可见的元素）或给 x/y。kind=click/dblclick/down/up/move/triple/drag/wheel：drag 需 to_x/to_y（合成 move→down→move→up），wheel 需 delta（正数向下滚）。支持 ctrl/shift/alt 修饰键。回包的 hit 为空即坐标没落在任何元素上（点了也白点）。",
   parameters: schema(
     {
-      x: { type: "number", description: "逻辑坐标 X" },
-      y: { type: "number", description: "逻辑坐标 Y" },
-      kind: { type: "string", description: "click（默认）/dblclick/down/up/move/triple" },
-      button: { type: "number", description: "1=左键（默认）/2=中键/3=右键" },
+      x: { type: "number", description: "逻辑坐标 X（给了 id 时可省略）" },
+      y: { type: "number", description: "逻辑坐标 Y（给了 id 时可省略）" },
+      id: {
+        type: "string",
+        description: "按元素 id 点击：服务端取该元素布局后的中心点（比手算中心可靠，且会拒绝不可见元素）",
+      },
+      kind: {
+        type: "string",
+        description: "click（默认）/dblclick/down/up/move/triple/drag/wheel（scroll 同 wheel）",
+      },
+      to_x: { type: "number", description: "kind=drag 时的终点 X（逻辑像素）" },
+      to_y: { type: "number", description: "kind=drag 时的终点 Y（逻辑像素）" },
+      delta: { type: "number", description: "kind=wheel 时的滚动量（正数向下/向内容深处）" },
+      button: { type: "number", description: "1=左键（默认）/2=中键/3=右键。⚠ 0 不是左键，会被拒绝" },
+      click_count: { type: "number", description: "连击次数（默认 1；dblclick/triple 已自带次数，一般不用传）" },
       ctrl: { type: "boolean" },
       shift: { type: "boolean" },
       alt: { type: "boolean" },
       meta: { type: "boolean" },
       target: { type: "string", description: "host:port 或控制文件路径" },
     },
-    ["x", "y"],
+    [],
   ),
   requiresApproval: true,
   execute: async (args, ctx) => {
-    const result = await controlCall(
-      ctx,
-      args,
-      "input.mouse",
-      {
-        kind: asString(args, "kind", "click"),
-        x: asNumber(args, "x", 0),
-        y: asNumber(args, "y", 0),
-        button: asNumber(args, "button", 1),
-        ctrl: asBool(args, "ctrl"),
-        shift: asBool(args, "shift"),
-        alt: asBool(args, "alt"),
-        meta: asBool(args, "meta"),
-      },
-      10_000,
-    )
+    const kind = asString(args, "kind", "click")
+    const params: Json = {
+      kind,
+      x: asNumber(args, "x", 0),
+      y: asNumber(args, "y", 0),
+      button: asNumber(args, "button", 1),
+      click_count: asNumber(args, "click_count", 1),
+      ctrl: asBool(args, "ctrl"),
+      shift: asBool(args, "shift"),
+      alt: asBool(args, "alt"),
+      meta: asBool(args, "meta"),
+    }
+    if (asString(args, "id")) params.id = asString(args, "id")
+    if (kind === "drag") {
+      if (typeof args.to_x !== "number" || typeof args.to_y !== "number") {
+        return {
+          output:
+            "kind=drag 需要 to_x / to_y（拖拽 = 从起点按住拖到终点）。" +
+            "只想点一下就用默认的 kind=click；想滚动用 kind=wheel + delta。",
+        }
+      }
+      params.to_x = asNumber(args, "to_x", 0)
+      params.to_y = asNumber(args, "to_y", 0)
+    }
+    if (kind === "wheel" || kind === "scroll") {
+      if (typeof args.delta !== "number") {
+        return { output: "kind=wheel 需要 delta（正数向下滚、负数向上滚；量级按像素计）" }
+      }
+      params.delta = asNumber(args, "delta", 0)
+    }
+    const result = await controlCall(ctx, args, "input.mouse", params, 10_000)
     return { output: result.text, data: result.data }
   },
+  // `hit` 为空 = 坐标没落在任何元素上（点了也白点）；drag 额外回 `steps` 可看哪一步没被处理。
+  outputSchema: schema(
+    {
+      handled: { type: "boolean", description: "事件是否被处理" },
+      kind: { type: "string" },
+      hit: { type: "object", description: "命中的元素（{id,type,role,bounds,...}）；空对象 = 没命中任何元素" },
+      from: { type: "object", description: "仅 drag：起点坐标 {x,y,width,height}" },
+      to: { type: "object", description: "仅 drag：终点坐标" },
+      steps: {
+        type: "array",
+        description: "仅 drag：合成的逐步结果 [{kind,handled}]（move/down/move/move/up）",
+        items: { type: "object" },
+      },
+    },
+    [],
+  ),
 }
 
 const typeTool: Tool = {
@@ -1494,7 +1748,11 @@ const visualDiffTool = readTool(
   "视觉回归断言：把当前画面与基线 PNG 逐像素比对，返回 diff_pixels/diff_ratio/mean_diff/max_diff/diff_bounds（可做量化断言，而非只看图）。首次用 write_baseline=true 存基线（落在白名单目录内）；基线缺失且未写时明确报错。threshold 忽略微小差异不计入差异像素；tolerance 允许的差异像素占比上限（超限才 changed=true）——典型用法：tolerance=0.001 吸收抗锯齿抖动。基线尺寸与当前截图不一致会报错（不做缩放对齐）。",
   schema(
     {
-      path: { type: "string", description: "基线 PNG 路径（需在截图白名单目录内才能写入）" },
+      path: {
+        type: "string",
+        description:
+          "基线 PNG 路径（相对路径按会话目录解析）。与应用落盘白名单一致：自然路径（如 qa/base.png）会被自动改落 .shuangtian/shots/ 下的同名文件，回包会明说实际路径",
+      },
       write_baseline: { type: "boolean", description: "true=把当前帧写为基线（覆盖路径）" },
       threshold: { type: "number", description: "像素差异阈值 0-255（默认 0；≤ 阈值的通道差不计入差异像素）" },
       tolerance: { type: "number", description: "允许的差异像素占比（默认 0；超过才 changed=true）" },
@@ -1508,7 +1766,13 @@ const visualDiffTool = readTool(
     ["path"],
   ),
   async (args, ctx) => {
-    const params: Json = { path: ctx.resolvePath(asString(args, "path")) }
+    // 与 `capture` 同一口径解析路径：应用只允许在白名单目录（temp / 可执行文件目录 /
+    // 控制文件目录）内读写。两边行为必须一致——否则「给个自然路径」在 capture 上能用、
+    // 在 visual_diff 上报「不在白名单内」，调用方得为两个同源工具分别记两套规矩。
+    const baseline = resolveShotPath(ctx, asString(args, "path"))
+    const requested = asString(args, "path")
+    const rewritten = requested !== "" && ctx.resolvePath(requested) !== baseline
+    const params: Json = { path: baseline }
     if (asBool(args, "write_baseline")) params.write_baseline = true
     if (typeof args.threshold === "number") params.threshold = args.threshold
     if (typeof args.tolerance === "number") params.tolerance = args.tolerance
@@ -1522,18 +1786,42 @@ const visualDiffTool = readTool(
       }
     }
     const result = await controlCall(ctx, args, "visual.diff", params, 30_000)
-    return { output: result.text, data: result.data }
+    if (!result.ok) return { output: result.text }
+    // 路径被改写过就明说（否则调用方会去自己传的路径找基线，找不到还不知道为什么）
+    if (!rewritten) return { output: result.text, data: result.data }
+    return {
+      output:
+        `（请求路径不在应用的落盘白名单内，基线与比对均使用 ${baseline}）\n${result.text}`,
+      data: result.data,
+    }
   },
 )
 
 const waitTool = readTool(
   "wait",
-  "等待界面条件（比轮询截图高效）：for=element/gone（按选择器）· text/text_gone（文本出现/消失）· stable（画面稳定）。超时返回 satisfied=false，不报错。",
+  "等待界面条件（比轮询截图高效）；条件成立立即返回 elapsed_ms，超时返回 satisfied=false（不报错，**别当成就绪**）。for=element/gone（按选择器出现/消失）· text/text_gone（文本出现/消失，子串匹配）· property（某元素的某属性等于某值——**最适合断言状态**，如选中的标签、行数、滚动位置）· stable（画面稳定）· frames（再渲染 N 帧：等布局/动画跑完）。",
   schema(
     {
-      for: { type: "string", enum: ["element", "gone", "text", "text_gone", "stable"], description: "等待条件" },
-      selector: { type: "string", description: "for=element/gone 时的选择器" },
-      text: { type: "string", description: "for=text/text_gone 时的文本" },
+      for: {
+        type: "string",
+        enum: ["element", "gone", "text", "text_gone", "property", "stable", "frames"],
+        description: "等待条件",
+      },
+      selector: {
+        type: "string",
+        description:
+          "for=element/gone/property 时的选择器（语法同 find：**纯 id 要写 `#id`**；裸名字会被当作类型名查不到；也支持 Type、[text~=词]、[id=含点的.id]）",
+      },
+      text: { type: "string", description: "for=text/text_gone 时的文本（子串匹配）" },
+      property: {
+        type: "string",
+        description: "for=property 时的属性名（属性名清单见组件页「属性面」，也可先 get 看现有 props）",
+      },
+      value: {
+        type: "string",
+        description: "for=property 时期望的属性值（按字符串比较；不给则只等「该属性可读」）",
+      },
+      frames: { type: "number", description: "for=frames 时再渲染的帧数（默认 1）" },
       timeout_ms: { type: "number", description: "超时（默认 5000）" },
       target: { type: "string", description: "host:port 或控制文件路径" },
     },
@@ -1541,20 +1829,41 @@ const waitTool = readTool(
   ),
   async (args, ctx) => {
     const timeout = asNumber(args, "timeout_ms", 5000)
-    const result = await controlCall(
-      ctx,
-      args,
-      "wait",
-      {
-        for: asString(args, "for", "element"),
-        selector: asString(args, "selector"),
-        text: asString(args, "text"),
-        timeout_ms: timeout,
-      },
-      timeout + 5000,
-    )
+    const kind = asString(args, "for", "element")
+    const params: Json = {
+      for: kind,
+      selector: asString(args, "selector"),
+      text: asString(args, "text"),
+      timeout_ms: timeout,
+    }
+    if (asString(args, "property")) params.property = asString(args, "property")
+    // `value` 必须“给了才传”：服务端用它区分「等相等」与「只等可读」
+    if (typeof args.value === "string" || typeof args.value === "number" || typeof args.value === "boolean") {
+      params.value = String(args.value)
+    }
+    if (typeof args.frames === "number") params.frames = args.frames
+    const result = await controlCall(ctx, args, "wait", params, timeout + 5000)
+    // 超时时补一句「最常见的原因」：实测最贵的一脚是**选择器写错**（漏 `#` 时裸名字被当成
+    // 类型名），而它的现象与“条件真的不成立”完全同形（都是安静超时）。
+    const data = (result.data ?? {}) as Json
+    if (data.satisfied === false && asString(args, "selector")) {
+      const raw = asString(args, "selector")
+      const hint =
+        !raw.startsWith("#") && !raw.startsWith(".") && !raw.startsWith("[") && !raw.includes("[")
+          ? `（若本意是元素 id，请写成 \`#${raw}\`；裸名字会被当作类型名。先 find 确认它能命中）`
+          : "（用 find 确认这个选择器能命中；属性名拼错也会一直等不到）"
+      return { output: `${result.text}\n\n提示：条件未满足${hint}`, data: result.data }
+    }
     return { output: result.text, data: result.data }
   },
+  schema(
+    {
+      satisfied: { type: "boolean", description: "**权威判据**：true 才说明条件成立；false = 超时（不要当成就绪）" },
+      elapsed_ms: { type: "number", description: "等到（或超时）用了多久" },
+      detail: { type: "string", description: "服务端给的人读说明" },
+    },
+    ["satisfied"],
+  ),
 )
 
 const waitEventTool = readTool(
@@ -1592,6 +1901,18 @@ const waitEventTool = readTool(
       return { output: `等待事件失败：${message}` }
     }
   },
+  // 超时不报错只回空数组：所以 `count` 是调用方唯一可判定的字段（0 = 期间什么都没发生）。
+  schema(
+    {
+      count: { type: "number", description: "实际收到的事件数（0 = 超时且无事件，不报错）" },
+      events: {
+        type: "array",
+        description: "每项 {event, seq, data}；ui.changed 的 data 含 {version, changed:[变更元素 id]}",
+        items: { type: "object" },
+      },
+    },
+    ["count", "events"],
+  ),
 )
 
 const callTool: Tool = {
@@ -1600,7 +1921,11 @@ const callTool: Tool = {
     "通用控制通道调用（未封装方法的逃生门）：method 如 app/theme/events/shutdown，params 为对象。协议 `st-control/1`，坐标一律逻辑像素。注意：响应文本超过 12K 字符会被工具输出护栏截断（头尾各 4K）——capture 的 base64 大图请改用 capture 工具（encode=file 落盘，不回传 base64）。",
   parameters: schema(
     {
-      method: { type: "string", description: "方法名（tree/find/get/set/invoke/input.mouse/input.key/input.text/capture/visual/wait/metrics/events/theme/app/hello/ping/shutdown）" },
+      method: {
+        type: "string",
+        description:
+          "方法名：tree/find/get/set/invoke/ui.create/ui.remove/input.mouse/input.key/input.text/capture/capture.hash/visual.diff/visual/wait/metrics/perf/events/theme/app/clipboard/hello/ping/shutdown/script（需应用开启）",
+      },
       params: { type: "object", description: "参数对象" },
       target: { type: "string", description: "host:port 或控制文件路径" },
       timeout_ms: { type: "number", description: "超时（默认 15000）" },
@@ -1612,6 +1937,349 @@ const callTool: Tool = {
     const method = asString(args, "method")
     const result = await controlCall(ctx, args, method, (args.params as Json) ?? {}, asNumber(args, "timeout_ms", 15_000))
     return { output: result.text, data: result.data }
+  },
+}
+
+/**
+ * 批量控制：一次调用把多条指令**按序**发在同一条 TCP 连接上。
+ *
+ * 为何需要它（不是“少写几行”这么简单）：
+ * - 一个大模型改界面通常是“设属性 → 触发动作 → 等条件”这种**连贯时序**。
+ *   拆成三次工具调用就变成三个独立回合：每回合一次审批、一次往返、一次上下文重建，
+ *   而中间态无法被感知（前一指令被拒了，后一指令照旧执行）。
+ * - `call_control` 本就支持一连接多帧（服务端按序处理），工具层却只暴露了单发。
+ *
+ * 失败语义：某条指令失败时**默认停在那个下标**（后续指令依赖它，继续跑只会让错误借位传播）；
+ * `continue_on_error=true` 用于“互相独立的一批改动”（如同时改五个元素的文本）。
+ */
+const batchTool: Tool = {
+  name: "batch",
+  description:
+    "一次调用执行多条控制指令（同一条连接内**按序**执行，服务端逐条回包）。适合「设属性→触发动作→等条件」这类连贯时序，或一次改多个元素——比逐次调用省往返与审批次数。actions 每项 {method, params}（method 取值同 call 工具）；默认遇到第一条失败就停（后续通常依赖它），标了 continue_on_error=true 则跑完并在汇总里标出失败项。结果按顺序返回 {method, ok, result|error}。",
+  parameters: schema(
+    {
+      actions: {
+        type: "array",
+        description:
+          "指令列表：[{method:'set', params:{id:'#a', props:{text:'x'}}}, {method:'wait', params:{for:'property', selector:'#a', property:'text', value:'x'}}]",
+        items: {
+          type: "object",
+          properties: {
+            method: { type: "string", description: "控制通道方法名" },
+            params: { type: "object", description: "该方法参数" },
+          },
+          required: ["method"],
+        },
+      },
+      continue_on_error: {
+        type: "boolean",
+        description: "true = 某条失败也继续跑后续（用于互相独立的一批改动）；默认 false 停在首个失败",
+      },
+      timeout_ms: {
+        type: "number",
+        description:
+          "整体超时（默认 30s；含 wait 时传比单个 wait 的 timeout_ms 之和略大的值）",
+      },
+      target: { type: "string", description: "host:port 或控制文件路径" },
+    },
+    ["actions"],
+  ),
+  requiresApproval: true,
+  execute: async (args, ctx) => {
+    const raw = Array.isArray(args.actions) ? args.actions : []
+    const actions = raw
+      .map((item) => (item ?? {}) as Json)
+      .filter((item) => typeof item.method === "string" && item.method !== "")
+      .map((item) => ({
+        method: String(item.method),
+        params: typeof item.params === "object" && item.params !== null ? (item.params as Json) : {},
+      }))
+    if (actions.length === 0) {
+      return { output: "batch 需要 actions 数组（至少一条 {method, params}）" }
+    }
+    const continueOnError = args.continue_on_error === true
+    const timeout = asNumber(args, "timeout_ms", 30_000)
+    let resolved: ControlTarget
+    try {
+      resolved = await controlTarget(ctx, args)
+    } catch (error) {
+      const message = error instanceof ControlError ? `${error.code}: ${error.message}` : String(error)
+      return { output: `batch 无法定位目标：${message}` }
+    }
+    // 串行下发（`sequential`）：发一条、等回包、再发下一条——只有这样才能真的
+    // “首条失败就不发后面的”（后续指令通常依赖前一条的效果，全发出去只会让错误借位传播）。
+    // 失败不回滚已执行的指令（控制通道是即时生效的，回滚需调用方自己写逆操作）。
+    let responses: ControlResult[] = []
+    try {
+      responses = await call_control(resolved, actions, {
+        timeout_ms: timeout,
+        sequential: { stop_on_error: !continueOnError },
+      })
+    } catch (error) {
+      const message = error instanceof ControlError ? `${error.code}: ${error.message}` : String(error)
+      return {
+        output:
+          `batch 执行中断：${message}\n` +
+          `已执行的指令仍已生效（控制通道无事务，需自行发逆操作回滚）`,
+        data: { ok: false, executed: responses.length, total: actions.length },
+      }
+    }
+    const steps: Array<Json> = []
+    let firstFailure = -1
+    // 只对**真的发出去并回了**的指令造步骤：串行遇错即停时，响应数会少于指令数，
+    // 剩下的既没执行也没失败，必须在输出里区分开（否则“未执行”会被误读为“执行失败”）。
+    const executedCount = Math.min(responses.length, actions.length)
+    for (let index = 0; index < executedCount; index += 1) {
+      const action = actions[index]
+      const response = responses[index]
+      const step: Json = { index, method: action.method }
+      if (!response) {
+        step.ok = false
+        step.error = { code: "transport", message: "未收到该条指令的响应" }
+      } else if (response.ok) {
+        step.ok = true
+        step.result = response.result ?? {}
+      } else {
+        step.ok = false
+        step.error = response.error ?? { code: "internal", message: "未知错误" }
+      }
+      if (step.ok !== true && firstFailure < 0) firstFailure = index
+      const alerts = alertsOf(step.result)
+      if (alerts.length > 0) step.alerts = alerts
+      steps.push(step)
+    }
+    const executed = steps.length
+    const failed = steps.filter((step) => step.ok !== true)
+    const notSent = actions.length - executed
+    const alertLines: string[] = []
+    for (const step of steps) {
+      const alerts = step.alerts
+      if (Array.isArray(alerts)) for (const line of alerts) alertLines.push(`#${String(step.index)} ${String(step.method)}：${String(line)}`)
+    }
+    const summary =
+      failed.length === 0
+        ? `batch 完成：${executed} 条指令全部成功`
+        : `batch 完成：${executed} 条中 ${failed.length} 条失败` +
+          `（首条失败 #${firstFailure}）` +
+          (notSent > 0 ? `；因遇错即停，后 ${notSent} 条**未下发**（修正后可重发）` : "；已继续跑完")
+    const lines = [summary]
+    if (alertLines.length > 0) lines.push(...alertLines.map((line) => `⚠ ${line}`))
+    for (const step of steps) {
+      const status = step.ok === true ? "✓" : "✗"
+      const detail =
+        step.ok === true
+          ? previewJson(step.result)
+          : `${String((step.error as Json)?.code ?? "?")}: ${String((step.error as Json)?.message ?? "")}`
+      lines.push(`  ${status} #${String(step.index)} ${String(step.method)} → ${detail}`)
+    }
+    for (let index = executed; index < actions.length; index += 1) {
+      lines.push(`  · #${index} ${actions[index].method} → 未下发（前面的指令失败了）`)
+    }
+    return {
+      output: lines.join("\n"),
+      data: {
+        ok: failed.length === 0,
+        total: actions.length,
+        executed,
+        failed: failed.length,
+        not_sent: notSent,
+        first_failure: firstFailure,
+        steps,
+      },
+    }
+  },
+  // 编排最常用：模型拿到 `failed`/`not_sent`/`first_failure` 就能直接写分支（是否重发、从哪条起重发），
+  // 而不必去解析那句自然语言摘要。
+  outputSchema: schema(
+    {
+      ok: { type: "boolean", description: "true = 所有指令都成功" },
+      total: { type: "number", description: "提交的指令总数" },
+      executed: { type: "number", description: "真正执行了几条" },
+      failed: { type: "number", description: "执行了且失败的条数" },
+      not_sent: { type: "number", description: "因遇错即停而**根本没下发**的条数（≠ 失败）" },
+      first_failure: { type: "number", description: "首条失败的下标；无失败为 -1" },
+      steps: {
+        type: "array",
+        description:
+          "逐条结果：{index, method, ok, result?|error?, alerts?}——`alerts` 是静默失败告警（属性被拒/动作未执行/未命中/等待超时）",
+        items: { type: "object" },
+      },
+    },
+    ["ok", "total", "executed", "failed"],
+  ),
+}
+
+/** 把一条指令的结果压成一行（便于人/模型快速扫读；完整结果在 data.steps 里）。 */
+function previewJson(value: unknown, limit = 160): string {
+  if (value === undefined || value === null) return "(空)"
+  const text = typeof value === "string" ? value : JSON.stringify(value)
+  const flat = text.replace(/\s+/g, " ")
+  return flat.length > limit ? `${flat.slice(0, limit)}…` : flat
+}
+
+const themeTool: Tool = {
+  name: "theme",
+  description:
+    "读/切主题（亮暗模式、命名主题、token 覆盖）——「换肤后观感对不对」只能靠它驱动。无参数调用 = 只看当前是哪套（mode + name）；tokens=true 时额外回传**全量 token 快照**（30+ 颜色 + 30+ 尺度，用来校对改动是否落地）。写类：mode=light/dark/toggle；name=命名主题（如 cny/ink/matrix）；set={colors:{primary:'#..'}, metrics:{radius_md:8}} 做**稀疏覆盖**（可分多次发，后发的不会抹掉先发的）。",
+  parameters: schema(
+    {
+      mode: { type: "string", enum: ["light", "dark", "toggle"], description: "切亮/暗模式（toggle = 在两档之间切换）" },
+      name: { type: "string", description: "命名主题名（整套调色板；不是亮暗模式）" },
+      set: {
+        type: "object",
+        description:
+          "运行时 token 覆盖（与主题文件同一套 token 名与颜色语法），如 {\"colors\":{\"primary\":\"#5b8cff\"}}",
+      },
+      tokens: { type: "boolean", description: "true = 额外回传全量 token 快照" },
+      target: { type: "string", description: "host:port 或控制文件路径" },
+    },
+    [],
+  ),
+  requiresApproval: (args) =>
+    // 纯查询（不传任何写参数）免审批；切模式/命名主题/改 token 需审批
+    typeof args.mode === "string" || typeof args.name === "string" || typeof args.set === "object",
+  execute: async (args, ctx) => {
+    const params: Json = {}
+    if (asString(args, "mode")) params.mode = asString(args, "mode")
+    if (asString(args, "name")) params.name = asString(args, "name")
+    if (typeof args.set === "object" && args.set !== null) params.set = args.set
+    if (args.tokens === true) params.tokens = true
+    const result = await controlCall(ctx, args, "theme", params, 10_000)
+    // token 快照很长（60+ 项）：单独截出来报摘要，完整值仍在 data 里
+    if (!result.ok) return { output: result.text }
+    const tokens = (result.data as Json | undefined)?.tokens as Json | undefined
+    const count =
+      typeof tokens === "object" && tokens !== null
+        ? Object.values(tokens as Record<string, unknown>).reduce<number>(
+            (sum, group) =>
+              sum + (typeof group === "object" && group !== null ? Object.keys(group as object).length : 0),
+            0,
+          )
+        : 0
+    const head =
+      `主题：${String((result.data as Json)?.name ?? "?")} · ${String((result.data as Json)?.mode ?? "?")}` +
+      (count > 0 ? ` · token ${count} 项（完整值在 data.tokens）` : "")
+    return { output: `${head}\n${result.text}`, data: result.data }
+  },
+  outputSchema: schema(
+    {
+      mode: { type: "string", description: "light / dark" },
+      name: { type: "string", description: "当前命名主题（亮暗模式为\"dark\"时也可能是主题名）" },
+      tokens: {
+        type: "object",
+        description: "仅 tokens=true 时：全量 token 快照 {name, base, colors:{...}, metrics:{...}}",
+      },
+    },
+    ["mode", "name"],
+  ),
+}
+
+const appTool: Tool = {
+  name: "app",
+  description:
+    "应用级操作（不属于某个元素）：读**应用自身日志**（action=log——最常用来查“为什么没反应”）、重绘（repaint）、改 DPI（set_scale 页内缩放 / set_system_scale 系统缩放跟随）、聚焦（focus）、窗口控制（maximize/restore/fit_work_area/fit_monitor/stay_at_bottom/system_taskbar）、退出（quit）。简单查询（action=log）免审批，其余需审批。后端不支持的动作（如无头环境下的窗口操作）会明确报 unsupported，不会假装成功。",
+  parameters: schema(
+    {
+      action: {
+        type: "string",
+        enum: [
+          "log",
+          "repaint",
+          "set_scale",
+          "set_system_scale",
+          "focus",
+          "maximize",
+          "restore",
+          "fit_work_area",
+          "fit_monitor",
+          "stay_at_bottom",
+          "system_taskbar",
+          "quit",
+        ],
+        description: "动作（缺省 log）",
+      },
+      limit: { type: "number", description: "action=log 时的行数（默认 50）" },
+      scale: { type: "number", description: "set_scale / set_system_scale 的缩放值（如 2.0 = 200%）" },
+      id: { type: "string", description: "action=focus 时的目标元素 id" },
+      enabled: { type: "boolean", description: "stay_at_bottom 的开关（默认 true）" },
+      visible: { type: "boolean", description: "system_taskbar 的可见性（默认 true）" },
+      target: { type: "string", description: "host:port 或控制文件路径" },
+    },
+    [],
+  ),
+  requiresApproval: (args) => String(args.action ?? "log") !== "log",
+  execute: async (args, ctx) => {
+    const action = asString(args, "action", "log")
+    const params: Json = { action }
+    if (action === "log") params.limit = asNumber(args, "limit", 50)
+    if (action === "set_scale" || action === "set_system_scale") {
+      if (typeof args.scale !== "number") {
+        return { output: `${action} 需要 scale（如 1.5 / 2.0）` }
+      }
+      params.scale = args.scale
+    }
+    if (action === "focus") {
+      if (!asString(args, "id")) return { output: "action=focus 需要 id" }
+      params.id = asString(args, "id")
+    }
+    if (action === "stay_at_bottom") params.enabled = args.enabled !== false
+    if (action === "system_taskbar") params.visible = args.visible !== false
+    if (action === "quit") {
+      return {
+        output:
+          "不通过 app(quit) 退出：用 shuangtian_run(action=stop) —— 它会优雅退出并清理控制文件/进程，" +
+          "而直接 quit 会留下滞留的控制文件",
+      }
+    }
+    const result = await controlCall(ctx, args, "app", params, 10_000)
+    if (!result.ok) return { output: result.text }
+    // 日志是给人/模型读的多行文本：展开成行，而不是塞一句 JSON 字符串
+    const lines = (result.data as Json | undefined)?.lines
+    if (action === "log" && Array.isArray(lines)) {
+      const text = lines.map((line) => String(line)).join("\n")
+      return {
+        output: lines.length === 0 ? "（应用日志为空）" : `应用日志（最近 ${lines.length} 行）：\n${text}`,
+        data: result.data,
+      }
+    }
+    return { output: result.text, data: result.data }
+  },
+}
+
+const clipboardTool: Tool = {
+  name: "clipboard",
+  description:
+    "读/写**应用自己的**剪贴板（跟真实窗口一样走宿主后端；不是宿主机系统剪贴板——那个用 desktop 子Agent）。验证「复制/粘贴」「Ctrl+C 后内容对不对」时用它：写入后发 Ctrl+V 看是否变回来，比只看界面文本强弱的多。action=get（默认）返回 {text, available}；action=set 需写 text。",
+  parameters: schema(
+    {
+      action: { type: "string", enum: ["get", "set"], description: "get（默认）或 set" },
+      text: { type: "string", description: "action=set 时要写入的文本" },
+      target: { type: "string", description: "host:port 或控制文件路径" },
+    },
+    [],
+  ),
+  requiresApproval: (args) => String(args.action ?? "get") === "set",
+  execute: async (args, ctx) => {
+    const action = asString(args, "action", "get")
+    const params: Json = { action }
+    if (action === "set") {
+      if (typeof args.text !== "string") return { output: "action=set 需要 text" }
+      params.text = args.text
+    }
+    const result = await controlCall(ctx, args, "clipboard", params, 8000)
+    if (!result.ok) return { output: result.text }
+    const data = (result.data ?? {}) as Json
+    if (action === "get") {
+      const text = typeof data.text === "string" ? data.text : ""
+      return {
+        output:
+          text === ""
+            ? "剪贴板为空（应用后端可用）"
+            : `剪贴板（${text.length} 字符）：\n${text.length > 2000 ? `${text.slice(0, 2000)}…` : text}`,
+        data: result.data,
+      }
+    }
+    return { output: `已写入剪贴板（${String(data.length ?? 0)} 字节）`, data: result.data }
   },
 }
 
@@ -1635,7 +2303,11 @@ export const tools = {
   wait: waitTool,
   wait_event: waitEventTool,
   metrics: metricsTool,
+  theme: themeTool,
+  app: appTool,
+  clipboard: clipboardTool,
   call: callTool,
+  batch: batchTool,
 }
 
 export const requiresApproval = {
@@ -1646,6 +2318,7 @@ export const requiresApproval = {
   type: true,
   key: true,
   call: true,
+  batch: true,
 }
 
 export { call_control, request, resolve_target, control_app_name, ControlError }

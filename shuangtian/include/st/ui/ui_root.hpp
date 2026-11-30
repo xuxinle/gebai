@@ -155,7 +155,13 @@ class UiRoot : public HostFocus {
   void revalidate_pointer_state();
 
   [[nodiscard]] auto find(std::string_view id) -> Element*;
-  [[nodiscard]] auto query(const Selector& selector, std::size_t limit = 0) -> std::vector<Element*>;
+  /// 选择器查询。`limit=0` 不限条数；`offset` 跳过前 N 条（分页取数）。
+  ///
+  /// 为何需要分页：真实界面上一次性全量返回会到十万字符级（实测 119 节点的 gallery
+  /// 整树就有 14 万字符），而调用方（尤其外部自动化与模型）能拿到的只是被截断的一段——
+  /// “命中了 88 个但只能看到前 50 个”之后，后面那些就再也拿不到了。
+  [[nodiscard]] auto query(const Selector& selector, std::size_t limit = 0,
+                           std::size_t offset = 0) -> std::vector<Element*>;
   [[nodiscard]] auto hit_test(math::Point point) -> Element*;
   /// 指针移动专用命中：与 `hit_test` 同构，只在浮层那一层改用
   /// `Element::hit_test_pointer_move`（屏障只拦点击、放行移动）。

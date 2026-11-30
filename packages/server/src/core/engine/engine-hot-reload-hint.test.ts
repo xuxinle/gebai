@@ -78,6 +78,12 @@ async function stubSubAgents(
     // 只有这条读法被替身（真实实现靠扫描时比对辅助模块签名，单测里不必构造磁盘布局）
     ;(manager as unknown as { hotReloadWarnings: () => Array<[string, string]> }).hotReloadWarnings = () => notes
   }
+  // 提前把 probe_do 注册进共享注册表（真实流程是 load() 时注册；registerSubAgentTools 自己加 {agent}_ 前缀，
+  // 所以这里传**裸名** do）。此处不调 load()：load 要按 owner 登记装载态，而「正在用的工具」用例
+  // 需要在**会话创建之后**再按会话装载。
+  registry.registerSubAgentTools("probe", {
+    do: { name: "do", description: "探针工具", parameters: { type: "object", properties: {} }, execute: async () => ({ output: "ok" }) } },
+  )
   return manager
 }
 
@@ -112,10 +118,62 @@ async function setupEngine(provider: LLMProvider, withNote: boolean) {
   const events = new EventBus()
   const subAgents = await stubSubAgents(registry, withNote ? [["probe", RELOAD_NOTE]] : [])
   const engine = new AgentEngine({ provider, registry, store, env, sandbox, events, config, subAgents, retryBackoffMs: 5 })
-  return { home, store, engine }
+  return { home, store, engine, subAgents }
 }
 
 describe("热加载局限提示", () => {
+  test("正在用的工具（名字没拼错、也不重载）：新会话首轮就附一次「需重启」，且不重复噪扰", async () => {
+    // 场景：工具一直好好的、正在用，此时在进程运行期间改了这个子Agent 的辅助模块。
+    // 旧实现只在「未知工具 / agent_load / subsession_run」三个出口提示，于是这里永远沉默，
+    // 调用方拿着**旧的旧实现行为**去验证修复，得出“改了没用”的结论（实测踩到）。
+    const provider = new CallerProvider("probe_do")
+    const { home, store, engine, subAgents } = await setupEngine(provider, true)
+    const session = await store.createSession("default", "a")
+    // 让 probe_do 真的对本会话可见：走真实装载入口（工具并入注册表 + 本会话 owner）
+    await engine.loadAgentToSession(session.id, "default", "probe")
+    // 夹具前置断言：注册与可见性真的成立（否则下面的断言会变成“未知工具”下的假阳性）
+    expect(subAgents.visibleTo("probe", session.id)).toBe(true)
+    await engine.run(session.id, "default", "hi")
+    const toolMsg = (await store.load(session.id, "default"))!.messages.find((m) => m.role === "tool")
+    expect(toolMsg).toBeTruthy()
+    // 工具本身成功（不代表结果是新的）——告警必须在结果里
+    expect(toolMsg!.content).toContain("ok")
+    expect(toolMsg!.content).toContain("重启服务")
+    expect(toolMsg!.content).toContain("新入口 + 旧辅助")
+    rmSync(home, { recursive: true, force: true })
+  })
+
+  test("同一提示只发一次（第二条工具结果不再带）", async () => {
+    const provider = new CallerProvider("probe_do")
+    const { home, store, engine } = await setupEngine(provider, true)
+    const session = await store.createSession("default", "a")
+    await engine.loadAgentToSession(session.id, "default", "probe")
+    await engine.run(session.id, "default", "hi")
+    const toolMsgs = (await store.load(session.id, "default"))!.messages.filter((m) => m.role === "tool")
+    expect(toolMsgs.length).toBe(1)
+    expect(toolMsgs[0].content).toContain("重启服务")
+    // 第二次运行：引擎已标记提示过，不再重复
+    provider.calls = 0
+    await engine.run(session.id, "default", "again")
+    const all = (await store.load(session.id, "default"))!.messages.filter((m) => m.role === "tool")
+    const second = all[all.length - 1]
+    expect(second.content).toContain("ok")
+    expect(second.content).not.toContain("重启服务")
+    rmSync(home, { recursive: true, force: true })
+  })
+
+  test("无热加载改动时：正在用的工具结果不加噪声", async () => {
+    const provider = new CallerProvider("probe_do")
+    const { home, store, engine } = await setupEngine(provider, false)
+    const session = await store.createSession("default", "a")
+    await engine.loadAgentToSession(session.id, "default", "probe")
+    await engine.run(session.id, "default", "hi")
+    const toolMsg = (await store.load(session.id, "default"))!.messages.find((m) => m.role === "tool")
+    expect(toolMsg!.content).toContain("ok")
+    expect(toolMsg!.content).not.toContain("重启服务")
+    rmSync(home, { recursive: true, force: true })
+  })
+
   test("未知工具：命中已改辅助模块的子Agent 时，附「需重启」提示而非只列旧工具", async () => {
     const provider = new CallerProvider("probe_missing")
     const { home, store, engine } = await setupEngine(provider, true)

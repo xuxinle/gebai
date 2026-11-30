@@ -209,8 +209,30 @@ describe("只读查询工具", () => {
     expect(metrics.data).toMatchObject({ method: "metrics" })
   })
 
-  test("控制通道错误被转成可读文本（工具不抛异常）", async () => {
+  test("大结果集裁剪：tree/visual 的 compact/types/max_chars、find 的 offset/compact 都只在给了才下发", async () => {
     const server = await control()
+    server.setHandler((method, params) => ({ method, params }))
+    const home = mkdtempSync(join(tmpdir(), "st-tools-"))
+    const { ctx } = makeCtx(home)
+    const target = `127.0.0.1:${server.port}`
+
+    await tools.tree.execute({ depth: 0, compact: true, types: ["Button", "Input"], max_chars: 8000, target }, ctx)
+    expect(server.calls[0]).toEqual({
+      method: "tree",
+      params: { depth: 0, compact: true, types: ["Button", "Input"], max_chars: 8000 },
+    })
+    // 不给就不带：服务端靠“有没有这个键”区分默认行为，补个 false 会把语义改掉
+    await tools.tree.execute({ target }, ctx)
+    expect(server.calls[1].params).toEqual({ depth: 3 })
+
+    await tools.visual.execute({ compact: true, types: ["Text"], target }, ctx)
+    expect(server.calls[2].params).toEqual({ compact: true, types: ["Text"] })
+
+    await tools.find.execute({ selector: "Button", limit: 5, offset: 10, compact: true, target }, ctx)
+    expect(server.calls[3].params).toEqual({ selector: "Button", limit: 5, offset: 10, compact: true })
+  })
+
+  test("控制通道错误被转成可读文本（工具不抛异常）", async () => {    const server = await control()
     server.setHandler(() => ({ __error: { code: "not_found", message: "未找到元素: #nope" } }))
     const home = mkdtempSync(join(tmpdir(), "st-tools-"))
     const { ctx } = makeCtx(home)
@@ -434,6 +456,277 @@ describe("写类工具", () => {
     )
     expect(server.calls[0]).toMatchObject({ method: "app", params: { action: "set_scale", scale: 2 } })
   })
+
+  test("click：按 id 点元素（不要求手算坐标）", async () => {
+    const server = await control()
+    server.setHandler(() => ({ handled: true, hit: { id: "#btn-save" } }))
+    const home = mkdtempSync(join(tmpdir(), "st-tools-"))
+    const { ctx } = makeCtx(home)
+    const result = await tools.click.execute({ id: "#btn-save", target: `127.0.0.1:${server.port}` }, ctx)
+    expect(server.calls[0].method).toBe("input.mouse")
+    expect(server.calls[0].params).toMatchObject({ kind: "click", id: "#btn-save", button: 1 })
+    expect(result.output).not.toContain("没有命中")
+  })
+
+  test("click：drag 缺 to_x/to_y、wheel 缺 delta 时明确拒绝（不下发半成品事件）", async () => {
+    const server = await control()
+    server.setHandler(() => ({ handled: true }))
+    const home = mkdtempSync(join(tmpdir(), "st-tools-"))
+    const { ctx } = makeCtx(home)
+    const target = `127.0.0.1:${server.port}`
+    const drag = await tools.click.execute({ x: 10, y: 10, kind: "drag", target }, ctx)
+    expect(drag.output).toContain("to_x")
+    const wheel = await tools.click.execute({ x: 10, y: 10, kind: "wheel", target }, ctx)
+    expect(wheel.output).toContain("delta")
+    expect(server.calls.length).toBe(0)
+
+    await tools.click.execute({ x: 10, y: 10, kind: "drag", to_x: 90, to_y: 40, target }, ctx)
+    expect(server.calls[0].params).toMatchObject({ kind: "drag", to_x: 90, to_y: 40 })
+    await tools.click.execute({ x: 10, y: 10, kind: "wheel", delta: -120, target }, ctx)
+    expect(server.calls[1].params).toMatchObject({ kind: "wheel", delta: -120 })
+  })
+
+  test("invoke：force 只在显式要求时下发", async () => {
+    const server = await control()
+    server.setHandler(() => ({ handled: true }))
+    const home = mkdtempSync(join(tmpdir(), "st-tools-"))
+    const { ctx } = makeCtx(home)
+    const target = `127.0.0.1:${server.port}`
+    await tools.invoke.execute({ id: "#panel", action: "click", target }, ctx)
+    expect(server.calls[0].params).not.toHaveProperty("force")
+    await tools.invoke.execute({ id: "#panel", action: "click", force: true, target }, ctx)
+    expect(server.calls[1].params).toMatchObject({ force: true })
+  })
+
+  test("wait：property 条件带 property/value、frames 带帧数（value 不给则不下发）", async () => {
+    const server = await control()
+    server.setHandler(() => ({ satisfied: true, elapsed_ms: 3, detail: "ok" }))
+    const home = mkdtempSync(join(tmpdir(), "st-tools-"))
+    const { ctx } = makeCtx(home)
+    const target = `127.0.0.1:${server.port}`
+    await tools.wait.execute(
+      { for: "property", selector: "#tab-a", property: "selected", value: "true", target },
+      ctx,
+    )
+    expect(server.calls[0].params).toMatchObject({
+      for: "property",
+      selector: "#tab-a",
+      property: "selected",
+      value: "true",
+    })
+    // 不给 value = 只等「该属性可读」：服务端靠「有没有 value 键」区分，绝不能补个空串
+    await tools.wait.execute({ for: "property", selector: "#tab-a", property: "selected", target }, ctx)
+    expect(server.calls[1].params).not.toHaveProperty("value")
+    await tools.wait.execute({ for: "frames", frames: 3, target }, ctx)
+    expect(server.calls[2].params).toMatchObject({ for: "frames", frames: 3 })
+  })
+})
+
+describe("静默失败提到首行（不让“成功了”盖住“没生效”）", () => {
+  test("set 的 rejected：输出首行告警，原始回包完整保留", async () => {
+    const server = await control()
+    server.setHandler(() => ({ changed: [], rejected: [{ name: "texxt", reason: "unknown_name" }] }))
+    const home = mkdtempSync(join(tmpdir(), "st-tools-"))
+    const { ctx } = makeCtx(home)
+    const result = await tools.set.execute(
+      { id: "#title", props: { texxt: "x" }, target: `127.0.0.1:${server.port}` },
+      ctx,
+    )
+    expect(result.output.split("\n")[0]).toContain("属性被拒")
+    expect(result.output).toContain("texxt")
+    expect(result.output).toContain("unknown_name")
+  })
+
+  test("invoke 的 handled=false：告警带上服务端原因", async () => {
+    const server = await control()
+    server.setHandler(() => ({ handled: false, action: "clik", error: "元素 #btn 不支持动作 clik" }))
+    const home = mkdtempSync(join(tmpdir(), "st-tools-"))
+    const { ctx } = makeCtx(home)
+    const result = await tools.invoke.execute(
+      { id: "#btn", action: "clik", target: `127.0.0.1:${server.port}` },
+      ctx,
+    )
+    expect(result.output.split("\n")[0]).toContain("动作未执行")
+    expect(result.output).toContain("不支持动作")
+  })
+
+  test("点击落空（hit 为空）与 wait 超时：都给出可行动告警", async () => {
+    const server = await control()
+    const home = mkdtempSync(join(tmpdir(), "st-tools-"))
+    const { ctx } = makeCtx(home)
+    const target = `127.0.0.1:${server.port}`
+    server.setHandler(() => ({ handled: false, hit: {} }))
+    const clicked = await tools.click.execute({ x: 3, y: 4, target }, ctx)
+    expect(clicked.output).toContain("没有命中")
+    server.setHandler(() => ({ satisfied: false, elapsed_ms: 200, detail: "等待超时: text" }))
+    const waited = await tools.wait.execute({ for: "text", text: "完成", timeout_ms: 200, target }, ctx)
+    expect(waited.output.split("\n")[0]).toContain("条件未满足")
+  })
+})
+
+describe("batch（一次调用多指令）", () => {
+  test("多条指令按序发在同一条连接上，结果逐条汇总", async () => {
+    const server = await control()
+    server.setHandler((method) => ({ method, ok: true }))
+    const home = mkdtempSync(join(tmpdir(), "st-tools-"))
+    const { ctx } = makeCtx(home)
+    const result = await tools.batch.execute(
+      {
+        actions: [
+          { method: "set", params: { id: "#a", props: { text: "1" } } },
+          { method: "invoke", params: { id: "#btn" } },
+          { method: "wait", params: { for: "frames", frames: 1 } },
+        ],
+        target: `127.0.0.1:${server.port}`,
+      },
+      ctx,
+    )
+    expect(server.calls.map((call) => call.method)).toEqual(["set", "invoke", "wait"])
+    expect(result.data).toMatchObject({ ok: true, total: 3, executed: 3, failed: 0 })
+    expect(result.output).toContain("全部成功")
+  })
+
+  test("首条失败即停（默认），continue_on_error 时跑完并标出失败项", async () => {
+    const server = await control()
+    server.setHandler((method) =>
+      method === "set"
+        ? { __error: { code: "not_found", message: "未找到元素: #a" } }
+        : { method, ok: true },
+    )
+    const home = mkdtempSync(join(tmpdir(), "st-tools-"))
+    const { ctx } = makeCtx(home)
+    const target = `127.0.0.1:${server.port}`
+    const stop = await tools.batch.execute(
+      { actions: [{ method: "set", params: { id: "#a" } }, { method: "invoke", params: { id: "#b" } }], target },
+      ctx,
+    )
+    // 遇错即停是**真的没下发**：首条失败后，第二条帧根本不会写出（不是“发了再标红”）
+    expect(server.calls.map((call) => call.method)).toEqual(["set"])
+    expect(stop.data).toMatchObject({ ok: false, failed: 1, first_failure: 0, executed: 1, not_sent: 1 })
+    expect(stop.output).toContain("未下发")
+    expect(stop.output).toContain("not_found")
+
+    const keep = await tools.batch.execute(
+      {
+        actions: [
+          { method: "set", params: { id: "#a" } },
+          { method: "set", params: { id: "#b" } },
+          { method: "invoke", params: { id: "#c" } },
+        ],
+        continue_on_error: true,
+        target,
+      },
+      ctx,
+    )
+    expect(keep.data).toMatchObject({ ok: false, executed: 3, failed: 2 })
+  })
+
+  test("batch 里的静默失败也进告警行（避免“全绿”假象）", async () => {
+    const server = await control()
+    server.setHandler(() => ({ handled: false, action: "nope" }))
+    const home = mkdtempSync(join(tmpdir(), "st-tools-"))
+    const { ctx } = makeCtx(home)
+    const result = await tools.batch.execute(
+      { actions: [{ method: "invoke", params: { id: "#x", action: "nope" } }], target: `127.0.0.1:${server.port}` },
+      ctx,
+    )
+    expect(result.output).toContain("动作未执行")
+  })
+
+  test("batch 需审批；actions 为空时明确报错（不发空连接）", async () => {
+    expect(tools.batch.requiresApproval).toBe(true)
+    const home = mkdtempSync(join(tmpdir(), "st-tools-"))
+    const { ctx } = makeCtx(home)
+    const result = await tools.batch.execute({ actions: [] }, ctx)
+    expect(result.output).toContain("actions")
+  })
+})
+
+  test("wait 超时且选择器不像 id 时，直接指出“漏了 #就查不到”（实测最贵的一脚）", async () => {
+    const server = await control()
+    server.setHandler(() => ({ satisfied: false, elapsed_ms: 100, detail: "等待超时: property" }))
+    const home = mkdtempSync(join(tmpdir(), "st-tools-"))
+    const { ctx } = makeCtx(home)
+    const target = `127.0.0.1:${server.port}`
+    const bare = await tools.wait.execute(
+      { for: "property", selector: "nav-overview", property: "text", value: "概览", timeout_ms: 100, target },
+      ctx,
+    )
+    expect(bare.output).toContain("#nav-overview")
+    const hashed = await tools.wait.execute(
+      { for: "property", selector: "#nav-overview", property: "text", value: "概览", timeout_ms: 100, target },
+      ctx,
+    )
+    expect(hashed.output).not.toContain("请写成")
+  })
+
+describe("theme / app / clipboard（补齐控制通道已有能力）", () => {
+  test("theme：纯查询免审批，写类需审批", async () => {
+    const decide = tools.theme.requiresApproval as (args: Record<string, unknown>) => boolean
+    expect(decide({})).toBe(false)
+    expect(decide({ tokens: true })).toBe(false)
+    expect(decide({ mode: "dark" })).toBe(true)
+    expect(decide({ name: "cny" })).toBe(true)
+    expect(decide({ set: { colors: { primary: "#fff" } } })).toBe(true)
+  })
+
+  test("theme：回包首行给出主题名与 token 项数", async () => {
+    const server = await control()
+    server.setHandler(() => ({ mode: "dark", name: "ink", tokens: { colors: { primary: "#111", bg: "#000" } } }))
+    const home = mkdtempSync(join(tmpdir(), "st-tools-"))
+    const { ctx } = makeCtx(home)
+    const result = await tools.theme.execute({ tokens: true, target: `127.0.0.1:${server.port}` }, ctx)
+    expect(result.output).toContain("ink")
+    expect(result.output).toContain("token 2 项")
+    expect(server.calls[0]).toEqual({ method: "theme", params: { tokens: true } })
+  })
+
+  test("app：log 免审批并把日志展开成行；窗口/DPI 类需审批", async () => {
+    const decide = tools.app.requiresApproval as (args: Record<string, unknown>) => boolean
+    expect(decide({ action: "log" })).toBe(false)
+    expect(decide({})).toBe(false)
+    expect(decide({ action: "maximize" })).toBe(true)
+    expect(decide({ action: "set_scale", scale: 2 })).toBe(true)
+
+    const server = await control()
+    server.setHandler(() => ({ lines: ["[info] a", "[warn] b"] }))
+    const home = mkdtempSync(join(tmpdir(), "st-tools-"))
+    const { ctx } = makeCtx(home)
+    const result = await tools.app.execute({ action: "log", limit: 2, target: `127.0.0.1:${server.port}` }, ctx)
+    expect(result.output).toContain("[info] a")
+    expect(result.output).toContain("[warn] b")
+    expect(server.calls[0]).toEqual({ method: "app", params: { action: "log", limit: 2 } })
+  })
+
+  test("app：DPI 类缺 scale 时不下发；quit 引导到 run(action=stop)", async () => {
+    const server = await control()
+    server.setHandler(() => ({ ok: true }))
+    const home = mkdtempSync(join(tmpdir(), "st-tools-"))
+    const { ctx } = makeCtx(home)
+    const target = `127.0.0.1:${server.port}`
+    expect((await tools.app.execute({ action: "set_scale", target }, ctx)).output).toContain("scale")
+    expect((await tools.app.execute({ action: "quit", target }, ctx)).output).toContain("run(action=stop)")
+    expect(server.calls.length).toBe(0)
+  })
+
+  test("clipboard：get 免审批、set 需审批，写入字节数如实回报", async () => {
+    const decide = tools.clipboard.requiresApproval as (args: Record<string, unknown>) => boolean
+    expect(decide({})).toBe(false)
+    expect(decide({ action: "get" })).toBe(false)
+    expect(decide({ action: "set", text: "x" })).toBe(true)
+
+    const server = await control()
+    server.setHandler((_method, params) =>
+      (params as Record<string, unknown>).action === "set" ? { ok: true, length: 6 } : { text: "hello", available: true },
+    )
+    const home = mkdtempSync(join(tmpdir(), "st-tools-"))
+    const { ctx } = makeCtx(home)
+    const target = `127.0.0.1:${server.port}`
+    expect((await tools.clipboard.execute({ target }, ctx)).output).toContain("hello")
+    expect((await tools.clipboard.execute({ action: "set", text: "霜天", target }, ctx)).output).toContain(
+      "6 字节",
+    )
+  })
 })
 
 describe("capture", () => {
@@ -508,6 +801,37 @@ describe("视觉断言（capture_hash / visual_diff）", () => {
   test("视觉断言工具免审批（只读）", () => {
     expect(tools.capture_hash.requiresApproval ?? false).toBe(false)
     expect(tools.visual_diff.requiresApproval ?? false).toBe(false)
+  })
+
+  test("visual_diff 与 capture 同一套路径口径：自然路径改落白名单并明说实际路径", async () => {
+    const server = await control()
+    server.setHandler(() => ({ written: true, changed: false, diff_ratio: 0 }))
+    const home = mkdtempSync(join(tmpdir(), "st-tools-"))
+    const { ctx } = makeCtx(home)
+    const target = `127.0.0.1:${server.port}`
+    // 会话目录本身在系统 temp 之下时，自然路径**就在白名单内**（temp 是白名单之一），
+    // 原样透传才是对的。要验“改落”分支，得把会话目录摆到 temp 之外（仍不落盘：只做路径解析）。
+    const outside = join(homedir(), "fake-st-tools-session", "tmp")
+    const remote = {
+      ...ctx,
+      workdir: outside,
+      sessionWorkdir: outside,
+      resolvePath: (p: string) => (isAbsolute(p) ? p : join(outside, p)),
+    } as typeof ctx
+    const result = await tools.visual_diff.execute({ path: "qa/base.png", write_baseline: true, target }, remote)
+    const sent = String(server.calls[0].params.path)
+    expect(sent).toContain(".shuangtian")
+    expect(sent).toContain("shots")
+    expect(sent).toContain("base.png")
+    // 改写过就明说：否则调用方会去 qa/base.png 找基线
+    expect(result.output).toContain("不在应用的落盘白名单内")
+    expect(result.output).toContain(sent)
+
+    // 白名单内路径原样透传、不加提示
+    const inside = join(outside, ".shuangtian", "shots", "keep.png")
+    const ok = await tools.visual_diff.execute({ path: inside, target }, remote)
+    expect(String(server.calls[1].params.path)).toBe(inside)
+    expect(ok.output).not.toContain("不在应用的落盘白名单内")
   })
 })
 
@@ -1035,6 +1359,42 @@ describe("run 生命周期", () => {
 })
 
 describe("框架与提示词装配", () => {
+  test("编排类工具都有 outputSchema（否则 tool_schemas 查不到 data 结构，模型只能试错）", () => {
+    // 已覆盖的高频工具：这些是模型写解析分支/循环时必读 data 的
+    const covered = [
+      "run",
+      "find",
+      "tree",
+      "visual",
+      "get",
+      "set",
+      "invoke",
+      "click",
+      "wait",
+      "wait_event",
+      "batch",
+      "theme",
+    ] as const
+    for (const name of covered) {
+      expect(tools[name].outputSchema).toBeDefined()
+      expect(tools[name].outputSchema).toMatchObject({ type: "object" })
+    }
+    // 判据字段必须在 schema 里（不在就看到不完整的数据形状）
+    const batchFields = Object.keys((tools.batch.outputSchema as { properties: object }).properties)
+    for (const field of ["ok", "total", "executed", "failed", "not_sent", "first_failure", "steps"]) {
+      expect(batchFields).toContain(field)
+    }
+    const findFields = Object.keys((tools.find.outputSchema as { properties: object }).properties)
+    for (const field of ["count", "total", "offset", "has_more", "matches"]) expect(findFields).toContain(field)
+    // 两种形态的工具（tree/visual）必须把 compact 那套字段也列上
+    const treeFields = Object.keys((tools.tree.outputSchema as { properties: object }).properties)
+    for (const field of ["tree", "text", "chars", "node_count"]) expect(treeFields).toContain(field)
+    // 静默失败判据必须在：set.rejected / invoke.handled / wait.satisfied
+    expect(Object.keys((tools.set.outputSchema as { properties: object }).properties)).toContain("rejected")
+    expect(Object.keys((tools.invoke.outputSchema as { properties: object }).properties)).toContain("handled")
+    expect(Object.keys((tools.wait.outputSchema as { properties: object }).properties)).toContain("satisfied")
+  })
+
   test("def 导出完整且工具命名与 def 一致", async () => {
     const mod = await import("./shuangtian")
     expect(mod.def.name).toBe("shuangtian")

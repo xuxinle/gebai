@@ -43,8 +43,8 @@ summary: 协议 st-control/1（TCP + uint32 长度前缀 JSON 帧）；握手 he
 
 | 方法 | 干什么 | 关键坑 |
 |---|---|---|
-| `tree` | 取嵌套语义树（`depth` 可限深，`version` 判是否要重拉） | 先 `tree`/`find` 拿 id，再 `get`/`set`/`invoke` |
-| `find` | 选择器查询；返回 `count`（本次条数）**与** `total`（命中总数） | **两个数分开看**，只读 `count` 会把"命中 20+"读成"命中 20" |
+| `tree` | 取嵌套语义树（`depth` 可限深，`version` 判是否要重拉） | 先 `tree`/`find` 拿 id，再 `get`/`set`/`invoke`。**整树可到十万字符级，必须用 `compact=true`**（见下条） |
+| `find` | 选择器查询；返回 `count`（本次条数）、`total`（命中总数）、`offset`、`has_more` | **三个数分开看**：`count < total` 就是还有没拿到，用 `offset` 翻页；大结果集加 `compact=true` |
 | `get` / `set` | 读/写属性面 | `set` 回 `changed` 与 `rejected`（`unknown_name`/`invalid_value`/`unfocusable`）——**读 `rejected`** 才能发现拼错属性名被静默跳过 |
 | `invoke` | 触发动作 | `ok=true` 只表示元素在；**`handled` 才是权威答复**，`handled=false` 时动作没发生 |
 | `input.mouse` / `input.key` / `input.text` | 真实输入注入 | 走命中测试与焦点路由；要验证"点击路径本身"才用它。**`button` 是后端口径原始值：1=左 / 2=右 / 3=中**，`0` 不是左键（那是图形 API 惯例，X11 的 Button1=0）——`click`/`drag` 传 0 会被**明确拒绝**并提示正确值 |
@@ -106,6 +106,39 @@ compound := simple* ('[' attr op value ']')*
 simple   := '#' id | Type | '.' class | ':focused' | ':hover' …
 attr op  := '=' | '~='（包含）| '^='（前缀）| …
 ```
+
+## 大结果集的取数口径（`tree` / `find` / `visual`）
+
+这三个方法在真实界面上很容易过万字符（实测 119 节点的 gallery：`tree` 10.0 万、`visual` 9.4 万、
+50 条 `find` 1.5 万）。外部调用方（尤其模型）能拿到的文本有硬上限，**超出部分会被截成“首段 + 尾段”**——
+断在 JSON 中间的半棵树比不给更危险：它看起来像完整数据。
+
+因此服务端提供三个裁剪参数，**先裁再序列化**：
+
+| 参数 | 作用 |
+|---|---|
+| `compact=true` | 回紧凑层级文本（`result.text`，一条一行，只留**非缺省**字段）。实测：`tree` 10.0 万 → 8.6 千，`find` 50 条 1.5 万 → 3.0 千 |
+| `types=[...]` | 只保留这些类型的节点**及其祖先链**（“我只看 Button / Input”）。祖先链保留是为了让缩进仍能表达层级 |
+| `max_chars=N` | 硬上限：超出时**报错并给出收窄建议**（调小 `depth` / 加 `types` / 加 `compact`），绝不返回不完整的树 |
+
+`find` 另有 `offset`（分页，与 `limit` 配合）——旧实现只有 `limit`，命中 88 个时后 38 个永远取不到。
+
+```
+find  selector="Button"  limit=20  offset=40  compact=true    # 第 41~60 个按钮
+find  selector="Button"  limit=0   compact=true                # 全部（compact 下才安全）
+tree  depth=0  compact=true  types=["Button","Input"]          # 只看可交互元素
+tree  depth=0  compact=true  max_chars=8000                    # 超了就报错，不给你半棵
+```
+
+紧凑形态的字段（一眼能读，且**可断言**）：
+
+```
+键名 [类型] x,y wxh "文本" =值 {非缺省状态位}
+shrink-btn-3 [Button] 12.0,86.0 200.0x34.0 "S3" {focused}
+```
+
+`visual` 的紧凑行额外带绘制层专属量：`fill=`（填充色）、`r=`（圆角）、`text=` 与字号、非 `regular` 的 `w=`（字重）、
+`{invisible}`、`{no-hit}`——这些是“标红/加粗/圆角到底生效没”的唯一读数口。
 
 ## 区域参数（`capture` / `capture.hash` / `visual.diff` 共用）
 

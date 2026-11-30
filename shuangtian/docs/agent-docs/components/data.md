@@ -14,6 +14,7 @@ summary: 五者都是"外部数据 + 组件负责画与交互"；多半不持有
 | 关系图（节点 + 连线，可转视角） | `GraphView`（三维图：线在三维、文字在屏幕） | 应用 |
 | Mermaid 文本（流程图 / 时序图 / 饼图） | `MermaidView`（自绘解析 + 布局） | 文本本身（组件只解析与画） |
 | 树形思维导图（可编辑、读写 FreeMind `.mm`） | `MindMapView` | **组件内的 `md::mindmap::Document`** |
+| 提交日志（分页提交 + 泳道图跨页连续） | `CommitLog` | 应用（组件只管页内行与选中提交） |
 
 > 「真值在哪」这一列是这个族**最重要的区分**：`MindMapView` 是唯一**自己持有并编辑**数据的那个。
 > 它能这么做的前提是：它的数据就只有一棵树（没有外部真值源要同步），且作者就是用户本人。
@@ -77,10 +78,10 @@ summary: 五者都是"外部数据 + 组件负责画与交互"；多半不持有
 
 ## 本族清单
 
-`Table` · `TimelineView` · `GraphView` · `MermaidView` · `MindMapView`
+`Table` · `TimelineView` · `GraphView` · `MermaidView` · `MindMapView` · `CommitLog`
 
 - 逐个：`components/data/Table.md` · `components/data/TimelineView.md` · `components/data/GraphView.md` ·
-  `components/data/MermaidView.md` · `components/data/MindMapView.md`
+  `components/data/MermaidView.md` · `components/data/MindMapView.md` · `components/data/CommitLog.md`
 
 ## 更细
 

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <array>
 #include <format>
+#include <functional>
 #include <memory>
 #include <vector>
 #include <optional>
@@ -947,9 +948,98 @@ auto Server::Impl::handle_tree([[maybe_unused]] Client& client, [[maybe_unused]]
                                [[maybe_unused]] bool& deferred) -> Result<Json> {
   [[maybe_unused]] auto& root = host.root();
 const auto depth = json_get_i64(params, "depth", 0);
+// ## 输出体的裁剪（AI 可控的前提）
+//
+// 真实界面的整树动辄十几万字符（实测 119 节点的 gallery = 14.1 万），而这个包要经模型
+// 的工具输出护标（首尾各 4K）——于是**全量树根本送不到模型眼前**，拿到的只是断在中间的
+// JSON。过去只能靠调用方自己把 depth 调小，但“调到几”是瞎猜。
+//
+// 三个参数让**服务端**把体积管住，先裁再序列化：
+// - `compact`：紧凑层级文本（一条一行，只留非缺省字段），同内容体积降一个量级；
+// - `types`：只保留这些类型的节点及其祖先链（“我只看 Button 和 Input”）；
+// - `max_chars`：硬上限（超出时不返回不完整的树，而是报错并指路——半棵树比不给更危险）。
+const bool compact = json_get_bool(params, "compact", false);
+const auto types = json_get_string_array(params, "types");
+const auto max_chars = static_cast<std::size_t>(json_get_i64(params, "max_chars", 0));
+const ui::SemanticsNode full = root.semantics(static_cast<std::uint32_t>(depth));
 Json result = Json::object();
-result["tree"] = semantics_to_json(root.semantics(static_cast<std::uint32_t>(depth)));
+if (compact) {
+  std::string text;
+  std::size_t nodes = 0;
+  const auto wanted = [&types](const std::string& type) {
+    if (types.empty()) return true;
+    for (const auto& item : types) if (item == type) return true;
+    return false;
+  };
+  // 递归输出：命中自身就整枝输出；不命中也要向下探（子孙里可能有想要的）。
+  std::function<bool(const ui::SemanticsNode&, int)> emit = [&](const ui::SemanticsNode& node,
+                                                                int indent) -> bool {
+    const bool keep = wanted(node.type);
+    const std::size_t before = text.size();
+    if (keep) {
+      std::string line(static_cast<std::size_t>(indent) * 2, ' ');
+      line += node.id.empty() ? "·" : node.id;
+      line += " [" + node.type + "]";
+      line += std::format(" {:.1f},{:.1f} {:.1f}x{:.1f}", static_cast<double>(node.bounds.x),
+                          static_cast<double>(node.bounds.y), static_cast<double>(node.bounds.width),
+                          static_cast<double>(node.bounds.height));
+      if (!node.text.empty()) line += " \"" + node.text + "\"";
+      if (!node.value.empty()) line += " =" + node.value;
+      // 状态位：只报**非缺省**的那几个（visible/enabled 缺省为 true，其余为 false）。
+      std::string flags;
+      const auto add = [&flags](bool value, bool fallback, const char* name) {
+        if (value == fallback) return;
+        if (!flags.empty()) flags += ",";
+        flags += value ? name : std::format("!{}", name);
+      };
+      add(node.flags.visible, true, "visible");
+      add(node.flags.enabled, true, "enabled");
+      add(node.flags.focused, false, "focused");
+      add(node.flags.hovered, false, "hovered");
+      add(node.flags.pressed, false, "pressed");
+      add(node.flags.selected, false, "selected");
+      add(node.flags.checked, false, "checked");
+      add(node.flags.scrollable, false, "scrollable");
+      add(node.flags.editable, false, "editable");
+      if (!flags.empty()) line += " {" + flags + "}";
+      text += line;
+      text += '\n';
+      ++nodes;
+    }
+    bool any_below = keep;
+    for (const auto& child : node.children) any_below = emit(child, keep ? indent + 1 : indent) || any_below;
+    if (!any_below) {
+      // 整枝都没有想要的类型：撤回刚写的行（保持层级紧凑）
+      text.resize(before);
+      return false;
+    }
+    return true;
+  };
+  emit(full, 0);
+  result["format"] = "compact";
+  result["node_count"] = static_cast<std::uint64_t>(nodes);
+  result["text"] = text;
+  result["chars"] = static_cast<std::uint64_t>(text.size());
+  if (max_chars > 0 && text.size() > max_chars) {
+    return unexpected(ErrorCode::Invalid,
+                      std::format("紧凑树仍超 max_chars={}（实际 {} 字符 / {} 节点）："
+                                  "请调小 depth、用 types 收窄，或加 max_chars 直接分次看",
+                                  max_chars, text.size(), nodes));
+  }
+  result["version"] = root.version();
+  return result;
+}
+result["tree"] = semantics_to_json(full);
 result["version"] = root.version();
+if (max_chars > 0) {
+  const std::string json = result["tree"].dump();
+  if (json.size() > max_chars) {
+    return unexpected(ErrorCode::Invalid,
+                      std::format("树太大（{} 字符，超过 max_chars={}）："
+                                  "请加 compact=true（同内容体积降一个量级）、调小 depth，或用 types 收窄",
+                                  json.size(), max_chars));
+  }
+}
 return result;
   
 }
@@ -973,6 +1063,46 @@ if (!selector) return forward_error(selector.error());
 // 整串命中优先只会覆盖「拆分后碰巧还能中」的场景（如 `#a.b` 命中 id=a.b 的元素——
 // 这正是期望的业务语义），而 CSS 拆分仍作为第二道路径保留。
 std::size_t whole_id_total = 0;
+const auto find_offset = static_cast<std::size_t>(std::max<std::int64_t>(0, json_get_i64(params, "offset", 0)));
+const auto find_limit = static_cast<std::size_t>(json_get_i64(params, "limit", 50));
+// 紧凑形态：一条匹配一行（只留非缺省字段）——全量 JSON 在几十条命中时会过万字符，
+// 在工具输出护标处被截成“首 4K + 尾 4K”，**中间整段匹配直接消失**。
+const bool find_compact = json_get_bool(params, "compact", false);
+const auto compact_match = [](ui::Element& element) -> std::string {
+  const ui::SemanticsFlags flags = element.semantics_flags();
+  const math::Rect box = element.bounds();
+  std::string line = element.derived_id().empty() ? "·" : element.derived_id();
+  line += std::format(" [{}] {:.1f},{:.1f} {:.1f}x{:.1f}", element.type(),
+                      static_cast<double>(box.x), static_cast<double>(box.y),
+                      static_cast<double>(box.width), static_cast<double>(box.height));
+  const std::string text_value = element.semantics_text();
+  if (!text_value.empty()) line += " \"" + text_value + "\"";
+  const std::string item_value = element.semantics_value();
+  if (!item_value.empty()) line += " =" + item_value;
+  std::string state;
+  const auto add = [&state](bool value, bool fallback, const char* name) {
+    if (value == fallback) return;
+    if (!state.empty()) state += ",";
+    state += value ? name : std::format("!{}", name);
+  };
+  add(flags.visible, true, "visible");
+  add(flags.enabled, true, "enabled");
+  add(flags.focused, false, "focused");
+  add(flags.hovered, false, "hovered");
+  add(flags.selected, false, "selected");
+  add(flags.checked, false, "checked");
+  if (!state.empty()) line += " {" + state + "}";
+  return line;
+};
+const auto build_list = [&](const std::vector<ui::Element*>& hits) -> Json {
+  Json list = Json::array();
+  if (find_compact) {
+    for (auto* element : hits) list.push_back(Json(compact_match(*element)));
+  } else {
+    for (auto* element : hits) list.push_back(ui::element_to_json(*element));
+  }
+  return list;
+};
 if (selector_text.size() >= 2 && selector_text[0] == '#') {
   const std::string whole_id = selector_text.substr(1);
   // 遇到 CSS 元字符（` ` 祖先组合子 / `>` 子代 / `[` 属性段）即不适用：容错只
@@ -981,22 +1111,21 @@ if (selector_text.size() >= 2 && selector_text[0] == '#') {
     const ui::Selector exact = ui::Selector::exact_id(whole_id);
     whole_id_total = root.query(exact, 0).size();
     if (whole_id_total > 0) {
-      const auto whole_matches = root.query(
-          exact, static_cast<std::size_t>(json_get_i64(params, "limit", 50)));
-      Json list = Json::array();
-      for (auto* element : whole_matches) list.push_back(ui::element_to_json(*element));
+      const auto whole_matches = root.query(exact, find_limit, find_offset);
       Json whole = Json::object();
+      Json whole_list = build_list(whole_matches);
       whole["selector"] = selector_text;
-      whole["count"] = static_cast<std::uint64_t>(list.size());
+      whole["count"] = static_cast<std::uint64_t>(whole_list.size());
       whole["total"] = static_cast<std::uint64_t>(whole_id_total);
-      whole["matches"] = std::move(list);
+      whole["offset"] = static_cast<std::uint64_t>(find_offset);
+      whole["matches"] = std::move(whole_list);
       return whole;
     }
   }
 }
 
-const auto limit = static_cast<std::size_t>(json_get_i64(params, "limit", 50));
-// `total` = **命中总数**（不受 `limit` 影响），`count` 保留为「本次返回条数」。
+const auto limit = find_limit;
+// `total` = **命中总数**（不受 `limit`/`offset` 影响），`count` 保留为「本次返回条数」。
 //
 // 为何要加 `total`：旧结果里只有一个 `count`，而它其实等于 `matches.size()`——
 // 于是「命中几个」与「回了几个」是同一个数，调用方拿 `limit=20` 时会把
@@ -1004,9 +1133,8 @@ const auto limit = static_cast<std::size_t>(json_get_i64(params, "limit", 50));
 // 误解返回结构并写出错误的解析分支——这是「名字与语义不符」最贵的形态。
 // 命中总数按 `limit=0`（不限）另查一次，保证 `total` 是真数而不是被截断的值。
 const auto total = root.query(*selector, 0).size();
-auto matches = root.query(*selector, limit);
-Json list = Json::array();
-for (auto* element : matches) list.push_back(ui::element_to_json(*element));
+auto matches = root.query(*selector, limit, find_offset);
+Json list = build_list(matches);
 // 整串与 CSS 两条路径都不中，且 `#` 后含 `.`/`:`：报错文案附属性写法指引。
 // 此时 `#xxx.yyy` 多半是把含特殊字符的 id 直接写成了 CSS 语法——仅报「找不到」
 // 会让调用方反复撞同一堵墙（BACKLOG：离真因很远）；指引给出可用的替代写法。
@@ -1026,6 +1154,10 @@ Json result = Json::object();
 result["selector"] = json_get_string(params, "selector");
 result["count"] = static_cast<std::uint64_t>(list.size());
 result["total"] = static_cast<std::uint64_t>(total);
+result["offset"] = static_cast<std::uint64_t>(find_offset);
+if (find_compact) result["format"] = "compact";
+// 还有没有下一批：调用方（尤其分页取数）不必自己拿 offset+count 与 total 比。
+result["has_more"] = find_offset + list.size() < total;
 result["matches"] = std::move(list);
 return result;
   
@@ -1606,11 +1738,19 @@ auto baseline = codec::png_read_file(path);
 if (!baseline) return forward_error(baseline.error());
 const std::uint32_t width = baseline->width;
 const std::uint32_t height = baseline->height;
-if (static_cast<int>(width) != current->width || static_cast<int>(height) != current->height) {
-  return unexpected(ErrorCode::Invalid,
-                    std::format("基线尺寸与当前截图不一致: 基线 {}x{} vs 当前 {}x{}（不缩放对齐——缩放会引入伪差异）",
-                                width, height, current->width, current->height));
-}
+  if (static_cast<int>(width) != current->width || static_cast<int>(height) != current->height) {
+    // 这个报错最常见的真因不是“截图坏了”，而是**两次用的取景范围不同**：
+    // 写基线时全屏，比对时传了 `id`/`region`（或反过来），尺寸当然不同。
+    // 只说“尺寸不一致”会把人引向去查渲染，而真正要改的是把两次的取景范围对齐。
+    const bool scoped = params.contains("id") || params.contains("region");
+    return unexpected(
+        ErrorCode::Invalid,
+        std::format("基线尺寸与当前截图不一致: 基线 {}x{} vs 当前 {}x{}"
+                    "（不缩放对齐——缩放会引入伪差异）{}",
+                    width, height, current->width, current->height,
+                    scoped ? "：本次传了 id/region（或基线是全屏的），写基线与比对必须用**同一个**取景范围"
+                           : "：未传 id/region，说明基线是在别的取景范围下写的"));
+  }
 const double threshold = json_get_double(params, "threshold", 0.0);
 const double tolerance = json_get_double(params, "tolerance", 0.0);
 const std::size_t pixels_total = static_cast<std::size_t>(width) * height;
@@ -1670,14 +1810,85 @@ return result;
 }
 
 auto Server::Impl::handle_visual([[maybe_unused]] Client& client, [[maybe_unused]] std::uint64_t id,
-                                 [[maybe_unused]] const Json& params,
-                                 [[maybe_unused]] bool& deferred) -> Result<Json> {
+                                [[maybe_unused]] const Json& params,
+                                [[maybe_unused]] bool& deferred) -> Result<Json> {
   [[maybe_unused]] auto& root = host.root();
-Json result = Json::object();
-result["tree"] = visual_to_json(root.visual_tree());
-result["version"] = root.version();
-return result;
-  
+  // 与 `tree` 同一套裁剪口径（`compact` / `types` / `max_chars`）：视觉树比语义树更大
+  //（实测 gallery 94K 字符），全量回传在工具输出护标处会被截成断在中间的 JSON。
+  const bool compact = json_get_bool(params, "compact", false);
+  const auto types = json_get_string_array(params, "types");
+  const auto max_chars = static_cast<std::size_t>(json_get_i64(params, "max_chars", 0));
+  const ui::VisualNode full = root.visual_tree();
+  const auto wanted = [&types](const std::string& type) {
+    if (types.empty()) return true;
+    for (const auto& item : types) if (item == type) return true;
+    return false;
+  };
+  if (!compact) {
+    Json result = Json::object();
+    result["tree"] = visual_to_json(full);
+    result["version"] = root.version();
+    if (max_chars > 0) {
+      const std::string json = result["tree"].dump();
+      if (json.size() > max_chars) {
+        return unexpected(ErrorCode::Invalid,
+                          std::format("视觉树太大（{} 字符，超过 max_chars={}）："
+                                      "请加 compact=true、用 types 收窄，或只截目标区域（capture 的 id/region）",
+                                      json.size(), max_chars));
+      }
+    }
+    return result;
+  }
+  std::string text;
+  std::size_t nodes = 0;
+  std::function<bool(const ui::VisualNode&, int)> emit = [&](const ui::VisualNode& node,
+                                                            int indent) -> bool {
+    const bool keep = wanted(node.type);
+    const std::size_t before = text.size();
+    if (keep) {
+      std::string line(static_cast<std::size_t>(indent) * 2, ' ');
+      line += node.id.empty() ? "·" : node.id;
+      line += " [" + node.type + "]";
+      line += std::format(" {:.1f},{:.1f} {:.1f}x{:.1f}", static_cast<double>(node.bounds.x),
+                          static_cast<double>(node.bounds.y), static_cast<double>(node.bounds.width),
+                          static_cast<double>(node.bounds.height));
+      // 视觉树的三个“只能从绘制层看见”的量：填充色、圆角、文本色/字号/字重。
+      if (!node.fill.empty()) line += " fill=" + node.fill;
+      if (node.radius > 0.0f) line += std::format(" r={:.1f}", static_cast<double>(node.radius));
+      if (!node.text.empty()) line += " \"" + node.text + "\"";
+      if (!node.text_color.empty()) {
+        line += " text=" + node.text_color;
+        line += std::format(" {:.1f}px", static_cast<double>(node.font_size));
+        // 字重是稳定短名（`regular`/`bold`…），默认值不报。
+        if (!node.font_weight.empty() && node.font_weight != "regular") line += " w=" + node.font_weight;
+      }
+      if (!node.visible) line += " {invisible}";
+      if (!node.hit_target) line += " {no-hit}";
+      text += line;
+      text += '\n';
+      ++nodes;
+    }
+    bool any_below = keep;
+    for (const auto& child : node.children) any_below = emit(child, keep ? indent + 1 : indent) || any_below;
+    if (!any_below) {
+      text.resize(before);
+      return false;
+    }
+    return true;
+  };
+  emit(full, 0);
+  if (max_chars > 0 && text.size() > max_chars) {
+    return unexpected(ErrorCode::Invalid,
+                      std::format("紧凑视觉树仍超 max_chars={}（实际 {} 字符 / {} 节点）：请用 types 收窄",
+                                  max_chars, text.size(), nodes));
+  }
+  Json result = Json::object();
+  result["format"] = "compact";
+  result["node_count"] = static_cast<std::uint64_t>(nodes);
+  result["text"] = text;
+  result["chars"] = static_cast<std::uint64_t>(text.size());
+  result["version"] = root.version();
+  return result;
 }
 
 auto Server::Impl::handle_script([[maybe_unused]] Client& client, [[maybe_unused]] std::uint64_t id,

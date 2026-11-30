@@ -387,6 +387,11 @@ export class AgentEngine {
    *  任务结束清理——与待办续做同机制的兜底：模型改了代码却全程没跑验证时注入一次提醒。 */
   private taskMods = new Map<string, { files: Set<string>; verified: boolean }>()
 
+  /** 已向模型提示过的「辅助模块陈旧」条目（`{agent}\0{note}`）：每条只提示一次。
+   *  进程内该子Agent 的辅助模块不会再有第二种状态（要么旧要么重启后新），所以一次足够；
+   *  反复提示只会污染每次工具结果。 */
+  private hotReloadNotesSurfaced = new Set<string>()
+
   /** 会话级已读文件追踪（fileGuard 防误覆盖/防陈旧覆盖，DESIGN「write 防误覆盖守卫」）：sessionId → (已读绝对路径 →
    *  读取/写入时内容指纹)。read/edit/write 成功后登记（含指纹），write/edit 写前按「未读 → 防盲写、
    *  指纹漂移 → 防陈旧覆盖」两档拦截（并行分支/主线/脚本命令/外部编辑改动均会漂移指纹）；
@@ -2758,6 +2763,21 @@ private activeSchemas(sessionId: string) {
             this.publish(sessionId, "event.tool.result.start", { name: tc.name, toolCallId: tc.id })
             // 取消/超时统一收口：停止按钮中断执行（脚本进程同步被杀），超时作为结果返回模型不结束任务
             const result = await this.runToolInterruptible(rt.tool, tc.arguments, ctx, signal, rt.name, sessionId, tc.id)
+            // ## 「辅助模块陈旧」提示的第四个出口：**正在用的**工具
+            //
+            // 另三个出口（未知工具报错 / agent_load / subsession_run）都要求“重新装载或拼错工具名”
+            // 才拦得到。而开发循环里最常见的一幕是：工具一直好好的、正在用，此时在进程运行期间改了
+            // 这个子Agent 的辅助模块（例如把某工具的路径解析修正了）——工具名没变、也不重载，
+            // 于是永远不说话，调用方拿着**旧行为**去验证修复，得出“改了没用”的结论
+            // （实测：visual_diff 路径修复磁盘与单测都对，真机一直报旧错，真因是进程内辅助模块未失效）。
+            // 这里把事实挂到该子Agent 的**下一次工具结果**上，且每条只提示一次。
+            const staleOwner = this.subAgentForToolName(rt.name)
+            const staleNote = staleOwner ? this.hotReloadNoteFor(staleOwner) : null
+            const staleKey = staleNote ? `${staleOwner}\u0000${staleNote}` : ""
+            const stalePrefix =
+              staleNote && staleKey && !this.hotReloadNotesSurfaced.has(staleKey) && !result.output.includes(staleNote)
+                ? (this.hotReloadNotesSurfaced.add(staleKey), `⚠ ${staleNote}\n---\n`)
+                : ""
             // 任务终结声明（ToolResult.endsTask，如 restart_server）：结果照常截断/落盘/推送，只是不再回灌模型
             if (result.endsTask) taskEnded = true
             // 兜底截断（不依赖工具自觉）：工具未自行截断的超长输出统一截断落盘，防上下文爆炸；
@@ -2765,17 +2785,19 @@ private activeSchemas(sessionId: string) {
             const safe = !result.truncated && result.output.length > TRUNCATE_THRESHOLD
               ? { ...(await truncate(result.output, rt.name, ctx)), blocks: result.blocks, data: result.data, subSessionArchive: result.subSessionArchive, images: result.images, endsTask: result.endsTask }
               : result
+            // 陈旧提示插在**截断之后**：它是护栏告警，不该因超长截断而被切掉
+            const safeOutput = stalePrefix ? `${stalePrefix}${safe.output}` : safe.output
             // 多模态工具结果图片（read 等读取的图片）：主模型多模态时内联进 tool 消息；轻量引用
             // （path/display/mime，不含 base64）随消息落盘，loadHistory 历史重建按引用重读内联
             const imageBlocks = provider.capabilities().multimodal && safe.images?.length ? await this.toolImageBlocks(safe.images) : []
             const imageRefs = safe.images?.length ? { images: safe.images.map(({ path, display, mime }) => ({ path, ...(display ? { display } : {}), mime })) } : {}
-            await persistTool(tc, autoLoaded ? `（引擎已自动装载子Agent ${autoLoaded}——其工具已并入当前工具集、提示词已注入上下文）\n${safe.output}` : safe.output, { blocks: safe.blocks, arguments: tc.arguments, subSessionArchive: safe.subSessionArchive, ...imageRefs }, imageBlocks)
+            await persistTool(tc, autoLoaded ? `（引擎已自动装载子Agent ${autoLoaded}——其工具已并入当前工具集、提示词已注入上下文）\n${safeOutput}` : safeOutput, { blocks: safe.blocks, arguments: tc.arguments, subSessionArchive: safe.subSessionArchive, ...imageRefs }, imageBlocks)
             this.publish(sessionId, "event.tool.result", {
               name: tc.name,
               toolCallId: tc.id,
               truncated: !!safe.truncated,
               filePath: safe.filePath,
-              output: safe.output,
+              output: safeOutput,
               blocks: safe.blocks,
               sessionId,
             })
