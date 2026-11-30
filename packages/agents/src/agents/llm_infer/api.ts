@@ -129,6 +129,54 @@ export interface ChatOptions {
   fetchImpl?: typeof fetch
   /** 额外请求头（远端 OpenAI 兼容端点鉴权用，如 `Authorization: Bearer <key>`）。 */
   headers?: Record<string, string>
+  /** 请求/响应捕获钩子（原始请求落库用；不传则零开销）。
+   *  每次**真实外呼**回调一次（含重试、提醒、降级重发各次），用于事后还原现场。 */
+  capture?: (rec: RequestCapture) => void
+}
+
+/** 一次真实外呼的完整流水（请求体 + 响应 + 耗时 + 状态码）。 */
+export interface RequestCapture {
+  url: string
+  /** 已脱敏的请求头（authorization 类只留尾 4 位）。 */
+  headers: Record<string, string>
+  /** 实际发出的请求体（已渲染完成：提示词/工具/schema 都在里面）。 */
+  body: unknown
+  status?: number
+  /** 响应正文原文（成功与失败都记，失败时含错误体）。 */
+  response?: string
+  /** 本次外呼自身耗时（不是整个 chatOnce）。 */
+  elapsed_ms: number
+  /** 第几次尝试（1 起；重试/提醒/降级重发都会递增）。 */
+  attempt: number
+  error?: string
+}
+
+/** 请求头脱敏：密钥类只留尾 4 位（长到足以确认身份、短到不泄露）。 */
+function maskHeaders(headers: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(headers)) {
+    if (/^(authorization|api-key|x-api-key|cookie|proxy-authorization)$/i.test(k)) {
+      const s = String(v)
+      const tail = s.length > 8 ? s.slice(-4) : ""
+      out[k] = tail ? `*** (len=${s.length}, tail=${tail})` : `*** (len=${s.length})`
+    } else out[k] = String(v)
+  }
+  return out
+}
+
+/** 捕获单次外呼：只在传了 capture 时工作（无 capture 时调用方不走这里）。 */
+function emitCapture(
+  capture: ChatOptions["capture"],
+  base: { url: string; headers: Record<string, string>; body: unknown; attempt: number },
+  t0: number,
+  r: { status?: number; response?: string; error?: string },
+): void {
+  if (!capture) return
+  try {
+    capture({ ...base, ...r, elapsed_ms: Date.now() - t0 })
+  } catch {
+    /* 捕获失败不得影响主流程 */
+  }
 }
 
 // ── 请求体构造 ────────────────────────────────────────────────────────────
@@ -392,6 +440,24 @@ function withTimeout(timeoutMs: number, outer?: AbortSignal): { signal: AbortSig
   }
 }
 
+/** 外呼请求头：默认带 `Connection: close`（禁止连接池复用）。
+ *
+ * **为何不复用连接**：中间设备（网关/负载均衡/NAT）会静默老化空闲连接而不发 FIN/RST，
+ * 客户端内核却仍视为 ESTAB（`tr` 在重传、`tm->when` 反复跌回），是这个连接池的「僵尸连接」。
+ * fetch 复用命中它时请求先写进去、对端永远不会回，只能等到 `timeoutMs` 超时才报错——
+ * 表现为「对端明明健康，却整批研判定时超时」，且只有命中僵尸连接的请求会中招（随机、难复现）。
+ *
+ * 代价极小：实测每次重建 TCP 仅 ~0.1ms，而单条推理是 1.5~3s，完全不在一个量级；
+ * 推理端点又是长连接突发流量（一轮研判后可能空闲数分钟），复用几乎拿不到收益。
+ * 已带 `connection` 头的调用方不覆盖（保留显式覆盖能力）。
+ */
+function requestHeaders(headers?: Record<string, string>): Record<string, string> {
+  const merged: Record<string, string> = { "content-type": "application/json" }
+  if (headers) for (const [k, v] of Object.entries(headers)) merged[k] = v
+  if (!Object.keys(merged).some((k) => k.toLowerCase() === "connection")) merged.Connection = "close"
+  return merged
+}
+
 /** 从错误响应体中提取可读信息（llama-server 用 {error:{message}}）。 */
 function errorText(status: number, body: string): string {
   try {
@@ -433,17 +499,23 @@ export async function chatOnce(req: InferRequest, opts: ChatOptions): Promise<In
   for (let attempt = 0; attempt < 2; attempt++) {
     attempts++
     const { signal, cleanup } = withTimeout(timeoutMs, opts.signal)
+    const reqHeaders = requestHeaders(opts.headers)
+    // 捕获用：实际发出的请求体（已渲染完成），与发出去的那份逐字节一致
+    const sentBody = buildRequestBody(effective)
+    const capBase = { url, headers: maskHeaders(reqHeaders), body: sentBody, attempt: attempts }
+    const callT0 = Date.now()
     let res: Response
     try {
       res = await fetchImpl(url, {
         method: "POST",
-        headers: { "content-type": "application/json", ...(opts.headers ?? {}) },
-        body: JSON.stringify(buildRequestBody(effective)),
+        headers: reqHeaders,
+        body: JSON.stringify(sentBody),
         signal,
       })
     } catch (e) {
       cleanup()
       const msg = (e as Error).message ?? String(e)
+      emitCapture(opts.capture, capBase, callT0, { error: msg })
       return {
         ok: false,
         content: "",
@@ -456,6 +528,7 @@ export async function chatOnce(req: InferRequest, opts: ChatOptions): Promise<In
     }
     cleanup()
     const text = await res.text()
+    emitCapture(opts.capture, capBase, callT0, { status: res.status, response: text })
 
     if (!res.ok) {
       const err = errorText(res.status, text)
@@ -586,25 +659,29 @@ export async function chatWithOutputTool(req: InferRequest, opts: ChatOptions): 
   for (let round = 0; round <= reminders; round++) {
     attempts++
     const { signal, cleanup } = withTimeout(timeoutMs, opts.signal)
+    const reqHeaders = requestHeaders(opts.headers)
+    // 捕获用：实际发出的请求体（含已渲染的提示词、tools 与 tool_choice）
+    const sentBody = buildRequestBody({
+      ...req,
+      messages,
+      prompt: undefined,
+      system: undefined,
+      structured: { ...req.structured, output_tool: { ...ot, tool_choice: toolChoice } },
+    })
+    const capBase = { url, headers: maskHeaders(reqHeaders), body: sentBody, attempt: attempts }
+    const callT0 = Date.now()
     let res: Response
     try {
       res = await fetchImpl(url, {
         method: "POST",
-        headers: { "content-type": "application/json", ...(opts.headers ?? {}) },
-        body: JSON.stringify(
-          buildRequestBody({
-            ...req,
-            messages,
-            prompt: undefined,
-            system: undefined,
-            structured: { ...req.structured, output_tool: { ...ot, tool_choice: toolChoice } },
-          }),
-        ),
+        headers: reqHeaders,
+        body: JSON.stringify(sentBody),
         signal,
       })
     } catch (e) {
       cleanup()
       const msg = (e as Error).message ?? String(e)
+      emitCapture(opts.capture, capBase, callT0, { error: msg })
       return base({
         ok: false,
         error: /abort/i.test(msg) ? `请求中止或超时（${timeoutMs} ms）：${msg}` : `请求失败：${msg}`,
@@ -613,6 +690,7 @@ export async function chatWithOutputTool(req: InferRequest, opts: ChatOptions): 
     cleanup()
     const text = await res.text()
     httpStatus = res.status
+    emitCapture(opts.capture, capBase, callT0, { status: res.status, response: text })
 
     if (!res.ok) {
       const err = errorText(res.status, text)
@@ -833,6 +911,9 @@ export interface BatchOptions {
   onResult?: (r: BatchResult) => void | Promise<void>
   onProgress?: (p: BatchProgress) => void | Promise<void>
   fetchImpl?: typeof fetch
+  /** 每次外呼的原始请求/响应捕获（研判管线据此写 requests.jsonl）。
+   *  带 `item_id`（本批哪一条）与 `seq`（本 job 内全局序号），可直接还原现场。 */
+  capture?: (rec: RequestCapture & { item_id: string }) => void
 }
 
 export interface BatchSummary extends BatchProgress {
@@ -946,7 +1027,15 @@ export async function runBatch(items: BatchItem[], opts: BatchOptions): Promise<
       let calls = 0
       for (let attempt = 0; attempt <= retries; attempt++) {
         calls++
-        resp = await chatOnce(req, { baseUrl: opts.baseUrl, timeoutMs: opts.timeoutMs, signal: opts.signal, fetchImpl: opts.fetchImpl, headers: opts.headers })
+        resp = await chatOnce(req, {
+          baseUrl: opts.baseUrl,
+          timeoutMs: opts.timeoutMs,
+          signal: opts.signal,
+          fetchImpl: opts.fetchImpl,
+          headers: opts.headers,
+          // 每次外呼都把原文打回去（含重试/提醒/降级各次），并带上条目 id 便于对号
+          capture: opts.capture ? (rec) => opts.capture!({ ...rec, item_id: id }) : undefined,
+        })
         if (resp.ok && !(resp.json_errors?.length)) {
           error = undefined
           break

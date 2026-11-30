@@ -11,8 +11,8 @@
  *   * **L2 是取证不是猜**：允许大模型输出「证据不足」，它必须给出工具取证链。
  *   * **成本结构**：整体 = 廉价的 O(N) + 昂贵的 O(k)，k ≪ N。
  */
-import { existsSync, mkdirSync, readFileSync, appendFileSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync, mkdirSync, readdirSync, readFileSync, appendFileSync, statSync, rmSync, writeFileSync } from "node:fs"
+import { join, dirname } from "node:path"
 import { runBatch, extractJson, type BatchItem, type BatchResult } from "../../agents/llm_infer/api"
 import { l1GateHub } from "./scheduler"
 import type {
@@ -54,6 +54,116 @@ export const TRIAGE_DEFAULT_CONCURRENCY_REMOTE = 4
 export const TRIAGE_DEFAULT_L1_RETRIES = 1
 /** 重试退避基数（毫秒）：网关过载时立刻重发只会加剧排队。 */
 export const TRIAGE_DEFAULT_L1_RETRY_DELAY_MS = 500
+
+/** 原始请求落盘保留天数（缺省 7 天，`GEBAI_TRIAGE_KEEP_DAYS` 可改，0 = 只按条数上限清）。
+ *
+ * 单条请求体不小（研判场景 features 常在 2 万~6 万字符，不截断），高频压测时
+ * 一天能写到 GB 级——所以必须带保留期，否则会无界增长。 */
+export const TRIAGE_DEFAULT_KEEP_DAYS = 7
+
+/** 保留的任务（job 目录）数上限（缺省 **100**，`GEBAI_TRIAGE_KEEP_JOBS` 可改，0 = 不限）。
+ *
+ * 与保留天数构成**双保险**：天数防长期沉积，条数防单日爆量。
+ *
+ * 缺省取 100 是磁盘算出来的：单 job 实测 124 KB（1 条）~ 2.4 MB（20 条、4 万 token prompt），
+ * 混合均值约 0.5 MB/job。按线上 5872 次研判/天，500 个任务 = 255 GB，100 个 = 51 GB
+ * （约 25 分钟的量，足够事后回溯）；1000 以上单靠磁盘就不可接受了。
+ * 超出时按最后写入时间（`job.json` 的 mtime，无则目录 mtime）**从旧到新删**，直到回到上限以内。 */
+export const TRIAGE_DEFAULT_KEEP_JOBS = 100
+
+/** 是否记录原始请求（缺省开；`GEBAI_TRIAGE_CAPTURE_REQUEST=0` / `false` / `off` 关闭）。
+ *  默认开是刻意的：出事之后再开就回溯不了历史请求，而丢掉的那次恰恰就是要查的那次。 */
+export function captureEnabled(env: Record<string, string> | undefined): boolean {
+  const v = env?.GEBAI_TRIAGE_CAPTURE_REQUEST
+  if (v === undefined || v === "") return true
+  return !/^(0|false|off|no)$/i.test(v.trim())
+}
+
+/** 保留天数（`GEBAI_TRIAGE_KEEP_DAYS`，非法值回落缺省；0 = 不按天数清）。 */
+export function keepDays(env: Record<string, string> | undefined): number {
+  const raw = env?.GEBAI_TRIAGE_KEEP_DAYS
+  if (raw === undefined || raw === "") return TRIAGE_DEFAULT_KEEP_DAYS
+  const n = Number(raw)
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : TRIAGE_DEFAULT_KEEP_DAYS
+}
+
+/** 保留任务数上限（`GEBAI_TRIAGE_KEEP_JOBS`，非法值回落缺省；0 = 不限）。 */
+export function keepJobs(env: Record<string, string> | undefined): number {
+  const raw = env?.GEBAI_TRIAGE_KEEP_JOBS
+  if (raw === undefined || raw === "") return TRIAGE_DEFAULT_KEEP_JOBS
+  const n = Number(raw)
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : TRIAGE_DEFAULT_KEEP_JOBS
+}
+
+/** 单个 job 目录的「最后写入时间」：job.json 的 mtime 优先（完成即定格），否则目录 mtime。 */
+function jobDirMtime(dir: string): number {
+  try {
+    return statSync(join(dir, "job.json")).mtimeMs
+  } catch {
+    try {
+      return statSync(dir).mtimeMs
+    } catch {
+      return 0
+    }
+  }
+}
+
+/** 按保留策略清理历史任务目录：先按天数删超期，再按条数上限删最旧的。
+ *
+ * 只删**研判自己生成的子目录**（调用方传入的是 triageRoot），逐个 `rm -rf`：
+ * 权限不足/目录消失都不抛错（清理是尽力而为，不得阻断研判）。
+ * 传 `keepAtMost` 时，即使在保留天数内也会把超出部分按旧→新删掉。
+ */
+export function pruneOldJobDirs(
+  triageRoot: string,
+  days: number,
+  opts: { keepAtMost?: number; now?: number } = {},
+): number {
+  const keepAtMost = opts.keepAtMost ?? 0
+  const now = opts.now ?? Date.now()
+  if (days <= 0 && keepAtMost <= 0) return 0
+  const cutoff = days > 0 ? now - days * 86400_000 : 0
+  let names: string[]
+  try {
+    names = readdirSync(triageRoot)
+  } catch {
+    return 0
+  }
+
+  // 先收集幸存目录的 (mtime, path)，一次遍历同时服务两个维度
+  const survivors: Array<{ mtime: number; dir: string }> = []
+  let removed = 0
+  for (const name of names) {
+    const dir = join(triageRoot, name)
+    try {
+      if (!statSync(dir).isDirectory()) continue
+      const mtime = jobDirMtime(dir)
+      if (days > 0 && mtime > 0 && mtime < cutoff) {
+        rmSync(dir, { recursive: true, force: true })
+        removed++
+        continue
+      }
+      survivors.push({ mtime, dir })
+    } catch {
+      /* 单个目录清理失败不影响其它目录 */
+    }
+  }
+
+  // 条数上限：按旧→新删到只剩 keepAtMost 个（mtime 缺失的当作最旧，优先清）
+  if (keepAtMost > 0 && survivors.length > keepAtMost) {
+    survivors.sort((a, b) => a.mtime - b.mtime)
+    const overflow = survivors.length - keepAtMost
+    for (let i = 0; i < overflow; i++) {
+      try {
+        rmSync(survivors[i].dir, { recursive: true, force: true })
+        removed++
+      } catch {
+        /* 同上：尽力而为 */
+      }
+    }
+  }
+  return removed
+}
 
 /** 信封字段：调用方 schema 未自带时由引擎统一附加。 */
 export const TRIAGE_ENVELOPE_FIELDS = ["confidence", "reason", "evidence_index"] as const
@@ -463,12 +573,15 @@ export async function runTriage(opts: TriageOptions): Promise<TriageSummary> {
   mkdirSync(jobDir, { recursive: true })
 
   const items = opts.items
-  const l1Path = join(jobDir, "l1.jsonl")
-  const l2Path = join(jobDir, "l2.jsonl")
-  const resultsPath = join(jobDir, "results.jsonl")
-  const jobPath = join(jobDir, "job.json")
-  const notes: string[] = []
-  const started_at = new Date().toISOString()
+const l1Path = join(jobDir, "l1.jsonl")
+const l2Path = join(jobDir, "l2.jsonl")
+const resultsPath = join(jobDir, "results.jsonl")
+/** 原始请求流水（每次真实外呼一行）：只存输入的话事后无法还原“真发出去的是什么”。 */
+const capturePath = join(jobDir, "requests.jsonl")
+let captureSeq = 0
+const jobPath = join(jobDir, "job.json")
+const notes: string[] = []
+const started_at = new Date().toISOString()
 
   writeJsonl(join(jobDir, "items.jsonl"), items)
 
@@ -502,8 +615,9 @@ export async function runTriage(opts: TriageOptions): Promise<TriageSummary> {
   const gate = pending.length ? l1GateHub.attach(gateKey, jobId, requestedConcurrency, gateCap) : undefined
   let gatePeakInflight = 0
   let gatePeakWaiting = 0
+  /** L1 重试次数：提到外层供 job.json 快照（内层 if 里的同名变量改成引用它）。 */
+  const l1Retries = Math.max(0, l1Opts.retries ?? TRIAGE_DEFAULT_L1_RETRIES)
   if (pending.length) {
-    const l1Retries = Math.max(0, l1Opts.retries ?? TRIAGE_DEFAULT_L1_RETRIES)
     const batchItems: BatchItem[] = pending.map((it) => ({
       id: it.id,
       prompt: buildL1Prompt(it, { template: l1Opts.promptTemplate, labelEnum: opts.labelEnum }),
@@ -530,6 +644,23 @@ export async function runTriage(opts: TriageOptions): Promise<TriageSummary> {
           enable_thinking: l1Opts.enableThinking ?? false,
         },
         structured: { schema: l1Schema, output_tool: { reminders: l1Opts.reminders ?? 3 } },
+        // ★ 原始请求落盘：每次真实外呼一行（含渲染后的提示词/tools/参数 + 响应原文 + 耗时 + 状态码）
+        //   开关：GEBAI_TRIAGE_CAPTURE_REQUEST（缺省开，置 0 关闭）
+        ...(captureEnabled(opts.env)
+          ? {
+              capture: (rec) => {
+                try {
+                  appendFileSync(
+                    capturePath,
+                    `${JSON.stringify({ seq: ++captureSeq, job_id: jobId, ts: new Date().toISOString(), ...rec })}\n`,
+                    "utf-8",
+                  )
+                } catch {
+                  /* 捕获失败不影响研判主流程 */
+                }
+              },
+            }
+          : {}),
         onResult: (r: BatchResult) => {
           const rec = toL1Record(r, wrapped)
           l1ById.set(r.id, rec)
@@ -752,14 +883,22 @@ export async function runTriage(opts: TriageOptions): Promise<TriageSummary> {
           threshold,
           min_evidence_chars: minEvidenceChars,
           accept_labels: opts.acceptLabels ?? [],
-          l1: { base_url: l1Opts.baseUrl, model: l1Opts.model },
-          l2: l2Enabled ? { enabled: true, agents: l2?.agents ?? [], model: l2?.model, max_items: maxL2, batch_size: batchSize } : { enabled: false },
+                  l1: {
+          base_url: l1Opts.baseUrl,
+          model: l1Opts.model,
+          concurrency: requestedConcurrency,
+          max_tokens: l1Opts.maxTokens ?? defaultL1MaxTokens(opts.env),
+          enable_thinking: l1Opts.enableThinking ?? false,
+          retries: l1Retries,
         },
-        summary: { ...summary, results: undefined },
-        results_file: resultsPath,
-        l1_file: l1Path,
-        l2_file: l2Path,
+        l2: l2Enabled ? { enabled: true, agents: l2?.agents ?? [], model: l2?.model, max_items: maxL2, batch_size: batchSize } : { enabled: false },
       },
+      summary: { ...summary, results: undefined },
+      results_file: resultsPath,
+      l1_file: l1Path,
+      l2_file: l2Path,
+      ...(captureEnabled(opts.env) ? { requests_file: capturePath, requests_count: captureSeq } : {}),
+    },
       null,
       2,
     )}\n`,
@@ -774,6 +913,30 @@ export async function runTriage(opts: TriageOptions): Promise<TriageSummary> {
     escalated: escalate.length,
     failed,
   })
+
+  // ── ⑥ 保留策略清理（尽力而为，失败不影响本次结果） ─────────────
+  // 清理域是**当前用户的 triage 根目录**（jobDir 的上一级），双重上限：
+  //   ① 保留天数（防长期沉积）；② 保留任务数（防单日爆量：压测一天几千个 job 时，
+  //      单靠 7 天留会给目录遍历、inode 与运维 ls 都带来压力）。
+  // 单条请求体不截断（可到 6 万字符/条），高频压测下不清理会无界增长，所以必须带保留策略。
+  try {
+    const days = keepDays(opts.env)
+    const maxJobs = keepJobs(opts.env)
+    if (days > 0 || maxJobs > 0) {
+      const triageRoot = dirname(jobDir)
+      const removed = pruneOldJobDirs(triageRoot, days, { keepAtMost: maxJobs })
+      if (removed > 0) {
+        const why = [days > 0 ? `超过 ${days} 天` : "", maxJobs > 0 ? `超出 ${maxJobs} 个任务上限` : ""]
+          .filter(Boolean)
+          .join("或")
+        notes.push(
+          `已清理 ${removed} 个历史任务目录（${why}；保留策略 GEBAI_TRIAGE_KEEP_DAYS / GEBAI_TRIAGE_KEEP_JOBS 可调，0 = 不限）`,
+        )
+      }
+    }
+  } catch {
+    /* 清理是副线，不阻断研判 */
+  }
 
   return summary
 }

@@ -29,6 +29,7 @@ function chatReply(content: string, reasoning = ""): Response {
 interface Call {
   url: string
   body: Record<string, unknown>
+  headers: Record<string, string>
 }
 
 /** 记录调用并按 handler 应答的 fetch 替身。 */
@@ -37,12 +38,61 @@ function fakeFetch(handler: (call: Call, index: number) => Response): { fetchImp
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {}
-    const call: Call = { url, body }
+    const headers: Record<string, string> = {}
+    if (init?.headers) {
+      for (const [k, v] of Object.entries(init.headers as Record<string, string>)) headers[k.toLowerCase()] = String(v)
+    }
+    const call: Call = { url, body, headers }
     calls.push(call)
     return handler(call, calls.length - 1)
   }) as unknown as typeof fetch
   return { fetchImpl, calls }
 }
+
+// ── 外呼连接头（禁用连接池复用，防僵尸连接） ───────────────────────────────
+
+describe("外呼连接头", () => {
+  test("默认带 Connection: close（不复用连接，绕开网关静默老化的僵尸连接）", async () => {
+    const { fetchImpl, calls } = fakeFetch(() => chatReply("ok"))
+    await chatOnce({ prompt: "q" }, { baseUrl: "http://127.0.0.1:8080", fetchImpl })
+    expect(calls[0].headers.connection).toBe("close")
+  })
+
+  test("工具式输出通道（chatWithOutputTool）同样带 Connection: close", async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse({
+        choices: [
+          {
+            message: {
+              role: "assistant",
+              content: "",
+              tool_calls: [{ id: "t1", type: "function", function: { name: "emit_result", arguments: '{"n":1}' } }],
+            },
+            finish_reason: "tool_calls",
+          },
+        ],
+      }),
+    )
+    await chatOnce(
+      { prompt: "q", structured: { schema: { type: "object" }, output_tool: { name: "emit_result" } } },
+      { baseUrl: "http://127.0.0.1:8080", fetchImpl },
+    )
+    expect(calls[0].headers.connection).toBe("close")
+  })
+
+  test("调用方显式给的 connection 头不被覆盖（保留覆盖能力）", async () => {
+    const { fetchImpl, calls } = fakeFetch(() => chatReply("ok"))
+    await chatOnce({ prompt: "q" }, { baseUrl: "http://127.0.0.1:8080", fetchImpl, headers: { connection: "keep-alive" } })
+    expect(calls[0].headers.connection).toBe("keep-alive")
+  })
+
+  test("鉴权头与内容类型照常下发", async () => {
+    const { fetchImpl, calls } = fakeFetch(() => chatReply("ok"))
+    await chatOnce({ prompt: "q" }, { baseUrl: "http://127.0.0.1:8080", fetchImpl, headers: { authorization: "Bearer k" } })
+    expect(calls[0].headers["content-type"]).toBe("application/json")
+    expect(calls[0].headers.authorization).toBe("Bearer k")
+  })
+})
 
 // ── 请求体构造 ────────────────────────────────────────────────────────────
 

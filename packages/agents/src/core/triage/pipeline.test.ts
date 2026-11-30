@@ -1,11 +1,15 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   buildL1Schema,
+  captureEnabled,
   defaultL1Concurrency,
   defaultL1MaxTokens,
+  keepDays,
+  keepJobs,
+  pruneOldJobDirs,
   TRIAGE_DEFAULT_L1_MAX_TOKENS,
   buildL1Prompt,
   buildL2Prompt,
@@ -63,6 +67,218 @@ function textReply(text: string): Response {
 }
 
 const LABELS = ["代码退出", "调度", "网络", "未知"]
+
+// ── 原始请求落盘（requests.jsonl） ────────────────────────────────────────
+
+describe("原始请求落盘", () => {
+  test("每次外呼都落一行：含渲染后的提示词、tools、采样参数与响应原文", async () => {
+    const ep = l1Fetch({ a: () => toolReply({ result: { label: "调度" }, confidence: 0.9, reason: "r", evidence_index: ["exit 1 at step"] }) })
+    const jobDir = tempJobDir("capture")
+    await runTriage({
+      user: "tester",
+      jobId: "cap1",
+      jobDir,
+      items: [{ id: "a", features: "只有一行报错" }],
+      labelEnum: LABELS,
+      l1: { kind: "remote", baseUrl: "http://cap", fetchImpl: ep.fetchImpl, headers: { authorization: "Bearer sk-secret-123456789" } },
+      escalate: false,
+    })
+
+    const lines = readFileSync(join(jobDir, "requests.jsonl"), "utf-8").trim().split("\n")
+    expect(lines.length).toBeGreaterThanOrEqual(1)
+    const rec = JSON.parse(lines[0])
+    // 对号与序列号
+    expect(rec.item_id).toBe("a")
+    expect(rec.seq).toBe(1)
+    expect(rec.job_id).toBe("cap1")
+    // 实际发出的请求体：提示词已渲染、tools 与 tool_choice 都在
+    expect(rec.body.messages.some((m: { content: string }) => m.content.includes("只有一行报错"))).toBe(true)
+    expect(rec.body.tools[0].function.name).toBeDefined()
+    expect(rec.body.tool_choice).toBe("required")
+    expect(rec.body.max_tokens).toBe(32768)
+    expect(rec.body.chat_template_kwargs.enable_thinking).toBe(false)
+    // 响应原文、状态码、耗时
+    expect(rec.status).toBe(200)
+    expect(typeof rec.response).toBe("string")
+    expect(rec.response).toContain("tool_calls")
+    expect(typeof rec.elapsed_ms).toBe("number")
+    // 密钥必须脱敏（原文不得出现）
+    expect(JSON.stringify(rec.headers)).not.toContain("sk-secret-123456789")
+    expect(rec.headers.authorization).toContain("***")
+  })
+
+  test("同一个 job 内 seq 递增（重试/多次外呼可区分）", async () => {
+    const ep = l1Fetch({
+      a: () => toolReply({ result: { label: "调度" }, confidence: 0.9, reason: "r", evidence_index: ["exit 1"] }),
+      b: () => toolReply({ result: { label: "网络" }, confidence: 0.9, reason: "r", evidence_index: ["conn reset"] }),
+    })
+    const jobDir = tempJobDir("capture-seq")
+    await runTriage({
+      user: "tester",
+      jobId: "cap2",
+      jobDir,
+      items: [
+        { id: "a", features: "fa" },
+        { id: "b", features: "fb" },
+      ],
+      labelEnum: LABELS,
+      l1: { kind: "remote", baseUrl: "http://cap2", fetchImpl: ep.fetchImpl, concurrency: 1 },
+      escalate: false,
+    })
+    const recs = readFileSync(join(jobDir, "requests.jsonl"), "utf-8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l))
+    expect(recs.length).toBe(2)
+    expect(recs.map((r) => r.seq)).toEqual([1, 2])
+    expect(recs.map((r) => r.item_id)).toEqual(["a", "b"])
+  })
+
+  test("GEBAI_TRIAGE_CAPTURE_REQUEST=0 可关闭（不生成 requests.jsonl）", async () => {
+    const ep = l1Fetch({ a: () => toolReply({ result: { label: "调度" }, confidence: 0.9, reason: "r", evidence_index: ["exit 1"] }) })
+    const jobDir = tempJobDir("capture-off")
+    await runTriage({
+      user: "tester",
+      jobId: "cap3",
+      jobDir,
+      items: [{ id: "a", features: "fa" }],
+      labelEnum: LABELS,
+      l1: { kind: "remote", baseUrl: "http://cap3", fetchImpl: ep.fetchImpl },
+      escalate: false,
+      env: { GEBAI_TRIAGE_CAPTURE_REQUEST: "0" },
+    })
+    expect(existsSync(join(jobDir, "requests.jsonl"))).toBe(false)
+    // job.json 也不声明 requests_file
+    const job = JSON.parse(readFileSync(join(jobDir, "job.json"), "utf-8"))
+    expect(job.requests_file).toBeUndefined()
+  })
+
+  test("job.json 记录请求文件路径与外呼次数", async () => {
+    const ep = l1Fetch({ a: () => toolReply({ result: { label: "调度" }, confidence: 0.9, reason: "r", evidence_index: ["exit 1"] }) })
+    const jobDir = tempJobDir("capture-job")
+    await runTriage({
+      user: "tester",
+      jobId: "cap4",
+      jobDir,
+      items: [{ id: "a", features: "fa" }],
+      labelEnum: LABELS,
+      l1: { kind: "remote", baseUrl: "http://cap4", fetchImpl: ep.fetchImpl },
+      escalate: false,
+    })
+    const job = JSON.parse(readFileSync(join(jobDir, "job.json"), "utf-8"))
+    expect(job.requests_file).toBe(join(jobDir, "requests.jsonl"))
+    expect(job.requests_count).toBeGreaterThanOrEqual(1)
+    // 采样参数也进了快照（之前只有 notes 里一句文字）
+    expect(job.options.l1.max_tokens).toBe(32768)
+    expect(job.options.l1.enable_thinking).toBe(false)
+    expect(job.options.l1.concurrency).toBe(4) // remote 缺省
+  })
+})
+
+// ── 保留策略清理（天数 + 任务数上限） ──────────────────────────────
+
+describe("保留策略清理", () => {
+  const day = 86400_000
+  const now = Date.UTC(2026, 10, 30, 12, 0, 0)
+
+  /** 在 root 下造一个 job 目录，mtime 拉到 ageDays 天前。 */
+  const mkJob = (root: string, name: string, ageDays: number, withJobJson = true) => {
+    const d = join(root, name)
+    mkdirSync(d, { recursive: true })
+    if (withJobJson) writeFileSync(join(d, "job.json"), `{"job_id":"${name}"}`, "utf-8")
+    const t = new Date(now - ageDays * day)
+    if (withJobJson) utimesSync(join(d, "job.json"), t, t)
+    utimesSync(d, t, t)
+    return d
+  }
+
+  test("只删超过保留期的目录；未超期与无 job.json 的新目录保留", () => {
+    const root = mkdtempSync(join(tmpdir(), "triage-prune-"))
+    dirs.push(root)
+    const old8 = mkJob(root, "triage-old8", 8)
+    const old6 = mkJob(root, "triage-old6", 6)
+    const brandNew = mkJob(root, "triage-new", 0, false) // 刚建、还没 job.json（未完成）
+
+    const removed = pruneOldJobDirs(root, 7, { now })
+    expect(removed).toBe(1)
+    expect(existsSync(old8)).toBe(false)
+    expect(existsSync(old6)).toBe(true)
+    expect(existsSync(brandNew)).toBe(true)
+  })
+
+  test("天数与条数都为 0 → 不清理", () => {
+    const root = mkdtempSync(join(tmpdir(), "triage-prune0-"))
+    dirs.push(root)
+    const d = mkJob(root, "ancient", 999)
+    expect(pruneOldJobDirs(root, 0, { now })).toBe(0)
+    expect(existsSync(d)).toBe(true)
+  })
+
+  test("任务数上限：超出部分从旧到新删，保留最新的 N 个", () => {
+    const root = mkdtempSync(join(tmpdir(), "triage-keepjobs-"))
+    dirs.push(root)
+    // 10 个 job，年龄 0~9 天（全部在天数保留期内，只靠条数上限约束）
+    const paths = Array.from({ length: 10 }, (_, i) => mkJob(root, `triage-j${i}`, i))
+    const removed = pruneOldJobDirs(root, 7, { keepAtMost: 3, now })
+    expect(removed).toBe(7)
+    // 剩下的必须是年龄最小的 3 个（j0/j1/j2）
+    expect(existsSync(paths[0])).toBe(true)
+    expect(existsSync(paths[1])).toBe(true)
+    expect(existsSync(paths[2])).toBe(true)
+    for (let i = 3; i < 10; i++) expect(existsSync(paths[i])).toBe(false)
+  })
+
+  test("任务数上限：未超限时不删", () => {
+    const root = mkdtempSync(join(tmpdir(), "triage-keepjobs-under-"))
+    dirs.push(root)
+    mkJob(root, "a", 1)
+    mkJob(root, "b", 2)
+    expect(pruneOldJobDirs(root, 0, { keepAtMost: 5, now })).toBe(0)
+  })
+
+  test("两个上限协同：先删超期，再按条数删剩余最旧的", () => {
+    const root = mkdtempSync(join(tmpdir(), "triage-both-"))
+    dirs.push(root)
+    const expired = mkJob(root, "expired", 30) // 超期，直接删
+    const old1 = mkJob(root, "old1", 6)
+    const old2 = mkJob(root, "old2", 5)
+    const fresh = mkJob(root, "fresh", 1)
+    // 天数 7 删 expired；剩 3 个，keepAtMost=2 再删最旧的 old1
+    const removed = pruneOldJobDirs(root, 7, { keepAtMost: 2, now })
+    expect(removed).toBe(2)
+    expect(existsSync(expired)).toBe(false)
+    expect(existsSync(old1)).toBe(false)
+    expect(existsSync(old2)).toBe(true)
+    expect(existsSync(fresh)).toBe(true)
+  })
+
+  test("keepDays：缺省 7、非法值回落、0 生效", () => {
+    expect(keepDays({})).toBe(7)
+    expect(keepDays(undefined)).toBe(7)
+    expect(keepDays({ GEBAI_TRIAGE_KEEP_DAYS: "3" })).toBe(3)
+    expect(keepDays({ GEBAI_TRIAGE_KEEP_DAYS: "0" })).toBe(0)
+    expect(keepDays({ GEBAI_TRIAGE_KEEP_DAYS: "abc" })).toBe(7)
+    expect(keepDays({ GEBAI_TRIAGE_KEEP_DAYS: "-1" })).toBe(7)
+  })
+
+  test("keepJobs：缺省 100、非法值回落、0 = 不限", () => {
+    expect(keepJobs({})).toBe(100)
+    expect(keepJobs(undefined)).toBe(100)
+    expect(keepJobs({ GEBAI_TRIAGE_KEEP_JOBS: "50" })).toBe(50)
+    expect(keepJobs({ GEBAI_TRIAGE_KEEP_JOBS: "0" })).toBe(0)
+    expect(keepJobs({ GEBAI_TRIAGE_KEEP_JOBS: "abc" })).toBe(100)
+    expect(keepJobs({ GEBAI_TRIAGE_KEEP_JOBS: "-5" })).toBe(100)
+  })
+
+  test("captureEnabled：缺省开，0/false/off 关", () => {
+    expect(captureEnabled({})).toBe(true)
+    expect(captureEnabled(undefined)).toBe(true)
+    expect(captureEnabled({ GEBAI_TRIAGE_CAPTURE_REQUEST: "0" })).toBe(false)
+    expect(captureEnabled({ GEBAI_TRIAGE_CAPTURE_REQUEST: "false" })).toBe(false)
+    expect(captureEnabled({ GEBAI_TRIAGE_CAPTURE_REQUEST: "off" })).toBe(false)
+    expect(captureEnabled({ GEBAI_TRIAGE_CAPTURE_REQUEST: "1" })).toBe(true)
+  })
+})
 
 /** L1 端点的 fetch 替身：按条目 id 决定产出（从 prompt 里认出 id）。 */
 function l1Fetch(byId: Record<string, () => Response>): { fetchImpl: typeof fetch; calls: number } {
