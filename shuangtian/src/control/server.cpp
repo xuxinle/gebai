@@ -6,6 +6,7 @@
 #include <format>
 #include <memory>
 #include <vector>
+#include <optional>
 
 #include "st/core/base64.hpp"
 #include "st/core/fs.hpp"

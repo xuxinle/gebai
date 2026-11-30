@@ -6,6 +6,7 @@
 #include <format>
 #include <map>
 #include <numeric>
+#include <optional>
 
 #include "st/core/base64.hpp"
 #include "st/core/fs.hpp"

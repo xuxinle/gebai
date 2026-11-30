@@ -5,6 +5,7 @@
 #include <format>
 #include <string>
 #include <vector>
+#include <optional>
 
 #include "st/core/fs.hpp"
 #include "st/core/json.hpp"

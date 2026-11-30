@@ -150,6 +150,22 @@ ST_TEST_WITH_TIMEOUT_SLOW(independent_project_builds_links_and_runs, 60'000) {
       st::fs::temp_dir(), std::format("st-integration-{}", st::process::current_id()));
   st::log::out("[独立工程] 生成并构建 {}（framework={}）\n", root, framework);
   (void)st::fs::remove_all(root);
+
+  // ## 必须自己清理（2026-11-29 踩到真事故）
+  //
+  // 本用例会在这个目录里**真编译**一个独立工程——构建产物实测 **333 MB**。
+  // 原先它从不清理，靠 /tmp 的 tmpfs 兜着。而 tmpfs 常只有几 GB：
+  // 连跑十几次后 /tmp 涨到 80%，于是**本用例自身**（和所有其他用 /tmp 的测试）
+  // 开始莫名失败，且报错点在 `Manifest::load` / 写文件处——**离真因极远**。
+  //
+  // 实测现场：27 个 `st-integration-*` 残留 × 333 MB = 9 GB（tmpfs 总共 7.6 GB）。
+  //
+  // 用 RAII 而不是在末尾写一句 remove_all：用例中途 `ST_REQUIRE` 失败会直接 return，
+  // 末尾那句根本执行不到——而"失败时才更需要清理"。
+  struct Cleanup {
+    std::string path;
+    ~Cleanup() { (void)st::fs::remove_all(path); }
+  } cleanup_guard{root};
   ST_REQUIRE(st::fs::create_directories(st::fs::join(root, "src")).has_value());
 
   // ## 路径写进 JSON 之前必须转义反斜杠

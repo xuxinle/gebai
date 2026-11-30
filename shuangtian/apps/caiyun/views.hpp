@@ -30,6 +30,7 @@
 
 #include <functional>
 #include <string>
+#include <optional>
 
 #include "project.hpp"
 #include "st/ui/element.hpp"

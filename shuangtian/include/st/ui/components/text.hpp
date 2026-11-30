@@ -12,6 +12,7 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include <optional>
 #include "st/ui/component_registry.hpp"
 #include "st/ui/element.hpp"
 

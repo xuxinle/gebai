@@ -26,6 +26,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <format>
 
 #include "st/raster/canvas.hpp"
 #include "st/ui/components/basic.hpp"

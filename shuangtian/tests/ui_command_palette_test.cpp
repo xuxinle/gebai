@@ -3,6 +3,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <format>
 
 #include "st/core/log.hpp"
 #include "st/test/test.hpp"

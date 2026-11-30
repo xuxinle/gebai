@@ -4,6 +4,7 @@
 #include <cmath>
 #include <format>
 #include <utility>
+#include <optional>
 
 #include "st/raster/paint.hpp"
 #include "st/ui/text_port.hpp"

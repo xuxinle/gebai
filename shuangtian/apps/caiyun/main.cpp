@@ -31,6 +31,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <optional>
 
 #include "director.hpp"
 #include "director_bridge.hpp"

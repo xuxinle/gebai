@@ -20,6 +20,7 @@
 #include <set>
 #include <string>
 #include <vector>
+#include <format>
 
 #include "st/core/log.hpp"
 #include "st/math/color.hpp"

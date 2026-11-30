@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <format>
+#include <optional>
 
 #include "st/raster/canvas.hpp"
 #include "st/ui/theme.hpp"

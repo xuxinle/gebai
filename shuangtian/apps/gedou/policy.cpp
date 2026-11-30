@@ -4,6 +4,7 @@
 #include <cmath>
 #include <format>
 #include <string>
+#include <optional>
 
 #include "st/core/fs.hpp"
 #include "st/core/json.hpp"

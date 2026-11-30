@@ -8,6 +8,7 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include <optional>
 
 #include "st/core/error.hpp"
 #include "st/core/fs.hpp"

@@ -5,6 +5,7 @@
 #include <format>
 #include <numbers>
 #include <utility>
+#include <optional>
 
 #include "st/core/string.hpp"
 #include "st/math/path.hpp"

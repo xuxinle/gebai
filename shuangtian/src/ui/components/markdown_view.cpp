@@ -11,6 +11,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <optional>
 
 #include "st/core/string.hpp"
 #include "st/core/platform.hpp"   // 链接点击直开（set_open_links）

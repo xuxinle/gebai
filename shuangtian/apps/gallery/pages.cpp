@@ -12,6 +12,7 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#include <optional>
 
 #include "battery/embed.hpp"  // 编译期资源嵌入（stpm 生成）
 #include "st/core/fs.hpp"      // FileDialog 卡起始目录（st::fs::current_dir）

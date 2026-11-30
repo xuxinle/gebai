@@ -13,6 +13,8 @@
 #include "st/raster/mesh_ops.hpp"
 
 #include <set>
+#include <format>
+#include <optional>
 #include "st/raster/primitives.hpp"
 
 #include <cstdlib>

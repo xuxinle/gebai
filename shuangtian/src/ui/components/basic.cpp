@@ -6,6 +6,7 @@
 #include <format>
 #include <functional>
 #include <string>
+#include <optional>
 
 #include "st/core/print.hpp"
 #include "st/core/string.hpp"

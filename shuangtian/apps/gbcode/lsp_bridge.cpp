@@ -7,6 +7,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <optional>
 
 #include "st/core/fs.hpp"
 #include "st/core/process.hpp"

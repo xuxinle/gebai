@@ -23,6 +23,7 @@
 #include <functional>
 #include <string>
 #include <vector>
+#include <optional>
 
 #include "schema.hpp"
 #include "st/ui/element.hpp"

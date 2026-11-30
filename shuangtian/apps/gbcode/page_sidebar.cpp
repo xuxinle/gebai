@@ -8,6 +8,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <optional>
 
 #include "page.hpp"
 #include "st/ui/components/tree.hpp"

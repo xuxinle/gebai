@@ -29,6 +29,7 @@
 #include <cmath>
 #include <string>
 #include <vector>
+#include <optional>
 
 #include "st/raster/canvas.hpp"
 #include "st/core/print.hpp"

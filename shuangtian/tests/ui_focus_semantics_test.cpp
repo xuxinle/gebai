@@ -26,6 +26,7 @@
 #include <span>
 #include <string>
 #include <vector>
+#include <optional>
 
 #include "st/math/color.hpp"
 #include "st/raster/canvas.hpp"

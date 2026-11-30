@@ -23,6 +23,7 @@
 #include <format>
 #include <string>
 #include <vector>
+#include <optional>
 
 #include "st/core/fs.hpp"
 #include "st/pkg/build.hpp"

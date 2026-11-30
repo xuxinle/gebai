@@ -32,6 +32,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <format>
 
 #include "st/raster/canvas.hpp"
 #include "st/test/test.hpp"

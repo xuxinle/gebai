@@ -11,6 +11,7 @@
 
 #include <string>
 #include <vector>
+#include <format>
 
 #include "st/core/print.hpp"
 #include "st/core/json.hpp"

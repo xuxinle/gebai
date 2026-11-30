@@ -9,6 +9,7 @@
 #include <map>
 #include <mutex>
 #include <thread>
+#include <format>
 
 #include "st/core/fs.hpp"
 #include "st/core/print.hpp"

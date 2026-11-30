@@ -13,6 +13,7 @@
 #include <format>
 #include <span>
 #include <string>
+#include <optional>
 
 #include "motion.hpp"
 #include "st/raster/paint.hpp"

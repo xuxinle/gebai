@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include <format>
 
 #include "st/core/fs.hpp"
 #include "st/pkg/build.hpp"

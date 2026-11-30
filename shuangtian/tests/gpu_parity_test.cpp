@@ -18,6 +18,7 @@
 #include <format>
 #include <string>
 #include <vector>
+#include <optional>
 
 #include "st/app/text_port.hpp"
 #include "st/codec/png.hpp"

@@ -22,6 +22,7 @@
 #include <iterator>
 #include <string>
 #include <vector>
+#include <optional>
 
 #include "document.hpp"
 #include "st/ui/components/viewport.hpp"

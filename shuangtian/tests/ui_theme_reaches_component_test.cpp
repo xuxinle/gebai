@@ -30,6 +30,7 @@
 
 #include <cmath>
 #include <memory>
+#include <format>
 
 #include "st/raster/canvas.hpp"
 #include "st/ui/components/code_editor.hpp"

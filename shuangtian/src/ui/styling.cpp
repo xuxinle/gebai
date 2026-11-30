@@ -4,6 +4,8 @@
 
 #include "st/ui/element.hpp"
 
+#include <optional>
+
 namespace st::ui {
 namespace {
 

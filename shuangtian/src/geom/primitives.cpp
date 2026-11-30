@@ -9,6 +9,7 @@
 #include <map>
 #include <tuple>
 #include <vector>
+#include <optional>
 
 #include "st/raster/color_pipeline.hpp"
 

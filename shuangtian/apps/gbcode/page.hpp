@@ -18,6 +18,8 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <format>
+#include <optional>
 
 #include "st/app/text_port.hpp"   // OffscreenTextPort（后台排版独立缓存域）
 #include "git_service.hpp"

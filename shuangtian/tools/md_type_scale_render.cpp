@@ -21,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <format>
 
 #include "st/app/text_port.hpp"
 #include "st/codec/png.hpp"

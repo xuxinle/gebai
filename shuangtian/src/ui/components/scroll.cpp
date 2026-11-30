@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <optional>
 
 #include "st/raster/paint.hpp"
 #include "st/math/path.hpp"

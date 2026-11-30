@@ -5,6 +5,7 @@
 #include <cmath>
 #include <format>
 #include <limits>
+#include <optional>
 
 namespace st {
 namespace {

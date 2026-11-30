@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <format>
+#include <optional>
 
 #include "st/core/string.hpp"
 #include "st/raster/paint.hpp"

@@ -13,6 +13,7 @@
 
 #include <string>
 #include <string_view>
+#include <format>
 
 #include "apps/caiyun/director.hpp"
 #include "st/test/test.hpp"

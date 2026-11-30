@@ -10,6 +10,7 @@
 #include <stop_token>
 #include <thread>
 #include <utility>
+#include <optional>
 
 #include "st/raster/paint.hpp"
 #include "st/ui/theme.hpp"

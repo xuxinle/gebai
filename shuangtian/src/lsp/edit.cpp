@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <format>
 #include <utility>
+#include <optional>
 
 namespace st::lsp {
 

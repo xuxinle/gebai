@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <format>
+#include <optional>
 
 #include "st/core/fs.hpp"
 #include "st/raster/paint.hpp"

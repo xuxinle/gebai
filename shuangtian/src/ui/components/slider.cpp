@@ -7,6 +7,7 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include <optional>
 
 #include "st/core/string.hpp"
 #include "st/raster/canvas.hpp"

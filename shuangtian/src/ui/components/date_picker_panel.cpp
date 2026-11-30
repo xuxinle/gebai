@@ -1,6 +1,7 @@
 #include "st/ui/components/date_picker_panel.hpp"
 
 #include <algorithm>
+#include <optional>
 
 #include "st/raster/paint.hpp"
 #include "st/ui/components/calendar_panel.hpp"

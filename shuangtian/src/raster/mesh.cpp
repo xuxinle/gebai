@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <optional>
 
 #include "st/core/fs.hpp"
 #include "st/core/string.hpp"

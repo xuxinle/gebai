@@ -45,6 +45,7 @@
 /// 组件内不硬编码颜色（`CONVENTIONS.md`）。
 
 #include <functional>
+#include <optional>
 
 #include "st/math/geometry.hpp"
 #include "st/ui/component_registry.hpp"

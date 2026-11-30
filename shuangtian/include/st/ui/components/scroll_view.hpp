@@ -9,6 +9,7 @@
 
 #include <functional>
 #include <string>
+#include <optional>
 #include "st/ui/component_registry.hpp"
 #include "st/ui/components/scroll_bar.hpp"
 #include "st/ui/element.hpp"

@@ -29,6 +29,7 @@
 #include "st/test/test.hpp"
 
 #include <string>
+#include <format>
 
 #include "st/ui/components/terminal.hpp"
 

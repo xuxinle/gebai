@@ -22,6 +22,8 @@
 #include "st/core/print.hpp"
 #include "st/core/log.hpp"
 
+#include <format>
+
 namespace {
 
 using caiyun::Diagnostic;

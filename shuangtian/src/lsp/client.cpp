@@ -10,6 +10,7 @@
 #include <stop_token>
 #include <thread>
 #include <utility>
+#include <optional>
 
 #include "st/core/fs.hpp"
 #include "st/core/process.hpp"

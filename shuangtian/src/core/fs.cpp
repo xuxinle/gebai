@@ -12,6 +12,7 @@
 #include <system_error>
 #include <thread>
 #include <vector>
+#include <optional>
 
 #include "st/core/string.hpp"
 #include "st/core/fs_map.hpp"

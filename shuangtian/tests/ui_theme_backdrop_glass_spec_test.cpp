@@ -9,6 +9,7 @@
 /// 一条声明，XML / 控制通道 / C++ 声明式三处共用同一解析器。
 #include <memory>
 #include <string>
+#include <optional>
 
 #include "st/test/test.hpp"
 #include "st/ui/actions.hpp"

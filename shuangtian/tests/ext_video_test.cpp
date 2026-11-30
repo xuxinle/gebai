@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <string>
 #include <vector>
+#include <format>
 
 #include "st/core/fs.hpp"
 #include "st/core/process.hpp"

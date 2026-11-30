@@ -13,6 +13,7 @@
 #include <cmath>
 #include <string>
 #include <vector>
+#include <format>
 
 #include "apps/caiyun/snapshot.hpp"
 // 测试目标不链接 apps/caiyun，所以直接包含实现（仓库惯例）。

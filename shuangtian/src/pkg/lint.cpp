@@ -5,6 +5,7 @@
 #include <array>
 #include <format>
 #include <regex>
+#include <set>
 #include <string>
 #include <atomic>
 #include <optional>
@@ -26,7 +27,7 @@ struct RuleSpec {
 };
 
 /// 规则表（与 `CONVENTIONS.md` §8 一一对应）。
-constexpr std::array<RuleSpec, 20> kRules{{
+constexpr std::array<RuleSpec, 21> kRules{{
     {"L1", "禁止裸 new/delete/malloc/free（用 unique_ptr/RAII/容器）",
      R"(\bnew\s|\bdelete\s|\bmalloc\s*\(|\bfree\s*\(|\brealloc\s*\()"},
     {"L2", "禁止 C 风格强制转换（用 static_cast/bit_cast）",
@@ -188,6 +189,24 @@ constexpr std::array<RuleSpec, 20> kRules{{
     // 真正的强制由清单侧门禁承担：`st.pkg` 的 `lint.file-lines` 登记的既有超标文件
     // 只许变小不许变大（见 `check_file_lines`）。
     {"L20", "文件过大信号（>1500 行 / 头文件 >600 行）——先量成本再决定是否拆", "", true},
+    // L21：**标准库头必须自给**（"用了 std::X 却靠别人间接带"）
+    //
+    // 为什么需要它（2026-11-29 三个真实缺陷）：
+    // `theme_picker.cpp` / `detail_cache.cpp` 用了 `std::format` 却没
+    // `#include <format>`；`detail_cache.hpp` 用了 `std::optional` 却没
+    // `#include <optional>`。**平时编得过**——PCH 或兄弟头把它们带进来了。
+    //
+    // 只有"不吃 PCH 的独立编译"才暴露，而那类集成用例默认是 slow（不跑）。
+    // 于是缺陷藏在"看起来一切正常"里，代价是换个构建配置就炸，
+    // 而报错点（`'format' is not a member of 'std'`）在别人看来毫无征兆。
+    //
+    // 判据只收"符号唯一归属"的头（`<format>`/`<optional>`/`<variant>`/
+    // `<expected>`/`<print>`/`<bit>`/`<charconv>`/`<regex>`/`<random>`/
+    // `<sstream>`/`<bitset>`/`<filesystem>`）：这类缺了必然编不过，误报率极低。
+    // 刻意**不收** `<vector>` `<string>` `<cstdint>` `<utility>` 这些——
+    // 它们的符号由大量其他头间接提供，收进来会刷出上千条假警报，
+    // 而一个天天喊假警报的规则两天后就会被整体关掉。
+    {"L21", "标准库头必须自给（用了 std::format/optional/… 就要 include 对应头）", ""},
 }};
 
 // 词法净化（去注释 / 去字符串内容）已抽到 `st/pkg/cpp_lex.hpp` 共用：
@@ -750,6 +769,93 @@ constexpr std::array<std::string_view, 19> kElementStateMembers{
   return {violation};
 }
 
+/// L21：**标准库头必须自给**——用了 `std::format` 就必须 `#include <format>`。
+///
+/// ## 为什么是专用检查（而不是规则表里的正则）
+///
+/// 判据跨行：既要"某处用了 `std::format`"，又要"include 列表里没有 `<format>`"。
+/// 单行正则只能看一边；两者都看才是这条规则要的语义。
+///
+/// ## 规则表里 pattern 为空
+///
+/// `kRules` 的 L21 项 pattern 是空的——它不参与 `compiled_patterns()` 的单行扫描，
+/// 只在这里由专用函数产出违规。这样 `st lint --rules` 仍能看到它（可发现性），
+/// 又不会被误当单行规则执行。
+///
+/// ## 与 Python 侧工具同源
+///
+/// `tools/std_include_audit.py` 有同一份规则表（含 `--fix` 自动补齐能力）。
+/// 改这里要同步那边；两边口径必须一致，否则"lint 说没问题、工具说要补"会让人
+/// 不知道该信哪个。
+[[nodiscard]] auto check_std_includes_self_contained(
+    const std::vector<std::string_view>& lines, std::string_view path,
+    std::size_t& suppressed) -> std::vector<LintViolation> {
+  struct SelfContainedRule {
+    std::string_view header;   ///< 不含尖括号
+    std::string_view symbol;   ///< 触发它的符号正则
+  };
+  static constexpr std::array<SelfContainedRule, 12> kSelfContained{{
+      {"format", R"(\bstd::format\b|\bstd::format_to\b|\bstd::vformat\b)"},
+      {"optional", R"(\bstd::optional\b|\bstd::nullopt\b)"},
+      {"variant", R"(\bstd::variant\b|\bstd::monostate\b)"},
+      {"expected", R"(\bstd::expected\b|\bstd::unexpected\b)"},
+      {"print", R"(\bstd::print\b|\bstd::println\b)"},
+      {"bit", R"(\bstd::bit_cast\b|\bstd::popcount\b|\bstd::endian\b)"},
+      {"charconv", R"(\bstd::from_chars\b|\bstd::to_chars\b)"},
+      {"regex", R"(\bstd::regex\b|\bstd::smatch\b)"},
+      {"random", R"(\bstd::mt19937\b|\bstd::random_device\b)"},
+      {"sstream", R"(\bstd::ostringstream\b|\bstd::istringstream\b)"},
+      {"bitset", R"(\bstd::bitset\b)"},
+      {"filesystem", R"(\bstd::filesystem\b)"},
+  }};
+
+  // 行内豁免：文件头前 5 行写 `// lint-allow: L21 <原因>`（登记制）
+  for (std::size_t index = 0; index < lines.size() && index < 5; ++index) {
+    if (has_allow_comment(lines[index], "L21")) {
+      ++suppressed;
+      return {};
+    }
+  }
+
+  // 收集 `#include <...>` 列表（引号形式的项目头不管：它们不该代劳标准库）
+  std::set<std::string_view> included;
+  for (const auto& raw_line : lines) {
+    const std::string_view line = st::trim(raw_line);
+    if (!line.starts_with("#include")) continue;
+    const auto open = line.find('<');
+    if (open == std::string_view::npos) continue;
+    const auto close = line.find('>', open);
+    if (close == std::string_view::npos || close <= open + 1) continue;
+    included.insert(line.substr(open + 1, close - open - 1));
+  }
+
+  // 词法状态必须**跨行延续**：多行注释 `/* ... */` 与原始字符串会把
+  // 后续几行都变成"非代码"，逐行独立解析会误判（把注释里的 std::format 当用法）。
+  LexState lex;
+  std::vector<LintViolation> violations;
+  for (const auto& rule : kSelfContained) {
+    if (included.contains(rule.header)) continue;
+    const std::regex symbol{std::string(rule.symbol)};
+    LexState scan_state = LexState{};   // 每条规则从头扫，避免互相影响
+    for (std::size_t index = 0; index < lines.size(); ++index) {
+      const LexedLine lexed = lex_line(lines[index], scan_state);
+      if (!std::regex_search(lexed.code, symbol)) continue;
+      LintViolation violation;
+      violation.file = std::string(path);
+      violation.line = static_cast<int>(index + 1);
+      violation.rule = "L21";
+      violation.text = std::format(
+          "用了 std::{} 但文件没 #include <{}>（靠 PCH/兄弟头间接带——"
+          "独立编译或换构建配置时会编不过；可用 tools/std_include_audit.py --fix）",
+          rule.header, rule.header);
+      violations.push_back(std::move(violation));
+      break;   // 每个头只报第一处，避免同文件刷屏
+    }
+  }
+  (void)lex;
+  return violations;
+}
+
 [[nodiscard]] auto scan_text(std::string_view path, std::string_view text, std::size_t& suppressed,
                              const LintExemptions& exemptions, std::size_t& manifest_suppressed)
     -> std::vector<LintViolation> {
@@ -802,6 +908,9 @@ constexpr std::array<std::string_view, 19> kElementStateMembers{
     violations.push_back(std::move(violation));
   }
   for (auto& violation : check_file_lines(lines, path, suppressed)) {
+    violations.push_back(std::move(violation));
+  }
+  for (auto& violation : check_std_includes_self_contained(lines, path, suppressed)) {
     violations.push_back(std::move(violation));
   }
   return violations;

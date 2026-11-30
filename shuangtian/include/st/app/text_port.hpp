@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <optional>
 
 #include "st/text/text.hpp"
 #include "st/ui/text_port.hpp"

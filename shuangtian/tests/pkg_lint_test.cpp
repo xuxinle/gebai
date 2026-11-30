@@ -26,6 +26,18 @@ namespace {
 [[nodiscard]] auto lint_source(std::string_view name, std::string_view source)
     -> std::vector<st::pkg::LintViolation> {
   const std::string path = st::fs::join(st::fs::temp_dir(), std::string(name));
+  // ## 为什么必须先建父目录（2026-11-29 踩到）
+  //
+  // 判据需要"文件在 `src/core/` 下"（L16 层方向、L20 头/实现阈值），所以 name 会带
+  // 目录前缀。而 `ofstream` **不会**建父目录——写失败后 `lint_file` 返回 error，
+  // 下面 `if (!result) return {}` 把它变成"零违规"：
+  //   - 负方向用例（期望 0 违规）**假通过**（本来是零，写失败也是零）
+  //   - 正方向用例（期望有违规）**必失败**
+  // 结果是"一堆测试是绿的，但其实一个文件都没写进去、一条规则都没验过"。
+  //
+  // 这个坑最初只在 L21 的正方向用例上暴露（它是第一条在 `src/core/` 下要求
+  // **命中** 的用例），L16 那三条负方向用例一直是假绿的。
+  (void)st::fs::ensure_parent(path);
   {
     std::ofstream stream(path, std::ios::binary | std::ios::trunc);
     stream << source;
@@ -524,3 +536,78 @@ ST_TEST(lint_l16_respects_allow_comment_and_comments) {
   ST_CHECK_EQ(count_rule(lint_source("src/core/probe.cpp", commented), "L16"), 0U);
 }
 
+
+// ————————————————————————————————————————————————————————————————————————————
+// L21：标准库头必须自给（缺 <format> 靠 PCH 掩盖）
+// ————————————————————————————————————————————————————————————————————————————
+
+ST_TEST(lint_l21_flags_std_symbol_without_its_header) {
+  // 真实缺陷形态（`theme_picker.cpp` / `detail_cache.cpp` 都这样）：
+  // 用了 `std::format` 却没 `#include <format>`——平时编得过，因为 PCH
+  // （`include/st/pch.hpp` 带 38 个标准库头）把它带进来了。
+  // 只有"不吃 PCH 的独立编译"才暴露，而那类集成用例默认是 slow。
+  const std::string source = R"(
+#include <string>
+
+namespace probe {
+auto render(double value) -> std::string {
+  return std::format("{:.2f}", value);
+}
+}  // namespace probe
+)";
+  const auto violations = lint_source("src/core/l21_probe.cpp", source);
+  ST_CHECK(has_rule(violations, "L21"));
+  // 报在真正用到的那一行（便于定位；报在行 1 就失去指向性）
+  bool line_is_usage = false;
+  for (const auto& violation : violations) {
+    if (violation.rule == "L21" && violation.text.find("format") != std::string::npos) {
+      line_is_usage = violation.line >= 4;
+    }
+  }
+  ST_CHECK(line_is_usage);
+}
+
+ST_TEST(lint_l21_accepts_file_that_includes_its_header) {
+  // 反例方向：带了 `<format>` 就不许报（否则规则天天假失败，两天后被整体关掉）
+  const std::string source = R"(
+#include <format>
+#include <string>
+
+namespace probe {
+auto render(double value) -> std::string {
+  return std::format("{:.2f}", value);
+}
+}  // namespace probe
+)";
+  ST_CHECK_EQ(count_rule(lint_source("src/core/l21_ok.cpp", source), "L21"), 0U);
+}
+
+ST_TEST(lint_l21_ignores_symbols_in_comments_and_strings) {
+  // 词法净化：注释里的 `std::format` 不是使用。
+  // 这条防止规则被"提到名字的文档注释"刷屏——本仓有大量解释性注释。
+  const std::string source = R"(
+#include <string>
+
+// 这里解释为什么用 std::format 而不是拼接（注释里的名字不算使用）
+namespace probe {
+constexpr const char* kNote = "std::format 只是提一下";
+auto name() -> std::string { return "probe"; }
+}  // namespace probe
+)";
+  ST_CHECK_EQ(count_rule(lint_source("src/core/l21_comment.cpp", source), "L21"), 0U);
+}
+
+ST_TEST(lint_l21_does_not_police_ubiquitous_headers) {
+  // **收窄的边界**：`<vector>`/`<string>`/`<cstdint>` 这些的符号由大量其他头
+  // 间接提供，把它们纳入 L21 会刷出上千条假警报（第一版实测 1047 文件 / 2656 处，
+  // 几乎全误报）。这条用例钉住"不收窄就完了"的那个决定。
+  const std::string source = R"(
+namespace probe {
+auto count() -> std::size_t {
+  std::vector<int> values{1, 2, 3};
+  return values.size();
+}
+}  // namespace probe
+)";
+  ST_CHECK_EQ(count_rule(lint_source("src/core/l21_ubiq.cpp", source), "L21"), 0U);
+}

@@ -12,6 +12,7 @@
 #include <mutex>
 #include <string>
 #include <vector>
+#include <format>
 
 #include "st/core/process.hpp"
 #include "st/text/merge.hpp"

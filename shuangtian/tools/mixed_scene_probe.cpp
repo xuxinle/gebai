@@ -10,6 +10,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <format>
 
 #include "st/codec/png.hpp"
 #include "st/math/color.hpp"

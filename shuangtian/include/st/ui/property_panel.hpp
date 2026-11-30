@@ -31,6 +31,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <optional>
 
 #include "st/ui/property_schema.hpp"
 

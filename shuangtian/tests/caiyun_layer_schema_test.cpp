@@ -19,6 +19,8 @@
 #include "st/core/log.hpp"
 #include "st/test/test.hpp"
 
+#include <format>
+
 namespace {
 
 using caiyun::Layer;

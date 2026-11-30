@@ -16,6 +16,7 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#include <optional>
 
 #include "page.hpp"
 #include "st/ui/components/terminal.hpp"

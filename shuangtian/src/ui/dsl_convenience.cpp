@@ -25,6 +25,7 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include <optional>
 
 #include "st/ui/dsl.hpp"
 

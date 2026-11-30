@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <ctime>
 #include <format>
+#include <optional>
 
 #include "package.hpp"
 #include "st/core/fs.hpp"

@@ -16,6 +16,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <optional>
 
 #include "ai.hpp"
 #include "fight.hpp"

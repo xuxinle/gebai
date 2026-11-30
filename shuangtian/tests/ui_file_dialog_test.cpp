@@ -10,6 +10,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <format>
 
 #include "st/core/fs.hpp"
 #include "st/ui/components/file_dialog.hpp"

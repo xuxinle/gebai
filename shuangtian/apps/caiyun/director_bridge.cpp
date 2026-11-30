@@ -5,6 +5,7 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <optional>
 
 #include "st/math/geometry.hpp"
 

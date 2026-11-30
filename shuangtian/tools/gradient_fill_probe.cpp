@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <string>
+#include <format>
 
 #include "st/core/print.hpp"
 #include "st/core/time.hpp"

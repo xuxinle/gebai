@@ -40,6 +40,8 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <format>
+#include <optional>
 
 #include "apps/gedou/ai.hpp"
 #include "apps/gedou/fight.hpp"

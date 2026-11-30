@@ -6,6 +6,7 @@
 #include <cmath>
 #include <format>
 #include <string>
+#include <optional>
 
 #include "layer.hpp"
 #include "st/core/log.hpp"

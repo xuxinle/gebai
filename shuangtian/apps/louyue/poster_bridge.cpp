@@ -4,6 +4,7 @@
 
 #include <format>
 #include <string>
+#include <optional>
 
 #include "st/math/geometry.hpp"
 

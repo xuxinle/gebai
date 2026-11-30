@@ -4,6 +4,7 @@
 #include <format>  // std::format（PCH 里有，但单编译时必须自己包含；见 CONVENTIONS §10.3）
 #include <memory>
 #include <utility>
+#include <optional>
 
 #include "st/raster/canvas.hpp"
 #include "st/raster/paint.hpp"

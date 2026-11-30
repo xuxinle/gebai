@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <optional>
 #include "st/math/geometry.hpp"
 #include "st/ui/component_registry.hpp"
 #include "st/ui/components/select_panel.hpp"

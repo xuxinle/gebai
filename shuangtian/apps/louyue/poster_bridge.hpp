@@ -20,6 +20,7 @@
 #include <functional>
 #include <string>
 #include <vector>
+#include <optional>
 
 #include "st/ui/element.hpp"
 

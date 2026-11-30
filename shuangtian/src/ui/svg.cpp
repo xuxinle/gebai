@@ -7,6 +7,7 @@
 #include <map>
 #include <numbers>
 #include <unordered_map>
+#include <optional>
 
 #include "st/core/string.hpp"
 #include "st/raster/canvas.hpp"

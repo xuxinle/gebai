@@ -23,6 +23,7 @@
 #include <stop_token>
 #include <thread>
 #include <utility>
+#include <optional>
 
 #include "st/core/channel.hpp"
 #include "st/core/fs.hpp"

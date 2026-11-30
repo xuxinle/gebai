@@ -1,4 +1,5 @@
 #include <format>
+#include <variant>
 
 #include "cefu_index.hpp"
 #include "st/ext/database.hpp"

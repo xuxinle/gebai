@@ -809,13 +809,20 @@ ST_TEST(capture_bare_control_file_allows_cwd_and_rejects_outside) {
                 std::string(st::control::kAgentOnlyNotice));
   }
   std::atomic<bool> pumping{false};
+  // ## 顺序不能反：先置 true 再启线程（2026-11-29 修）
+  //
+  // 写成"先 std::thread 再 pumping = true"时，线程可能在标志仍是 false 的瞬间
+  // 就执行 `while (pumping)` 判断并**立即退出**——之后 `join()` 立刻返回，
+  // 而这个用例以为"有人在泵"。更糟的是后续 `server.stop()` 与已退出线程之间
+  // 的时序完全不可预测（本用例是 `--slow`/并发分片下偶发 SIGSEGV 的来源之一）。
+  // `ServerFixture::start_pump` 一直是正确顺序，这里是照抄时漏了。
+  pumping = true;
   std::thread pump([&server, &pumping] {
     while (pumping) {
       server.poll();
       std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
   });
-  pumping = true;
 
   Probe probe(port, token);
   ST_REQUIRE(probe.call("hello").value("ok", false));
@@ -881,13 +888,14 @@ ST_TEST(capture_bare_control_file_allows_cwd_and_rejects_outside) {
     const std::uint16_t port2 = *started2;
     const std::string token2 = server2.token();
     std::atomic<bool> pumping2{false};
+    // 同上一处：先置 true 再启线程（否则线程可能看到 false 立即退出）
+    pumping2 = true;
     std::thread pump2([&server2, &pumping2] {
       while (pumping2) {
         server2.poll();
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
       }
     });
-    pumping2 = true;
 
     Probe probe2(port2, token2);
     ST_REQUIRE(probe2.call("hello").value("ok", false));

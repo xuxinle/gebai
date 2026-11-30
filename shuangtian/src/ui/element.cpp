@@ -6,6 +6,7 @@
 #include <cmath>
 #include <format>
 #include <tuple>
+#include <optional>
 #include "st/core/log.hpp"
 #include "st/core/fs.hpp"
 #include "st/perf/clock.hpp"

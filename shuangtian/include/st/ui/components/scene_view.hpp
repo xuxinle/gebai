@@ -12,6 +12,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <optional>
 
 #include "st/math/matrix.hpp"
 #include "st/raster/scene3d.hpp"

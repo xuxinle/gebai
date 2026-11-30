@@ -25,6 +25,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include <optional>
 
 #include "st/codec/png.hpp"
 #include "st/core/print.hpp"

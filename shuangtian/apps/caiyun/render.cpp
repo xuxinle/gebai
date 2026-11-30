@@ -1,4 +1,5 @@
 #include <cstdio>
+#include <optional>
 /// 成片渲染管线的实现（见 `render.hpp`）。
 ///
 /// 三个阶段各自独立可成：帧（PNG）、声（WAV）、封装（ffmpeg）。前两个**始终可用**，

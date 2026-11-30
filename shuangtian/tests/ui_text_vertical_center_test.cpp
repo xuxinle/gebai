@@ -24,6 +24,7 @@
 #include "st/test/test.hpp"
 
 #include <cmath>
+#include <optional>
 
 #include "st/ui/components/basic.hpp"
 #include "st/ui/text_port.hpp"

@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <optional>
 
 #include "st/app/text_port.hpp"
 #include "st/raster/canvas.hpp"

@@ -9,6 +9,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <format>
 
 #include "st/ui/components/tree.hpp"
 #include "st/ui/theme.hpp"

@@ -18,6 +18,7 @@
 #include <mutex>
 #include <thread>
 #include <unordered_set>
+#include <optional>
 
 #include "st/core/fs.hpp"
 #include "st/core/hash.hpp"

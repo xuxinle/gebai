@@ -10,6 +10,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <optional>
 
 #include "st/math/geometry.hpp"
 #include "st/ui/components/scroll.hpp"

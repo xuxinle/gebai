@@ -13,6 +13,8 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <format>
+#include <optional>
 
 #include "st/core/log.hpp"
 #include "st/core/print.hpp"

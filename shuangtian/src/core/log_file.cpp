@@ -6,6 +6,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <format>
 
 #include "st/core/fs.hpp"
 #include "st/core/log.hpp"

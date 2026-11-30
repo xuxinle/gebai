@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <format>
+#include <optional>
 
 #include "st/core/json.hpp"
 

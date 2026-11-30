@@ -6,6 +6,7 @@
 #include <format>
 #include <string>
 #include <vector>
+#include <optional>
 
 #include "st/ui/dsl.hpp"
 #include "st/ui/element.hpp"

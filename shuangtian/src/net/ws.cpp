@@ -7,6 +7,7 @@
 #include <cstring>
 #include <random>
 #include <span>
+#include <optional>
 
 #include "st/core/base64.hpp"
 

@@ -20,6 +20,7 @@
 #include <cmath>
 #include <string>
 #include <vector>
+#include <format>
 
 #include "st/core/log.hpp"
 #include "st/core/print.hpp"

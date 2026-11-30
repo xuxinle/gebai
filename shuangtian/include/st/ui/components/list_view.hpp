@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <optional>
 #include "st/ui/component_registry.hpp"
 #include "st/ui/element.hpp"
 // `ListItem` 是 `add_item` 返回类型的前置声明对象（`-> ListItem*`），

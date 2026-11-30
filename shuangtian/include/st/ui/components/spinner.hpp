@@ -10,6 +10,8 @@
 #include "st/ui/component_registry.hpp"
 #include "st/ui/element.hpp"
 
+#include <optional>
+
 namespace st::ui {
 
 /// 旋转指示器：3/4 圆弧，相位完全由 `RenderContext::time_seconds` 决定（可截屏回归）。

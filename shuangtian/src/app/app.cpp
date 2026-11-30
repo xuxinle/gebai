@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <optional>
 
 #include "st/codec/png.hpp"
 #include "st/core/fs.hpp"

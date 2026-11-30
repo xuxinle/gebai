@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <string>
 #include <vector>
+#include <optional>
 
 #include "apps/gedou/ai.cpp"     // NOLINT(bugprone-suspicious-include) —— 见文件头
 #include "apps/gedou/battle_select.cpp"  // NOLINT(bugprone-suspicious-include)

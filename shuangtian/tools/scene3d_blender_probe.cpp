@@ -33,6 +33,7 @@
 #include <cstdlib>
 #include <string>
 #include <vector>
+#include <format>
 
 #include "st/codec/png.hpp"
 #include "st/core/print.hpp"

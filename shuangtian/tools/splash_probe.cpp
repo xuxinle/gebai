@@ -24,6 +24,7 @@
 #include <cstdio>
 #include <string>
 #include <vector>
+#include <format>
 
 #include "st/app/splash.hpp"
 #include "st/codec/png.hpp"

@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <optional>
 #include "st/ui/component_registry.hpp"
 #include "st/ui/components/icon_view.hpp"
 #include "st/ui/element.hpp"

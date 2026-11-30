@@ -4,6 +4,7 @@
 #include <cmath>
 #include <format>
 #include <utility>
+#include <optional>
 
 #include "st/core/string.hpp"
 #include "st/raster/canvas.hpp"

@@ -9,6 +9,7 @@
 #include <cmath>
 #include <format>
 #include <string>
+#include <optional>
 
 #include "st/core/print.hpp"
 #include "st/core/fs.hpp"

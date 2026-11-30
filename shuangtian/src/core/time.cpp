@@ -3,6 +3,7 @@
 #include <array>
 #include <chrono>
 #include <ctime>
+#include <format>
 
 namespace st::time {
 namespace {

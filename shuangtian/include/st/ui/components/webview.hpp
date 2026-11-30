@@ -60,6 +60,7 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include <optional>
 
 #include "st/math/geometry.hpp"
 #include "st/ui/component_registry.hpp"

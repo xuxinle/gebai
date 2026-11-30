@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 #include <format>
+#include <optional>
 
 #include "st/core/log.hpp"
 

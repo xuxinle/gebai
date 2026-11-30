@@ -27,6 +27,7 @@
 #include <cstdio>
 #include <string>
 #include <vector>
+#include <format>
 
 #include "st/math/color.hpp"
 #include "st/raster/canvas.hpp"

@@ -11,6 +11,7 @@
 #include "st/test/test.hpp"
 
 #include <memory>
+#include <format>
 
 #include "st/raster/canvas.hpp"
 #include "st/ui/components/basic.hpp"

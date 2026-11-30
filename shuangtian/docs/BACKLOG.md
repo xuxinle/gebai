@@ -1144,6 +1144,112 @@ clawd 同类），都是靠“抽帧发现画面空了”才定位。
 
 ## P1
 
+- [ ] **`st check --no-pch` 不生效：编译命令仍带 `-include prefix.hpp`**（2026-11-29）
+
+  **现象**：`st check --force --no-pch --verbose` 打印的编译命令里仍有
+  `-include prefix.hpp`，于是 `src/ui/components/theme_picker.cpp` 缺 `<format>`
+  这类缺陷**检查不出来**（PCH 把 `<format>` 带进去了）。
+
+  **怎么发现的**：为了让"缺 include"能被自动抓到，试了三条路：
+  1. `st check --force` —— 抓不到（吃 PCH）
+  2. `st check --force --no-pch` —— **仍抓不到**（本 bug）
+  3. 手工 `g++ -std=c++26 -fsyntax-only -Iinclude -Isrc <file>` —— 立刻报 5 个 error
+
+  第 3 条证明缺陷真实存在，第 2 条证明 `--no-pch` 没起作用。
+
+  **影响**：`--no-pch` 的文档用途是"排查 PCH 与编译器不兼容"，它不生效意味着
+  那类排查**一直是在自欺**——你以为关了 PCH，其实没关。
+
+  **待查**：`BuildOptions::use_pch=false` 时 `pch` (optional) 应为 nullopt，
+  `pch_ptr` 应为 nullptr，`pch_ptr != nullptr` 处不该插入 PCH 参数。
+  需确认 `command_check` 是否真的把 `options.use_pch` 传下去。
+
+  **当前绕过**：用 `st lint` 的 L21 规则 + `tools/std_include_audit.py` 做静态检查，
+  不依赖编译路径。
+
+- [x] **标准库头必须自给（缺 `<format>` 靠 PCH 掩盖）**（2026-11-29 已修）
+
+  **缺陷**：`theme_picker.cpp` / `detail_cache.cpp` 用了 `std::format` 却没
+  `#include <format>`；`detail_cache.hpp` 用了 `std::optional` 却没 `<optional>`。
+  平时编得过——PCH（`include/st/pch.hpp` 带 38 个标准库头）把它们带进来了。
+
+  **代价**：只有"不吃 PCH 的独立编译"才暴露，而那类集成用例
+  （`independent_project_builds_links_and_runs`）默认是 slow（不跑）。
+
+  **修法（两条互补）**：
+  1. **`st lint` 新增 L21**（专用检查函数，跨行判据）：只查"符号唯一归属"的头
+     （`<format>`/`<optional>`/`<variant>`/`<expected>`/`<print>`/`<bit>`/
+     `<charconv>`/`<regex>`/`<random>`/`<sstream>`/`<bitset>`/`<filesystem>`）。
+     **刻意不收** `<vector>`/`<string>`/`<cstdint>`/`<utility>`——它们由大量其他头
+     间接提供，收进来会刷出上千条假警报（第一版实测 1047 文件 / 2656 处，几乎全误报），
+     而假警报会让规则被整体关掉。收窄后仍检出了本轮全部三个真实缺陷。
+  2. **`tools/std_include_audit.py`**：同一份规则表的 Python 版，带 `--fix`
+     自动补齐。全库 247 处缺口已全部补齐。
+
+  **工具自身的三个坑（实现时踩到并修掉）**：
+  - **行尾**：`read_text`/`write_text` 把 CRLF 转成 LF，一个只加一行的文件
+    显示 9690 行 diff。→ 按行切分并**保留每行的行尾**
+  - **混合行尾**：按 `b"\\r\\n" in raw` 判"这是 CRLF 文件"，但本仓有文件只有
+    4 行 CRLF、116 行 LF。→ 逐行判定
+  - **不许重排**：把标准库 include 块整体排序，会把 `platform_net.cpp` 里
+    `#if defined(_WIN32)` 分支内的 `<winsock2.h>` 挪进 `#else`——**破坏语义**。
+    → 只插入、不重排，插入点 `#if` 深度非 0 时拒绝修改
+  - **注释/字符串净化有 bug**：原始字符串检测用"前一个字符是 R"太宽，
+    把 `timeline.cpp` 9253 字符吞到只剩 375，导致整文件漏检（**漏检比误报更危险**：
+    它让人以为已经干净了）。→ 严格词法边界判定
+
+  **避坑**：批量改 243 个文件后必须做 `--force` 全量构建（实测 391 单元从头编译通过）；
+  只看增量构建会漏掉跨 TU 的相互影响。
+
+- [x] **`pkg_lint_test.cpp` 的 `lint_source` 写临时文件失败 → 一批测试一直假绿**（2026-11-29 已修）
+
+  **缺陷**：`lint_source(name, source)` 把源码写到 `temp_dir()/name`，而 `name` 常带
+  目录前缀（`src/core/probe.cpp`）——`ofstream` **不建父目录**，写失败后 `lint_file`
+  返回 error，而辅助函数第一句就是 `if (!result) return {}`。
+
+  **后果按方向分裂**：
+  - **负方向用例**（期望 0 违规）→ **假通过**（本来零，写失败也零）
+  - **正方向用例**（期望有违规）→ **必失败**
+
+  也就是说 L16 的三条负方向用例从写下那天起就**从没真的验过任何东西**。
+
+  **怎么暴露的**：加 L21 正方向用例时才发现它必失败。
+
+  **修法**：`(void)st::fs::ensure_parent(path)` 在写之前建父目录。
+
+  **教训（一般形状）**："期望零"的用例天然无法区分「真的零」与「什么都没检查成」。
+  凡是这类用例，都要额外断言"被测对象确实被执行了"（本次做法是配一条正方向用例）。
+
+- [x] **`Server` 非线程安全 → 分片并行下偶发 SIGSEGV（exit=139）**（2026-11-29 已修）
+
+  **现象**：`st test` 连跑 4~5 轮必有一次 exit=139，输出是"失败用例（139）"
+  （139 = SIGSEGV 退出码，被误当失败数）。分片日志停在
+  `控制通道已启动 tcp://...` 之后戛然而止。
+
+  **根因**：`tests/control_protocol_test.cpp` 里两处 pump 线程写成了
+  「先 `std::thread` 启动、再 `pumping = true`」——线程可能在标志仍是 false 的瞬间
+  执行 `while (pumping)` 判断并**立即退出**，之后 `join()` 立刻返回，
+  而用例以为"有人在泵"。后续 `server.stop()` 与已退出线程的时序完全不可预测。
+
+  `ServerFixture::start_pump` 一直是正确顺序（先 true 再启线程），照抄时漏了。
+
+  **修法**：两处都改为先置 true 再启动线程。
+
+  **验证**：连跑 10 轮常规全量 + 3 轮 `--slow`，全部 exit=0（此前约每 4~5 轮崩一次）。
+
+- [x] **`memory_stats_*` 判据太脆（并发下偶发红）**（2026-11-29 已修）
+
+  **现象**：`faults_after > faults_before` 在 8 路分片并发下偶发失败。
+  缺页来自进程级累计计数器，"这 8MB 的触碰发生在哪个采样窗口"不由本进程决定——
+  线程迁核、调度抢占、页回收都会让计数变化为 0。
+
+  **修法**：改分级判据——主判据仍是"增长"，但没增长时要求"至少读到非零的累计值"
+  （`faults_after > 0`）。**环境噪声可以吃掉"增长"，但不能吃掉"接口在工作"**：
+  恒失效的实现返回值恒 0，兜底判据会红。
+
+  工作集同理：`resident_after > 0 || resident_before > 0`（页回收会压低它，
+  不能说必须增）。
+
 - [ ] **IME 候选窗横向仍偏到窗口中心（纵向已对，横向被丢弃）**（2026-11-28）
 
   **现象**：`xiaobai` 真实窗口里用搜狗拼音输入，**组合窗/候选窗出现在窗口水平

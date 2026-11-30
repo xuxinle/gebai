@@ -5,6 +5,8 @@
 
 #include "st/net/tls.hpp"
 
+#include <optional>
+
 namespace st::net::http {
 
 namespace {

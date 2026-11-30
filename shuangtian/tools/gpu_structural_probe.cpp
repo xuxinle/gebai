@@ -13,6 +13,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <optional>
 
 #include "st/app/text_port.hpp"
 #include "st/core/print.hpp"

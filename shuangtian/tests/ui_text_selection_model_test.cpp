@@ -20,6 +20,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <optional>
 
 #include "st/app/text_port.hpp"
 #include "st/text/text.hpp"

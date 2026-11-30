@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <memory>
 #include <string>
+#include <optional>
 
 #include "st/raster/paint.hpp"
 #include "st/ui/components/date_picker.hpp"

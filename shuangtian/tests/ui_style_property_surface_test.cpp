@@ -18,6 +18,7 @@
 ///    （`set` 返回 changed 为空、读回还是旧值）。
 /// 2. **写进去要能读回来**，且读到的是**实际生效值**。
 #include <memory>
+#include <optional>
 
 #include "st/test/test.hpp"
 

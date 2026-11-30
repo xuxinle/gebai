@@ -4,6 +4,7 @@
 #include <format>
 #include <span>
 #include <utility>
+#include <optional>
 
 #include "st/core/string.hpp"
 #include "st/raster/paint.hpp"

@@ -12,6 +12,7 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <optional>
 
 #include "st/math/path.hpp"
 #include "st/core/json.hpp"

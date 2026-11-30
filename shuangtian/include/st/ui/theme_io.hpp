@@ -36,6 +36,7 @@
 
 #include <string>
 #include <string_view>
+#include <optional>
 
 #include "st/core/error.hpp"
 #include "st/core/json.hpp"

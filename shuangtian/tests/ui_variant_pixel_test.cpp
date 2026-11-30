@@ -29,6 +29,8 @@
 #include "st/ui/xml_ui.hpp"
 #include "st/test/test.hpp"
 
+#include <format>
+
 namespace {
 
 using st::math::Color;

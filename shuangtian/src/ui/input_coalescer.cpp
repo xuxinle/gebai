@@ -1,5 +1,7 @@
 #include "st/ui/input_coalescer.hpp"
 
+#include <optional>
+
 namespace st::ui {
 
 void InputCoalescer::feed(math::Point position, bool ctrl, bool shift, bool alt, bool meta) {

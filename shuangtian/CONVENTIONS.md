@@ -674,6 +674,7 @@ PowerShell 的 PSReadLine 会画一段**只有显示、不是输入**的内联�
 | L18 | **禁止绕过日志通道的裸打印**（`printf`/`puts`/`fprintf`/`std::cout`/`std::cerr`）——直接写 stdout/stderr，不经 `st::print`（终端+镜像落盘）也不经 `ST_LOG_*`（分级/过滤/订阅）。合法通道：`st::print`/`st::eprint`（镜像落盘）、`ST_LOG_*`（日志系统） | 打印实现方（`print.cpp`/`console_log.cpp`/`log_file.cpp`/`platform_crash.cpp`/`platform_*`）与独立工具区（`tools/**`、`tests/**`、`apps/**`——输出各有镜像/分片/捕获通道，迁移到 `ST_LOG` 是增量过程，存量先登记豁免） |
 | L19 | **组件不得自定义与样式系统同名的属性面**——`include/st/ui/components/` 下出现 `enum class Variant/Elevation/RadiusMode/ControlSize/Density` 即失败。合法写法：`using Variant = st::ui::Variant;` | **无**。这条规则没有“合法例外”：两份同名词表共存时的行为不可能正确（相期按钮蓝底事故的根因层，见 DESIGN §4.2.20.2）。真需要扩展词表 → 改 `styling.hpp`、走一处 |
 | L20 | **文件过大信号（提示级）**：实现文件 >1500 行 / 头文件 >600 行时在文件第 1 行报一次（附真实行数与量成本命令）。**它不阻断构建、也不承诺「拆了就快」**——成本模型见 §11 | 存量文件首 5 行写 `// lint-allow: L20 <原因>` 即登记。绝大多数情况下**不需要豁免**：提示级本来就不导致失败 |
+| L21 | **标准库头必须自给**：用了 `std::format`/`std::optional`/`std::variant`/`std::expected`/`std::print`/`std::bit_cast`/`std::from_chars`/`std::regex`/`std::mt19937`/`std::ostringstream`/`std::bitset`/`std::filesystem` 却没 `#include` 对应头即失败（专用检查：判据跨行——既要"用了符号"又要"include 列表里没有"，单行正则只看得到一边）。**只收"符号唯一归属"的头**：`<vector>`/`<string>`/`<cstdint>`/`<utility>` 这些的符号由大量其他头间接提供，收进来会刷出上千条假警报（第一版实测 1047 文件 / 2656 处，几乎全误报），而假警报会让规则两天后被整体关掉 | 无。缺了必然编不过，没有"合法例外" |
 
 **扫描语义（重要）**：匹配前先做两层净化——① **注释**不参与任何规则；② **字符串字面量内容**不参与任何规则
 （关键字表、规则表自身的正则字符串都不是代码，否则 linter 会对着自己的关键词表报几十条"违规"）。

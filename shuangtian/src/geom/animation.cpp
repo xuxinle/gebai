@@ -5,6 +5,7 @@
 #include <format>
 #include <map>
 #include <set>
+#include <optional>
 
 namespace st::raster {
 

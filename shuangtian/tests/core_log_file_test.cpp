@@ -12,6 +12,7 @@
 
 #include <filesystem>
 #include <string>
+#include <format>
 
 #include "st/core/entry.hpp"
 #include "st/core/fs.hpp"

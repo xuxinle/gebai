@@ -11,6 +11,7 @@
 #include <format>
 #include <string>
 #include <vector>
+#include <optional>
 
 #include "st/core/log.hpp"
 #include "st/ui/theme.hpp"

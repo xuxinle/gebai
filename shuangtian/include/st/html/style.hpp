@@ -50,6 +50,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <optional>
 
 #include "st/html/dom.hpp"
 #include "st/math/color.hpp"

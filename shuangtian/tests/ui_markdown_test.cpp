@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <optional>
 
 #include "st/core/fs.hpp"
 #include "st/core/string.hpp"

@@ -38,6 +38,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <format>
 
 #include "st/raster/canvas.hpp"
 #include "st/text/ansi_screen.hpp"

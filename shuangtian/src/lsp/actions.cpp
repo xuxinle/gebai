@@ -1,6 +1,7 @@
 #include "st/lsp/actions.hpp"
 
 #include <utility>
+#include <optional>
 
 namespace st::lsp {
 

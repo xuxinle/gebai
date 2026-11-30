@@ -4,6 +4,7 @@
 
 #include <cstdlib>
 #include <string>
+#include <format>
 
 #include "st/core/fs.hpp"
 #include "st/core/json.hpp"

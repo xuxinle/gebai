@@ -9,6 +9,7 @@
 
 #include <string>
 #include <string_view>
+#include <optional>
 #include "st/ui/component_registry.hpp"
 #include "st/ui/element.hpp"
 

@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <format>
 
 #include "st/raster/bpy_runtime.hpp"
 

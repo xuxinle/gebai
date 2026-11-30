@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <format>
 #include <utility>
+#include <optional>
 
 #include "st/core/string.hpp"
 #include "st/math/color.hpp"

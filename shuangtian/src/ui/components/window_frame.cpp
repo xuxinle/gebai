@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <format>
 #include <utility>
+#include <optional>
 
 #include "st/raster/canvas.hpp"
 #include "st/raster/paint.hpp"

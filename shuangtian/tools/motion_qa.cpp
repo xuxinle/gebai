@@ -48,6 +48,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <format>
 
 #include "st/codec/png.hpp"
 #include "st/core/fs.hpp"

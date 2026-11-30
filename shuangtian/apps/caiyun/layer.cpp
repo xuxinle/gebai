@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <format>
 #include <set>
+#include <optional>
 
 #include "st/core/print.hpp"
 #include "st/core/log.hpp"

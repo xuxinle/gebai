@@ -6,6 +6,7 @@
 #include <set>
 #include <string>
 #include <vector>
+#include <format>
 
 #include "st/core/fs.hpp"
 #include "st/core/hash.hpp"

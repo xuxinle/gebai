@@ -16,6 +16,7 @@
 #include <string>
 #include <unordered_set>
 #include <vector>
+#include <format>
 
 #include "st/app/app.hpp"
 #include "st/core/fs.hpp"

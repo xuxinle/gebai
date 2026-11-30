@@ -13,6 +13,7 @@
 /// 并显式构造“只动时间戳”与“等长改写”两种情形。
 #include <chrono>
 #include <thread>
+#include <format>
 
 #include "st/core/fs.hpp"
 #include "st/pkg/build.hpp"
