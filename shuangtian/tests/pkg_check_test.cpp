@@ -290,7 +290,16 @@ ST_TEST(use_pch_true_actually_engages_pch_on_framework_project) {
   options.check_only = true;
   options.jobs = 2;
   options.use_pch = true;
-  // 只查一个单元即可（够证明 PCH 建起来了）；全量会拖慢内循环。
+  // ## 必须限定检查范围（2026-11-30 修：这条原先是"注释说只查一个、实际查全量"）
+  //
+  // 注释写着"只查一个单元即可"，但 `options.target` 留空 = **检查全部单元**。
+  // 实测：它跑了 1 分 20 秒并因测试框架超时判红——而它要证明的事情
+  // （"开关开 + 有头 ⇒ 真建了 .gch"）在**第一个单元之前**就已确定
+  // （`ensure_pch` 在 `compile_units` 开头调用一次）。
+  //
+  // 用最小库目标 `st`：它的白名单只有 5 个源模式，够触发 PCH 建立，
+  // 又不拉全量。若将来该目标被改名，`ST_REQUIRE` 会红——比静默变慢可发现。
+  options.target = "st";
   const auto checked = st::pkg::build(*manifest, options);
   ST_REQUIRE(checked.has_value());
   // **核心断言**：开关开 + 有头 ⇒ 真的产出了 `.gch`。
