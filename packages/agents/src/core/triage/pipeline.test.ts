@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   buildL1Schema,
+  defaultL1Concurrency,
   defaultL1MaxTokens,
   TRIAGE_DEFAULT_L1_MAX_TOKENS,
   buildL1Prompt,
@@ -322,7 +323,7 @@ describe("L1 输出预算（max_tokens）", () => {
       jobDir: tempJobDir("maxtok"),
       items: [{ id: "a", features: "fa" }],
       labelEnum: LABELS,
-      l1: { baseUrl: "http://maxtok", fetchImpl, maxTokens: 4096 },
+      l1: { kind: "local", baseUrl: "http://maxtok", fetchImpl, maxTokens: 4096 },
       env: { GEBAI_TRIAGE_L1_MAX_TOKENS: "9000" },
     })
     expect(seen).toBe(4096) // 显式参数赢
@@ -360,7 +361,7 @@ describe("两级研判端到端", () => {
         { id: "bad", features: "连接失败" },
       ],
       labelEnum: LABELS,
-      l1: { baseUrl: "http://l1", fetchImpl: l1.fetchImpl, reminders: 1 },
+      l1: { kind: "local", baseUrl: "http://l1", fetchImpl: l1.fetchImpl, reminders: 1 },
       threshold: 0.85,
       l2: {
         runner: async ({ prompt }) => {
@@ -420,7 +421,7 @@ describe("两级研判端到端", () => {
       jobDir,
       items: [{ id: "a", features: "f" }],
       labelEnum: LABELS,
-      l1: { baseUrl: "http://l1", fetchImpl: l1.fetchImpl },
+      l1: { kind: "local", baseUrl: "http://l1", fetchImpl: l1.fetchImpl },
     })
     expect(summary.adopted).toBe(0)
     expect(summary.escalated).toBe(1)
@@ -440,7 +441,7 @@ describe("两级研判端到端", () => {
       jobDir,
       items: [{ id: "a", features: "f" }],
       labelEnum: LABELS,
-      l1: { baseUrl: "http://l1", fetchImpl: l1.fetchImpl },
+      l1: { kind: "local", baseUrl: "http://l1", fetchImpl: l1.fetchImpl },
       escalate: false, // 不注入 l2：只跑小模型
     })
     // 结论按原样输出：置信度如实偏低，但已定案（不待精审、不计失败）
@@ -469,7 +470,7 @@ describe("两级研判端到端", () => {
         { id: "a", features: "fa" },
         { id: "b", features: "fb" },
       ],
-      l1: { baseUrl: "http://l1", fetchImpl: l1.fetchImpl },
+      l1: { kind: "local", baseUrl: "http://l1", fetchImpl: l1.fetchImpl },
       l2: {
         maxItems: 1,
         runner: async () =>
@@ -496,7 +497,7 @@ describe("两级研判端到端", () => {
         { id: "a", features: "fa" },
         { id: "b", features: "fb" },
       ],
-      l1: { baseUrl: "http://l1", fetchImpl: l1.fetchImpl },
+      l1: { kind: "local", baseUrl: "http://l1", fetchImpl: l1.fetchImpl },
       l2: { runner: async () => "模型没按格式回" },
     })
     expect(summary.adopted).toBe(1)
@@ -517,7 +518,7 @@ describe("两级研判端到端", () => {
       jobDir,
       items: [{ id: "a", features: "fa" }],
       labelEnum: LABELS,
-      l1: { baseUrl: "http://l1", fetchImpl },
+      l1: { kind: "local", baseUrl: "http://l1", fetchImpl },
     })
     const s1 = await runTriage(opts(first.fetchImpl))
     expect(s1.adopted).toBe(1)
@@ -556,7 +557,7 @@ describe("结果落盘顺序", () => {
         { id: "c", features: "fc" },
       ],
       labelEnum: LABELS,
-      l1: { baseUrl: "http://l1", fetchImpl, concurrency: 3 },
+      l1: { kind: "local", baseUrl: "http://l1", fetchImpl, concurrency: 3 },
     })
     expect(summary.adopted).toBe(3)
     const rows = readFileSync(join(jobDir, "results.jsonl"), "utf-8").trim().split("\n").map((l) => JSON.parse(l).id)
@@ -598,7 +599,7 @@ describe("L1 全局公平闸门", () => {
       jobDir: tempJobDir(jobId),
       items: ids,
       labelEnum: LABELS,
-      l1: { baseUrl, fetchImpl: ep.fetchImpl, concurrency: 4 },
+      l1: { kind: "local", baseUrl, fetchImpl: ep.fetchImpl, concurrency: 4 },
     })
     // 两个 job 共用**同一端点**（同一 baseUrl）→ 共享闸门
     const url = "http://gate-shared"
@@ -619,7 +620,7 @@ describe("L1 全局公平闸门", () => {
       jobDir: tempJobDir("gatecap"),
       items: items(5, "c"),
       labelEnum: LABELS,
-      l1: { baseUrl: "http://gate-cap", fetchImpl: ep.fetchImpl, concurrency: 5 },
+      l1: { kind: "local", baseUrl: "http://gate-cap", fetchImpl: ep.fetchImpl, concurrency: 5 },
       env: { GEBAI_TRIAGE_L1_GATE: "2" },
     })
     expect(summary.adopted).toBe(5)
@@ -660,6 +661,12 @@ describe("L1 全局公平闸门", () => {
     })
     expect(overridden.notes.join(" ")).toContain("缺省 3")
   })
+
+  test("defaultL1Concurrency：kind 缺失时按远程兜底（宁可让本机内部排队，不把远程压成串行）", () => {
+    expect(defaultL1Concurrency("remote")).toBe(4)
+    expect(defaultL1Concurrency("local")).toBe(1)
+    expect(defaultL1Concurrency(undefined)).toBe(4)
+  })
 })
 
 // ── L1 失败重试（只重试传输类） ───────────────────────────────────────────
@@ -681,7 +688,7 @@ describe("L1 失败重试", () => {
       jobDir,
       items: [{ id: "a", features: "fa" }],
       labelEnum: LABELS,
-      l1: { baseUrl: "http://retry-net", fetchImpl, retryDelayMs: 1 },
+      l1: { kind: "local", baseUrl: "http://retry-net", fetchImpl, retryDelayMs: 1 },
     })
     expect(calls).toBe(2)
     expect(summary.adopted).toBe(1)
@@ -702,7 +709,7 @@ describe("L1 失败重试", () => {
       jobDir: tempJobDir("retrytool"),
       items: [{ id: "a", features: "fa" }],
       labelEnum: LABELS,
-      l1: { baseUrl: "http://retry-tool", fetchImpl, reminders: 0, retryDelayMs: 1 },
+      l1: { kind: "local", baseUrl: "http://retry-tool", fetchImpl, reminders: 0, retryDelayMs: 1 },
     })
     expect(calls).toBe(1) // 只调用一次
     expect(summary.escalated).toBe(1) // 如实上升兜底
@@ -720,7 +727,7 @@ describe("L1 失败重试", () => {
       jobDir: tempJobDir("retryexhaust"),
       items: [{ id: "a", features: "fa" }],
       labelEnum: LABELS,
-      l1: { baseUrl: "http://retry-exhaust", fetchImpl, retryDelayMs: 1 },
+      l1: { kind: "local", baseUrl: "http://retry-exhaust", fetchImpl, retryDelayMs: 1 },
     })
     expect(calls).toBe(2) // 1 + 1 次重试
     expect(summary.escalated).toBe(1)
@@ -739,7 +746,7 @@ describe("L1 失败重试", () => {
       jobDir: tempJobDir("retryoff"),
       items: [{ id: "a", features: "fa" }],
       labelEnum: LABELS,
-      l1: { baseUrl: "http://retry-off", fetchImpl, retries: 0 },
+      l1: { kind: "local", baseUrl: "http://retry-off", fetchImpl, retries: 0 },
     })
     expect(calls).toBe(1)
     expect(summary.escalated).toBe(1)

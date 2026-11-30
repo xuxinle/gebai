@@ -590,6 +590,7 @@ export function toTriageOptions(
       escalate: params.escalate,
       l1: {
         baseUrl: endpoint.baseUrl,
+        kind: endpoint.kind,
         headers: targetHeaders(endpoint),
         model: params.l1.model ?? endpoint.model,
         system: params.l1.system,

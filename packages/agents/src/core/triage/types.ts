@@ -122,8 +122,12 @@ export type TriageL2Runner = (req: {
 export interface TriageL1Options {
   /** OpenAI 兼容端点（本机小模型 / 局域网 / 云端）。 */
   baseUrl: string
-  /** 端点类型（`local` 本机受管服务 / `remote` 远程或直连 URL）：决定并发缺省与闸门分档。 */
-  kind?: "local" | "remote"
+  /**
+   * 端点类型：`local` 本机受管服务（llama.cpp `--parallel` 决定并发，通常 1）；
+   * `remote` 远程网关 / 局域网 / 云端（吃并发收益）。决定并发缺省与闸门分档。
+   * 必填：漏传会让远程网关被当成本机而把整批研判压成串行（并发缺省 1）。
+   */
+  kind: "local" | "remote"
   /** 端点鉴权头（远端）。 */
   headers?: Record<string, string>
   /** 模型名（端点需要时）。 */
@@ -195,6 +199,7 @@ export interface TriageOptions {
   schema?: Record<string, unknown>
   /** 业务标签枚举（注入 schema 的 `label.enum`；无 schema 时构成缺省业务 schema）。 */
   labelEnum?: string[]
+  /** L1 端点配置。`kind` 必填（本地/远程决定并发缺省），漏传会被误判成并发 1。 */
   l1: TriageL1Options
   /** 置信度阈值（缺省 0.85）。 */
   threshold?: number

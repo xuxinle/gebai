@@ -47,7 +47,7 @@ export const TRIAGE_DEFAULT_L2_BATCH = 5
 export const TRIAGE_DEFAULT_L1_MAX_TOKENS = 32768
 export const TRIAGE_DEFAULT_CONCURRENCY = 1
 /** 远程端点的缺省并发（本机受管服务用 1）：实测 c1=75.3s → c8=51.3s（+47%），c4≈c1。
- *  取 4 而不是 8：再高只是让网关排队，单条延迟上升而总吞吐不涨（内网批量可经 `l1_concurrency` / 
+ *  取 4 而不是 8：再高只是让网关排队，单条延迟上升而总吞吐不涨（内网批量可经 `l1_concurrency` /
  *  `GEBAI_TRIAGE_L1_CONCURRENCY` 自行放大，并由公平闸门兜住全局在途）。 */
 export const TRIAGE_DEFAULT_CONCURRENCY_REMOTE = 4
 /** L1 单条失败重试次数（缺省 1：传输类抖动重试一次即好，不把成本花在「模型就是不调工具」上）。 */
@@ -114,9 +114,13 @@ export function isRetriableL1Failure(r: BatchResult): boolean {
  * 为何分档而不统一：本机受管服务的并发档位由 llama.cpp `--parallel` 决定（CPU 档就是 1，
  * 开高只会排队）；远程网关（sglang/vLLM/局域网机器）才吃并发收益。环境变量
  * `GEBAI_TRIAGE_L1_CONCURRENCY` 可全局覆写（内网批量直接放大，全局在途仍由公平闸门兜住）。
+ *
+ * `kind` 未给时（`TriageL1Options.kind` 是必填的，此分支只防御绕过类型检查的调用方）
+ * 按远程处理：远程的下限是 4，本机错按远程算只会让本机端点内部排队（llama.cpp 队列照旧串行），
+ * 而远程错按本机算会把整批研判压成串行——排查成本高得多。
  */
 export function defaultL1Concurrency(kind: "local" | "remote" | undefined): number {
-  return kind === "remote" ? TRIAGE_DEFAULT_CONCURRENCY_REMOTE : TRIAGE_DEFAULT_CONCURRENCY
+  return kind === "local" ? TRIAGE_DEFAULT_CONCURRENCY : TRIAGE_DEFAULT_CONCURRENCY_REMOTE
 }
 
 /** `GEBAI_TRIAGE_L1_GATE` / `GEBAI_TRIAGE_L1_CONCURRENCY` 的正整数解析（非法/缺省返回 undefined）。 */

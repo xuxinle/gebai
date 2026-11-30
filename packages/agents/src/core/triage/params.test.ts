@@ -284,4 +284,38 @@ describe("端点解析与选项组装", () => {
     expect(built.options.l2?.timeoutMs).toBe(1234)
     expect(built.options.jobDir).toContain(join(home, "users", "tester", "triage", "job-x"))
   })
+
+  test("组装把端点 kind 透传给 L1（漏传会让远程网关被判成本机、并发缺省压成 1）", () => {
+    // 直连 URL → 远程：l1.kind 必须跟着 endpoint.kind，否则 defaultL1Concurrency 取不到 remote
+    const remote = norm({ items: ITEMS, target: "http://h:1", escalate: false })
+    if ("error" in remote) throw new Error(remote.error)
+    const builtRemote = toTriageOptions(remote.params, { user: "u", home: tempDir(), env: {} })
+    if ("error" in builtRemote) throw new Error(builtRemote.error)
+    expect(builtRemote.endpoint.kind).toBe("remote")
+    expect(builtRemote.options.l1.kind).toBe("remote")
+    expect(builtRemote.options.l1.kind).toBe(builtRemote.endpoint.kind)
+
+    // 命名目标同样落 remote（确保不是只修了直连 URL 这一条分支）
+    const named = norm({ items: ITEMS, target: "lan", escalate: false })
+    if ("error" in named) throw new Error(named.error)
+    const builtNamed = toTriageOptions(named.params, {
+      user: "u",
+      home: tempDir(),
+      env: { GEBAI_LLM_INFER_TARGETS: '[{"name":"lan","base_url":"http://10.0.0.9:8080"}]' },
+    })
+    if ("error" in builtNamed) throw new Error(builtNamed.error)
+    expect(builtNamed.options.l1.kind).toBe("remote")
+
+    // local（无服务状态文件 → 回落端口）也必须如实透传，不能反向硬写成 remote
+    const localParams = norm({ items: ITEMS, escalate: false })
+    if ("error" in localParams) throw new Error(localParams.error)
+    const builtLocal = toTriageOptions(localParams.params, {
+      user: "u",
+      home: tempDir(),
+      env: { GEBAI_LLM_INFER_HOME: tempDir(), GEBAI_LLM_INFER_PORT: "19191" },
+    })
+    if ("error" in builtLocal) throw new Error(builtLocal.error)
+    expect(builtLocal.endpoint.kind).toBe("local")
+    expect(builtLocal.options.l1.kind).toBe("local")
+  })
 })
