@@ -133,6 +133,30 @@ class HostFocus {
   /// 名字无效/宿主不支持 → 返回 false（调用方如实回落，不假装成功）。
   virtual auto host_apply_theme(std::string_view /*name*/) -> bool { return false; }
 
+  // ── 运行时显示缩放（DPI，可选能力）──
+  //
+  // ## 为什么进宿主契约，而不是留给应用自己接
+  //
+  // DPI 是**窗口级**状态（一个进程只有一个绘制面），组件（标题栏主题弹窗底部的
+  // “显示缩放”区）只是它的遥控器。把它做成「组件声明回调、应用写实现」的形态，
+  // 就等于要求**每个应用各接一次**——实测代价：`gallery` 接了，`gbcode` /
+  // `xiangqi` / `louyue` / `gebai_desktop` 全都没接，于是同一个弹窗在多数应用里
+  // “有控件、拖了没反应”（用户报“大部分应用没有生效”）。
+  //
+  // 放进宿主契约后，接线只发生在 `Application::start()` 一处，组件直接问宿主。
+  //
+  // ## 三个方法都默认降级
+  //
+  // 不支持 / 1.0 / 失败——离屏渲染、单测桩宿主、无绘制面的场合一行都不用改，
+  // 组件按 `host_scale_supported() == false` 把控件置灰（而不是让用户白拖）。
+
+  /// 宿主是否支持在运行时改缩放。`false` 时组件应把控件置灰。
+  [[nodiscard]] virtual auto host_scale_supported() const -> bool { return false; }
+  /// 当前生效的缩放倍率（**回读实际值**：后端可能拒绝或修正请求值）。
+  [[nodiscard]] virtual auto host_device_scale() const -> float { return 1.0f; }
+  /// 改缩放倍率。返回 false = 无此能力/后端拒绝（调用方如实回落，不假装成功）。
+  virtual auto host_set_device_scale([[maybe_unused]] float scale) -> bool { return false; }
+
   /// 挂一个浮层（模态对话框/菜单/主题选择器用）。返回 false = 无宿主/不支持。
   virtual auto host_add_overlay(std::unique_ptr<Element> /*overlay*/,
                                 OverlayLayout /*layout*/) -> bool {

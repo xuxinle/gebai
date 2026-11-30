@@ -66,6 +66,8 @@ class ThemePanel : public Element {
   ///
   /// - `panel`：居中卡片矩形 `x,y,w,h`；
   /// - `card0`：首张色卡的 y（“弹窗位置有没有被新加的内容推走”的代理）；
+  /// - `swatch_bottom`：色卡墙下沿 y；
+  /// - `scale_top`：缩放区标题行上沿 y（`swatch_bottom < scale_top` 即两者不重叠）；
   /// - `scale`：当前缩放值（只读）。
   ///
   /// 为何要开这个口：`theme-scale-*` 子元素可以按 id 找到，而**色卡墙不能**
@@ -88,8 +90,8 @@ class ThemePanel : public Element {
   std::function<void()> on_dismiss{};
   /// **显示缩放（DPI）变更**：值为缩放倍率（1.0～3.0）。
   ///
-  /// 与 `on_pick` 同一姿态：面板只报告“用户选了多大”，真切换由装配层做
-  ///（`Application::set_device_scale`）。这样面板不持全局状态。
+  /// 面板只报告“用户选了多大”，真切换由宿主契约做
+  ///（`HostFocus::host_set_device_scale`）。这样面板不持全局状态。
   std::function<void(float)> on_scale_change{};
 
   /// 当前缩放（驱动滑杆位置与档位高亮）。不触发回调。
@@ -97,16 +99,26 @@ class ThemePanel : public Element {
   [[nodiscard]] auto scale() const noexcept -> float { return scale_; }
   /// 缩放区控件可用性（无窗口后端时置 false：控件变灰、不响应）。
   void set_scale_enabled(bool enabled);
+  /// **落地后的回写**：把宿主回读的实际值同步到标题/滑杆/档位（不触发回调）。
+  ///
+  /// 为何与 `set_scale` 分开：`set_scale` 是“预设初始值”，而这里是“宿主给回来的
+  /// 答案”——后端可能拒绝或修正请求（1.5 → 1.50001 这类取整差异），界面必须停在
+  /// 实际值上，否则用户看到“说已到 3x、实际还是 2.5x”。
+  void apply_scale(float scale);
 
  private:
   /// 网格列数（10 套主题 = 5×2）。
   [[nodiscard]] auto columns() const -> std::size_t;
+  /// 色卡墙自身高（行数 × 卡高 + 行缝，**不含**内边距/标题）。
+  [[nodiscard]] auto swatch_wall_height() const -> float;
   /// 居中卡片矩形（arrange 算定后缓存）。
   [[nodiscard]] auto center_card() const -> math::Rect;
-  /// 缩放区高度（标题 + 滑杆 + 3×3 档位 + 内边距）。
+  /// 缩放区高度（标题 + 滑杆 + 3×3 档位 + 行间隙；**不含**上方呼吸位）。
   [[nodiscard]] static auto scale_section_height() -> float;
   /// 缩放区矩形（居中卡片底部那一块）。
   [[nodiscard]] auto scale_area() const -> math::Rect;
+  /// 用户选了一个缩放值（滑杆松手 / 点档位）：更新预览，真变了才上报。
+  void request_scale(float scale);
   /// 把当前 `scale_` 同步到滑杆与档位按钮（不触发回调）。
   void sync_scale_widgets();
 
@@ -168,12 +180,22 @@ class ThemePicker : public Element {
 
   /// **显示缩放（DPI）变更**：用户拖动滑杆**松手**或点了档位按钮时触发。
   ///
+  /// ## 真切换走宿主契约，本回调只做应用侧的副作用
+  ///
+  /// 选定值经 `HostFocus::host_set_device_scale` 落地（`Application::start()`
+  /// 统一接线）——所以**每个应用不用自己接**：`gbcode`/`xiangqi`/`louyue`
+  /// 这些只把标题栏摆上去的应用，缩放区也是活的。
+  ///
+  /// 本回调收到的是**回读的实际值**（后端可能拒绝/修正请求），用途是刷新
+  /// 应用自己的显示（状态栏 DPI 数字、概览统计卡这类）。
+  ///
   /// 为何不在拖动中逐次触发：DPI 会重排整个界面，而滑杆自己也在重排范围内——
   /// 边拖边生效会让拇指向着反方向跑（用户实测反馈：“一边拖一边变导致混乱”）。
   /// 所以拖动中只改面板里的预览数字/高亮，**松手才回调**。
   std::function<void(float)> on_scale_change{};
 
-  /// 缩放区控件是否可用（无窗口后端 / 不支持运行时改 DPI 时置 false）。
+  /// 缩放区控件是否可用。默认按宿主能力自动判定（`host_scale_supported()`）；
+  /// 应用显式传 false 则强制置灰（额外开关，不是必接项）。
   void set_scale_enabled(bool enabled);
   /// 当前缩放（面板打开时滑杆的初始位置与档位高亮）。不触发回调。
   void set_scale(float scale);
@@ -205,12 +227,19 @@ class ThemePicker : public Element {
  private:
   /// 内部选中变化（用户点击/`change` 动作）→ 换主题（宿主契约优先）。
   void handle_pick(std::string_view name);
+  /// 缩放区当前是否可用（宿主能力 + 应用开关）。
+  [[nodiscard]] auto scale_available() const -> bool;
+  /// 缩放区当前值（宿主回读优先）。
+  [[nodiscard]] auto current_scale() const -> float;
+  /// 落地一个新缩放值：宿主契约优先，**回读实际值**再回写控件与应用回调。
+  void apply_scale(float scale);
 
   std::vector<std::string> names_{};          ///< 内置主题英文名清单
   std::string current_{"light"};
   bool open_{false};
   /// 显示缩放区的状态（`ThemePanel` 每次 `open` 新建并销毁，所以真值存在这里）。
   float scale_{1.0f};
+  /// 应用层显式开关（默认 true = 听宿主的）。
   bool scale_enabled_{true};
   // 面板生命周期簿记：观察指针 + 摘除延迟到绘制期（const 路径也要推进，
   // 同 Select 的 dismiss_pending_/panel_ 惯例）。

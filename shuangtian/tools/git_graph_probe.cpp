@@ -68,8 +68,10 @@ int main(int argc, char** argv) {
     const bool cross = edge.from_lane != edge.to_lane;
     // 反向边（父在子之上）在时间序下是**正常**的，标出来便于对账时理解形状。
     const bool upward = edge.to_row < edge.from_row;
-    std::printf("  (%2zu,%zu) -> (%2zu,%zu)%s%s\n", edge.from_row, edge.from_lane, edge.to_row,
-                edge.to_lane, cross ? "   跨道" : "", upward ? "   上行" : "");
+    // `branch` = 分叉边（绘制端早拐）；否则汇合/主干（晚拐）。
+    std::printf("  (%2zu,%zu) -> (%2zu,%zu)%s%s  %s\n", edge.from_row, edge.from_lane,
+                edge.to_row, edge.to_lane, cross ? "   跨道" : "", upward ? "   上行" : "",
+                edge.branch ? "分叉(早拐)" : "汇合/主干(晚拐)");
   }
 
   // ③ ASCII 复刻：每道一列，`*` = 节点。只为一眼看出道分布与合并点。

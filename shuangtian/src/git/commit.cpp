@@ -123,6 +123,38 @@ constexpr std::string_view kLogFormat =
 /// `--date=format:` 的口径（作用于上面的时间字段）。
 constexpr std::string_view kDateFormat = "--date=format:%Y-%m-%d %H:%M";
 
+/// 不传 `ref` 时的取数范围：**三个命名空间逐一列出**，不用 `--all`。
+///
+/// ## 为何不用 `--all`
+///
+/// `--all` = `refs/*` 全收，**包含 `refs/stash`**。而 stash 在 git 里不是“一条
+/// 普通的引用记录”，它是个 **merge 提交**（父 = 当时 HEAD + 当时的 index），
+/// 于是日志里会冒出**两行**根本不存在的提交：
+///
+/// ```text
+/// WIP on master: d15b5b1f Merge branch 'master' of ...
+/// index on master: d15b5b1f Merge branch 'master' of ...
+/// ```
+///
+/// —— 用户看到的就是“一个 stash 怎么变成了两条提交”，而且它们和真实历史混在
+/// 一起、泳道图里还占两条线。
+///
+/// `--branches --tags --remotes` 是“用户认得的全部历史”：本地分支、标签、
+/// 远端跟踪分支都会覆盖，唯独不含 stash 与其它伪引用。
+///
+/// 为何收成一个函数：`read_commit_page` 与 `read_reachable_hashes` 必须用**同一
+/// 个范围口径**——两处各写一遍，迟早一处改了另一处没改（那会让“分页取到 300 条”
+/// 与“整段取到 301 条”这类不一致重现）。
+void append_ref_scope(std::vector<std::string>& args, const std::string& ref) {
+  if (!ref.empty()) {
+    args.push_back(ref);
+    return;
+  }
+  args.emplace_back("--branches");
+  args.emplace_back("--tags");
+  args.emplace_back("--remotes");
+}
+
 }  // namespace
 
 auto read_commit_page(const std::string& cwd, const CommitQuery& query) -> CommitPage {
@@ -136,7 +168,7 @@ auto read_commit_page(const std::string& cwd, const CommitQuery& query) -> Commi
   if (query.limit > 0U) args.push_back(std::format("--max-count={}", query.limit + 1U));
   args.emplace_back(kLogFormat);
   args.emplace_back(kDateFormat);
-  args.push_back(query.ref.empty() ? std::string("--all") : query.ref);
+  append_ref_scope(args, query.ref);
   if (by_path) {
     args.emplace_back("--");
     args.push_back(query.pathspec);
@@ -160,7 +192,7 @@ auto read_reachable_hashes(const std::string& cwd, const std::string& ref, std::
     -> std::vector<std::string> {
   std::vector<std::string> args{"rev-list", "--date-order"};
   if (limit > 0U) args.push_back(std::format("-{}", limit));
-  args.push_back(ref.empty() ? std::string("--all") : ref);
+  append_ref_scope(args, ref);
   const auto out = git(cwd, args);
   if (!out.has_value()) return {};
   std::vector<std::string> hashes;

@@ -177,6 +177,17 @@ def _card0(app: "App") -> float | None:
         return None
 
 
+def _prop_float(props: dict, name: str) -> float | None:
+    """读一个数值型只读属性（缺失/非数字时为 `None`）。"""
+    raw = props.get(name)
+    if raw is None:
+        return None
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return None
+
+
 def _inside(panel_box: str, point_box: dict) -> bool:
     """点是否落在面板矩形内（`panel` 属性形如 `x,y,w,h`）。"""
     try:
@@ -227,6 +238,24 @@ def check_backend(backend: str, exe: pathlib.Path) -> tuple[list[str], list[str]
         # —— ⑥ 弹窗位置不因缩放区而跳动（首卡 y 作代理）——
         # 色卡是**自绘**的（没有元素 id），所以读 `ThemePanel` 的属性面。
         first_card = _card0(app)
+
+        # —— ⑥b 缩放区**不得压在色卡上** ——
+        #
+        # 用户 2026-11-30 报的“布局和主题色卡有重叠”：分隔线与“显示缩放”
+        # 那行字压在最后一行色卡的名字上。属性层面每个控件都有自己的 bounds，
+        # 所以这条只能比**两块几何的相对位置**（都是 `ThemePanel` 的只读属性）。
+        props = app.result("get", {"id": "theme-picker-panel"}).get("props") or {}
+        wall_bottom = _prop_float(props, "swatch_bottom")
+        scale_top = _prop_float(props, "scale_top")
+        if wall_bottom is None or scale_top is None:
+            failures.append(f"[{backend}] 读不到 swatch_bottom/scale_top（无法验证是否重叠）")
+        elif scale_top - wall_bottom < 8.0:
+            failures.append(
+                f"[{backend}] 缩放区压在色卡上：色卡墙下沿 {wall_bottom:.1f}、"
+                f"缩放区上沿 {scale_top:.1f}（差 {scale_top - wall_bottom:.1f}px，应 ≥ 8）")
+        else:
+            checks.append(f"[{backend}] 色卡墙下沿 {wall_bottom:.0f} → 缩放区上沿 "
+                          f"{scale_top:.0f}（间距 {scale_top - wall_bottom:.0f}px，不重叠）✓")
 
         # —— ② 拖动中**不生效**（用户明确要求：松手才换）——
         slider = app.bounds("theme-scale-slider")

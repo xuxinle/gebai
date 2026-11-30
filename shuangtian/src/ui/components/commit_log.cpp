@@ -12,6 +12,7 @@
 #include <vector>
 #include <optional>
 
+#include "st/core/log.hpp"
 #include "st/core/string.hpp"
 
 namespace st::ui {
@@ -229,9 +230,52 @@ void CommitLog::sync_from() {
     edges.push_back(Table::GraphEdgeSpec{.from_row = from_row,
                                          .from_lane = edge.from_lane,
                                          .to_row = to_row,
-                                         .to_lane = edge.to_lane});
+                                         .to_lane = edge.to_lane,
+                                         .branch = edge.branch});
   }
   set_graph(std::move(nodes), std::move(edges));
+
+  // —— 悬空边（父提交还没加载）——
+  //
+  // ## 哪些该画
+  //
+  // `--date-order` 会把拓扑上的父子拉开很远，但不是所有“未落地”都值得画箭头：
+  //
+  // | 情形 | 最后一行的距离 | 怎么处理 |
+  // |---|---|---|
+  // | 父就在下几页 | 近（≤ `kArrowMinGap` 行）| **不画**：续读几页就到了，画成箭头反而让人以为“很远” |
+  // | 父在几百条之后 | 远 | **画箭头**：这就是用户看到的“另一条线丢了” |
+  //
+  // 实测本仓：合并提交 `8d30ae69` 在第 31 行，它的第一个父在第 **427** 条
+  // （distance ≈ 396 行）——这是必须画的；而末尾那一行的父只是“下一页就到了”。
+  //
+  // ## 为何不只看“最后一行”
+  //
+  // 第一版就是这么写的，结果只剩末尾一行能画——而用户报的恰恰是中间的
+  // 合并提交（它在第 31 行，离末尾 269 行）。判据必须是**距离**，不是位置。
+  constexpr std::size_t kArrowMinGap = 30;   // 少于这个行数：续读就到，不画
+  std::vector<Table::GraphDanglingSpec> dangling_specs;
+  if (!commits_.empty() && !graph.nodes.empty()) {
+    const std::size_t total_graph_rows = graph.nodes.size();
+    for (const st::git::DanglingEdge& edge : builder_.dangling()) {
+      // 距离 = 从它出发到“当前已加载末尾”还差多少行。
+      // 太近的不画（续读会补上，画了误导），太远的画（用户等不到）。
+      const std::size_t distance =
+          edge.from_row < total_graph_rows ? total_graph_rows - 1U - edge.from_row : 0U;
+      if (distance < kArrowMinGap) continue;
+      if (edge.from_row >= table_row_of_graph.size()) continue;
+      const std::size_t row = table_row_of_graph[edge.from_row];
+      if (row >= hidden) continue;
+      dangling_specs.push_back(Table::GraphDanglingSpec{.from_row = row,
+                                                        .from_lane = edge.from_lane,
+                                                        .lane = edge.lane,
+                                                        .to_hash = edge.to_hash,
+                                                        .branch = edge.branch});
+    }
+  }
+  set_dangling_edges(std::move(dangling_specs));
+
+  // 悬空箭头 → 上报目标 hash（回调在 `set_on_dangling_activate` 里已交给 Table）。
 
   // 行点击 → 提交（可见行 → 提交下标的映射是本组件的内部知识）。
   set_on_row_click([this](std::size_t row) {
@@ -271,6 +315,19 @@ void CommitLog::set_filter(std::function<bool(const st::git::Commit&)> filter,
   need_more_at_count_ = 0;
   sync_from();
   check_need_more();
+}
+
+auto CommitLog::reveal_hash(const std::string& hash) -> bool {
+  const auto row = row_of_hash(hash);
+  if (!row.has_value()) return false;
+  set_selected_hash(hash);
+  // 滚到“该行大致在视口中部”：只保证可见的话，落在最下缘那一行很难看出
+  // 它和上下的关系（而用户点箭头的目的正是“看看那条分支接到哪里”）。
+  const float row_height = row_height_at(0);
+  const float viewport = bounds_.height - header_height();
+  const float target = static_cast<float>(*row) * row_height - viewport * 0.35f;
+  set_scroll_offset_y(std::max(0.0f, target));
+  return true;
 }
 
 auto CommitLog::row_of_hash(const std::string& hash) const -> std::optional<std::size_t> {
@@ -336,6 +393,12 @@ auto CommitLog::get_property(std::string_view name) const -> std::optional<std::
   if (name == "selected_hash") return selected_hash_;
   if (name == "lane_count") return std::format("{}", builder_.graph().lane_count);
   if (name == "graph_edges") return std::format("{}", builder_.graph().edges.size());
+  // 悬空边的两个数字：
+  // · `dangling_pending`：拓扑上还没落地的**全部**（`pending_of_` 里）
+  // · `dangling_drawn`：实际画成箭头的（`Table` 那边）
+  // 二者不等 = 筛选规则（太近的不画）在起作用。两个都报才能分清
+  // “没东西可画”与“有东西但被滤掉了”。
+  if (name == "dangling_pending") return std::format("{}", builder_.dangling().size());
   if (name == "show_author") return std::string(columns_.author ? "true" : "false");
   if (name == "show_date") return std::string(columns_.date ? "true" : "false");
   if (name == "show_hash") return std::string(columns_.hash ? "true" : "false");

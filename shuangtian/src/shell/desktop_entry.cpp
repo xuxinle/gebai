@@ -7,6 +7,7 @@
 #include <system_error>
 #include <vector>
 
+#include "st/core/fs.hpp"
 #include "st/core/log.hpp"
 
 namespace st::shell::detail {
@@ -68,23 +69,15 @@ auto downscale_rgba(const codec::PngImage& source, std::uint32_t target_w,
 }
 
 auto write_bytes_atomic(const std::string& path, std::span<const std::uint8_t> data) -> bool {
-  const std::filesystem::path target{path};
-  std::error_code error;
-  std::filesystem::create_directories(target.parent_path(), error);
-  if (error) return false;
-  // 原子写：先写临时文件再 rename——避免用户同时在读时读到半截图标
-  //（桌面环境会在任意时刻扫这些目录，读到 0 字节的 PNG 会显示“破损图标”）。
-  auto temporary = target;
-  temporary += ".tmp";
-  {
-    std::FILE* file = std::fopen(temporary.c_str(), "wb");  // lint-allow: L14 平台边界
-    if (file == nullptr) return false;
-    const std::size_t written = std::fwrite(data.data(), 1, data.size(), file);
-    std::fclose(file);                                      // lint-allow: L14
-    if (written != data.size()) return false;
-  }
-  std::filesystem::rename(temporary, target, error);
-  return !error;
+  // ⚠ 必须走 `st::fs::write_bytes`（内部用 `_wfopen`），**不能用 `std::fopen(path.c_str())`**：
+  // `std::filesystem::path::c_str()` 在 Windows 上是 `const wchar_t*`，
+  // 直接传给 `std::fopen` 编不过（Linux 上却可以——这就是只在 Linux 验过的典型后果）。
+  // 而且即便强转，窄字符 `fopen` 在中文/全角标点路径上会 **静默失败**
+  // （见 `st/core/fs.hpp` 里那段实测记录）。
+  //
+  // 原子性仍由 fs 层保证：它内部就是“写临时文件再 rename”。
+  const auto status = st::fs::write_bytes(path, data);
+  return status.has_value();
 }
 
 auto user_home() -> std::string {

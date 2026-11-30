@@ -1002,43 +1002,29 @@ auto run_app(int argc, char** argv) -> int {
   // DPI 会重排整个界面，而滑杆自己也在重排范围内，边拖边生效会让拇指
   // 向着反方向跑、根本对不准目标。拖动中只改面板里的数字与档位高亮。
   //
-  // ## 为什么切换后要刷三处（缩放区 / 概览统计卡 / 状态栏）
+  // ## 缩放**怎么落地**已经不在应用里了（2026-11-30）
   //
-  // 这几处显示的值都来自 `app.device_scale()`（后端回读），不是我们手上的 `target`：
-  // 后端可能拒绝或修正某个值，拿 `target` 写界面就会出现“说已到 2x、实际还是 1.5x”。
+  // 真切换走宿主契约（`HostFocus::host_set_device_scale`，在 `Application::start()`
+  // 一处接线）——组件自己就能改 DPI。旧实现要求每个应用手接
+  // `on_scale_change → set_device_scale`，而全仓只有 gallery 接了一份，
+  // 其余应用（gbcode/xiangqi/louyue/gebai_desktop）拖了没反应。
+  //
+  // 这里只留下**本应用自己的副作用**：刷新状态栏与概览页那个“DPI 缩放”统计卡
+  //（它们显示的是运行时事实，切档后不刷就是“说 1.5x 而实际 2.0x”）。
   st::ui::ThemePicker* theme_picker_ptr =
       frame_ptr->title_bar() != nullptr ? frame_ptr->title_bar()->theme_picker() : nullptr;
 
-  auto apply_dpi = [app_ptr, status_ptr, status_right_ptr,
-                    refresh_runtime, root_ptr, theme_picker_ptr](float target) {
-    if (auto status = app_ptr->set_device_scale(target); status.has_value()) {
-      const float actual = app_ptr->device_scale();
-      // 回写**回读的实际值**（后端可能拒绝/修正某个值，拿 target 写界面就会出现
-      // “说已到 2x、实际还是 1.5x”）。
-      if (theme_picker_ptr != nullptr) theme_picker_ptr->set_scale(actual);
+  // 接上主题弹窗里的“显示缩放”区：值已落地，这里只回显。
+  // 面板每次 `open` 新建，所以回调必须挂在 `ThemePicker` 上（它会转给新面板）。
+  if (theme_picker_ptr != nullptr) {
+    theme_picker_ptr->on_scale_change = [status_ptr, status_right_ptr,
+                                        refresh_runtime](float actual) {
       status_ptr->set_content(std::format("DPI {:.2f}x · 字形已按物理分辨率重栅格化",
                                           static_cast<double>(actual)));
-      // 概览页的「DPI 缩放」统计卡与底部右侧字段都是**运行时事实**，
-      // 切档后必须刷新——否则界面显示 1.5x 而实际已是 2.0x（实测复发过）。
       refresh_runtime();
       status_right_ptr->set_content(std::format("DPI {:.2f}x · 字形已按物理分辨率重栅格化",
                                                 static_cast<double>(actual)));
-    } else {
-      status_ptr->set_content("DPI 切换失败: " + status.error().message);
-      // 失败也要把界面拉回**实际值**（不能让面板里的标题停在被拒的目标上）。
-      if (theme_picker_ptr != nullptr) theme_picker_ptr->set_scale(app_ptr->device_scale());
-    }
-    root_ptr->mark_dirty_all();
-  };
-
-  // 接上主题弹窗里的“显示缩放”区：用户拖动滑杆**松手**或点了档位按钮时到这里。
-  // 面板每次 `open` 新建，所以回调必须挂在 `ThemePicker` 上（它会转给新面板）。
-  if (theme_picker_ptr != nullptr) {
-    theme_picker_ptr->set_scale(app.device_scale());
-    // 无窗口后端（headless）没有“运行时重建绘制面”的能力——此时禁用控件，
-    // 而不是让用户拖了半天没反应（那比没有控件更让人困惑）。
-    theme_picker_ptr->set_scale_enabled(!app.headless());
-    theme_picker_ptr->on_scale_change = apply_dpi;
+    };
   }
 
   shot_button_ptr->on_click = [app_ptr, status_ptr, root_ptr]() {
@@ -1100,9 +1086,9 @@ auto run_app(int argc, char** argv) -> int {
                                             app.backend_name(), app.headless(),
                                             static_cast<double>(app.device_scale()),
                                             app.control_port()));
-  // **启动后回读实际 DPI 再同步给缩放区**：`scale` 在构造时还是 0（“自动”由后端解析，
-  // 无头模式下按系统缩放得到 1.0/1.25/1.5），拿它算出来的位置会与画面不符。
-  if (theme_picker_ptr != nullptr) theme_picker_ptr->set_scale(app.device_scale());
+  // 启动后**回读实际 DPI 再同步给缩放区**：构造时 `--scale` 还是 0（“自动”由后端
+  // 解析，真窗口按系统缩放得到 1.25/1.5），拿它算出来的位置会与画面不符。
+  // 回读走宿主契约（`current_scale()`），所以这里只用于本应用自己的显示。
   refresh_runtime();
   app.root().mark_dirty_all();
   app.render_frame();

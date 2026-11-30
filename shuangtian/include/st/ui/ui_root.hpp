@@ -247,6 +247,28 @@ class UiRoot : public HostFocus {
   auto host_apply_theme(std::string_view name) -> bool override {
     return theme_applier != nullptr && theme_applier(name);
   }
+  /// **运行时显示缩放（DPI）**：转给 provider（`Application` 装的）。
+  ///
+  /// 与剪贴板/子视图同一手法——`UiRoot` 不认识 `shell::Backend`，只持三个
+  /// `std::function`；没装时全部**如实降级**（不支持 / 1.0 / false），
+  /// 于是离屏渲染与单测桩宿主一行都不用改。
+  [[nodiscard]] auto host_scale_supported() const -> bool override {
+    return scale_supported_ ? scale_supported_() : false;
+  }
+  [[nodiscard]] auto host_device_scale() const -> float override {
+    return scale_getter_ ? scale_getter_() : 1.0f;
+  }
+  auto host_set_device_scale(float scale) -> bool override {
+    return scale_setter_ ? scale_setter_(scale) : false;
+  }
+  /// 装 DPI provider（`Application` 在 `start()` 里接上；`nullptr` 即卸载）。
+  void set_device_scale_providers(std::function<bool()> supported,
+                                  std::function<float()> getter,
+                                  std::function<bool(float)> setter) {
+    scale_supported_ = std::move(supported);
+    scale_getter_ = std::move(getter);
+    scale_setter_ = std::move(setter);
+  }
   /// 浮层挂/摘转发：组件能自弹模态（主题选择器）而不必让每个应用手接 overlay 回调。
   auto host_add_overlay(std::unique_ptr<Element> overlay, OverlayLayout layout) -> bool override {
     if (overlay == nullptr) return false;
@@ -868,6 +890,10 @@ class UiRoot : public HostFocus {
   std::function<std::string()> clipboard_provider_{};
   /// 剪贴板**写** provider（`set_clipboard_write_provider` 装入；空 = 无写能力）。
   std::function<bool(std::string_view)> clipboard_write_provider_{};
+  /// 运行时显示缩放 provider（`set_device_scale_providers` 装入；空 = 该能力不可用）。
+  std::function<bool()> scale_supported_{};
+  std::function<float()> scale_getter_{};
+  std::function<bool(float)> scale_setter_{};
   /// 原生子窗口 provider（`set_child_view_providers` 装入；空 = 该能力不可用）。
   std::function<bool()> child_view_supported_{};
   std::function<bool(void*, math::Rect)> child_view_adopt_{};

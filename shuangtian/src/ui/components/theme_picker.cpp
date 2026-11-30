@@ -34,11 +34,17 @@ constexpr float k_dialog_padding = 20.0f;  // 卡片内边距
 constexpr float k_title_height = 32.0f;    // 卡片标题行高（“选择主题”）
 constexpr float k_card_height = k_swatch_height + k_label_height;
 // —— 显示缩放区（卡片底部）：标题行 + 滑杆 + 3×3 档位 ——
+//
+// `k_scale_top_gap` 是**色卡墙与缩放区之间真实的呼吸位**，分隔线画在它正中间。
+// 它必须计入卡片总高，也必须在 `scale_area()` 里被让出来——两处漏一处就是
+// “分隔线穿过色卡名字”（用户报的“布局和主题色卡有重叠”）。
+constexpr float k_scale_top_gap = 16.0f;       // 与上方色卡墙的间距（分隔线居中于其中）
 constexpr float k_scale_title_height = 26.0f;  // “显示缩放”这行字的高
-constexpr float k_scale_top_gap = 10.0f;       // 与上方色卡墙的距离
+constexpr float k_scale_slider_height = 34.0f; // 滑杆自身高（含其内部留白）
 constexpr float k_scale_row_gap = 6.0f;        // 档位行间隙
 constexpr float k_scale_button_height = 28.0f; // `Button::Size::Small` 的实测高
 constexpr float k_scale_button_width = 76.0f;  // 定宽：定宽才有“列”可言
+constexpr std::size_t k_scale_rows = 3;        // 9 档 = 3×3
 
 /// 吸附到 0.25 网格并夹在 [1,3]（滑杆只有 8 格行程，浮点累加会带 1e-7 的尾巴）。
 [[nodiscard]] auto snap_scale(float raw) -> float {
@@ -139,13 +145,7 @@ ThemePanel::ThemePanel(std::vector<std::string> theme_names, std::string current
     button->on_click = [this, target]() {
       if (!scale_enabled_) return;
       // 点选是**一次完整的选择**（不是拖动中），当场落地。
-      const bool changed = std::abs(target - scale_) > 0.001f;
-      scale_ = target;
-      scale_preview_ = target;
-      sync_scale_widgets();
-      mark_dirty();
-      if (on_scale_change) on_scale_change(target);
-      (void)changed;
+      request_scale(target);
     };
     scale_buttons_.push_back(button.get());
     add_child(std::move(button));
@@ -178,21 +178,36 @@ ThemePanel::ThemePanel(std::vector<std::string> theme_names, std::string current
   scale_slider_->on_change = preview;
   scale_slider_->on_commit = [this](float value) {
     if (!scale_enabled_) return;
-    const float snap = snap_scale(1.0f + value * 2.0f);
-    scale_preview_ = snap;
-    const bool changed = std::abs(snap - scale_) > 0.001f;
-    scale_ = snap;
-    mark_dirty();
-    // **值没变就不上报**：拖动中没跨格就松手时，上报等于白重建一次绘制面。
-    if (changed && on_scale_change) on_scale_change(snap);
+    request_scale(snap_scale(1.0f + value * 2.0f));
   };
 
   sync_scale_widgets();
 }
 
+void ThemePanel::request_scale(float scale) {
+  const float snap = snap_scale(scale);
+  scale_preview_ = snap;
+  mark_dirty();
+  // **值没变就不上报**：没跳档就上报等于白重建一次绘制面。
+  if (std::abs(snap - scale_) < 0.001f) return;
+  if (on_scale_change) on_scale_change(snap);
+}
+
 void ThemePanel::set_scale(float scale) {
   scale_ = std::clamp(scale, 1.0f, 3.0f);
   scale_preview_ = scale_;
+  sync_scale_widgets();
+  mark_dirty();
+}
+
+void ThemePanel::apply_scale(float scale) {
+  const float clamped = std::clamp(scale, 1.0f, 3.0f);
+  if (std::abs(clamped - scale_) < 0.001f &&
+      std::abs(clamped - scale_preview_) < 0.001f) {
+    return;
+  }
+  scale_ = clamped;
+  scale_preview_ = clamped;
   sync_scale_widgets();
   mark_dirty();
 }
@@ -218,17 +233,23 @@ void ThemePanel::sync_scale_widgets() {
 }
 
 auto ThemePanel::scale_section_height() -> float {
-  // 标题行 + 滑杆 + 3 行档位 + 行间隙 + 顶部呼吸位。
-  // 档位按钮 `Size::Small` 实测 28px 高、行间隙 6、滑杆 34。
-  return k_scale_title_height + 34.0f + 3.0f * 28.0f + 2.0f * 6.0f + k_scale_top_gap;
+  // 缩放区**自身**的高度：标题行 + 滑杆 + 3 行档位 + 行间隙。
+  //
+  // 不含与色卡墙之间的呼吸位（那是 `k_scale_top_gap`，由 `center_card()`
+  // 单独分配）——把它算进这里正是“缩放区压在色卡上”的根因。
+  return k_scale_title_height + k_scale_slider_height +
+         static_cast<float>(k_scale_rows) * k_scale_button_height +
+         static_cast<float>(k_scale_rows - 1) * k_scale_row_gap;
 }
 
 auto ThemePanel::scale_area() const -> math::Rect {
+  // 从**色卡墙下沿**往下算，而不是从卡片底部倒推：
+  // 倒推会让“卡片高度”与“色卡墙高度”两套算法各算一遍，差一分就叠。
   const math::Rect card = center_card();
-  const float height = scale_section_height();
-  return math::Rect{card.x + k_dialog_padding,
-                    card.y + card.height - k_dialog_padding - height,
-                    card.width - k_dialog_padding * 2.0f, height};
+  const float top = card.y + k_dialog_padding + k_title_height + swatch_wall_height() +
+                    k_scale_top_gap;
+  return math::Rect{card.x + k_dialog_padding, top, card.width - k_dialog_padding * 2.0f,
+                    scale_section_height()};
 }
 
 void ThemePanel::set_current(const std::string& name) {
@@ -239,6 +260,13 @@ void ThemePanel::set_current(const std::string& name) {
       return;
     }
   }
+}
+
+auto ThemePanel::swatch_wall_height() const -> float {
+  const std::size_t cols = columns();
+  const std::size_t rows = names_.empty() ? 1 : (names_.size() + cols - 1) / cols;
+  return static_cast<float>(rows) * k_card_height +
+         static_cast<float>(rows - 1) * k_card_gap;
 }
 
 auto ThemePanel::columns() const -> std::size_t { return k_columns; }
@@ -261,16 +289,28 @@ auto ThemePanel::center_card() const -> math::Rect {
   // 那里装得下，而且它的 y 与当前缩放无关——换任何档位，弹窗都在同一处。
   // 代价：高缩放下卡片可能超出可视区（那时用户看到的是居中偏上的位置），
   // 但“位置不乱跳”比“每档都恰好居中”重要得多（后者根本做不到：装不下就是装不下）。
+  //
+  // ## 高度分配（“缩放区压在色卡上”的根因，2026-11-30 修）
+  //
+  // 卡片从上到下只有一种合法分法：
+  //
+  //   [上内边距][标题行][色卡墙][顶部呼吸位 k_scale_top_gap][缩放区][下内边距]
+  //
+  // 旧实现的 `scale_area()` 从**卡片底部倒推**一段 `scale_section_height()`，
+  // 里面还包含一个本该在上面用的 `k_scale_top_gap`——于是那段“呼吸位”被分配到了
+  // 缩放区的底部，而色卡墙与标题行之间 **一分不剩**：标题“显示缩放”正好压在
+  // 最后一行色卡的名字上，分隔线穿进名字区（用户报的“布局和主题色卡有重叠”）。
+  // 属性面一切正常（控件都有自己的 bounds），只有截图看得见。
+  //
+  // 现在：色卡墙的高度、缩放区的高度各自独立算，中间强制留 `k_scale_top_gap`。
   const std::size_t cols = columns();
-  const std::size_t rows = (names_.size() + cols - 1) / cols;
   const float width =
       static_cast<float>(cols) * k_card_width + static_cast<float>(cols - 1) * k_card_gap +
       k_dialog_padding * 2.0f;
-  // “色卡墙 + 标题 + 上下边距”——居中定位的依据（与加缩放区之前完全一致）。
-  const float swatch_height = static_cast<float>(rows) * k_card_height +
-                              static_cast<float>(rows - 1) * k_card_gap +
-                              k_dialog_padding * 2.0f + k_title_height;
-  const float extra = scale_section_height();
+  // “加缩放区之前”的卡片高：色卡墙位置以它为基准居中（用户熟悉的位置）。
+  const float wall_height = swatch_wall_height();
+  const float swatch_height = wall_height + k_dialog_padding * 2.0f + k_title_height;
+  const float extra = k_scale_top_gap + scale_section_height();
   const float height = swatch_height + extra;
   const float x = bounds_.x + (bounds_.width - width) * 0.5f;
   // 用**打开那一刻的逻辑视口**（`anchor_viewport_`）而不是当前 `bounds_`。
@@ -278,13 +318,16 @@ auto ThemePanel::center_card() const -> math::Rect {
   const float viewport_height = anchor_viewport_height_ > 0.0f ? anchor_viewport_height_
                                                                : bounds_.height;
   float y = bounds_.y + (viewport_height - swatch_height) * 0.5f;
-  // 越界就翻到上方（仍以同一个视口高为基准，所以也是稳定的）。
-  if (y + height > bounds_.y + viewport_height) {
-    const float upward = y - extra;
-    // 上方也放不下（极小窗口）就只保证卡片不越过那个视口的下沿。
-    y = upward >= bounds_.y ? upward
-                            : std::max(bounds_.y, bounds_.y + viewport_height - height);
-  }
+  // 但**不能因此把卡片送出可见区**：高档位下逻辑视口会变小（页内缩放语义：
+  // 物理尺寸不变、逻辑视口 = 物理 / scale），按 anchor 算的 y 会让卡片下半截
+  //（滑杆与 9 个档位）落在屏幕外——用户在那里点不到自己刚选的档。
+  // 所以再对**当前**视口做一次夹取；两件事不矛盾：
+  //   · 装得下 → `y` 不变（位置不随档位跳动，旧约定仍成立）；
+  //   · 装不下 → 上移/贴顶，优先保证整张卡在屏内。
+  const float live_height = bounds_.height > 0.0f ? bounds_.height : viewport_height;
+  const float bottom = bounds_.y + live_height;
+  if (y + height > bottom) y = bottom - height;
+  if (y < bounds_.y) y = bounds_.y;   // 极小窗口：至少从顶部开始看
   return math::Rect{x, y, width, height};
 }
 
@@ -314,6 +357,17 @@ auto ThemePanel::get_property(std::string_view name) const -> std::optional<std:
     if (names_.empty()) return std::string{"none"};
     return std::format("{:.1f}", static_cast<double>(card_rect(0).y));
   }
+  if (name == "swatch_bottom") {
+    // 色卡墙下沿（含最后一行卡的名字区）：“与缩放区叠没叠”的**直接判据**。
+    // 为何要开这个口：色卡是自绘的，没有元素 bounds 可查，重叠就只能靠看图；
+    // 而看图不能进回归用例（人眼量不稳定）。将它与 `scale_top` 一比就是像素级断言。
+    const math::Rect card = center_card();
+    const float bottom = card.y + k_dialog_padding + k_title_height + swatch_wall_height();
+    return std::format("{:.1f}", static_cast<double>(bottom));
+  }
+  if (name == "scale_top") {
+    return std::format("{:.1f}", static_cast<double>(scale_area().y));
+  }
   if (name == "scale") return std::format("{:.2f}", static_cast<double>(scale_));
   return Element::get_property(name);
 }
@@ -328,6 +382,8 @@ auto ThemePanel::readonly_property_names() const -> std::vector<std::string_view
   auto names = Element::readonly_property_names();
   names.push_back("panel");
   names.push_back("card0");
+  names.push_back("swatch_bottom");
+  names.push_back("scale_top");
   names.push_back("scale");
   return with_universal_readonly(std::move(names));
 }
@@ -375,16 +431,17 @@ void ThemePanel::arrange(const RenderContext& context, math::Rect rect) {
   // —— 缩放区：手摆真子元素 ——
   //
   // 它们设了绝对定位，所以 `Element::arrange` 已经把 `bounds_` 设好但**没排位置**；
-  // 这里按卡片底部那块矩形逐行摆开。
+  // 这里按“色卡墙下方那块矩形”逐行摆开。
   const math::Rect area = scale_area();
   if (area.is_empty() || scale_slider_ == nullptr) return;
-  const float inner_x = area.x + k_dialog_padding;
-  const float inner_w = area.width - k_dialog_padding * 2.0f;
+  // `scale_area()` 已经带左右内边距（x 已内缩），这里直接用它的宽度。
+  const float inner_x = area.x;
+  const float inner_w = area.width;
   scale_title_box_ = math::Rect{inner_x, area.y, inner_w, k_scale_title_height};
 
   float cursor = area.y + k_scale_title_height;
-  scale_slider_->arrange(context, math::Rect{inner_x, cursor, inner_w, 34.0f});
-  cursor += 34.0f + k_scale_row_gap;
+  scale_slider_->arrange(context, math::Rect{inner_x, cursor, inner_w, k_scale_slider_height});
+  cursor += k_scale_slider_height + k_scale_row_gap;
 
   // 3×3 网格，**横向与纵向都左对齐**（用户 2026-11-29 对 DPI 面板的同一要求）。
   // 定宽 76 保证三列纵向对齐；不足 3 个的尾行也按同一列宽排。
@@ -580,12 +637,48 @@ void ThemePicker::populate_builtins(std::string_view current) {
 
 void ThemePicker::set_scale_enabled(bool enabled) {
   scale_enabled_ = enabled;
-  if (panel_ != nullptr) panel_->set_scale_enabled(enabled);
+  if (panel_ != nullptr) panel_->set_scale_enabled(scale_available());
 }
 
 void ThemePicker::set_scale(float scale) {
-  scale_ = scale;
-  if (panel_ != nullptr) panel_->set_scale(scale);
+  scale_ = std::clamp(scale, 1.0f, 3.0f);
+  if (panel_ != nullptr) panel_->set_scale(scale_);
+}
+
+/// 缩放区是否可用 = 应用没关掉它 **且** 宿主支持运行时改缩放。
+///
+/// 为何要把“宿主能力”算进来：无头后端（离屏）没有真绘制面可换，控件的
+/// 失败路径就是“拖了半天没反应”——那比没有控件更让人困惑。旧实现靠**每个应用**
+/// 自己判断 `!app.headless()` 再传下来，于是漏接的应用（多数）在无头下照样可拖。
+auto ThemePicker::scale_available() const -> bool {
+  if (!scale_enabled_) return false;
+  return host() != nullptr && host()->host_scale_supported();
+}
+
+/// 当前缩放：宿主回读优先（它才是实际生效的那个值）。
+auto ThemePicker::current_scale() const -> float {
+  if (host() != nullptr && host()->host_scale_supported()) {
+    return host()->host_device_scale();
+  }
+  return scale_;
+}
+
+void ThemePicker::apply_scale(float scale) {
+  // 真切换走宿主契约（`Application::start()` 统一接线）：这样每个应用
+  // 不用自己接一遍 DPI，只要把标题栏摆上去，缩放区就是活的。
+  const float target = std::clamp(scale, 1.0f, 3.0f);
+  if (host() != nullptr && host()->host_scale_supported()) {
+    (void)host()->host_set_device_scale(target);
+    // **回读实际值**：后端可能拒绝或修正请求，界面必须停在真实值上。
+    scale_ = host()->host_device_scale();
+  } else {
+    scale_ = target;
+  }
+  if (panel_ != nullptr) panel_->apply_scale(scale_);
+  mark_dirty();
+  // 应用侧副作用（刷新状态栏 DPI 数字这类）。值已经落地，这里只是通知。
+  const auto callback = on_scale_change;
+  if (callback) callback(scale_);
 }
 
 void ThemePicker::set_current(std::string_view name) {
@@ -606,14 +699,11 @@ auto ThemePicker::open() -> bool {
   panel->set_id(std::string(id().empty() ? "theme-panel" : std::string(id()) + "-panel"));
   panel->on_pick = [this](std::string_view name) { handle_pick(name); };
   panel->on_dismiss = [this]() { close(); };
-  // 显示缩放区：控件的可用性与初始值由装配层告诉本组件（它不持全局状态），
-  // 用户改了就转给 `on_scale_change`。面板每次 `open` 新建，所以必须在这里转手。
-  panel->set_scale_enabled(scale_enabled_);
-  panel->set_scale(scale_);
-  panel->on_scale_change = [this](float scale) {
-    scale_ = scale;
-    if (on_scale_change) on_scale_change(scale);
-  };
+  // 显示缩放区：可用性/初始值都由**宿主契约**给（应用不用接）；
+  // 用户改了就由本组件经 `apply_scale` 落地并回写。
+  panel->set_scale_enabled(scale_available());
+  panel->set_scale(current_scale());
+  panel->on_scale_change = [this](float scale) { apply_scale(scale); };
   ThemePanel* raw = panel.get();
   if (!host()->host_add_overlay(std::move(panel), UiRoot::OverlayLayout::FillViewport)) {
     return false;

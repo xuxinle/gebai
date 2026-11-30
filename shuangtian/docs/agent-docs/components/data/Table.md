@@ -23,7 +23,7 @@ auto w = std::make_unique<st::ui::Table>();
 
 **可读写**：`columns` · `rows` · `row_height` · `zebra` · `show_header` · `scroll` · `max_scroll` · `scroll_y` · `max_scroll_y` · `selected_row` · `selected_accent_width` · `value` · `first_visible` · `visible_rows`
 
-**只读**（能 `get`，`set` 不生效）：`column_widths` · `lane_inset`
+**只读**（能 `get`，`set` 不生效）：`column_widths` · `lane_inset` · `dangling_edges` · `dangling_rects` · `vscroll_thumb` · `dragging_scrollbar`
 
 > 只列组件自己声明的属性；`id` / `visible` / `x` / `width` / `background` 这类**通用属性**由 `Element` 统一提供，任何组件都能读写（见 `overview/properties.md`）。
 

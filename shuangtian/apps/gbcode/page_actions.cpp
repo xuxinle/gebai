@@ -1273,6 +1273,60 @@ void CodeEditorPage::load_active_text() {
   /// 记着同一个坑：实测崩点就在渲染期/派发期的同步 git 读）。
   /// 所以回调只置 `git_log_page_wanted_`，读在这里落地。
   void CodeEditorPage::ensure_git_log_page() {
+    // —— 点悬空箭头：一路加载到目标提交出现 ——
+    //
+    // 为何要多拉几页而不是只一页：`--date-order` 会把拓扑上的父子拉开几百条
+    //（实测本仓 `8d30ae69` 在第 31 条，它的第一个父在第 **427** 条）。
+    // 只拉一页的话用户点完箭头还得再等十几轮。
+    //
+    // 上限 `kMaxJumpPages`：真找不到（比如目标已被删除/不在当前范围）时
+    // 不能无限拉——那会把整个历史读进内存并把界面卡住。
+    if (!git_log_target_hash_.empty() && !git_log_paging_) {
+      const std::string target = git_log_target_hash_;
+      const auto found = [this, &target] {
+        return std::any_of(git_log_.begin(), git_log_.end(),
+                           [&target](const gbcode::LogEntry& entry) {
+                             return entry.hash == target;
+                           });
+      };
+      if (found()) {
+        git_log_target_hash_.clear();
+        git_log_page_wanted_ = false;
+      } else if (!git_log_has_more_ || workspace_.empty()) {
+        git_log_target_hash_.clear();
+        status_.set("未找到提交 " + target.substr(0, 8) + "（可能已不在当前范围内）");
+      } else {
+        git_log_paging_ = true;
+        constexpr std::size_t kMaxJumpPages = 40;   // 40 × 300 = 12000 条
+        for (std::size_t page_index = 0; page_index < kMaxJumpPages; ++page_index) {
+          gbcode::LogPage page = gbcode::read_log_page(workspace_, git_log_ref_, git_log_.size(),
+                                                      gbcode::kLogPageRows);
+          if (page.log.empty()) {
+            git_log_has_more_ = false;
+            break;
+          }
+          git_log_.insert(git_log_.end(), std::make_move_iterator(page.log.begin()),
+                          std::make_move_iterator(page.log.end()));
+          git_log_has_more_ = page.has_more;
+          if (found() || !git_log_has_more_) break;
+        }
+        git_log_paging_ = false;
+        git_log_page_wanted_ = false;
+        git_revision_.set(git_revision_.value() + 1);
+        if (found()) {
+          // 选中并滚到它——这才是“点子箭头后看到了那条分支”的完整体验。
+          git_selected_hash_ = target;
+          git_log_scroll_to_hash_ = target;
+          status_.set(std::format("已加载到提交 {}（共 {} 条）", target.substr(0, 8),
+                                  git_log_.size()));
+        } else {
+          status_.set("未找到提交 " + target.substr(0, 8));
+        }
+        git_log_target_hash_.clear();
+        return;
+      }
+    }
+
     if (!git_log_page_wanted_ || git_log_paging_ || !git_log_has_more_) return;
     if (workspace_.empty()) return;
     git_log_page_wanted_ = false;

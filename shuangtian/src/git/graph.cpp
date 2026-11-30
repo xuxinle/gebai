@@ -115,10 +115,15 @@ void GraphBuilder::append(std::span<const Commit> commits) {
     // ② 落边：两种来源
     //
     // ① 之前挂着“等着本提交”的边（子在上、父在下——主情形）。
+    //
+    // 这些边是**汇合边**（`branch = false`）：每个子都曾向本提交伸出一条边，
+    // 现在本提交到了，它们一起落地。绘制端应当让它们**商在父附近**才拐——
+    // 那样多支在同一行汇集，而不会在目标道上并行一段。
     if (const auto waiting = pending_of_.find(commit.hash); waiting != pending_of_.end()) {
       for (const PendingEdge& edge : waiting->second) {
         graph_.edges.push_back(GraphEdge{.from_row = edge.from_row, .from_lane = edge.from_lane,
-                                        .to_row = row, .to_lane = lane});
+                                        .to_row = row, .to_lane = lane,
+                                        .branch = edge.branch});
       }
       pending_of_.erase(waiting);
     }
@@ -128,27 +133,48 @@ void GraphBuilder::append(std::span<const Commit> commits) {
     // `--date-order` 保证“父不在子之前”，但不保证“父一定在子之后的所有行”——
     // 别的分支的更新提交可以把父推到更上面。不在这里直接落边，那些边会被
     // 当作“被页边界截断”默默丢掉（症状：图上少了几条分支线，而数据完全正确）。
-    for (const std::string& parent : commit.parents) {
+    //
+    // ⚠ 这里必须只算**第 2 个及以后的父**：第 1 个父是“同一条时间线的延续”，
+    // 不是分叉。旧写法把第 1 个父也算进来，于是主干上每条反向边都被标成“分叉”，
+    // 绘制端会把它早拐——而它其实是主干本身（不该离开自己的道）。
+    //
+    // 第 1 个父若已在上方（反向边），它的边在下面 ③ 里单独落（标为 `branch=false`）。
+    for (std::size_t index = 1; index < commit.parents.size(); ++index) {
+      const std::string& parent = commit.parents[index];
       const auto seen = seen_.find(parent);
       if (seen == seen_.end()) continue;
       const std::size_t parent_row = seen->second;
       const std::size_t parent_lane = graph_.nodes[parent_row].lane;
       graph_.edges.push_back(GraphEdge{.from_row = row, .from_lane = lane,
-                                      .to_row = parent_row, .to_lane = parent_lane});
+                                      .to_row = parent_row, .to_lane = parent_lane,
+                                      .branch = true});   // 侧支：分叉
     }
 
     // ③ 第一个父提交：**继承本道**（同一条时间线）。
     //
-    // 父已经在上面（反向边，已在 ② 落过边）时**不再登记挂起**：那条边永远不会
-    // 落地（父的行已经过去），而 `wait_on` 还会把本道挂到一个永不到来的 hash 上
-    //——那会让泳道“卡在一个不会再变的等待上”，后续分叉挤到不相关的道。
+    // 父已经在上面（反向边）时：**不登记挂起**（那条边永远不会落地），但要
+    // **直接落边**——否则主干在“父被时间序推到上面”时会丢线。
+    // 它标 `branch = false`：主干延续不是分叉，绘制端让它留在自己的道上。
     const bool first_parent_ahead =
         !commit.parents.empty() && seen_.contains(commit.parents.front());
-    if (!commit.parents.empty() && !first_parent_ahead) {
+    if (!commit.parents.empty() && first_parent_ahead) {
+      // 用 `find` 而不是 `.at()`：仓库纪律禁 `.at`（容器键缺失即抛异常，
+      // 而本框架无通用异常边界）。上一行 `contains` 已保证存在，但两道判断
+      // 之间若有人改了顺序就会抛；`find` + 空检查是零代价的安全写法。
+      const auto parent_seen = seen_.find(commit.parents.front());
+      if (parent_seen == seen_.end()) continue;
+      const std::size_t parent_row = parent_seen->second;
+      graph_.edges.push_back(GraphEdge{.from_row = row,
+                                      .from_lane = lane,
+                                      .to_row = parent_row,
+                                      .to_lane = graph_.nodes[parent_row].lane,
+                                      .branch = false});
+    } else if (!commit.parents.empty()) {
       wait_on(lane, commit.parents.front());
-      pending_of_[commit.parents.front()].push_back(PendingEdge{.from_row = row,
-                                                                .from_lane = lane});
-    } else if (commit.parents.empty()) {
+      // 主干延续：**不是分叉**（晚拐，留在自己道上）。
+      pending_of_[commit.parents.front()].push_back(
+          PendingEdge{.from_row = row, .from_lane = lane, .lane = lane, .branch = false});
+    } else {
       release_lane(lane);   // 根提交：道到此为止
     }
 
@@ -157,11 +183,33 @@ void GraphBuilder::append(std::span<const Commit> commits) {
       if (seen_.contains(commit.parents[index])) continue;
       const std::size_t side = acquire_lane();
       wait_on(side, commit.parents[index]);
-      pending_of_[commit.parents[index]].push_back(PendingEdge{.from_row = row,
-                                                              .from_lane = lane});
+      // 侧支：**分叉边**（绘制端早拐）。标记必须随挂起边走，
+      // 不能等到落边时再猜（那时它和汇合边长得一模一样）。
+      pending_of_[commit.parents[index]].push_back(PendingEdge{
+          .from_row = row, .from_lane = lane, .lane = side, .branch = true});
     }
   }
   recompute_lane_count();
+}
+
+auto GraphBuilder::dangling() const -> std::vector<DanglingEdge> {
+  std::vector<DanglingEdge> result;
+  result.reserve(pending_of_.size());
+  for (const auto& [hash, edges] : pending_of_) {
+    for (const PendingEdge& edge : edges) {
+      result.push_back(DanglingEdge{.from_row = edge.from_row,
+                                    .from_lane = edge.from_lane,
+                                    .lane = edge.lane,
+                                    .to_hash = hash,
+                                    .branch = edge.branch});
+    }
+  }
+  // 按起点行升序：绘制端从顶往下画，“谁先出发”就决定了线的先后关系。
+  std::sort(result.begin(), result.end(), [](const DanglingEdge& left, const DanglingEdge& right) {
+    if (left.from_row != right.from_row) return left.from_row < right.from_row;
+    return left.lane < right.lane;
+  });
+  return result;
 }
 
 auto GraphBuilder::drop_dangling() -> std::size_t {

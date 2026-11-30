@@ -900,6 +900,20 @@ b.set_label(std::format("{}{}  {}  {}", tag.annotated ? "⚑" : "  ", tag.name,
       // ⑤ 选中与激活
       log.set_selected_hash(git_selected_hash_);
       log.set_on_activate([this](const gbcode::LogEntry& commit) { show_commit(commit); });
+      // 悬空箭头：目标父提交在当前页之外（`--date-order` 会把它排到几百条之后）。
+      // 点击就把那个提交**加载进来并滚到它**——不要求用户先滚过那几百条。
+      log.set_on_dangling_activate([this](const std::string& hash) {
+        status_.set("正在加载提交 " + hash.substr(0, 8) + " …");
+        git_log_target_hash_ = hash;   // 由 `ensure_git_log_page` 在帧首消费
+        git_log_page_wanted_ = true;
+      });
+      // 上一步加载完成后“选中 + 滚到它”。**在这里做**（而不是在取数的那个
+      // 函数里）：此时行高与视口高已就绪，`set_scroll_offset_y` 才不会被夹成 0。
+      if (!git_log_scroll_to_hash_.empty()) {
+        if (log.reveal_hash(git_log_scroll_to_hash_)) {
+          git_log_scroll_to_hash_.clear();
+        }
+      }
     }, {.grow = true, .id = "git-log-host"});
     // 给 e2e 用的断言面：当前可见行区间（“表格真的在显示数据”而非空壳）。
     (void)text(c, [this] {

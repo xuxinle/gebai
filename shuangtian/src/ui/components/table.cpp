@@ -123,8 +123,7 @@ auto Table::cell_tone(std::size_t row, std::size_t column) const -> CellTone {
 
 void Table::set_graph(std::vector<GraphNodeSpec> nodes, std::vector<GraphEdgeSpec> edges) {
   graph_nodes_ = std::move(nodes);
-  graph_edges_ = std::move(edges);
-  // 泳道带占宽 = 道数（`lane_inset` 读它）。
+  graph_edges_ = std::move(edges);  // 泳道带占宽 = 道数（`lane_inset` 读它）。
   std::size_t widest = 0;
   for (const GraphNodeSpec& node : graph_nodes_) widest = std::max(widest, node.lane + 1U);
   for (const GraphEdgeSpec& edge : graph_edges_) {
@@ -134,10 +133,96 @@ void Table::set_graph(std::vector<GraphNodeSpec> nodes, std::vector<GraphEdgeSpe
   mark_layout_dirty();
 }
 
+void Table::set_dangling_edges(std::vector<GraphDanglingSpec> edges) {
+  graph_dangling_ = std::move(edges);
+  // 悬空边的道号参与带宽计算（`lane_inset` 读 `lane_count_`）——
+  // 不把它们算进来，右侧那条支线会被画到泳道带外面去。
+  std::size_t widest = lane_count_;
+  for (const GraphDanglingSpec& edge : graph_dangling_) {
+    widest = std::max({widest, edge.from_lane + 1U, edge.lane + 1U});
+  }
+  lane_count_ = widest;
+  mark_layout_dirty();
+  mark_dirty();
+}
+
+void Table::set_on_dangling_activate(std::function<void(const std::string&)> callback) {
+  on_dangling_activate_ = std::move(callback);
+}
+
+auto Table::dangling_rect(const GraphDanglingSpec& edge) const noexcept -> math::Rect {
+  if (edge.from_row >= rows_.size()) return math::Rect{};
+  const math::Rect row_box = row_rect(edge.from_row);
+  if (row_box.height <= 0.0f) return math::Rect{};
+  const GraphMetrics metrics = graph_metrics();
+  if (metrics.lane_pitch <= 0.0f) return math::Rect{};
+  // ⚠ 道的中心 x 公式必须与绘制端**逐字一致**：
+  // `band_x = bounds_.x + kLaneBandPadding`，道心 = `band_x + pitch × lane`。
+  //
+  // 踩过的错：用 `bounds_.x + lane_inset()` 当作带起点——`lane_inset` 是
+  // **整条带的宽度**（不是起始偏移），于是命中区被推到文字列上，
+  // 结果是“箭头看得见、怎么点都落在文字上”（调了一天）。
+  const float cx = bounds_.x + kLaneBandPadding +
+                   metrics.lane_pitch * static_cast<float>(edge.lane);
+  const float tip_y = row_box.y + row_box.height * 1.4f;
+  // 可点区域：箭头周围一个方框，边长 = 道间距（最小 20px）。
+  //
+  // 为何比箭头本身大：箭头只有 6~8px，要求精确点中一个 8px 的十字不合理；
+  // 而扩大后不会误盖相邻道（道间距 ≥ 12px，方框取半间距）。
+  const float half = std::max(10.0f, metrics.lane_pitch * 0.5f);
+  return math::Rect{cx - half, tip_y - half, half * 2.0f, half * 2.0f};
+}
+
+auto Table::dangling_at(const math::Point& point) const noexcept -> std::optional<std::size_t> {
+  for (std::size_t index = 0; index < graph_dangling_.size(); ++index) {
+    const math::Rect box = dangling_rect(graph_dangling_[index]);
+    if (box.width > 0.0f && box.contains(point)) return index;
+  }
+  return std::nullopt;
+}
+
+auto Table::in_vscroll_track(const math::Point& point) const noexcept -> bool {
+  if (max_scroll_y() <= 0.0f || bounds_.width <= 24.0f) return false;
+  // 滑轨是贴右缘的一整条竖条（与滑块同宽）。上下边界取表体（表头之下）。
+  const float left = bounds_.right() - kScrollBarHeight - 2.0f;
+  const float right = bounds_.right();
+  return point.x >= left && point.x <= right && point.y >= bounds_.y + header_height() &&
+         point.y <= bounds_.bottom();
+}
+
+auto Table::vscroll_thumb_rect() const noexcept -> math::Rect {
+  const float limit_y = max_scroll_y();
+  if (limit_y <= 0.0f || bounds_.width <= 24.0f) return math::Rect{};
+  const float content = row_height_ * static_cast<float>(rows_.size());
+  const float viewport = std::max(1.0f, bounds_.height - header_height());
+  const float ratio = std::clamp(viewport / std::max(content, 1.0f), 0.0f, 1.0f);
+  const float thumb = std::max(24.0f, viewport * ratio);
+  const float travel = std::max(0.0f, viewport - thumb);
+  const float progress = scroll_offset_y_ / limit_y;
+  return math::Rect{bounds_.right() - kScrollBarHeight - 2.0f,
+                    bounds_.y + header_height() + travel * progress, kScrollBarHeight, thumb};
+}
+
+void Table::apply_vscroll_pointer(float pointer_y) {
+  const float limit_y = max_scroll_y();
+  if (limit_y <= 0.0f) return;
+  const float content = row_height_ * static_cast<float>(rows_.size());
+  const float viewport = std::max(1.0f, bounds_.height - header_height());
+  const float ratio = std::clamp(viewport / std::max(content, 1.0f), 0.0f, 1.0f);
+  const float thumb = std::max(24.0f, viewport * ratio);
+  const float travel = std::max(0.0f, viewport - thumb);
+  // 轨道起点 = 表体顶（表头之下）；滑轨总长 = 视口高。
+  const float track_top = bounds_.y + header_height();
+  const float grabbed = pointer_y - scrollbar_grab_ - track_top;
+  const float progress = travel <= 0.0f ? 0.0f : std::clamp(grabbed / travel, 0.0f, 1.0f);
+  set_scroll_offset_y(progress * limit_y);
+}
+
 void Table::clear_graph() {
-  if (graph_nodes_.empty() && graph_edges_.empty()) return;
+  if (graph_nodes_.empty() && graph_edges_.empty() && graph_dangling_.empty()) return;
   graph_nodes_.clear();
   graph_edges_.clear();
+  graph_dangling_.clear();
   lane_count_ = 0;
   mark_layout_dirty();
 }
@@ -295,42 +380,124 @@ void Table::paint_node_edge_graph(raster::Surface& canvas, const Palette& colors
     const float end_stub = std::min(span * 0.25F, row_height_now * metrics.curve_stub_rows);
     const float bend = std::min(std::max(0.0F, span - end_stub),
                                 row_height_now * metrics.curve_bend_rows);
-    // 拐点：**贴父提交侧**（从子出发先沿本道下行，只在父那一行内换道）。
+    // 拐点位置：**按边的语义定**（分叉早拐、汇合晚拐）。
     //
-    // ## 为何选这个方向
+    // ## 为何不能用“哪种统一更好”的思路
     //
-    // 边的 `from` 是**子提交**、`to` 是**父提交**；拐点贴父侧让每条边在自己
-    // 的道里走完全程，到父那一行才换道，于是同一父下的多条边各自在自己的
-    // 道里下行，不会挤在同一条道上并行。
+    // 两种边的最优拐点**相反**，因为它们要避免的是两种不同的并行：
     //
-    // ## 已排除的两个方向（都出图对比过，不要重试）
+    // | 边 | 产生处 | 早拐会怎样 | 晚拐会怎样 |
+    // |---|---|---|---|
+    // | **分叉**（`branch`） | 合并提交的第 2+ 个父 | ✅ 侧支立刻离开主干，干净 | ❌ 侧支贴着主干走一段，两条线并排 |
+    // | **汇合**（`!branch`） | 某个父被多个子等待 | ❌ 拐进目标道后长距离并行 | ✅ 多支在父那一行汇集 |
     //
-    // 1. **拐点贴子侧**（旧实现）：多条边拐进同一个目标道后在那条道上并行
-    //    很长一段（实测 `(0,0)→(3,1)` 在 lane0 走了 2.5 行）。
-    // 2. **按起点行排名把拐点阶梯错开**：横段确实不重叠了，但**横穿变长**
-    //    ——起点远的边横段要跨越好几条竖线，整张图成了一张缠绕的网，
-    //    比“横段压在同一行”更零。截图对比过（用 LANCZOS 放大 5×）。
+    // 因此**必须知道这条边是哪一种**（`GraphEdgeSpec::branch` 由 `st::git` 标好），
+    // 统一成任何一边都会弄坏另一半——前几轮就是这样来回摆的。
+    //
+    // ## 已排除的做法（都出图对比过，不要重试）
+    //
+    // · 按“起点道/目标道有几个同源边”猜拥挤度：猜不准（`(1,2)→(4,0)` 看着像分叉、
+    //   实为汇合）。
+    // · 按起点行排名把拐点阶梯错开：横段不重叠了，但横穿变长，整张图成缠绕的网。
     const float bend_here = bend;
-    const float bend_end = to_y - direction * end_stub;
-    const float bend_start = bend_end - direction * bend_here;
+    float bend_end = 0.0F;
+    float bend_start = 0.0F;
+    if (edge.branch) {
+      // 分叉：离开子节点后立刻拐走（早拐），把主干道腾出来。
+      bend_end = from_y + direction * (end_stub + bend_here);
+      bend_start = from_y + direction * end_stub;
+    } else {
+      // 汇合 / 主干：沿本道走到底，只在父那一行内拐（晚拐）。
+      bend_end = to_y - direction * end_stub;
+      bend_start = bend_end - direction * bend_here;
+    }
     // 对称手柄：不对称会在末端出现折角（实测过 0.38/0.04，黄线走水平后突然下折）。
     const float handle = bend_here * metrics.curve_handle_ratio;
     math::Path line;
     line.move_to(math::Point{from_x, from_y});
-    // ① 起点侧：**长竖直线段**（一直沿本道走到弯段起点）。
-    //
-    // 当跨度很短（相邻行换道）时 `bend_start` 会非常接近 `from_y`，
-    // 这段就退化成“几乎不存在”——曲线铺满整条边，与旧观感一致。
+    // ① 起点侧竖直线段（分叉时它很短，汇合时它是整条边的大部分）。
     line.line_to(math::Point{from_x, bend_start});
-    // ② 弯曲段（在父侧那一个行距内完成）。
+    // ② 弯曲段。
     if (bend > 0.01F) {
       line.cubic_to(math::Point{from_x, bend_start + direction * handle},
                     math::Point{to_x, bend_end - direction * handle},
                     math::Point{to_x, bend_end});
     }
-    // ③ 终点侧：短竖直线段，垂直落进父节点。
+    // ③ 终点侧：竖直线段，垂直落进父节点。
+    //
+    // 分叉时它是整条边的剩余部分（沿新道下行）；汇合时它很短（只穿过节点半径）。
     line.line_to(math::Point{to_x, to_y});
     canvas.stroke_path(line, paint, lane_width,
+                       raster::StrokeStyle{raster::LineCap::Round, raster::LineJoin::Round});
+  }
+
+  // ── 第一遍之补：悬空边（终点还没加载）──
+  //
+  // 画成“从起点往下延伸一段 + 箭头”。为何必须画：
+  // `--date-order` 会把拓扑上的父子拉开几百条（实测本仓 `8d30ae69` 的第一个父
+  // 排在第 427 条），而在那之前这条边只是在 `pending_of_` 里挂着——**图上看不见**，
+  // 用户看到的就是“合并提交只有一条出线，另一条线丢了”。
+  //
+  // 箭头朝下的含义是“这条分支的历史还在下面”（不是“这里就是历史尽头”）。
+  // 它的长度取半个行高：够看到箭头，又不至于占满下一行而与真实连线混淆。
+  for (const GraphDanglingSpec& edge : graph_dangling_) {
+    if (edge.from_row >= rows_.size()) continue;
+    const bool hovered =
+        hovered_dangling_.has_value() && &edge == &graph_dangling_[*hovered_dangling_];
+    const std::size_t color_lane = std::max(edge.from_lane, edge.lane);
+    // 悬停时**提亮**：在主题色上混 35% 白。
+    // 为何不用“只放大不变色”：深色主题下放大 2px 很难察觉；亮度差一眼就能看见。
+    math::Color color = Table::lane_color(color_lane, colors);
+    if (hovered) {
+      color = math::Color{static_cast<std::uint8_t>(std::min(255, static_cast<int>(color.r) + 70)),
+                          static_cast<std::uint8_t>(std::min(255, static_cast<int>(color.g) + 70)),
+                          static_cast<std::uint8_t>(std::min(255, static_cast<int>(color.b) + 70)),
+                          color.a};
+    }
+    const raster::Paint paint = raster::Paint::solid(color);
+    const math::Rect row_box = row_rect(edge.from_row);
+    if (row_box.height <= 0.0f) continue;
+    // 几何一律走 `dangling_rect`：那里与命中测试是**同一个公式**。
+    const math::Rect hit_box = dangling_rect(edge);
+    if (hit_box.width <= 0.0f) continue;
+    // 悬停时把线宽与箭头都放大一档（“可以点”的第二个信号）。
+    const float line_w = hovered ? lane_width * 1.5f : lane_width;
+    const float from_x = lane_x(edge.from_lane);
+    const float to_x = lane_x(edge.lane);
+    const float from_y = row_box.y + row_box.height * 0.5f;
+    const float tip_y = row_box.y + row_box.height * 1.4f;
+    if (tip_y <= clip_top || from_y >= clip_bottom) continue;
+    if (std::max(from_x, to_x) >= clip_right || std::min(from_x, to_x) <= clip_left) continue;
+
+    math::Path line;
+    line.move_to(math::Point{from_x, from_y});
+    // 同道：直接向下；跳道：先在起点侧拐到目标道，再向下。
+    //
+    // 为何这里可以拐得干脆（不像实体边要分早晚）：悬空边没有终点行，
+    // 也就没有“多支在同一点汇集”的问题——尽早拐到目标道反而能让下游的
+    // 线各就各位（那个道就是它将来落地时要走的道）。
+    if (edge.from_lane != edge.lane) {
+      const float bend = row_box.height * 0.45f;
+      const float handle = bend * metrics.curve_handle_ratio;
+      line.cubic_to(math::Point{from_x, from_y + handle}, math::Point{to_x, tip_y - bend - handle},
+                    math::Point{to_x, tip_y - bend});
+      line.line_to(math::Point{to_x, tip_y});
+    } else {
+      line.line_to(math::Point{to_x, tip_y});
+    }
+    canvas.stroke_path(line, paint, line_w,
+                       raster::StrokeStyle{raster::LineCap::Butt, raster::LineJoin::Round});
+    // 箭头：两条短斜线（朝下）。
+    //
+    // 为何不用三角面填充：在 2px 线宽下，实心三角与两条斜线在像素上几乎一样，
+    // 而斜面实现少一个绘制图元、也不用处理“三角形在源坐标里怎么算”。
+    // 悬停时同样放大（与线宽同比例）。
+    const float arrow = std::max(3.0f, line_w * 1.6f);
+    math::Path head;
+    head.move_to(math::Point{to_x - arrow, tip_y - arrow});
+    head.line_to(math::Point{to_x, tip_y});
+    head.line_to(math::Point{to_x + arrow, tip_y - arrow});
+    canvas.stroke_path(head, paint, line_w,
                        raster::StrokeStyle{raster::LineCap::Round, raster::LineJoin::Round});
   }
 
@@ -986,19 +1153,16 @@ void Table::paint_content(const RenderContext& context, raster::Surface& canvas)
   }
 
   // 纵向滚动指示（贴右缘，与横向同一套口径）。
+  //
   // 为何必须有：表里有几百行时，“现在看到的是全部还是前几行”只能靠它回答；
   // 缺了就只能观察到“最后一行的日期被截了一半”（那是不对的，但很难归因）。
-  const float limit_y = max_scroll_y();
-  if (limit_y > 0.0f && bounds_.width > 24.0f) {
-    const float content = row_height_ * static_cast<float>(rows_.size());
-    const float viewport = std::max(1.0f, bounds_.height - header_height());
-    const float ratio = std::clamp(viewport / std::max(content, 1.0f), 0.0f, 1.0f);
-    const float thumb = std::max(24.0f, viewport * ratio);
-    const float travel = std::max(0.0f, viewport - thumb);
-    const float progress = scroll_offset_y_ / limit_y;
-    const math::Rect bar{bounds_.right() - kScrollBarHeight - 2.0f,
-                         bounds_.y + header_height() + travel * progress, kScrollBarHeight, thumb};
-    fill_round_rect(canvas, bar, kScrollBarHeight * 0.5f, colors.border_strong);
+  //
+  // ⚠ 几何走 `vscroll_thumb_rect()`：拖拽命中用的是同一个函数——
+  // 两边各算一套就会“看得见滑块却拖不动”。
+  if (const math::Rect bar = vscroll_thumb_rect(); bar.width > 0.0f) {
+    const bool active = dragging_scrollbar_ || hovered_on_scrollbar_;
+    fill_round_rect(canvas, bar, kScrollBarHeight * 0.5f,
+                    active ? colors.text_faint : colors.border_strong);
   }
 
   canvas.pop_clip();   // 回到 clip_depth_in（守卫兼底）
@@ -1008,6 +1172,41 @@ auto Table::on_event(const RenderContext& context, Event& event) -> bool {
   (void)context;
   switch (event.kind) {
     case EventKind::MouseMove: {
+      // 拖动滚动条时，**优先处理滑动**（不再走悬停逻辑）。
+      // 否则拖到一半时 hover 会把行高亮切来切去（视觉上是噪声）。
+      if (dragging_scrollbar_) {
+        apply_vscroll_pointer(event.position.y);
+        return true;
+      }
+      // **悬空箭头的悬停反馈**（2026-11-30）。
+      //
+      // 为何必须有：箭头是一个“看起来像装饰、实际能点”的物件。没有悬停反馈时
+      // 用户根本不知道它可以点（实测反馈：“箭头没有悬浮反馈，点击也没有反应”
+      //——其实点击是生效的，只是看不出来）。
+      //
+      // 反馈形式：箭头**变大 + 变亮**。为何不用光标形状：框架层的光标只在
+      // 组件级（`set_mouse_cursor`）生效，而这里需要“同一个小区域里不同光标”，
+      // 会与行悬停互相抢。视觉放大是无歧义的，也能被像素断言钉住。
+      const auto hit = dangling_at(event.position);
+      if (hit != hovered_dangling_) {
+        // 旧位置擦掉、新位置重画（两处都要标脏，否则残影）。
+        if (hovered_dangling_.has_value()) {
+          record_damage_rect(dangling_rect(graph_dangling_[*hovered_dangling_]));
+        }
+        hovered_dangling_ = hit;
+        if (hovered_dangling_.has_value()) {
+          record_damage_rect(dangling_rect(graph_dangling_[*hovered_dangling_]));
+        }
+        mark_dirty();
+      }
+      // 滚动条悬停提亮（“这里能拖”的提示）。
+      const bool on_bar = in_vscroll_track(event.position);
+      if (on_bar != hovered_on_scrollbar_) {
+        hovered_on_scrollbar_ = on_bar;
+        const math::Rect bar = vscroll_thumb_rect();
+        if (bar.width > 0.0f) record_damage_rect(bar);
+        mark_dirty();
+      }
       const std::size_t row = row_at(event.position);
       if (row != hovered_row_) {
         // 悬停只是两行高亮变化：按行上报（旧行去高亮 + 新行加高亮）。
@@ -1026,11 +1225,58 @@ auto Table::on_event(const RenderContext& context, Event& event) -> bool {
         hovered_row_ = kNoRow;
       }
       return false;
-    case EventKind::MouseDown:
+    case EventKind::MouseUp: {
+      // 拖拽收尾。**不要求指针在表内**：拖出表外再松手是常规操作
+      // （那正是“拖到最底”最自然的动作），若要求“在表内”就永远松不了手。
+      if (dragging_scrollbar_) {
+        dragging_scrollbar_ = false;
+        mark_dirty();
+        return true;
+      }
+      return false;
+    }
+    case EventKind::MouseDown: {
+      if (!bounds_.contains(event.position)) return false;
+      // 拖动竖向滚动条（2026-11-30）。
+      //
+      // ⚠ 为何必须有：旧实现只**画**了滚动条，`on_event` 里一字未提——
+      // 于是它看起来是个滑块，却拖不动（用户原话：“这个滑块不能拖动”）。
+      // 这比“没有滚动条”更让人恼：后者让人去用滚轮，前者让人以为界面卡了。
+      if (in_vscroll_track(event.position)) {
+        const math::Rect bar = vscroll_thumb_rect();
+        dragging_scrollbar_ = true;
+        if (bar.width > 0.0f && event.position.y >= bar.y && event.position.y <= bar.bottom()) {
+          // 按在滑块上：“抓住”那个相对位置，拖动时保持——否则滑块会跳到指针处。
+          scrollbar_grab_ = event.position.y - bar.y;
+        } else {
+          // 按在轨道空白处：直接跳到那里（指针居中于滑块）。
+          scrollbar_grab_ = bar.width > 0.0f ? bar.height * 0.5f : 0.0f;
+          apply_vscroll_pointer(event.position.y);
+        }
+        mark_dirty();
+        return true;
+      }
       return bounds_.contains(event.position);
+    }
     case EventKind::Click:
     case EventKind::DoubleClick:
     case EventKind::TripleClick: {
+      // 滚动条上的点击/双击都不能落到行上（否则拖完松手会顺带选中一行）。
+      if (in_vscroll_track(event.position)) {
+        event.handled = true;
+        return true;
+      }
+      // 先判**悬空箭头**：它在行内（那行的下半部分），若先按行处理就永远点不到。
+      //
+      // ⚠ 命中测试与绘制必须**同源**（都走 `dangling_rect`）：
+      // 两边各算一套公式，迟早漂移成“看得见箭头却点不中”，而那种缺陷不报错。
+      if (on_dangling_activate_) {
+        if (const auto hit = dangling_at(event.position); hit.has_value()) {
+          on_dangling_activate_(graph_dangling_[*hit].to_hash);
+          event.handled = true;
+          return true;
+        }
+      }
       const std::size_t row = row_at(event.position);
       if (row == kNoRow) return false;  // 表头 / 空白区不视为行点击
       if (on_row_click_) on_row_click_(row);
@@ -1134,7 +1380,29 @@ auto Table::get_property(std::string_view name) const -> std::optional<std::stri
   // 实际列宽（`arrange` 后有效）：自动化验证“窄容器里到底谁让位了”靠它——
   // 只看截图只能看到“被截了”，看不出是哪一列被压。
   if (name == "column_widths") return column_widths_text();
-  if (name == "lane_inset") return std::format("{}", lane_inset());
+      if (name == "lane_inset") return std::format("{}", lane_inset());
+    // 悬空箭头条数：自动化断言“合并的另一条线有没有被画出来”靠它——
+    // 截图能看出“有一根线”，但数不出“到底几条”。
+    if (name == "dangling_edges") return std::format("{}", graph_dangling_.size());
+    // 滚动条滑块矩形 `x,y,w,h`（拖拽验证靠它：猜坐标必错）。
+    if (name == "vscroll_thumb") {
+      const math::Rect bar = vscroll_thumb_rect();
+      return std::format("{},{},{},{}", static_cast<double>(bar.x), static_cast<double>(bar.y),
+                         static_cast<double>(bar.width), static_cast<double>(bar.height));
+    }
+    if (name == "dragging_scrollbar") return dragging_scrollbar_ ? std::string(kFlagTrue) : std::string("false");
+  // 悬空箭头的**可点区域**（x,y,w,h）：调试/自动化用——
+  // “看得见箭头却点不中”这类问题只能靠它定位（猜坐标必错）。
+  if (name == "dangling_rects") {
+    std::string out;
+    for (const GraphDanglingSpec& edge : graph_dangling_) {
+      const math::Rect box = dangling_rect(edge);
+      out += std::format("{}:{:.1f},{:.1f},{:.1f},{:.1f} ", edge.to_hash.substr(0, 8),
+                         static_cast<double>(box.x), static_cast<double>(box.y),
+                         static_cast<double>(box.width), static_cast<double>(box.height));
+    }
+    return out;
+  }
   if (name == "row_height") return std::format("{}", row_height_);
   if (name == "selected_accent_width") return std::format("{}", selected_accent_width_);
   if (name == "zebra") return std::string(zebra_ ? kFlagTrue : "false");
@@ -1271,7 +1539,9 @@ auto Table::property_schema() const -> std::span<const PropertyDesc> {
 
 /// 只读属性（不进 `property_names()`：那张表是“可读写”契约，`get` 在两处都查）。
 auto Table::readonly_property_names() const -> std::vector<std::string_view> {
-  return Element::with_universal_readonly({"column_widths", "lane_inset"});
+      return Element::with_universal_readonly({"column_widths", "lane_inset", "dangling_edges",
+                                             "dangling_rects", "vscroll_thumb",
+                                             "dragging_scrollbar"});
 }
 
 auto Table::invoke_action(std::string_view action, std::string_view argument) -> bool {

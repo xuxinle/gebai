@@ -257,6 +257,33 @@ ST_TEST(git_commit_has_more_is_exact) {
   ST_CHECK(all.commits.size() > tiny.commits.size());
 }
 
+/// **stash 不得进入提交日志**（2026-11-29）：`--all` 会带上 `refs/stash`，
+/// 而 stash 是个 merge 提交（父 = 当时 HEAD + 当时 index），于是日志里会凭空
+/// 冒出**两行**：`WIP on master: …` 与 `index on master: …`。
+///
+/// 用户看到的就是“一个 stash 怎么变成了两条提交”；而它同时把泳道图撑开
+/// （实测本仓：4 道 → 2 道，全因这两行凭空多两条线）。
+///
+/// 判据直接对 `subject` 查：带 `WIP on ` / `index on ` 前缀的只能是 stash。
+/// 不依赖“本仓当前有没有 stash”（那种用例在别人的机器上会变成空转）。
+ST_TEST(git_commit_log_excludes_stash_entries) {
+  const st::git::CommitPage page = st::git::read_commit_page(".", {.limit = 500});
+  if (page.commits.empty()) {
+    st::log::out("[git] 不是 git 仓库或没有提交，跳过\n");
+    return;
+  }
+  std::size_t stash_like = 0;
+  for (const st::git::Commit& commit : page.commits) {
+    // stash 自动生成的 subject 固定是这两个前缀（git 自己的格式，不随语言变）。
+    if (commit.subject.starts_with("WIP on ") || commit.subject.starts_with("index on ")) {
+      ++stash_like;
+      st::log::out("[git] 日志里混入了 stash 条目：{} {}\n", commit.short_hash, commit.subject);
+    }
+  }
+  st::log::out("[git] 前 {} 条里的 stash 条目数={}\n", page.commits.size(), stash_like);
+  ST_CHECK_EQ(stash_like, static_cast<std::size_t>(0));
+}
+
 /// 反向边：手工喂一个「父排在子之上」的序列，图里必须出现 `to_row < from_row` 的边，
 /// 且 `downward()` 如实报 false（绘制端据此选方向）。
 ST_TEST(git_graph_allows_upward_edges) {

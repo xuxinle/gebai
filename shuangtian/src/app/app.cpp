@@ -2250,6 +2250,28 @@ auto Application::start() -> Status {
       return backend_ptr->set_clipboard_text(text).has_value();
     });
 
+    // 运行时显示缩放（DPI）：标题栏主题弹窗底部的“显示缩放”区经 `host_set_device_scale`
+    // 走到这里。
+    //
+    // ## 为何接在 `Application` 而不是各应用
+    //
+    // DPI 是**窗口级**状态（进程只有一个绘制面），而控件只是它的遥控器。
+    // 做成“应用各接一次”的回调形态，实测就是`gallery` 接了、其余应用全没接，
+    // 同一个弹窗在多数应用里“有控件、拖了没反应”。接在这里 = 一次到位。
+    //
+    // 三项能力：
+    // - `supported`：无头后端没有“运行时改缩放”的真绘制面（重新上屏靠
+    //   swapchain 尺寸跟踪），控件应当置灰；
+    // - `getter`：回读**实际值**（后端可能拒绝/修正请求，拿请求值写界面就是
+    //   “说已到 2x、实际还是 1.5x”）；
+    // - `setter`：走 `set_device_scale` 而不是直接调后端——它一并完成超采样、
+    //   视口同步与全树标脏。
+    Application* self = this;
+    root_.set_device_scale_providers(
+        [backend_ptr]() -> bool { return !backend_ptr->headless(); },
+        [self]() -> float { return self->device_scale(); },
+        [self](float scale) -> bool { return self->set_device_scale(scale).has_value(); });
+
     // 原生子窗口嵌入：同样只装 provider。
     //
     // **不支持的后端什么都不做**（`supports_child_view()` 为 false 时组件自

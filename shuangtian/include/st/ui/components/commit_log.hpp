@@ -179,8 +179,32 @@ class CommitLog : public Table {
     on_activate_ = std::move(callback);
   }
 
+  /// **点子悬空箭头**时的回调：参数是目标父提交的 hash。
+  ///
+  /// 用途：那个父提交不在当前已加载范围（`--date-order` 会把它排到几百条
+  /// 之后），点击就把它所在的那一页加载出来。
+  void set_on_dangling_activate(std::function<void(const std::string&)> callback) {
+    on_dangling_activate_ = callback;   // 先拷一份：下一行要 move 给 Table
+    // 转给 `Table`：命中测试与悬空箭头的几何在绘图层，两处必须是**同一个回调**
+    // （否则“画出来的箭头”与“能点中的区域”是两份实现，迟早错位）。
+    //
+    // ⚠ `std::move(callback)` 只能有一次：旧写法两行都 move，第一行搬完后
+    // `callback` 已是空 std::function，`Table` 拿到的是**空回调**——
+    // 症状是“箭头画出来了、怎么点都没反应”，而且不报错。
+    Table::set_on_dangling_activate(std::move(callback));
+  }
+
   /// 按 hash 找**可见行号**（找不到/被过滤返回 `std::nullopt`）。
   [[nodiscard]] auto row_of_hash(const std::string& hash) const -> std::optional<std::size_t>;
+
+  /// 把指定提交**选中并滚到可见**（找不到返回 false）。
+  ///
+  /// 用途：点悬空箭头后“已加载到目标提交”——光加载不够，用户还得自己
+  /// 滚几百行去找它。这里把“加载 + 定位”一次做完。
+  ///
+  /// 为何不用 `set_selected_row` 完成全部：滚动的几何基准是**行高与视口高**，
+  /// 而 `set_selected_row` 只改选中态。两个意图分开调，才能各自被单独验证。
+  auto reveal_hash(const std::string& hash) -> bool;
 
   // ── Element ──
   void apply_theme(const Theme& theme) override;
@@ -211,6 +235,8 @@ class CommitLog : public Table {
   std::function<void()> on_need_more_{};
   std::function<void(const std::string&)> on_selection_changed_{};
   std::function<void(const st::git::Commit&)> on_activate_{};
+  /// 点悬空箭头时上报目标父提交的 hash（调用方去加载它）。
+  std::function<void(const std::string&)> on_dangling_activate_{};
   /// 上次触发 `on_need_more` 时的行数（同一次“滚到底”只触发一次）。
   mutable std::size_t need_more_at_count_{0};
 };

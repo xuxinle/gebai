@@ -159,19 +159,86 @@ class Table : public Element {
     std::size_t lane{0};
   };
   /// 一条边：从（`from_row`, `from_lane`）到（`to_row`, `to_lane`）。
+///
+/// 同道边画竖线，跳道边画曲线——这是“换道”的唯一表达方式。
+struct GraphEdgeSpec {
+  std::size_t from_row{0};
+  std::size_t from_lane{0};
+  std::size_t to_row{0};
+  std::size_t to_lane{0};
+  /// **分叉边**（合并提交的第 2+ 个父）：拐点贴**起点**（早拐）。
   ///
-  /// 同道边画竖线，跳道边画曲线——这是“换道”的唯一表达方式。
-  struct GraphEdgeSpec {
-    std::size_t from_row{0};
-    std::size_t from_lane{0};
-    std::size_t to_row{0};
-    std::size_t to_lane{0};
-  };
-  /// 设行首连线图的**节点与边**（坐标全用“行号 / 道号”，不涉像素）。
+  /// `false` = 汇合边 / 主干延续：拐点贴**终点**（晚拐）。
   ///
-  /// 不变式（绘制端假定，调用方负责）：① 边从**小行号指向大行号**（子 → 父）；
-  /// ② 两个端点都在 `nodes` 里（越界的边会被裁掉，表现为“线断一截”）。
-  void set_graph(std::vector<GraphNodeSpec> nodes, std::vector<GraphEdgeSpec> edges);
+  /// 为何要让调用方告诉绘制端：两者最优拐点**相反**——分叉的侧支应立刻离开
+  /// 主干道（否则两条线在主干上并行）；汇合的多支应商在父那一行才拐
+  /// （否则在目标道上并行）。而绘制端只看两端坐标**猜不出来**。
+  bool branch{false};
+};
+
+/// 一条**悬空边**：起点在表里、终点（父提交）还没加载到。
+///
+/// ## 为何需要它
+///
+/// `--date-order` 严格按提交时间排，拓扑上的父子可能被拉开几百条：
+/// 实测 `8d30ae69`（第 31 条）的第一个父排在第 **427** 条。在那之前这条边
+/// 一直挂着、**图上什么都不画**——用户看到的就是“合并提交只有一条出线，
+/// 另一条线丢了”。
+///
+/// 正确表达：从起点画一根**向下延伸的短线 + 箭头**，表示“这条分支还在下面”；
+/// 它的 `to_hash` 让调用方可以实现“点箭头就加载到对应提交”。
+struct GraphDanglingSpec {
+  std::size_t from_row{0};
+  std::size_t from_lane{0};
+  /// 目标道（这条支线要去的道）。
+  std::size_t lane{0};
+  /// 目标提交 hash（点击回调拿它定位）。
+  std::string to_hash{};
+  bool branch{false};
+};
+/// 设行首连线图的**节点与边**（坐标全用“行号 / 道号”，不涉像素）。
+///
+/// 不变式（绘制端假定，调用方负责）：① 边从**小行号指向大行号**（子 → 父）；
+/// ② 两个端点都在 `nodes` 里（越界的边会被裁掉，表现为“线断一截”）。
+void set_graph(std::vector<GraphNodeSpec> nodes, std::vector<GraphEdgeSpec> edges);
+
+/// 设**悬空边**（端点尚未加载的边）。它们画成带箭头的短线，可点击。
+///
+/// 与 `set_graph` 分开而不是混进 `GraphEdgeSpec`：后者假定两端都在 `nodes` 里
+/// （绘制端的裁剪与行高计算都建立在这个前提上），而悬空边**没有终点行**。
+void set_dangling_edges(std::vector<GraphDanglingSpec> edges);
+  /// 点击悬空箭头时回调（参数是 `GraphDanglingSpec::to_hash`）。
+  void set_on_dangling_activate(std::function<void(const std::string&)> callback);
+  /// 悬空边条数（自动化断言用：“合并的另一条线有没有被画出来”）。
+  [[nodiscard]] auto dangling_count() const noexcept -> std::size_t { return graph_dangling_.size(); }
+  /// 悬空边清单（只读；测试/诊断用）。
+  [[nodiscard]] auto dangling_edges() const noexcept -> const std::vector<GraphDanglingSpec>& {
+    return graph_dangling_;
+  }
+
+  /// 一条悬空箭头的**可点击区域**（绘制与命中**同源**）。
+  ///
+  /// 为何抽成一个函数：绘制端画在 `tip_y`、命中判在另一个公式——两边一旦漂移，
+  /// 就会“看得见箭头却点不中”（这类缺陷不报错，极难查）。同源就没有这个可能。
+  [[nodiscard]] auto dangling_rect(const GraphDanglingSpec& edge) const noexcept -> math::Rect;
+  /// 某坐标下的悬空箭头下标（无则 `nullopt`）。
+  [[nodiscard]] auto dangling_at(const math::Point& point) const noexcept
+      -> std::optional<std::size_t>;
+
+  /// 竖向滚动条的**滑块矩形**（无滚动条时为空矩形）。
+  ///
+  /// 绘制与拖拽命中都读它：两边各算一套，就会“看得见滑块却拖不动”
+  /// （同一类缺陷在悬空箭头上已踩过一次）。
+  [[nodiscard]] auto vscroll_thumb_rect() const noexcept -> math::Rect;
+  /// 按指针 y 定位滑块（拖拽时用；已扣除“抓住点”的相对偏移）。
+  void apply_vscroll_pointer(float pointer_y);
+  /// 是否正在拖滚动条（自动化断言用）。
+  [[nodiscard]] auto dragging_scrollbar() const noexcept -> bool { return dragging_scrollbar_; }
+  /// 某个坐标是否落在滚动条的**轨道**里（滑块 + 上下两侧）。
+  ///
+  /// 为何不是只判滑块：点在轨道空白处应该“跳到那里”（ScrollView 也是如此），
+  /// 而那样就要求整个轨道列都能接收按下。
+  [[nodiscard]] auto in_vscroll_track(const math::Point& point) const noexcept -> bool;
   void clear_graph();
 
   // ── 泳道图几何（可被测试直接引用）──
@@ -497,6 +564,20 @@ class Table : public Element {
    /// 行首连线图：**节点-边**（`set_graph`）。空 = 不画泳道图。
    std::vector<GraphNodeSpec> graph_nodes_{};
   std::vector<GraphEdgeSpec> graph_edges_{};
+  /// 悬空边（终点还没加载）：画带箭头的短线，可点击加载。
+  std::vector<GraphDanglingSpec> graph_dangling_{};
+  /// 当前悬停的悬空箭头下标（`nullopt` = 没悬停在箭头上）。
+  ///
+  /// 它驱动箭头的**放大/变亮**：没有它，用户看不出“这个小箭头能点”。
+  std::optional<std::size_t> hovered_dangling_{};
+  /// 正在拖竖向滚动条。
+  bool dragging_scrollbar_{false};
+  /// 按下时“抓住滑块内部”的偏移（保持相对位置不变，否则滑块会跳到指针处）。
+  float scrollbar_grab_{0.0f};
+  /// 鼠标悬在滚动条上（绘制时提亮，也是“这里能拖”的提示）。
+  bool hovered_on_scrollbar_{false};
+  /// 点了悬空箭头时上报目标 hash。
+  std::function<void(const std::string&)> on_dangling_activate_{};
   /// 泳道图用到的最大道号 + 1（`set_graph` 时算好；`lane_inset` 读它）。
   ///
   /// ⚠ 旧字段叫 `lane_columns_`（= 道数 × 2），那个 2 来自早期字符网格度量
