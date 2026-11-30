@@ -1144,7 +1144,7 @@ clawd 同类），都是靠“抽帧发现画面空了”才定位。
 
 ## P1
 
-- [ ] **`st check --no-pch` 不生效：编译命令仍带 `-include prefix.hpp`**（2026-11-29）
+- [x] **`st check --no-pch` 不生效：编译命令仍带 `-include prefix.hpp`**（2026-11-29 已修）
 
   **现象**：`st check --force --no-pch --verbose` 打印的编译命令里仍有
   `-include prefix.hpp`，于是 `src/ui/components/theme_picker.cpp` 缺 `<format>`
@@ -1166,7 +1166,26 @@ clawd 同类），都是靠“抽帧发现画面空了”才定位。
 
   **当前绕过**：用 `st lint` 的 L21 规则 + `tools/std_include_audit.py` 做静态检查，
   不依赖编译路径。
+
 
+  **修复（2026-11-29）**：真因不在 `compile_units`（那段一直对），而在
+  **`tools/stpm/main.cpp` 的 `command_check` 自己手写了一份选项组装、整段漏掉 `use_pch`**，
+  于是保持 `BuildOptions` 默认值 `true`。定位方式：在 `compile_units` 里临时打
+  `[DBG] use_pch=?`，跑 `st check --force --no-pch` 看到 `use_pch=true`。
+
+  修法（结构层）：抽出 `apply_common_options()`，`build` 与 `check` 共用，漏接在结构上不可能；
+  顺带补上 `check` 另外漏的 `auto_prune`/`extra_defines`/`extra_include_dirs`。
+
+  **顺带修的第二个真缺陷**：`stats.pch_used = options.use_pch` 是同义反复（回显开关而非实际使用）。
+  实测：把 `if (options.use_pch)` 改成 `if (false && ...)` 后回显值不变、测试照绿——那条断言什么也没守住。
+  改成由 `compile_units` 回填 `pch.has_value()`。
+
+  验证（含对照）：`--no-pch` 抓到 5 个 `'format' is not a member of 'std'`；
+  带 PCH 抓到 0 个（对照排除了"本来编不过"）。回归见 `tests/pkg_check_test.cpp` 两条用例；
+  逆向验证：把 `pch_used` 改回 `options.use_pch` 立刻变红。
+
+  **教训**：选项集在两个 command 之间各写一份时，漏接是**静默的**——选项有默认值，
+  漏接 = 静默用默认值，没有编译错误、没有运行时警告。
 - [x] **标准库头必须自给（缺 `<format>` 靠 PCH 掩盖）**（2026-11-29 已修）
 
   **缺陷**：`theme_picker.cpp` / `detail_cache.cpp` 用了 `std::format` 却没

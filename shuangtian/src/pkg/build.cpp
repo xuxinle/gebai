@@ -1167,7 +1167,8 @@ struct LanguageFlags {
                                  const std::vector<std::string>& profile_flags_list,
                                  const ResolvedToolchain& toolchain,
                                  const FrameworkFlags* framework_flags, std::size_t& rebuilt,
-                                 std::vector<std::string>* out_checked = nullptr)
+                                 std::vector<std::string>* out_checked = nullptr,
+                                 bool* out_pch_used = nullptr)
     -> Result<std::size_t> {
   // 编译器在工具链解析阶段已经定下（路径 + 族 + 环境），这里只做非空校验：
   // 重复探测会多花时间，还可能因为环境变化给出与链接阶段不同的答案。
@@ -1244,7 +1245,17 @@ struct LanguageFlags {
       pch = ensure_pch(compiler_path, flags, include_dirs, pch_directory, pch_header);
     }
   }
-  const PchContext* pch_ptr = pch.has_value() ? &*pch : nullptr;
+  // ## `pch_used` 必须**如实**反映"真的用上了 PCH"（2026-11-29 修）
+  //
+  // 原先它直接回显 `options.use_pch`——那是**同义反复**：开关说 true 就报 true，
+  // 哪怕 `ensure_pch` 失败/头找不到/被 `if (false && ...)` 绕过，报出来的仍是 true。
+  // 实测确认过：把 `if (options.use_pch)` 改成 `if (false && options.use_pch)`
+  // 后，回显值不变，测试照绿——**这条断言什么也没守住**。
+  //
+  // 现在报的是"`pch` 这个 optional 真的有值"（即 `ensure_pch` 真的产出了一个可用的
+  // `.gch` 且后面每单元都会带上它）。这才是调用方想知道的、可被逆向验证的事实。
+  if (out_pch_used != nullptr) *out_pch_used = pch.has_value();
+const PchContext* pch_ptr = pch.has_value() ? &*pch : nullptr;
 
 
 
@@ -3821,9 +3832,11 @@ auto build(const Manifest& manifest, const BuildOptions& options) -> Result<Buil
   // check 模式：收集本次实际查过（哈希变化/首次）的单元源路径，用于状态写回。
   std::vector<std::string> checked_sources;
   const std::int64_t compile_start = time::now_ns();
+  bool pch_used_out = false;   // 由 `compile_units` 如实回填（见该函数同名注释）
   auto compiled = compile_units(effective, options, units, *flags, *toolchain,
                                 framework_flags.has_value() ? &*framework_flags : nullptr, rebuilt,
-                                options.check_only ? &checked_sources : nullptr);
+                                options.check_only ? &checked_sources : nullptr,
+                                &pch_used_out);
   if (!compiled) return forward_error(compiled.error());
   const std::int64_t compile_ms = (time::now_ns() - compile_start) / 1'000'000;
 
@@ -3848,7 +3861,7 @@ auto build(const Manifest& manifest, const BuildOptions& options) -> Result<Buil
     check_stats.workers_large = plan.jobs_large;
     check_stats.memory_budget_mb = plan.budget_mb;
     check_stats.concurrency_reason = plan.reason;
-    check_stats.pch_used = options.use_pch;        // 检查模式现在也消费 PCH（同编译器）
+    check_stats.pch_used = pch_used_out;   // 如实：真的产出了 .gch 才算
     // 增量状态写回：本次查过的单元更新哈希，跳过的保持旧记录（合并写）。
     // 编译失败（compile_units 返回 error）不会走到这里——状态永远只记录“查过且通过”。
     if (!checked_sources.empty()) {
@@ -3885,7 +3898,7 @@ auto build(const Manifest& manifest, const BuildOptions& options) -> Result<Buil
     stats.memory_budget_mb = plan.budget_mb;
     stats.concurrency_reason = plan.reason;
   }
-  stats.pch_used = options.use_pch;
+  stats.pch_used = pch_used_out;
   stats.elapsed_ms = (time::now_ns() - start_ns) / 1'000'000;
 
   if (options.target.empty()) {

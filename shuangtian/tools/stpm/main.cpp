@@ -375,32 +375,35 @@ auto command_rebuild(const Arguments& arguments) -> int {
   return 0;
 }
 
-auto command_build(const Arguments& arguments) -> int {
-  auto manifest = load_manifest(arguments);
-  if (!manifest) {
-    std::fprintf(stderr, "错误: %s\n", manifest.error().to_string().c_str());
-    return 1;
-  }
+/// 把**与命令无关**的构建选项从参数搬到 `BuildOptions`。
+///
+/// ## 这个函数存在的唯一理由：防止"某个 command 漏接某个选项"
+///
+/// 真实事故（2026-11-29）：`command_check` 自己手写了一份选项组装，漏掉了
+/// `use_pch`，于是 `st check --no-pch` 的编译命令里**照样有** `-include prefix.hpp`
+/// ——PCH 一直生效，而文档说它被关了。
+///
+/// 这个 bug 的形态值得记住：**它是静默的**。选项有默认值，漏接 = 静默用默认值，
+/// 没有编译错误、没有运行时警告，只有"你以为的配置"和"实际配置"不一致。
+/// 而 `--no-pch` 的用途恰恰是排查 PCH 相关问题——它不生效意味着那类排查
+/// 一直在自欺（你以为关了，于是"PCH 无关"的结论全不成立）。
+///
+/// 所以这里把"参数 → 选项"集中一处：两个 command 调同一个函数，
+/// **漏接在结构上不可能**（新增选项时只改这里）。
+///
+/// 不在本函数里的三类，因为它们**与命令语义相关**：
+/// - `check_only` / `force`：检查与构建的增量语义不同
+/// - `jobs` 的默认值：检查是纯 CPU（无写盘/无链接），构建要按内存预算推导
+/// - `target` 的默认来源：build 取位置参数，check 取 `--target`
+[[nodiscard]] auto apply_common_options(const Arguments& arguments) -> st::pkg::BuildOptions {
   st::pkg::BuildOptions options;
-  // 默认 dev（快速迭代档：-O1 兼顾编译速度与运行帧率）——与 README「日常开发/无头验证用」
-  // 一致；此前默认 debug（-O0），跑得慢且与示例构建产出不同档。
   options.profile = arguments.get("profile", "dev");
-  options.target = arguments.positional.empty() ? std::string{} : arguments.positional.front();
-  // 交叉编译：--toolchain=<名>（命中 st.pkg 的 toolchains 段）
   options.toolchain = arguments.get("toolchain", "");
-  // 命令行宏（可重复）：`st build xiaobai --define 'XIAOBAI_MODEL="deepseek-v4.1-flash"'`
-  // 用途：构建“配置已预置”的产物，而不把部署参数写进仓库里的 st.pkg。
+  options.verbose = arguments.has("verbose") || arguments.has("v");
+  // 命令行宏与额外包含路径：构建与检查必须看到**同一份源码视图**，
+  // 否则"构建能过、检查说不过"（或反过来）都毫无意义。
   options.extra_defines = arguments.all("define");
   options.extra_include_dirs = arguments.all("include");
-  options.verbose = arguments.has("verbose") || arguments.has("v");
-  options.force = arguments.has("force");
-  const auto jobs = arguments.number_any({"j", "jobs"}, 0.0);
-  options.jobs = jobs > 0.0 ? static_cast<std::size_t>(jobs) : 0;
-  // 0 = 自动：按内存预算推导（见 `pkg/memory.hpp`）；显式给出则完全接管
-  const auto jobs_large = arguments.number("jobs-large", 0.0);
-  options.jobs_large = jobs_large > 0.0 ? static_cast<std::size_t>(jobs_large) : 0;
-  const auto max_memory = arguments.number("max-memory", 0.0);
-  options.max_memory_mb = max_memory > 0.0 ? static_cast<std::uint64_t>(max_memory) : 0;
   // PCH 默认**开**（`--no-pch` 关）。
   //
   // 历史提醒（别再走回头路）：2026-11-22 曾因“PCH 净损失 13%”把它默认关掉——
@@ -419,6 +422,26 @@ auto command_build(const Arguments& arguments) -> int {
   // 默认会顺带刷新过期的测试二进制（只构建、不运行）；`--no-tests` 关掉它。
   // 理由见 `BuildOptions::no_tests`：拿旧测试二进制做结论是 AI 迭代链上最贵的失误。
   options.no_tests = arguments.has("no-tests");
+  return options;
+}
+
+auto command_build(const Arguments& arguments) -> int {
+  auto manifest = load_manifest(arguments);
+  if (!manifest) {
+    std::fprintf(stderr, "错误: %s\n", manifest.error().to_string().c_str());
+    return 1;
+  }
+  // 与 `st check` 共用同一份选项组装（漏接在结构上不可能，见该函数的长注释）。
+  st::pkg::BuildOptions options = apply_common_options(arguments);
+  options.target = arguments.positional.empty() ? std::string{} : arguments.positional.front();
+  options.force = arguments.has("force");
+  const auto jobs = arguments.number_any({"j", "jobs"}, 0.0);
+  options.jobs = jobs > 0.0 ? static_cast<std::size_t>(jobs) : 0;
+  // 0 = 自动：按内存预算推导（见 `pkg/memory.hpp`）；显式给出则完全接管
+  const auto jobs_large = arguments.number("jobs-large", 0.0);
+  options.jobs_large = jobs_large > 0.0 ? static_cast<std::size_t>(jobs_large) : 0;
+  const auto max_memory = arguments.number("max-memory", 0.0);
+  options.max_memory_mb = max_memory > 0.0 ? static_cast<std::uint64_t>(max_memory) : 0;
 
   const std::int64_t start = st::time::now_ns();
   auto stats = st::pkg::build(*manifest, options);
@@ -894,11 +917,10 @@ auto command_check(const Arguments& arguments) -> int {
     std::fprintf(stderr, "错误: %s\n", manifest.error().to_string().c_str());
     return 1;
   }
-  st::pkg::BuildOptions options;
-  options.profile = arguments.get("profile", "dev");
+  // 与 `st build` 共用同一份选项组装。**这是本函数曾经漏接 `use_pch` 的根修**：
+  // 各写一份时，"漏一个字段"是静默的（选项有默认值，不报错只不生效）。
+  st::pkg::BuildOptions options = apply_common_options(arguments);
   options.target = arguments.get("target", "");
-  options.toolchain = arguments.get("toolchain", "");
-  options.verbose = arguments.has("verbose");
   options.check_only = true;               // ← 关键：同一段决策，不产出
   // `--force` = 全量检查（忽略增量状态；CI 兜底用）
   options.force = arguments.has("force");

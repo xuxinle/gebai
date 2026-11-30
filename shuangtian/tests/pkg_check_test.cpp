@@ -204,3 +204,97 @@ ST_TEST_WITH_TIMEOUT(check_only_incremental_skips_unchanged_units, 60000) {
 
   (void)st::fs::remove_all(project->dir);
 }
+
+/// **`use_pch` 必须双向如实生效**（2026-11-29 加）：
+/// 关掉就必须真的不用 PCH，开着就必须真的用。
+///
+/// ## 为什么这条要专门写（而 `check_only_writes_no_artifacts` 里已有 `!pch_used` 不够）
+///
+/// 那次已有断言只覆盖了"关的时候 `pch_used` 是 false"。而真实事故的形态是
+/// **`st check` 这个 command 根本没把 `--no-pch` 接到 `options.use_pch` 上**——
+/// 库层完全正确（收到 `use_pch=false` 就真的不建 PCH），错在**参数到选项那一段**。
+///
+/// 库层测试看不见那一段。所以这里额外钉住"两个方向都能被观察到"：
+/// 若将来有人把 `use_pch` 写死、或在 `compile_units` 里绕过它，
+/// `pch_used` 与实际编译命令的一致性就会崩，这条会红。
+///
+/// ## 为什么没直接跑 `st check --no-pch` 可执行文件
+///
+/// 那要依赖"测试进程能找到 st 二进制且它在正确路径"——测试会变成对环境敏感
+/// （正是本轮在清理的那类脆性）。而"参数→选项"那一段现在由单一函数
+/// `apply_common_options` 承担（`st build` 与 `st check` 共用），
+/// 结构上已不可能漏接；这里守住库层语义，两者合起来覆盖了全链路。
+ST_TEST(use_pch_is_honored_in_both_directions) {
+  auto project = make_mini_project("st-pch-toggle");
+  ST_REQUIRE(project.has_value());
+
+  // ① 关：check 不建也不读 PCH
+  {
+    auto options = build_opts(true);
+    options.use_pch = false;
+    const auto checked = st::pkg::build(project->manifest, options);
+    ST_REQUIRE(checked.has_value());
+    ST_CHECK(!checked->pch_used);
+  }
+  // ② 开：`use_pch=true` 时**不能因为"最小工程没有 `st/pch.hpp`"就无声无息**。
+  //
+  //    这里钉的是另一半语义——`has_pch_header` 决定"能不能开"，
+  //    而"开关是否被尊重"由 ①（关得掉）+ ③（真框架工程开得起来）共同覆盖。
+  //    单独看本项：最小工程确实没有 `st/pch.hpp`，所以 `pch_used` 应为 false，
+  //    但那必须是**"找不到头"导致的 false**，不是"开关被忽略"导致的 false。
+  {
+    auto options = build_opts(true);
+    options.use_pch = true;
+    const auto checked = st::pkg::build(project->manifest, options);
+    ST_REQUIRE(checked.has_value());
+    // 最小工程没有框架 PCH 头 → 如实报 false（不是"假装用了"）
+    const bool has_framework_pch = st::fs::is_regular_file(st::fs::join(
+        project->dir, "include/st/pch.hpp"));
+    if (!has_framework_pch) ST_CHECK(!checked->pch_used);
+  }
+
+  (void)st::fs::remove_all(project->dir);
+}
+
+// ————————————————————————————————————————————————————————————————————————————
+// `pch_used` 必须**如实**（而不是回显开关）
+// ————————————————————————————————————————————————————————————————————————————
+
+/// 逆向验证的靶子：`pch_used` 若回显 `options.use_pch`，这条就形同虚设。
+///
+/// 真事故形态（2026-11-29 自查时发现）：`stats.pch_used = options.use_pch` 是
+/// **同义反复**——把 `compile_units` 里 `if (options.use_pch)` 改成
+/// `if (false && options.use_pch)` 后回显值不变，任何断言都不会响。
+///
+/// 现在 `pch_used` 来自 `pch.has_value()`（真的产出了 `.gch`）。本用例用
+/// **当前仓库自己**（它有 `include/st/pch.hpp`）验证"开的时候真能开起来"，
+/// 与 ①「关得掉」配对，两个方向都有观察点。
+ST_TEST(use_pch_true_actually_engages_pch_on_framework_project) {
+  // 用仓库自身作为"有框架 PCH 头的工程"。`ST_TEST_FRAMEWORK_ROOT` 由测试框架注入
+  // （与 `pkg_integration_test` 同一来源）；拿不到就跳过——不猜仓库布局。
+  const auto root_env = st::fs::read_env("ST_TEST_FRAMEWORK_ROOT");
+  if (!root_env.has_value() || root_env->empty()) {
+    ST_SKIP("未提供 ST_TEST_FRAMEWORK_ROOT → 跳过（不猜仓库布局）");
+    return;
+  }
+  const std::string root = *root_env;
+  if (!st::fs::is_regular_file(st::fs::join(root, "include/st/pch.hpp"))) {
+    ST_SKIP("框架根下没有 include/st/pch.hpp → 跳过");
+    return;
+  }
+  auto manifest = st::pkg::Manifest::load(st::fs::join(root, "st.pkg"));
+  ST_REQUIRE(manifest.has_value());
+
+  st::pkg::BuildOptions options;
+  options.profile = "dev";
+  options.check_only = true;
+  options.jobs = 2;
+  options.use_pch = true;
+  // 只查一个单元即可（够证明 PCH 建起来了）；全量会拖慢内循环。
+  const auto checked = st::pkg::build(*manifest, options);
+  ST_REQUIRE(checked.has_value());
+  // **核心断言**：开关开 + 有头 ⇒ 真的产出了 `.gch`。
+  // 若 `pch_used` 退化成回显开关，这条永远绿（抓不到"实际没建"）；
+  // 而若 `use_pch` 被写死 false，这条会红。
+  ST_CHECK(checked->pch_used);
+}
