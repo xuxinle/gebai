@@ -47,6 +47,28 @@ summary: 自研工具链 stpm；内容哈希增量判定；三档 profile；测�
 - `st build <target>` **不链测试二进制**：改了共享头（尤其带尺寸的 `inline constexpr`）后只跑
   `st build`，旧测试二进制会按旧尺寸链接，运行期崩而编译期零告警。**改共享头后用 `st test` 验证。**
 
+### 独立工程也能跑单元测试（与框架同一条命令）
+
+引用 `framework` 的独立工程只要在 `st.pkg` 里写两项，`st test` 就完整可用
+（引擎、断言宏、过滤、分片、JUnit、退出码全部与框架自己一致）：
+
+```jsonc
+{ "sources": [],
+  "tests": ["tests/*_test.cpp"],
+  "include_dirs": ["src"],
+  "targets": { "app": { "kind": "executable", "sources": ["src/*.cpp"] } } }
+```
+
+- **`tests`**：用例源的 glob，与框架自己的 `tests/*_test.cpp` 走同一个 runner。
+- **`include_dirs` 要含 `src`**：用例在 `tests/`、实现在 `src/`，不在同一个目录。
+- **库源从哪里取**：顶层 `sources` 非空就用它；**为空时回退到目标级 `targets.*.sources`**——
+  这正是 `st init` 生成的形态（顶层空、代码全在目标里）。两条排除项：`src/test/`、`tools/`、
+  以及 **`main.cpp`**（测试二进制自带 runner 的 `main`，两个会撞）。
+- **退出码与框架口径一致**：失败用例数 / 125 = 构建或链接失败 / **126 = 什么都没验证**
+  （过滤未命中，或一个用例都没注册——后者不静默退 0）。
+- `st init` 生成的工程已自带 `tests/` 与两条示例用例（`src/greeting.*` 是被测样本），
+  开箱 `st test` 就能跑。
+
 ## lint
 
 `st lint` 扫禁用特性（CONVENTIONS §2）与头文件纪律等硬红线。新增规则时可用 `--rules` 列出规则名

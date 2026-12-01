@@ -323,6 +323,32 @@ class UiRoot : public HostFocus {
     return clipboard_write_provider_ != nullptr;
   }
 
+  // ── 剪贴板图片（2026-12-01 补齐）──
+  //
+  // 与文本侧同一套 provider 手法：`UiRoot` 不认识 `shell::Backend`，只持
+  // `std::function`。读失败返回**空 vector**（同文本侧“降级为空串”）：
+  // 组件只需知道“没拿到图”，具体原因在后端侧上报日志。
+  //
+  // 为何不回 `Result`：`HostFocus` 是组件层接口，不该把 `shell` 的错误码体系
+  // 带进 UI 层。
+  [[nodiscard]] auto host_clipboard_image_png() -> std::vector<std::uint8_t> override {
+    return clipboard_image_provider_ ? clipboard_image_provider_() : std::vector<std::uint8_t>{};
+  }
+  auto host_set_clipboard_image_png(std::span<const std::uint8_t> png) -> bool override {
+    return clipboard_image_write_provider_ ? clipboard_image_write_provider_(png) : false;
+  }
+  void set_clipboard_image_provider(std::function<std::vector<std::uint8_t>()> provider) {
+    clipboard_image_provider_ = std::move(provider);
+  }
+  void set_clipboard_image_write_provider(
+      std::function<bool(std::span<const std::uint8_t>)> provider) {
+    clipboard_image_write_provider_ = std::move(provider);
+  }
+  /// 宿主**有没有**读剪贴板图片的能力（与文本侧分开问）。
+  [[nodiscard]] auto clipboard_image_available() const noexcept -> bool {
+    return clipboard_image_provider_ != nullptr;
+  }
+
   // ── 原生子窗口嵌入：转给 provider（`Application` 装的）──
   //
   // 与剪贴板同一手法：`UiRoot` 不认识 `shell::Backend`，只持三个
@@ -896,6 +922,9 @@ class UiRoot : public HostFocus {
   std::function<std::string()> clipboard_provider_{};
   /// 剪贴板**写** provider（`set_clipboard_write_provider` 装入；空 = 无写能力）。
   std::function<bool(std::string_view)> clipboard_write_provider_{};
+  /// 剪贴板**图片**读/写 provider（空 = 无图能力；见 `host_clipboard_image_png`）。
+  std::function<std::vector<std::uint8_t>()> clipboard_image_provider_{};
+  std::function<bool(std::span<const std::uint8_t>)> clipboard_image_write_provider_{};
   /// 运行时显示缩放 provider（`set_device_scale_providers` 装入；空 = 该能力不可用）。
   std::function<bool()> scale_supported_{};
   std::function<float()> scale_getter_{};

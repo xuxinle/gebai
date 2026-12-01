@@ -233,6 +233,26 @@ enum class EventKind : std::uint8_t {
   /// 元素上（高亮不灭、手型光标被带出窗口）。后端检测到离开后发本事件，
   /// 由 UiRoot 统一收尾。
   WindowLeave,
+  /// **文件拖放**（从资源管理器/桌面把文件拖进窗口）：`paths` = 被拖入的**绝对路径**列表。
+  ///
+  /// ## 为何是一条独立事件而不是「鼠标 + 一个全局待取队列」
+  ///
+  /// 拖放的“落点”必须能参与**逐元素命中**：用户把图拖到某个卡片上，只有那张卡片
+  /// 该接。若做成全局队列（“取一次最近拖入的文件”），每个遇到的元素都得自己问
+  /// 一次“这该给我吗”——而那需要每个元素都知道全局布局，做不到。
+  ///
+  /// ## 位置信息
+  ///
+  /// `position` 是**拖放时的指针位置**（客户区逻辑坐标）。合成器给的 drop 点
+  /// 就是用户松手那一点，所以它直接可以拿去 `hit_test`——这也是为什么
+  /// 拖放能被控制通道模拟（`input.drop_files` 带 x/y）。
+  ///
+  /// ## 为何 `paths` 在 Event 上而不是另建一个事件类型
+  ///
+  /// 事件结构已有 `text` / `key` / `position` 这些“按 kind 才有意义”的字段，
+  /// 沿用同一姿态（见 `Event::preedit_cursor` 的说明）。新建一个 union 会让
+  /// 所有 switch 都得改，而它们大多只关心 kind。
+  FileDrop,
   /// **输入法组合中**（IME preedit）。`text` = 预编辑串，`preedit_cursor` = 串内光标（码点偏移）。
   ///
   /// 为何不把预编辑当成 `TextInput` 直接插入文本：预编辑是**尚未确定**的内容——
@@ -338,6 +358,12 @@ struct Event {
   bool alt{false};
   bool meta{false};
   bool handled{false};
+  /// 被拖入的**绝对路径**列表（仅 `EventKind::FileDrop` 有意义）。
+  ///
+  /// 为何放在**末尾**：本结构是聚合体，大量调用点写 `Event{.kind = …}`（指定初始化），
+  /// 但 `control/server.cpp` 里有 `Event piece = event;` 的整份拷贝与若干
+  /// 按位置初始化的旧代码。追加字段不动既有语义。
+  std::vector<std::string> paths{};
 };
 
 /// 命中测试与绘制所需的渲染环境。
@@ -1299,6 +1325,24 @@ void clear_children();
   /// 组件层契约：只对**自己认识的键/事件**返回 true——未识别的组合键必须放行冒泡，
   /// 否则全局快捷键（如 Ctrl+S 保存）没有落点。
   virtual auto on_event(const RenderContext& context, Event& event) -> bool;
+
+  /// **文件拖放回调**（仅 `EventKind::FileDrop`）：`paths` = 被拖入的绝对路径。
+  ///
+  /// 返回 `true` = 已消费（冒泡停止）。与 `on_event` 的关系：`on_event` 是
+  /// **总入口**（所有事件都到这里），本回调是**拖放专用的便利口**——
+  /// 它被 `Element::on_event` 的默认实现转调，于是子类可以二者任选其一：
+  /// 想统一处理就覆 `on_event`，只关心拖放就装 `on_file_drop`。
+  ///
+  /// 为何不直接让调用方用 `on_event` 自己判：拖放是“把外部东西交给某个元素”
+  /// 的一件事，而 `on_event` 里多数组件的 switch 都没有这个 case（实测 49 个
+  /// 文件写 `case EventKind::`，没人会记得新加一个）——给一条专用通道才会被用上。
+  std::function<bool(std::span<const std::string>)> on_file_drop{};
+
+  /// 本元素是否**接受文件拖放**（供 UI 层把光标改成“可放”、以及让控制器
+  /// 知道该把拖放派给谁）。默认 false——绝大多数元素不该接。
+  [[nodiscard]] virtual auto accepts_file_drop() const noexcept -> bool {
+    return static_cast<bool>(on_file_drop);
+  }
 
   /// **文本可选中复制**（一个开关覆盖整类能力，与 `Text::set_selectable` 同语义）。
   ///

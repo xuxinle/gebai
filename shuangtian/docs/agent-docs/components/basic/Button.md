@@ -33,7 +33,7 @@ auto w = std::make_unique<st::ui::Button>();
 
 ## 头注释里的逐条取舍（读源码前先看这里）
 
-- 「为何用 `ui::Variant` 而不是自己一套（2026-11-10，词表统一）」— `include/st/ui/components/button.hpp:22`
+- 「为何用 `ui::Variant` 而不是自己一套（2026-11-10，词表统一）」— `include/st/ui/components/button.hpp:23`
 
 > 这些是**为什么这样做**的记录（多半是踩过的坑）。改行为之前逐条读，否则会重新踩一遍。
 

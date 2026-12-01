@@ -4582,6 +4582,84 @@ namespace {
 
 }  // namespace
 
+/// 测试二进制要链接的**工程自己的**库源（不含框架源、不含用例、不含 runner）。
+///
+/// ## 为何这条规则值得单独一个函数
+///
+/// 它只靠“测试链接能不能过”暴露，而链接失败的错误信息（一堆 `undefined symbol`）
+/// **完全指不到真因**。抽出来之后就能用单元测试钉它（`pkg_test_sources_test.cpp`）。
+///
+/// ## 规则
+///
+/// ① 清单**顶层** `sources`（框架自己就靠这一层）；
+/// ② 顶层**为空**时，才把 **目标级** `targets.*.sources` 也算——那是独立工程的
+///    默认形态（`"sources": []` + `targets.X.sources = ["src/*.cpp"]`，也是
+///    `st init` 生成的形态）。2026-12-01 修的真实缺口：按旧实现，那类工程的
+///    `st test` 会把自己的实现全部漏掉，链接期报 `undefined symbol`。
+///
+/// ## 为何目标级是“兜底”而不是“总是合并”
+///
+/// 框架自己的清单**两侧都写**：顶层是库（`src/**`），目标级是应用与探针
+/// （`apps/*/*.cpp` / `tools/*.cpp`）。把目标级也并进来，框架的测试二进制就会
+/// 把全部应用与探针都编进去——实测 23 个单元编译失败（探针引用已改名的 API）
+/// 且链接成两份 `main`。而独立工程恰好相反：顶层空、代码全在目标里。
+/// 所以判据是“**顶层有没有给出源**”：给了就信任它，没给才去目标级找。
+///
+/// 排除项（两种来源同口径）：
+/// - `src/test/` 与 `tools/`：那是框架自己的测试/工具，不属于被测应用；
+/// - **`main.cpp`**：测试二进制自带 runner 的 `main`，两个会在链接期撞成
+///   `multiple definition of main`。
+///
+/// 去重后的绝对路径（与 `source_files()` 同一口径：`glob` 展开的项对清单目录解析）。
+[[nodiscard]] auto collect_test_library_sources(const Manifest& manifest)
+    -> std::vector<std::string> {
+  std::vector<std::string> out;
+  std::set<std::string> seen;
+  // 排除判据用的是**相对清单目录**的路径：`source_files()` / `expand_glob()` 返回的是
+  // 绝对路径（`D:/x/src/test/a.cpp`），直接拿绝对路径 `starts_with("src/test/")`
+  // 永远为假——排除规则会静默失效。实测：那条用例一写就把这个抓出来了。
+  const auto should_skip = [&manifest](const std::string& absolute) {
+    const std::string relative = fs::relative_to(absolute, manifest.directory);
+    // `relative_to` 在“不在 base 下”时原样返回输入（= 绝对路径），
+    // 而 Windows 的盘符/大小写不一定与清单目录一致——所以**两种形态都试**。
+    for (const std::string* candidate : {&relative, &absolute}) {
+      if (candidate->starts_with("src/test/") || candidate->starts_with("tools/")) return true;
+    }
+    // 兼命中间形态：`/D:/x/tools/a.cpp`（Windows 反斜杠已由 `normalize` 统一）。
+    if (absolute.find("/src/test/") != std::string::npos ||
+        absolute.find("/tools/") != std::string::npos) {
+      return true;
+    }
+    if (fs::file_name(absolute) == "main.cpp") return true;
+    return false;
+  };
+  const auto add = [&out, &seen, &should_skip](const std::string& absolute) {
+    if (should_skip(absolute)) return;
+    if (seen.insert(absolute).second) out.push_back(absolute);
+  };
+  std::size_t top_level_count = 0;
+  if (auto sources = manifest.source_files(); sources) {
+    for (const std::string& source : *sources) {
+      // 计数在**过滤前**：顶层写了 `tools/*.cpp` 也算“顶层给过源”，
+      // 那时目标级不该再被合并（否则同一批工具会被另一种方式又拉进来）。
+      ++top_level_count;
+      add(source);
+    }
+  }
+  if (top_level_count > 0) return out;
+  for (const TargetSpec& target : manifest.targets) {
+    if (target.kind != "executable" && target.kind != "library") continue;
+    for (const std::string& pattern : target.sources) {
+      auto expanded = fs::expand_glob(manifest.directory, pattern);
+      if (!expanded) continue;   // 无效 glob：真错由 `st build` 报，这里不抢
+      for (const std::string& item : *expanded) {
+        add(fs::is_absolute(item) ? item : fs::join(manifest.directory, item));
+      }
+    }
+  }
+  return out;
+}
+
 /// 构建测试可执行（**只构建，不运行**），返回产物路径。
 ///
 /// ## 为什么单独抽出来
@@ -4643,11 +4721,12 @@ namespace {
   if (auto status = fs::create_directories(bin_dir); !status) return forward_error(status.error());
 
   // 测试可执行 = 库源（排除框架入口）+ 框架源 + 测试框架 + 用例
-  std::vector<std::string> library_sources;
-  for (const auto& source : *sources) {
-    if (source.starts_with("src/test/") || source.starts_with("tools/")) continue;
-    library_sources.push_back(source);
-  }
+  //
+  // 源集合的计算抽到 `collect_test_library_sources`（可单测）：那条规则
+  //（“目标级 sources 也要算进来”）是 2026-12-01 修的**真实缺口**，
+  // 而它只能靠“测试链接能不能过”暴露——不抽出来就只能靠一个几分钟的
+  // 集成用例去盯它。
+  std::vector<std::string> library_sources = collect_test_library_sources(manifest);
   // 测试框架（`src/test/*.cpp`，含 main）来自框架；无框架时是工程自己的
   const std::string runner_root = framework.has_value() ? framework->directory : manifest.directory;
   std::vector<std::string> runner_sources;

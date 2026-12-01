@@ -192,6 +192,17 @@ class Host {
   [[nodiscard]] virtual auto backend_name() const -> std::string_view = 0;
   [[nodiscard]] virtual auto headless() const -> bool = 0;
   [[nodiscard]] virtual auto viewport() const -> math::Size = 0;
+
+  // ── 全局热键（2026-12-01 补齐）──
+  //
+  // 与托盘点击同一姿态：宿主只报“能力位”与“已注册清单”，
+  // 而“按下”在无头下由控制通道**模拟**（`app.hotkey`）。
+  //
+  // 默认实现：不支持（真实平台的宿主若没接，就如实说没有）。
+  [[nodiscard]] virtual auto global_hotkey_supported() const -> bool { return false; }
+  [[nodiscard]] virtual auto registered_hotkeys() const -> std::vector<int> { return {}; }
+  /// 模拟一次热键按下；`false` = 未注册/不支持（不要假装成功）。
+  [[nodiscard]] virtual auto simulate_hotkey([[maybe_unused]] int id) -> bool { return false; }
   /// 逻辑尺寸（= viewport）；`viewport` 即逻辑像素，物理像素 = 逻辑 × device_scale。
   [[nodiscard]] virtual auto device_scale() const -> float = 0;
   /// **系统基准缩放**（桌面环境给的参考值；应用内切档不改它）。

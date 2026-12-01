@@ -19,9 +19,12 @@
 /// 本头**不认识 `Element` 的实现**（只用前置声明），因此它是纯契约层：
 /// `Element` 依赖它，它不依赖 `Element` 的任何细节。
 
+#include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "st/math/geometry.hpp"
 
@@ -105,6 +108,23 @@ class HostFocus {
   /// 与读侧对称地走窄接口：实现在 `UiRoot`→`Application`→backend
   ///（win32 真剪贴板 / headless 进程内模拟），headless 与有窗口行为一致。
   virtual auto host_set_clipboard_text([[maybe_unused]] std::string_view text) -> bool {
+    return false;
+  }
+
+  /// 读宿主剪贴板里的**图片**（PNG 字节；空 = 没有图片/不可用）。
+  ///
+  /// 【为何是 PNG 字节】尺寸/通道数/行序三个事实必须随像素一起过来：
+  /// 裸 RGBA 拼个 struct 就把「到底是谁的约定」留给了每个调用方，而预乘/直通
+  /// 搞混正是这类模块最常见的错误来源。PNG 是现成的自描述容器，
+  /// 而框架本来就有编解码器（`st::codec`，解出来统一是 RGBA8 非预乘）。
+  [[nodiscard]] virtual auto host_clipboard_image_png() -> std::vector<std::uint8_t> {
+    return {};
+  }
+
+  /// 写宿主剪贴板**图片**（PNG 字节）。`false` = 无宿主/写入失败。
+  /// 与文本写侧同一姿态：失败**不静默**（调用方要如实上报“复制图片失败”）。
+  virtual auto host_set_clipboard_image_png([[maybe_unused]] std::span<const std::uint8_t> png)
+      -> bool {
     return false;
   }
 

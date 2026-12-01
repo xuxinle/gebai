@@ -15,6 +15,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "st/core/error.hpp"
 #include "st/math/geometry.hpp"
@@ -23,6 +24,20 @@
 #include "st/ui/window_control.hpp"  // 窗框契约（WindowEdge / 缩放带）——定义在 ui 层，理由见该头文件
 
 namespace st::shell {
+
+/// 全局热键的修饰键集合。
+///
+/// 为何不复用 `ui::Event` 的四个 bool：`shell` 层不该依赖某个事件的形态，
+/// 而热键这套位是**平台 API 的直接映射**（`MOD_CONTROL` / `MOD_SHIFT` …）。
+struct HotkeyModifiers {
+  bool ctrl{false};
+  bool shift{false};
+  bool alt{false};
+  /// Windows 键 / Super 键（Linux 上的 Super）。
+  bool meta{false};
+
+  [[nodiscard]] auto any() const noexcept -> bool { return ctrl || shift || alt || meta; }
+};
 
 struct WindowOptions {
   int width{1280};      ///< 逻辑宽（UI 坐标单位）
@@ -535,6 +550,119 @@ class Backend {
 
   [[nodiscard]] virtual auto clipboard_text() -> Result<std::string> = 0;
   [[nodiscard]] virtual auto set_clipboard_text(std::string_view text) -> Status = 0;
+
+  /// 读剪贴板里的**图片**（PNG 字节）。空/没有图片时返回 `Unsupported`。
+  ///
+  /// ## 为何是 PNG 而不是裸像素
+  ///
+  /// 尺寸/通道数/行序三个事实必须随像素一起过来，而裸 `RGBA` 拼个 struct 就把
+  /// “到底是谁的约定”留给了每个调用方（实测：三处自建 struct，两处把预乘当直通）。
+  /// PNG 是现成的自描述容器，而框架本来就有编解码器（`st::codec`）：
+  /// 解出来就是统一的 RGBA8 非预乘，与 `codec::decode_image` 同一契约。
+  ///
+  /// ## 失败语义
+  ///
+  /// - 剪贴板里是**文本**（没有图片）→ `Unsupported`，消息里明说；
+  /// - 平台不支持（Wayland/X11 未实现）→ `Unsupported`；
+  /// - 有图但转换失败 → `Io`/`Invalid`，消息里带转换阶段。
+  ///
+  /// 默认实现返回 `Unsupported`：不支持的后端共用一个答案，而不是各自假装拿到空图。
+  [[nodiscard]] virtual auto clipboard_image_png() -> Result<std::vector<std::uint8_t>> {
+    return unexpected(ErrorCode::Unsupported, "本后端不支持读取剪贴板图片");
+  }
+  /// 写**图片**到剪贴板（PNG 字节）。默认实现返回 `Unsupported`。
+  ///
+  /// 与读侧对称：失败**不静默**（调用方要如实上报“复制图片失败”），
+  /// 与文本写侧同一姿态。
+  [[nodiscard]] virtual auto set_clipboard_image_png(
+      [[maybe_unused]] std::span<const std::uint8_t> png) -> Status {
+    return unexpected(ErrorCode::Unsupported, "本后端不支持写入剪贴板图片");
+  }
+  /// 本后端是否有**剪贴板图片**能力（读/写各一个位）。
+  ///
+  /// 为何要分开问而不是“调用一下试试”：调用会真的碰系统剪贴板（可能阻塞、
+  /// 可能被别的进程占用），而界面只想决定“这个按钮要不要置灰”。
+  [[nodiscard]] virtual auto supports_clipboard_image() const noexcept -> bool { return false; }
+
+  // ── 全局热键（2026-12-01 补齐）──
+  //
+  // ## 为何是“全局”而不是应用内快捷键
+  //
+  // 应用内快捷键由 `UiRoot::register_shortcut` 处理（只在窗口有焦点时生效）。
+  // “全局”意味着**窗口在后台/最小化时仍能收到**——这只能由系统提供：
+  // Windows 是 `RegisterHotKey`，而它辛好不需要键盘钩子（不需要管理员权限，
+  // 也不会被当外挂）。
+  //
+  // ## 为何采用“按下计数”而不是回调
+  //
+  // 与托盘点击同一姿态（`take_tray_clicks`）：热键的语义通常就是“做一件事”，
+  // 而回调会在**窗口过程/消息泵**里跑，那一刻应用可能在排版/绘制中途。
+  // 让应用在主循环里主动取计数，时机完全可控。
+  //
+  // ## 失败语义
+  //
+  // 注册失败（热键被其它程序占用、组合键非法）必须**如实返回错误**：
+  // 静默失败会表现为“设了热键但按了没反应”，而用户无从知道是被谁占了。
+
+  /// 注册一个全局热键（`key` = 单字符如 `"v"`；`mods` = ctrl/shift/alt/win）。
+  ///
+  /// `id` 由调用方给（正整数，用于后续查“哪一个被按了”）。
+  /// 不支持的后端返回 `Unsupported`（不要假装成功）。
+  [[nodiscard]] virtual auto register_global_hotkey(
+      [[maybe_unused]] int id, [[maybe_unused]] std::string_view key,
+      [[maybe_unused]] HotkeyModifiers mods) -> Status {
+    return unexpected(ErrorCode::Unsupported, "本后端不支持全局热键");
+  }
+  /// 注销一个全局热键（未注册过时为空操作）。
+  virtual void unregister_global_hotkey([[maybe_unused]] int id) {}
+  /// 取回**被按下的热键 id**（自上次调用以来的增量）。
+  ///
+  /// 为何用计数而不是事件流：与托盘同一条理由——一次热键的语义通常就是
+  /// “做一件事”，没必要为它引入一套事件类型。
+  [[nodiscard]] virtual auto take_triggered_hotkeys() -> std::vector<int> { return {}; }
+  /// 已注册的热键 id 清单（控制通道/自检回读用；默认空）。
+  [[nodiscard]] virtual auto registered_global_hotkey_ids() const -> std::vector<int> {
+    return {};
+  }
+  /// **模拟**一次热键按下（仅无头后端有意义；真机上按键由系统送达）。
+  /// `false` = 未注册/不支持。
+  [[nodiscard]] virtual auto simulate_hotkey([[maybe_unused]] int id) -> bool { return false; }
+  /// 本后端是否支持全局热键。
+  [[nodiscard]] virtual auto supports_global_hotkey() const noexcept -> bool { return false; }
+
+  // ── 按键注入（2026-12-01 补齐）──
+  //
+  // ## 为何放在**后端**而不是 `UiRoot`
+  //
+  // `UiRoot` 的输入通道是“发给自己的界面树”；而这里要的是**发给前台任意窗口**
+  // （分段粘贴的本质：把一段段文本粘贴到用户正在用的那个输入框里，
+  // 而那可能是记事本/浏览器/IDE —— 不是我们的窗口）。
+  // 那只能靠系统 API（Windows `SendInput` / X11 `XTestFakeKeyEvent`）。
+  //
+  // ## 为何需要它
+  //
+  // 旧版（Tauri）的“Ctrl+Shift+V 分段粘贴”就是靠它实现的：把剪贴板分成 300 字的
+  // 段，每段先写剪贴板再模拟一次 Ctrl+V。没有这条，这个功能无法实现——
+  // 应用层只能“把分段结果列出来让用户自己粘”。
+  //
+  // ## 失败语义
+  //
+  // 不支持的平台（无头/未实现）返回 `Unsupported`，调用方据此降级并**如实告知**
+  // 用户（而不是“安静地什么都不做”）。
+
+  /// 向**前台窗口**模拟一次 `修饰键 + 键` 的按下与释放。
+  ///
+  /// 典型用法：`simulate_keystroke("v", {.ctrl = true})` = 模拟 Ctrl+V。
+  /// 注意：这会把带修饰键的**整个按键序列**发出去（按下 → 释放），
+  /// 而不是只按键——否则目标应用收不到“组合键”。
+  [[nodiscard]] virtual auto simulate_keystroke(
+      [[maybe_unused]] std::string_view key, [[maybe_unused]] HotkeyModifiers mods) -> Status {
+    return unexpected(ErrorCode::Unsupported, "本后端不支持向其它窗口注入按键");
+  }
+  /// 本后端是否支持按键注入。
+  [[nodiscard]] virtual auto supports_keystroke_injection() const noexcept -> bool {
+    return false;
+  }
   /// 目标帧缓冲（应用直接绘制到这里）。
   [[nodiscard]] virtual auto framebuffer() -> raster::Surface& = 0;
   /// 已提交帧数。

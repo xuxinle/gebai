@@ -521,6 +521,19 @@ class Application final : public control::Host, public ui::WindowControl {
   [[nodiscard]] auto backend_name() const -> std::string_view override;
   [[nodiscard]] auto headless() const -> bool override;
   [[nodiscard]] auto viewport() const -> math::Size override { return root_.viewport(); }
+  // ── 全局热键（`control::Host`；委托到后端，2026-12-01 补齐）──
+  //
+  // 注意：这里**不能**再声明一个 `global_hotkey_supported() const`——
+  // `control::Host` 已经有同名虚函数，两者会构成“同名同签名的两次声明”
+  // （不是覆写也不是重载，编译直接报 cannot be overloaded）。
+  // 所以 `control::Host` 那一份直接内联转发到后端的对应入口。
+  [[nodiscard]] auto global_hotkey_supported() const noexcept -> bool override {
+    return global_hotkey_available();
+  }
+  [[nodiscard]] auto registered_hotkeys() const -> std::vector<int> override {
+    return registered_global_hotkeys();
+  }
+  [[nodiscard]] auto simulate_hotkey(int id) -> bool override;
   [[nodiscard]] auto device_scale() const -> float override;
   /// 系统基准缩放（桌面环境给的参考值；应用内切档不改它）。
   ///
@@ -744,6 +757,35 @@ class Application final : public control::Host, public ui::WindowControl {
   /// if (app.take_tray_clicks() > 0) app.window_restore();
   /// ```
   [[nodiscard]] auto take_tray_clicks() noexcept -> std::uint32_t;
+
+  // ── 全局热键（2026-12-01 补齐）──
+  //
+  // 典型用法（主循环里一行）：
+  // ```cpp
+  // for (int id : app.take_triggered_hotkeys()) { if (id == kPasteHotkey) start_chunk_paste(); }
+  // ```
+
+  /// 本后端是否支持全局热键（无头/未实现平台为 false——界面据此决定开关要不要置灰）。
+  [[nodiscard]] auto global_hotkey_available() const noexcept -> bool;
+
+  /// 已注册的全局热键 id（控制通道/自检用）。
+  [[nodiscard]] auto registered_global_hotkeys() const -> std::vector<int>;
+  /// 本后端是否支持向**其它窗口**注入按键（分段粘贴靠它）。
+  [[nodiscard]] auto keystroke_injection_supported() const noexcept -> bool;
+  /// 向**前台窗口**模拟一次带修饰键的按键（如 Ctrl+V）。
+  [[nodiscard]] auto simulate_keystroke(std::string_view key, shell::HotkeyModifiers mods)
+      -> Status;
+
+  /// 注册一个全局热键。`key` 支持单字母/数字与 `F1`..`F24`。
+  ///
+  /// **必须带修饰键**（无修饰的全键位会被系统拒，见后端实现里的说明）。
+  /// 失败如上报错（被其它程序占用是最常见的一种）。
+  [[nodiscard]] auto register_global_hotkey(int id, std::string_view key,
+                                            shell::HotkeyModifiers mods) -> Status;
+  /// 注销（未注册时为空操作）。
+  void unregister_global_hotkey(int id);
+  /// 取走自上次调用以来**被按下**的热键 id 列表（取后归零）。
+  [[nodiscard]] auto take_triggered_hotkeys() -> std::vector<int>;
 
   /// 更新托盘提示文字（空串 = 用窗口标题）。
   ///

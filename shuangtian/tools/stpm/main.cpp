@@ -1310,9 +1310,29 @@ auto command_init(const Arguments& arguments) -> int {
   // （实测 `st init /tmp/x` 生成了 `"name": "/tmp/x"`），既不合法也不好看。
   std::string name = arguments.get("name", "");
   if (name.empty()) {
-    const std::size_t slash = root.find_last_of('/');
+    // 取**目录基名**作工程名（`st init /tmp/x` → `x`）。
+    // 注意：`root` 可能是绝对路径、可能带反斜杠（Windows），两者都要处理——
+    // 否则生成的清单 `name` / 目标名 / C++ 命名空间会是整条路径，
+    // 而后者会直接把源码编译炸掉（`st init D:\x` → `D:\x::greeting(...)`）。
+    const std::size_t slash = root.find_last_of("/\\");
     name = slash == std::string::npos ? root : root.substr(slash + 1);
     if (name.empty()) name = "app";
+  }
+  // C++ 命名空间 / 目标名只能是标识符：把非 `[A-Za-z0-9_]` 的字符换成 `_`。
+  // 为何不报错让用户改名：`st init` 的输入是一个**路径**，路径里带 `-`/空格/中文
+  // 都很正常（`my-app` 是最常见的项目名形态），拒绝反而更难用。
+  {
+    std::string normalized_name;
+    normalized_name.reserve(name.size());
+    for (const char c : name) {
+      const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                      (c >= '0' && c <= '9') || c == '_';
+      normalized_name.push_back(ok ? c : '_');
+    }
+    if (!normalized_name.empty() && normalized_name.front() >= '0' && normalized_name.front() <= '9') {
+      normalized_name.insert(normalized_name.begin(), '_');
+    }
+    if (!normalized_name.empty()) name = normalized_name;
   }
   if (st::fs::exists(root)) {
     std::fprintf(stderr, "错误: 目录已存在: %s\n", root.c_str());
@@ -1329,8 +1349,7 @@ auto command_init(const Arguments& arguments) -> int {
   //   ③ 顶层 `sources` 与 target 的源重复匹配 `src/main.cpp` → **符号重复定义**。
   // 框架头路径也一并写入：`st` 自己知道框架在哪（可执行文件在 `<framework>/build/bin/st`），
   // 写进去让新工程开箱即可构建（否则用户得手工配 include 路径）。
-  const std::string framework_root = []() -> std::string {
-    auto executable = st::process::executable_path();
+  const std::string framework_root = []() -> std::string {    auto executable = st::process::executable_path();
     if (!executable) return {};
     // `<framework>/build/bin/st` → 上溯三级
     std::string path = st::fs::normalize(*executable);
@@ -1358,14 +1377,41 @@ auto command_init(const Arguments& arguments) -> int {
                  framework_path.c_str());
     return 1;
   }
+  // ## JSON 里的路径必须先转义（2026-12-01 实测的真缺陷）
+  //
+  // Windows 路径形如 `D:\code\x`，直接塞进 JSON 后 `\c` 是**非法转义**，
+  // `Manifest::load` 整个失败——而报错只说“清单解析失败”，看不到根因。
+  // 更糟的是它在 Linux 上永远复现不了（路径没有反斜杠），所以只在 Windows 暴露。
+  //
+  // 同一段转义在 `tests/pkg_integration_test.cpp` 里早已有一份——
+  // 那正好说明“生成清单”这个动作有两处实现，而当时只修了测试那一份。
+  const auto json_escape = [](std::string_view text) {
+    std::string escaped;
+    escaped.reserve(text.size() + 8);
+    for (const char c : text) {
+      if (c == '\\' || c == '"') escaped.push_back('\\');
+      escaped.push_back(c);
+    }
+    return escaped;
+  };
+  const std::string escaped_framework = json_escape(framework_path);
+  // 工程名同样可能带特殊字符（`st init "my app"`）——一致处理。
+  const std::string escaped_name = json_escape(name);
   const std::string manifest = std::format(
       "{{\n  \"name\": \"{}\",\n  \"version\": \"0.1.0\",\n  \"kind\": \"executable\",\n"
       "  \"framework\": {{ \"path\": \"{}\" }},\n"
-      // 顶层 sources 留空：本项目只有一个入口，放在 target 里（两边都匹配会重复定义符号）
+      // 顶层 sources 留空：本项目只有一个入口，放在 target 里（两边都匹配会重复定义符号）。
+      // 而 `st test` 会在顶层为空时**自动回退到目标级 sources**（见
+      // `collect_test_library_sources`）——所以测试照样测得到 `src/` 里的实现。
       "  \"sources\": [],\n"
+      "  \"//tests\": \"`st test` 展开的用例 glob（独立工程也走同一套 runner 与退出码）\",\n"
+      "  \"tests\": [\"tests/*_test.cpp\"],\n"
+      // `include_dirs` 要包含 `src`：测试与实现不在同一个目录，用例里的
+      // `#include \"你的头.hpp\"` 得找得到。
+      "  \"include_dirs\": [\"src\"],\n"
       "  \"targets\": {{ \"{}\": {{ \"kind\": \"executable\", \"sources\": [\"src/*.cpp\"] }} }},\n"
       "  \"dependencies\": {{ \"modules\": [], \"source\": [], \"system\": [] }}\n}}\n",
-      name, framework_path, name);
+      escaped_name, escaped_framework, escaped_name);
   if (auto status = st::fs::write_text(st::fs::join(root, "st.pkg"), manifest); !status) {
     std::fprintf(stderr, "错误: %s\n", status.error().to_string().c_str());
     return 1;
@@ -1377,6 +1423,8 @@ auto command_init(const Arguments& arguments) -> int {
 #include "st/app/cli.hpp"
 #include "st/core/entry.hpp"
 #include "st/ui/components/basic.hpp"
+
+#include "greeting.hpp"
 
 auto run_app(int argc, char** argv) -> int {
   // 通用命令行（`--headless` / `--control-port` / `--control-file` / `--theme` / …）：
@@ -1400,9 +1448,11 @@ auto run_app(int argc, char** argv) -> int {
   st::app::Application app("@NAME@", "0.1.0", common.app);
   auto page = std::make_unique<st::ui::Panel>(st::ui::FlexDirection::Column);
   page->style().padding = st::math::Insets::all(24.0f);
-  auto heading = std::make_unique<st::ui::Heading>("Hello 霜天", 1);
-  page->add_child(std::move(heading));
+  // 标题走被测的那个函数：模板里的业务逻辑与测试滻的是同一份实现
+  // （否则一条全绿的用例可能压根没测到应用真正用到的东西）。
+  page->add_child(std::make_unique<st::ui::Heading>(@NAME@::greeting("霜天"), 1));
   page->add_child(std::make_unique<st::ui::Text>("控制通道：tree / find / capture / input.*"));
+  page->add_child(std::make_unique<st::ui::Text>("单元测试：st test（例：st test greeting）"));
   // `Application::run` 返回 `Result<int>`（框架不设异常；错误经 Result 返回），
   // **没有 `value_or`**——旧模板写成 `.value_or(1)` 导致生成的项目一律编译不过。
   auto outcome = app.run(std::move(page));
@@ -1419,6 +1469,86 @@ ST_MAIN(run_app)
 )CPP";
   const std::string main_source = st::replace_all(main_template, "@NAME@", name);
   if (auto status = st::fs::write_text(st::fs::join(root, "src/main.cpp"), main_source); !status) {
+    std::fprintf(stderr, "错误: %s\n", status.error().to_string().c_str());
+    return 1;
+  }
+  if (auto status = st::fs::create_directories(st::fs::join(root, "tests")); !status) {
+    std::fprintf(stderr, "错误: %s\n", status.error().to_string().c_str());
+    return 1;
+  }
+  // 一个**能跑起来的示例用例**（而不仅是一个空目录）：
+  // 没有这条时，“工程到底能不能 `st test`”要等到用户自己写下第一条用例后才暴露，
+  // 而那时的失败看起来像是“我写错了”。这一条把清单/头路径/链接链三件一起验住。
+  const std::string test_template = R"CPP(/// `st test` 的最小示例：独立工程与框架自己走同一条命令与同一套退出码。
+///
+/// ```sh
+/// %ST% test            # 全量
+/// %ST% test greeting   # 按用例名过滤
+/// %ST% test --list     # 只列用例名
+/// ```
+///
+/// 断言宏（`st/test/test.hpp`）：`ST_CHECK*`（失败仍继续）、`ST_REQUIRE*`（失败即跳出本条）、
+/// `ST_SKIP("原因")`（计为跳过，不算通过）、`ST_TEST_WITH_TIMEOUT_SLOW`（慢用例，默认不跑）。
+#include <string>
+
+#include "st/test/test.hpp"
+
+#include "greeting.hpp"
+
+ST_TEST(greeting_contains_name) {
+  ST_CHECK_EQ(@NAME@::greeting("霜天"), std::string("Hello, 霜天!"));
+}
+
+ST_TEST(greeting_handles_empty_name) {
+  // 边界：空名不该拼出 `Hello, !`
+  ST_CHECK_EQ(@NAME@::greeting(""), std::string("Hello!"));
+}
+)CPP";
+  const std::string test_source = st::replace_all(
+      st::replace_all(test_template, "@NAME@", name),
+      "%ST%", st::fs::join(framework_path, "build/bin/st"));
+  if (auto status = st::fs::write_text(st::fs::join(root, "tests/greeting_test.cpp"), test_source);
+      !status) {
+    std::fprintf(stderr, "错误: %s\n", status.error().to_string().c_str());
+    return 1;
+  }
+  // 被测的那一小块业务逻辑单独放一个头：只有“能脱离 UI/窗口跑的东西”才测得起来。
+  // 这不是为了测试而拆——把纯函数从 `main.cpp` 里拿出来本来就更易读、改起来更安全。
+  const std::string greeting_header = R"CPP(#pragma once
+
+#include <string>
+#include <string_view>
+
+namespace @NAME@ {
+
+/// 示例业务逻辑（`tests/greeting_test.cpp` 测的就是它）。
+///
+/// 它在 `main.cpp` 之外单独成文件，是为了让 `#include "@NAME@/greeting.hpp"` 能在
+/// 应用与测试两侧共用同一份实现——测试直接链 `src/*.cpp`，不重复实现。
+[[nodiscard]] auto greeting(std::string_view name) -> std::string;
+
+}  // namespace @NAME@
+)CPP";
+  const std::string greeting_source = R"CPP(#include "greeting.hpp"
+
+namespace @NAME@ {
+
+auto greeting(std::string_view name) -> std::string {
+  if (name.empty()) return "Hello!";
+  return std::string("Hello, ") + std::string(name) + "!";
+}
+
+}  // namespace @NAME@
+)CPP";
+  if (auto status = st::fs::write_text(st::fs::join(root, "src/greeting.hpp"),
+                                       st::replace_all(greeting_header, "@NAME@", name));
+      !status) {
+    std::fprintf(stderr, "错误: %s\n", status.error().to_string().c_str());
+    return 1;
+  }
+  if (auto status = st::fs::write_text(st::fs::join(root, "src/greeting.cpp"),
+                                       st::replace_all(greeting_source, "@NAME@", name));
+      !status) {
     std::fprintf(stderr, "错误: %s\n", status.error().to_string().c_str());
     return 1;
   }
@@ -1441,10 +1571,13 @@ ST_MAIN(run_app)
     return 1;
   }
 
-  st::log::out("工程已创建: {}\n  {}\n  {}\n  {}\n", root, st::fs::join(root, "st.pkg"),
-              st::fs::join(root, "src/main.cpp"), st::fs::join(root, "build.sh"));
+  st::log::out("工程已创建: {}\n  {}\n  {}\n  {}\n  {}\n  {}\n", root,
+              st::fs::join(root, "st.pkg"), st::fs::join(root, "src/main.cpp"),
+              st::fs::join(root, "src/greeting.cpp"), st::fs::join(root, "tests/greeting_test.cpp"),
+              st::fs::join(root, "build.sh"));
   st::log::out("引用框架: {}\n", framework_path);
   st::log::out("下一步: cd {} && ./build.sh\n", root);
+  st::log::out("跑单元测试: cd {} && {} test\n", root, st::fs::join(framework_path, "build/bin/st"));
   return 0;
 }
 

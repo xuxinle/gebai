@@ -54,6 +54,9 @@ namespace {
     // 窗口级事件（不为脚本桥接——它不派发给元素；这里给出名字只为
     // event_name 对全部枚举完备，避免 -Wswitch 报缺分支）。
     case EventKind::WindowLeave: return "windowleave";
+    // 文件拖放：脚本侧叫 `filedrop`（与浏览器 `drop` 同一件事，名字带 `file` 是因为
+    // 这里只桥接文件路径，不桥接任意 drag 数据）。
+    case EventKind::FileDrop: return "filedrop";
   }
   return "unknown";
 }

@@ -743,8 +743,15 @@ struct Server::Impl {
                        bool& deferred) -> Result<Json>;
   [[nodiscard]] auto handle_input_mouse(Client& client, std::uint64_t id, const Json& params,
                        bool& deferred) -> Result<Json>;
-  [[nodiscard]] auto handle_input_key(Client& client, std::uint64_t id, const Json& params,
-                       bool& deferred) -> Result<Json>;
+    [[nodiscard]] auto handle_input_key(Client& client, std::uint64_t id, const Json& params,
+                                       bool& deferred) -> Result<Json>;
+  /// `input.drop_files`：模拟一次**文件拖放**（无头下的唯一拖放通道）。
+  ///
+  /// 为何需要它：拖放的真源是系统消息（`WM_DROPFILES`），而无头后端没有
+  /// 窗口、收不到任何系统消息。而“拖一张图进来能不能用”是必须能被回归的
+  /// 一件事（它是识别页的主入口）——所以拖放与其他输入一样，得到一条可注入通道。
+  [[nodiscard]] auto handle_input_drop_files(Client& client, std::uint64_t id, const Json& params,
+                                             bool& deferred) -> Result<Json>;
   [[nodiscard]] auto handle_capture(Client& client, std::uint64_t id, const Json& params,
                        bool& deferred) -> Result<Json>;
   [[nodiscard]] auto handle_capture_hash(Client& client, std::uint64_t id, const Json& params,
@@ -817,6 +824,7 @@ auto Server::Impl::handle(Client& client, std::uint64_t id, std::string_view met
   if (method == "invoke") { return handle_invoke(client, id, params, deferred); }
   if (method == "input.mouse") { return handle_input_mouse(client, id, params, deferred); }
   if (method == "input.key" || method == "input.text") { return handle_input_key(client, id, params, deferred); }
+  if (method == "input.drop_files") { return handle_input_drop_files(client, id, params, deferred); }
   if (method == "capture") { return handle_capture(client, id, params, deferred); }
   if (method == "capture.hash") { return handle_capture_hash(client, id, params, deferred); }
   if (method == "visual.diff") { return handle_visual_diff(client, id, params, deferred); }
@@ -912,7 +920,7 @@ theme["mode"] = root.theme().mode() == ui::ThemeMode::Dark ? "dark" : "light";
 result["theme"] = std::move(theme);
 Json capabilities = Json::array();
   for (const auto name : {"tree", "find", "get", "set", "invoke", "ui.create", "ui.remove",
-                         "input.mouse", "input.key", "input.text", "capture", "capture.hash",
+                         "input.mouse", "input.key", "input.text", "input.drop_files", "capture", "capture.hash",
                          "visual", "visual.diff", "wait", "metrics", "perf", "events", "theme",
                          "app", "clipboard"}) {
     capabilities.push_back(Json(name));
@@ -1602,6 +1610,43 @@ return result;
   
 }
 
+auto Server::Impl::handle_input_drop_files([[maybe_unused]] Client& client,
+                                           [[maybe_unused]] std::uint64_t id,
+                                           [[maybe_unused]] const Json& params,
+                                           [[maybe_unused]] bool& deferred) -> Result<Json> {
+  [[maybe_unused]] auto& root = host.root();
+  // 入参：`paths`（字符串数组，必需）+ `x` / `y`（逻辑坐标，缺省 = 视口中心）。
+  //
+  // 为何要给坐标：拖放的语义是“拖到**某个地方**”，而归属就是靠松手那一点
+  // 命中出来的。缺省用中心只是为了让“随便拖一下”能跑，不能拿来验证
+  // “拖到某个卡片上”这类真正的行为。
+  ui::Event event;
+  event.kind = ui::EventKind::FileDrop;
+  const Json* raw = params.contains("paths") ? &params["paths"] : nullptr;
+  if (raw == nullptr || !raw->is_array() || raw->empty()) {
+    return unexpected(ErrorCode::Invalid, "input.drop_files 需要非空的 paths 数组");
+  }
+  for (const auto& each : *raw) {
+    if (!each.is_string()) {
+      return unexpected(ErrorCode::Invalid, "paths 里的每一项都必须是字符串");
+    }
+    event.paths.push_back(each.get<std::string>());
+  }
+  const auto viewport = host.viewport();
+  event.position = math::Point{static_cast<float>(json_get_double(params, "x", viewport.width * 0.5f)),
+                               static_cast<float>(json_get_double(params, "y", viewport.height * 0.5f))};
+  ui::Element* target = root.hit_test(event.position);
+  const bool handled = target != nullptr && root.dispatch(event);
+  if (handled) root.note_changed(*target);
+  host.request_repaint();
+  Json result = Json::object();
+  result["handled"] = handled;
+  result["count"] = static_cast<std::uint64_t>(event.paths.size());
+  result["at"] = bounds_to_json(math::Rect{event.position.x, event.position.y, 0.0f, 0.0f});
+  result["hit"] = target != nullptr ? ui::element_to_json(*target) : Json::object();
+  return result;
+}
+
 auto Server::Impl::handle_capture([[maybe_unused]] Client& client, [[maybe_unused]] std::uint64_t id,
                                   [[maybe_unused]] const Json& params,
                                   [[maybe_unused]] bool& deferred) -> Result<Json> {
@@ -2269,6 +2314,35 @@ if (action == "log") {
   result["lines"] = std::move(lines);
   return result;
 }
+// —— 全局热键（2026-12-01 补齐）——
+//
+// `app.hotkey` 是**模拟按下**（无头下的唯一通道），不是注册：注册由应用自己
+// 在启动时做完（它才知道自己要哪些键）。
+//
+// 为何模拟必须走宿主而不是控制通道自己记账：热键表在**后端**里（真实平台由系统
+// 持有），控制通道再维护一份就是两份状态，而两份必然漂移——
+// “注册成功但注入不认”这类缺陷会归因到错误的地方。
+if (action == "hotkey" || action == "press_hotkey") {
+  const auto hotkey_id = static_cast<int>(json_get_i64(params, "id", 0));
+  if (hotkey_id <= 0) return unexpected(ErrorCode::Invalid, "app.hotkey 需要正的 id");
+  if (!host.simulate_hotkey(hotkey_id)) {
+    return unexpected(ErrorCode::Unsupported,
+                      std::format("热键 {} 未注册（或本后端不支持模拟）", hotkey_id));
+  }
+  host.request_repaint();
+  Json result = Json::object();
+  result["ok"] = true;
+  result["id"] = hotkey_id;
+  return result;
+}
+if (action == "hotkeys") {
+  Json result = Json::object();
+  result["supported"] = host.global_hotkey_supported();
+  Json ids = Json::array();
+  for (const int each : host.registered_hotkeys()) ids.push_back(Json(each));
+  result["registered"] = std::move(ids);
+  return result;
+}
 if (action == "focus") {
   const std::string target = json_get_string(params, "id");
   if (target.empty()) return unexpected(ErrorCode::Invalid, "app.focus 需要 id");
@@ -2466,8 +2540,48 @@ auto Server::Impl::handle_clipboard([[maybe_unused]] Client& client, [[maybe_unu
     if (!written) return unexpected(ErrorCode::Unsupported, "该后端的剪贴板不可写");
     return result;
   }
+  if (action == "text") {
+    // 与默认分支（缺省 = get）同一个语义：读文本。显式名字便于脚本自述。
+    result["text"] = host.root().host_clipboard_text();
+    result["available"] = host.root().clipboard_available();
+    return result;
+  }
+  if (action == "image") {
+    // 读剪贴板**图片**（2026-12-01 补齐）：返回 base64 的 PNG。
+    //
+    // 为何用 base64 而不是直接塞字节数组：JSON 里字节数组没人愿意读，
+    // 而 base64 是控制通道里图片的唯一通行形态（`capture` 回传也是这条路）。
+    // 脚本侧一行 `base64 -d > x.png` 就能拿到真图，便于人工核验。
+    std::vector<std::uint8_t> png = host.root().host_clipboard_image_png();
+    result["available"] = host.root().clipboard_image_available();
+    result["bytes"] = static_cast<std::uint64_t>(png.size());
+    result["png_base64"] = png.empty() ? std::string() : st::base64_encode(png);
+    if (png.empty()) {
+      return unexpected(ErrorCode::Unsupported, "剪贴板里没有图片（或后端不支持）");
+    }
+    return result;
+  }
+  if (action == "set_image") {
+    // 写剪贴板**图片**：入参 `png_base64`（与 `image` 的返回对称）。
+    const std::string encoded = json_get_string(params, "png_base64");
+    if (encoded.empty()) {
+      return unexpected(ErrorCode::Invalid, "set_image 需要 png_base64 参数");
+    }
+    auto bytes = st::base64_decode(encoded);
+    if (!bytes.has_value()) {
+      return unexpected(ErrorCode::Invalid,
+                        std::format("png_base64 解码失败：{}", bytes.error().to_string()));
+    }
+    const bool written = host.root().host_set_clipboard_image_png(*bytes);
+    result["ok"] = written;
+    result["bytes"] = static_cast<std::uint64_t>(bytes->size());
+    if (!written) return unexpected(ErrorCode::Unsupported, "该后端的剪贴板不可写图片");
+    return result;
+  }
   return unexpected(ErrorCode::Invalid,
-                    std::format("clipboard 的 action 只接受 get / set，收到「{}」", action));
+                    std::format("clipboard 的 action 只接受 get / set / text / image / set_image，"
+                                "收到「{}」",
+                                action));
 }
 
 auto Server::Impl::handle_shutdown([[maybe_unused]] Client& client, [[maybe_unused]] std::uint64_t id,                                   [[maybe_unused]] const Json& params,

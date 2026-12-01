@@ -11,6 +11,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <tuple>
 #include <vector>
 #include <optional>
 
@@ -42,6 +43,7 @@
 #include "st/ui/components/rating.hpp"
 #include "st/ui/components/kbd.hpp"
 #include "st/ui/components/link.hpp"
+#include "st/ui/components/image_view.hpp"
 #include "st/ui/components/connector.hpp"
 #include "st/ui/builtin_themes.hpp"   // builtin_theme_display_name（主题卡回显）
 #include "st/ui/components/markdown_view.hpp"
@@ -120,6 +122,7 @@ using st::ui::Rating;
 using st::ui::Kbd;
 using st::ui::Connector;
 using st::ui::Link;
+using st::ui::ImageView;
 using st::ui::FileDialog;
 using st::ui::FlexDirection;
 using st::ui::FontWeight;
@@ -1633,6 +1636,60 @@ struct ExhibitSlot {
   auto* widget_state_ptr = widget_state.get();
   widget_card->add_child(std::move(widget_state));
   attach("feedback", std::move(widget_card), "展示微件（迷你趋势 / 环形进度 / 评分 / 键帽 / 链接）", "Sparkline,ProgressRing,Rating,Kbd,Link");
+
+  // —— 图片展示（ImageView：contain / cover / fill 三种缩放 + 失败保留旧图）——
+  //
+  // 三格并排：同一张图三种 `fit`，差异要**看得出来**（同一张方图放进 160×90 的框里，
+  // contain 留白、cover 裁切、fill 拉伸）。末格是**加载失败的源**：它必须显示占位文
+  // 而**不**影响前面已加载的图（“失败不该让已有画面消失”是交互契约，得能看见）。
+  auto image_card = make_card("card-image", "图片展示（contain / cover / fill；加载失败保留占位）");
+  image_card->add_child(make_caption(
+      "同一张 256² 的图标放进 160×90 的框：contain 整张可见且留白、cover 铺满但裁掉上下、"
+      "fill 拉成矩形（比例失真）。末格指向一个不存在的文件：显示占位文而不是崩溃或空白卡死"));
+
+  auto image_row = make_row(16.0f, /*wrap=*/true);
+  for (const auto& [suffix, fit, title] :
+       {std::tuple{"contain", ImageView::Fit::Contain, "contain（整张可见）"},
+        std::tuple{"cover", ImageView::Fit::Cover, "cover（铺满裁切）"},
+        std::tuple{"fill", ImageView::Fit::Fill, "fill（拉伸）"}}) {
+    auto cell = std::make_unique<Panel>();
+    cell->style().direction = FlexDirection::Column;
+    cell->style().gap = 4.0f;
+    auto label = std::make_unique<Text>(std::string(title));
+    label->set_scale(Text::Scale::Xs);
+    label->set_tone(Tone::Muted);
+    cell->add_child(std::move(label));
+    auto view = std::make_unique<ImageView>();
+    view->set_id(std::string("demo-image-") + suffix);
+    view->style().width = 160.0f;
+    view->style().height = 90.0f;
+    view->set_fit(fit);
+    // 路径直接指磁盘上的资源：gallery 以仓库根为工作目录运行时就在。
+    // 拿不到时 ImageView 自会显示 `error`（而那本身就是另一条要展示的行为）。
+    view->set_source_file("apps/gallery/assets/gallery-icon.png");
+    cell->add_child(std::move(view));
+    image_row->add_child(std::move(cell));
+  }
+  {
+    auto cell = std::make_unique<Panel>();
+    cell->style().direction = FlexDirection::Column;
+    cell->style().gap = 4.0f;
+    auto label = std::make_unique<Text>("加载失败（占位）");
+    label->set_scale(Text::Scale::Xs);
+    label->set_tone(Tone::Muted);
+    cell->add_child(std::move(label));
+    auto view = std::make_unique<ImageView>();
+    view->set_id("demo-image-missing");
+    view->style().width = 160.0f;
+    view->style().height = 90.0f;
+    view->set_placeholder("（文件不存在）");
+    view->set_source_file("apps/gallery/assets/definitely-not-here.png");
+    cell->add_child(std::move(view));
+    image_row->add_child(std::move(cell));
+  }
+  image_card->add_child(std::move(image_row));
+  attach("feedback", std::move(image_card),
+         "图片展示（ImageView；contain / cover / fill + 失败占位）", "ImageView");
 
   // —— 连线（Connector：三种路由 + 箭头 + 虚线 + 跟随元素）——
   //

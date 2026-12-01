@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <format>
+#include <map>
 #include <optional>
 
 #include "st/core/fs.hpp"
@@ -12,6 +13,7 @@
 #include "st/core/process.hpp"
 #include "st/core/string.hpp"
 #include "st/core/time.hpp"
+#include "st/codec/image.hpp"
 #include "st/raster/canvas.hpp"
 #include "st/raster/gpu.hpp"
 #include "backend_util.hpp"
@@ -92,9 +94,92 @@ class HeadlessBackend final : public Backend {
     return clipboard_;
   }
 
-  [[nodiscard]] auto set_clipboard_text(std::string_view text) -> Status override {
+    [[nodiscard]] auto set_clipboard_text(std::string_view text) -> Status override {
     clipboard_ = std::string(text);
+    clipboard_image_.clear();   // 文本与图互斥（见 `clipboard_image_png` 的说明）
     return ok();
+  }
+
+  // ── 剪贴板图片（2026-12-01 补齐，与文本侧同姿态）──
+  //
+  // 进程内模拟：`set_clipboard_image_png` 存字节、`clipboard_image_png` 取回。
+  // 于是无头下「复制图 → 粘贴图」与有窗口行为一致，控制通道/回归都能验。
+  //
+  // ⚠ 与文本侧**互斥**：写文本会清掉图、写图会清掉文本——真剪贴板一次只有
+  // 一个“当前内容”，两轨都留着会让无头下的行为与真机不同
+  //（真机上复制文本后取图会失败，而这里会拿到上一次的图）。
+  [[nodiscard]] auto clipboard_image_png() -> Result<std::vector<std::uint8_t>> override {
+    if (clipboard_image_.empty()) {
+      return unexpected(ErrorCode::Unsupported, "剪贴板里没有图片（只有文本或为空）");
+    }
+    return clipboard_image_;
+  }
+
+  [[nodiscard]] auto set_clipboard_image_png(std::span<const std::uint8_t> png) -> Status override {
+    auto decoded = st::codec::decode_image(png);
+    if (!decoded.has_value()) {
+      return unexpected(ErrorCode::Invalid,
+                        std::format("要写入的 PNG 解码失败：{}", decoded.error().to_string()));
+    }
+    clipboard_image_.assign(png.begin(), png.end());
+    clipboard_.clear();   // 见上面“互斥”的说明
+    return ok();
+  }
+
+  [[nodiscard]] auto supports_clipboard_image() const noexcept -> bool override { return true; }
+
+  // ── 全局热键（2026-12-01 补齐，进程内模拟）──
+  //
+  // 无头模式没有系统消息循环，所以“注册”只是记账，“按下”需要有人**注入**。
+  // 注入通道是控制通道的 `app.hotkey`（见 `control/server.cpp`），
+  // 于是“注册的热键被按下后会做什么”这件事在无头下完全可验——
+  // 而它正是这个能力最值得回归的部分。
+  [[nodiscard]] auto register_global_hotkey(int id, std::string_view key,
+                                             HotkeyModifiers mods) -> Status override {
+    if (id <= 0) return unexpected(ErrorCode::Invalid, "热键 id 必须为正整数");
+    if (key.empty()) return unexpected(ErrorCode::Invalid, "热键必须给出按键名");
+    if (!mods.any()) {
+      // 与 win32 同一判据（真实平台也会拒）：
+      // 无修饰的全键位会把所有程序的这个键吞掉，任何平台都不该允许。
+      return unexpected(ErrorCode::Invalid, "全局热键必须带至少一个修饰键");
+    }
+    hotkeys_[id] = std::string(key);
+    return ok();
+  }
+
+  void unregister_global_hotkey(int id) override { hotkeys_.erase(id); }
+
+  [[nodiscard]] auto take_triggered_hotkeys() -> std::vector<int> override {
+    std::vector<int> out = std::move(hotkey_hits_);
+    hotkey_hits_.clear();
+    return out;
+  }
+
+  [[nodiscard]] auto registered_global_hotkey_ids() const -> std::vector<int> override {
+    std::vector<int> out;
+    out.reserve(hotkeys_.size());
+    for (const auto& entry : hotkeys_) out.push_back(entry.first);
+    return out;
+  }
+
+  [[nodiscard]] auto supports_global_hotkey() const noexcept -> bool override { return true; }
+
+  // 按键注入在无头下**不支持**（没有“前台窗口”这回事）：
+  // 如实返回 `Unsupported`，而不是假装发出去了一张按键。
+  //
+  // 为何不像剪贴板那样做一个进程内模拟：按键注入的**语义就是“发生到别的进程”**，
+  // 没有目标进程时它没有可模拟的对象。要验证分段粘贴的逻辑，请用
+  // `chunk_paste` 的纯函数部分（分段算法）——那才是可以脱离目标平台测试的部分。
+  [[nodiscard]] auto supports_keystroke_injection() const noexcept -> bool override { return false; }
+
+  /// **测试/控制通道专用**：模拟一次热键按下（只有已注册的 id 才算）。
+  ///
+  /// 为何放在后端上而不是控制通道自己记：热键表在**后端**里（真实平台由系统持有），
+  /// 控制通道不该自己维护一份“注册表”——两份必然漂移（注册成功但注入不认）。
+  [[nodiscard]] auto simulate_hotkey(int id) -> bool {
+    if (hotkeys_.find(id) == hotkeys_.end()) return false;
+    hotkey_hits_.push_back(id);
+    return true;
   }
 
   [[nodiscard]] auto framebuffer() -> raster::Surface& override { return *surface_; }
@@ -246,6 +331,12 @@ class HeadlessBackend final : public Backend {
   bool app_scale_override_{false};
   std::string title_{};
   std::string clipboard_{};
+  /// 进程内剪贴板图片（PNG 字节；空 = 没有；与 `clipboard_` 互斥）。
+  std::vector<std::uint8_t> clipboard_image_{};
+  /// 已注册的全局热键（id → 键名；无头不区分修饰键，模拟注入只用 id）。
+  std::map<int, std::string> hotkeys_{};
+  /// 被按下（模拟注入）的热键 id。
+  std::vector<int> hotkey_hits_{};
   std::uint64_t frames_{0};
   std::unique_ptr<raster::Surface> surface_{};
   std::string renderer_name_{"software"};

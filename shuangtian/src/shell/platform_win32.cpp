@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -33,11 +34,13 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 #include "st/core/error.hpp"
 #include "st/core/fs.hpp"
 #include "st/core/log.hpp"
+#include "st/codec/image.hpp"
 #include "st/codec/png.hpp"
 #include "st/raster/canvas.hpp"
 #include "st/raster/gpu.hpp"
@@ -749,6 +752,16 @@ class Win32Backend final : public Backend {
     // 画布已经就绪（软件路径，或显式指定的路径）：若允许延迟升级，
     // 现在才启动后台 GPU 预建——这笔 ~385 ms 不再堵在窗口露出之前。
     start_gpu_prewarm();
+    // **接受文件拖放**（`WM_DROPFILES` 的启用开关）。
+    //
+    // 为何必须显式调：不调 `DragAcceptFiles(window, TRUE)` 时系统**根本不发**
+    // `WM_DROPFILES`，也没有任何报错——表现是“拖上去光标一直是禁止符号”，
+    // 而窗口过程里那段处理代码永远跑不到（实测排查路径最长的一类）。
+    //
+    // 无条件启用：拖放是**应用层决定要不要接**的事（`Element::on_file_drop`
+    // 不装就没人接，事件自然没人消费），而不是窗口层开关——在这里按
+    // “有没有接了拖放的组件”去开关得先遍历整棵树，不划算。
+    ::DragAcceptFiles(window_, TRUE);
     return ok();
   }
 
@@ -2064,6 +2077,320 @@ class Win32Backend final : public Backend {
     }
     ::CloseClipboard();
     return ok();
+  }
+
+  // ── 剪贴板图片（2026-12-01 补齐）──
+  //
+  // ## 为何走 CF_DIB 而不是 CF_BITMAP
+  //
+  // `CF_BITMAP` 给的是 HBITMAP，取像素必须建兼容 DC + `GetDIBits`（要先知道尺寸
+  // 才建得对）。而 `CF_DIB` 是一个**自描述的内存块**（BITMAPINFOHEADER + 调色板 +
+  // 像素），解析它不需要 DC、不需要窗口——这也正是“无头/无窗口下也能读剪贴板图”
+  // 的前提。代价是要自己处理**两种行序**（24/32 位是自下而上，负高度才是自上而下）
+  // 与 32 位像素里的 alpha 语义（多半是 0，得当作不透明）。
+  [[nodiscard]] auto clipboard_image_png() -> Result<std::vector<std::uint8_t>> override {
+    if (!::OpenClipboard(window_)) {
+      return unexpected(ErrorCode::Io, "打开剪贴板失败（可能被其它进程占用）");
+    }
+    struct Closer {
+      ~Closer() { ::CloseClipboard(); }
+    } closer{};
+    // 格式优先级：PNG（浏览器/现代应用会同时上这个）→ DIB（老应用只有它）。
+    //
+    // 为何 PNG 优先：`CF_DIB` 丢失像素格式的细节（比如 32 位下 alpha 多半被置 0），
+    // 而 PNG 是原样的 RGBA。实测：从截图工具复制的半透明图走 CF_DIB 会变成全不透明。
+    const UINT png_format = ::RegisterClipboardFormatW(L"PNG");
+    if (png_format != 0 && ::IsClipboardFormatAvailable(png_format) != 0) {
+      if (HANDLE handle = ::GetClipboardData(png_format); handle != nullptr) {
+        if (const void* source = ::GlobalLock(handle); source != nullptr) {
+          const auto size = ::GlobalSize(handle);
+          std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+          std::memcpy(bytes.data(), source, bytes.size());
+          ::GlobalUnlock(handle);
+          // 转一手：验证它确实是可解的 PNG（坏数据不如早报错）。
+          auto decoded = st::codec::decode_image(bytes);
+          if (!decoded.has_value()) {
+            return unexpected(ErrorCode::Invalid,
+                              std::format("剪贴板 PNG 解码失败：{}", decoded.error().to_string()));
+          }
+          return bytes;
+        }
+      }
+    }
+    if (::IsClipboardFormatAvailable(CF_DIB) == 0) {
+      // 不是错误：剪贴板里就是一段文字（用户刚复制了文本）。
+      // 调用方（找到贴图的按钮）据此提示“剪贴板里没有图片”。
+      return unexpected(ErrorCode::Unsupported, "剪贴板里没有图片（只有文本或为空）");
+    }
+    HANDLE handle = ::GetClipboardData(CF_DIB);
+    if (handle == nullptr) return unexpected(ErrorCode::Io, "取剪贴板 DIB 失败");
+    const auto* base = static_cast<const std::uint8_t*>(::GlobalLock(handle));
+    if (base == nullptr) return unexpected(ErrorCode::Io, "锁定剪贴板 DIB 失败");
+    const SIZE_T total = ::GlobalSize(handle);
+    auto png = dib_to_png(base, static_cast<std::size_t>(total));
+    ::GlobalUnlock(handle);
+    if (!png.has_value()) return unexpected(png.error().code, png.error().to_string());
+    return *png;
+  }
+
+  [[nodiscard]] auto set_clipboard_image_png(std::span<const std::uint8_t> png)
+      -> Status override {
+    // 写侧只上 PNG 格式：现代应用（浏览器/微信/Office 2016+）都认，
+    // 而 `CF_DIB` 会丢掉透明通道。要兼容老应用可以再补一份 DIB，
+    // 但那需要一次 DIB 编码器——在真正有人需要之前不做。
+    auto decoded = st::codec::decode_image(png);
+    if (!decoded.has_value()) {
+      return unexpected(ErrorCode::Invalid,
+                        std::format("要写入的 PNG 解码失败：{}", decoded.error().to_string()));
+    }
+    const UINT png_format = ::RegisterClipboardFormatW(L"PNG");
+    if (png_format == 0) return unexpected(ErrorCode::Unsupported, "注册剪贴板 PNG 格式失败");
+    if (!::OpenClipboard(window_)) {
+      return unexpected(ErrorCode::Io, "打开剪贴板失败（可能被其它进程占用）");
+    }
+    (void)::EmptyClipboard();
+    if (HGLOBAL memory = ::GlobalAlloc(GMEM_MOVEABLE, png.size()); memory != nullptr) {
+      if (void* target = ::GlobalLock(memory); target != nullptr) {
+        std::memcpy(target, png.data(), png.size());
+        ::GlobalUnlock(memory);
+        if (::SetClipboardData(png_format, memory) == nullptr) {
+          ::GlobalFree(memory);
+          ::CloseClipboard();
+          return unexpected(ErrorCode::Io, "写入剪贴板 PNG 失败");
+        }
+      } else {
+        ::GlobalFree(memory);
+      }
+    }
+    ::CloseClipboard();
+    return ok();
+  }
+
+  [[nodiscard]] auto supports_clipboard_image() const noexcept -> bool override { return true; }
+
+  // ── 全局热键（2026-12-01 补齐）──
+  //
+  // `RegisterHotKey` 的两条硬事实（实测）：
+  //
+  // 1. **必须带至少一个修饰键**：无修饰的全键位（如单一个 `V`）会被系统拒绝
+  //（它会把所有程序的 V 键吞掉）；
+  // 2. **组合键全局唯一**：已被其它进程注册过的组合在这里会失败（`ERROR_HOTKEY_ALREADY_REGISTERED`）
+  // ——这正是“不能静默失败”的理由。
+  //
+  // 按下时系统往消息队列发 `WM_HOTKEY`（`wParam` = 我们自己给的 id），
+  // 所以窗口过程里把它记入 `hotkey_hits_`。
+  [[nodiscard]] auto register_global_hotkey(int id, std::string_view key,
+                                             HotkeyModifiers mods) -> Status override {
+    if (window_ == nullptr) return unexpected(ErrorCode::Io, "窗口未创建");
+    if (id <= 0) return unexpected(ErrorCode::Invalid, "热键 id 必须为正整数");
+    if (key.empty()) return unexpected(ErrorCode::Invalid, "热键必须给出按键名");
+    // 映射：字母/数字直接取大写 ASCII（VK 与 ASCII 同值）；
+    // `F1`..`F24` 用 VK_F1 + n（与 ASCII 不连续，必须单独算）。
+    UINT virtual_key = 0;
+    const char letter = key[0];
+    if (key.size() == 1U && ((letter >= 'a' && letter <= 'z') || (letter >= 'A' && letter <= 'Z'))) {
+      virtual_key = static_cast<UINT>(std::toupper(static_cast<unsigned char>(letter)));
+    } else if (key.size() == 1U && letter >= '0' && letter <= '9') {
+      virtual_key = static_cast<UINT>(letter);
+    } else if ((letter == 'F' || letter == 'f') && key.size() <= 3U) {
+      unsigned number = 0;
+      for (std::size_t i = 1; i < key.size(); ++i) {
+        if (key[i] < '0' || key[i] > '9') {
+          return unexpected(ErrorCode::Invalid, std::format("不是合法的功能键：「{}」", key));
+        }
+        number = number * 10U + static_cast<unsigned>(key[i] - '0');
+      }
+      if (number < 1U || number > 24U) {
+        return unexpected(ErrorCode::Invalid, std::format("功能键只有 F1..F24，收到「{}」", key));
+      }
+      virtual_key = VK_F1 + (number - 1U);
+    } else {
+      return unexpected(ErrorCode::Invalid,
+                        std::format("不支持的热键键名「{}」（支持单字母/数字与 F1..F24）", key));
+    }
+    UINT modifiers = 0;
+    if (mods.ctrl) modifiers |= MOD_CONTROL;
+    if (mods.shift) modifiers |= MOD_SHIFT;
+    if (mods.alt) modifiers |= MOD_ALT;
+    if (mods.meta) modifiers |= MOD_WIN;
+    if (modifiers == 0) {
+      // 系统会拒，但自己先拒能给出更清楚的错误（不用靠 `GetLastError` 解释）。
+      return unexpected(ErrorCode::Invalid, "全局热键必须带至少一个修饰键");
+    }
+    // 先注销旧的（`RegisterHotKey` 对同一个 id 重复调用会失败）。
+    ::UnregisterHotKey(window_, id);
+    if (::RegisterHotKey(window_, id, modifiers, virtual_key) == 0) {
+      const DWORD error = ::GetLastError();
+      if (error == ERROR_HOTKEY_ALREADY_REGISTERED) {
+        return unexpected(ErrorCode::Io, "该组合键已被其它程序占用");
+      }
+      return unexpected(ErrorCode::Io, std::format("RegisterHotKey 失败（错误码 {}）", error));
+    }
+    registered_hotkeys_.insert(id);
+    return ok();
+  }
+
+  void unregister_global_hotkey(int id) override {
+    if (window_ == nullptr) return;
+    if (registered_hotkeys_.erase(id) == 0U) return;   // 未注册：空操作
+    ::UnregisterHotKey(window_, id);
+  }
+
+  [[nodiscard]] auto take_triggered_hotkeys() -> std::vector<int> override {
+    std::vector<int> out = std::move(hotkey_hits_);
+    hotkey_hits_.clear();
+    return out;
+  }
+
+  [[nodiscard]] auto registered_global_hotkey_ids() const -> std::vector<int> override {
+    std::vector<int> out(registered_hotkeys_.begin(), registered_hotkeys_.end());
+    return out;
+  }
+
+  [[nodiscard]] auto supports_global_hotkey() const noexcept -> bool override { return true; }
+
+  // ── 按键注入（2026-12-01 补齐）──
+  //
+  // `SendInput` 发的是**合成输入**：它会进入系统输入队列，目标应用分不出它与
+  // 真实键盘（这是分段粘贴能工作的基础）。
+  //
+  // ## 为何需要 `SHORT` 扫描码
+  //
+  // 只给虚拟键码（`VK_V`）在当前布局下可能对应另一个物理键（非 QWERTY 布局）；
+  // 而 `SendInput` 的 `KEYEVENTF_SCANCODE` 路径能绕过布局直接给物理键。
+  // 这里两者都给：`wVk` 给虚拟键、`wScan` 给扫描码，由系统自己选。
+  [[nodiscard]] auto simulate_keystroke(std::string_view key, HotkeyModifiers mods)
+      -> Status override {
+    if (key.size() != 1U) {
+      return unexpected(ErrorCode::Invalid, "只支持单字符键（字母/数字）");
+    }
+    const char letter = key[0];
+    UINT virtual_key = 0;
+    if ((letter >= 'a' && letter <= 'z') || (letter >= 'A' && letter <= 'Z')) {
+      virtual_key = static_cast<UINT>(std::toupper(static_cast<unsigned char>(letter)));
+    } else if (letter >= '0' && letter <= '9') {
+      virtual_key = static_cast<UINT>(letter);
+    } else {
+      return unexpected(ErrorCode::Invalid, std::format("不支持注入的键「{}」", key));
+    }
+    std::vector<INPUT> inputs;
+    const auto push = [&inputs](WORD vk) {
+      INPUT input{};
+      input.type = INPUT_KEYBOARD;
+      input.ki.wVk = vk;
+      input.ki.wScan = static_cast<WORD>(::MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
+      input.ki.dwFlags = 0;
+      inputs.push_back(input);
+    };
+    const auto push_release = [&inputs]() {
+      INPUT input{};
+      input.type = INPUT_KEYBOARD;
+      input.ki.dwFlags = KEYEVENTF_KEYUP;
+      inputs.push_back(input);
+    };
+    // 顺序必须：修饰键按下 → 主键按下 → 主键释放 → 修饰键释放。
+    // 反了的话目标应用会收到“先按 V 再按 Ctrl”——那是两个单键，不是组合键
+    //（实测：粘贴没反应，因为单独一个 `v` 只是输入字母）。
+    if (mods.ctrl) push(VK_CONTROL);
+    if (mods.shift) push(VK_SHIFT);
+    if (mods.alt) push(VK_MENU);
+    if (mods.meta) push(VK_LWIN);
+    push(static_cast<WORD>(virtual_key));
+    push_release();
+    if (mods.meta) push_release();
+    if (mods.alt) push_release();
+    if (mods.shift) push_release();
+    if (mods.ctrl) push_release();
+    const UINT sent = ::SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
+    if (sent != static_cast<UINT>(inputs.size())) {
+      const DWORD error = ::GetLastError();
+      // `ERROR_ACCESS_DENIED` 的典型成因：前台窗口是**提权进程**，
+      // 而我们是普通权限（UIPI 拦截）。这条必须说清楚，否则用户只会看到“没反应”。
+      return unexpected(ErrorCode::Io,
+                        error == ERROR_ACCESS_DENIED
+                            ? std::string("SendInput 被拦截（前台窗口权限更高，UIPI 限制）")
+                            : std::format("SendInput 失败（错误码 {}）", error));
+    }
+    return ok();
+  }
+
+  [[nodiscard]] auto supports_keystroke_injection() const noexcept -> bool override { return true; }
+
+  /// `CF_DIB` 内存块 → PNG 字节。
+  ///
+  /// 支持 **BITMAPINFOHEADER**（40 字节，事实标准）与 **BITMAPV4/V5** 头
+  /// （108/124 字节，带显式 alpha 掩码）：它们的像素布局与头字段偏移是兼容的，
+  /// 只是多了尾部字段（掩码） —— 所以要按 `biSize` 跳过，不能假设 40。
+  /// 位深支持 24 / 32（实践中剪贴板只会出现这两种）。
+  [[nodiscard]] static auto dib_to_png(const std::uint8_t* base, std::size_t total)
+      -> Result<std::vector<std::uint8_t>> {
+    if (base == nullptr || total < 40U) {
+      return unexpected(ErrorCode::Invalid, "剪贴板 DIB 太短（不足一个 BITMAPINFOHEADER）");
+    }
+    const auto* header = reinterpret_cast<const BITMAPINFOHEADER*>(base);
+    const std::uint32_t header_size = header->biSize;
+    if (header_size < 40U || header_size > total) {
+      return unexpected(ErrorCode::Invalid,
+                        std::format("剪贴板 DIB 头尺寸非法：{}", header_size));
+    }
+    const int raw_width = header->biWidth;
+    // **负高度 = 自上而下**：这是 DIB 里唯一表示行序的方式，忽略它会把图上下颠倒。
+    const bool top_down = header->biHeight < 0;
+    const int height = top_down ? -header->biHeight : header->biHeight;
+    if (raw_width <= 0 || height <= 0) {
+      return unexpected(ErrorCode::Invalid,
+                        std::format("剪贴板 DIB 尺寸非法：{}x{}", header->biWidth,
+                                    header->biHeight));
+    }
+    if (header->biPlanes != 1) {
+      return unexpected(ErrorCode::Invalid, "剪贴板 DIB 的 biPlanes 不是 1");
+    }
+    const std::uint16_t depth = header->biBitCount;
+    if (depth != 24U && depth != 32U) {
+      return unexpected(ErrorCode::Unsupported,
+                        std::format("剪贴板 DIB 位深 {} 不支持（只支持 24/32）", depth));
+    }
+    // 调色板：24/32 位通常是 0 项，但 `biClrUsed` 非零时也必须跳过。
+    const std::size_t palette_bytes = static_cast<std::size_t>(header->biClrUsed) * 4U;
+    const std::size_t pixel_offset = header_size + palette_bytes;
+    const std::size_t bytes_per_pixel = depth / 8U;
+    // 行对齐到 4 字节：**24 位宽度为奇数时每行会多 4-pad**，
+    // 不按对齐读整张图就会斜切（这是 DIB 最经典的坑）。
+    const std::size_t stride = ((static_cast<std::size_t>(raw_width) * bytes_per_pixel) + 3U) & ~3U;
+    const std::size_t pixels_bytes = stride * static_cast<std::size_t>(height);
+    if (pixel_offset + pixels_bytes > total) {
+      return unexpected(ErrorCode::Invalid,
+                        std::format("剪贴板 DIB 数据截断：需要 {} 字节，实得 {}",
+                                    pixel_offset + pixels_bytes, total));
+    }
+    st::codec::PngImage image{};
+    image.width = static_cast<std::uint32_t>(raw_width);
+    image.height = static_cast<std::uint32_t>(height);
+    image.rgba.resize(static_cast<std::size_t>(raw_width) * static_cast<std::size_t>(height) * 4U);
+    // 32 位 DIB 的 alpha 语义：**实测绝大多数是 0**（GDI 不填 alpha），
+    // 全信它会把整张图变全透明。判据：全图 alpha 全 0 → 当作全不透明。
+    bool any_alpha = false;
+    const std::uint8_t* pixels = base + pixel_offset;
+    for (int y = 0; y < height; ++y) {
+      const std::size_t source_row = top_down ? static_cast<std::size_t>(y)
+                                              : static_cast<std::size_t>(height - 1 - y);
+      const std::uint8_t* row = pixels + source_row * stride;
+      auto* target = image.rgba.data() +
+                     static_cast<std::size_t>(y) * static_cast<std::size_t>(raw_width) * 4U;
+      for (int x = 0; x < raw_width; ++x) {
+        const std::uint8_t* source = row + static_cast<std::size_t>(x) * bytes_per_pixel;
+        target[static_cast<std::size_t>(x) * 4U + 0U] = source[2];   // BGR(A)
+        target[static_cast<std::size_t>(x) * 4U + 1U] = source[1];
+        target[static_cast<std::size_t>(x) * 4U + 2U] = source[0];
+        const std::uint8_t alpha = depth == 32U ? source[3] : 0xFFU;
+        target[static_cast<std::size_t>(x) * 4U + 3U] = alpha;
+        if (alpha != 0U) any_alpha = true;
+      }
+    }
+    if (depth == 32U && !any_alpha) {
+      for (std::size_t i = 3U; i < image.rgba.size(); i += 4U) image.rgba[i] = 0xFFU;
+    }
+    return st::codec::png_encode(image, 6);
   }
 
   // **尺寸重建发生在取画布时**，不在 present()。
@@ -3426,6 +3753,54 @@ class Win32Backend final : public Backend {
       return 0;
     }
     switch (message) {
+      // **全局热键**（`RegisterHotKey` → `WM_HOTKEY`）：只记录 id，
+      // 由应用在主循环里 `take_triggered_hotkeys` 取（与托盘点击同一姿态）。
+      case WM_HOTKEY: {
+        // 高位带修饰位，低位才是 id（见 `RegisterHotKey` 文档：`wParam` 就是注册时
+        // 传的 id；修饰位在 `lParam` 里）。这里只取 id，修饰键与注册时一致。
+        hotkey_hits_.push_back(static_cast<int>(wparam));
+        return 0;
+      }
+      // **文件拖放**（`WM_DROPFILES`）：资源管理器把文件拖进窗口时系统发这条。
+      //
+      // 启用前提：`DragAcceptFiles(window, TRUE)`——在 `create_window` 末尾调
+      //（见那里的说明：不调则系统根本不会发这条消息，且没有任何报错，
+      // 表现是“拖上去光标一直是禁止符号”）。
+      //
+      // ⚠ **`DragFinish` 必须调**：`hdrop` 持有系统资源，不还就会泄漏
+      //（每次拖放漏一点，长时间运行才看得出来）。
+      //
+      // ⚠ 本过程可能不在主线程派发链上，所以事件只**入队**（`events_`），
+      // 由 `poll_event` 交给帧循环——与鼠标/键盘同一姿态。
+      case WM_DROPFILES: {
+        auto drop = reinterpret_cast<HDROP>(wparam);
+        if (drop == nullptr) return 0;
+        const UINT count = ::DragQueryFileW(drop, 0xFFFFFFFFU, nullptr, 0);
+        std::vector<std::string> paths;
+        paths.reserve(count);
+        for (UINT i = 0; i < count; ++i) {
+          const UINT length = ::DragQueryFileW(drop, i, nullptr, 0);
+          if (length == 0) continue;
+          std::wstring wide(static_cast<std::size_t>(length) + 1U, L'\0');
+          const UINT copied = ::DragQueryFileW(drop, i, wide.data(), length + 1U);
+          if (copied == 0) continue;
+          wide.resize(copied);
+          paths.push_back(to_utf8(wide.c_str()));
+        }
+        // 落点：`DragQueryPoint` 给的是**客户区**坐标（物理像素）——
+        // 而 UI 层要的是逻辑坐标，所以要除 `device_scale`。
+        POINT point{};
+        ::DragQueryPoint(drop, &point);
+        ::DragFinish(drop);
+        ui::Event event;
+        event.kind = ui::EventKind::FileDrop;
+        const float scale_value = scale_ > 0.0f ? scale_ : 1.0f;
+        event.position = math::Point{static_cast<float>(point.x) / scale_value,
+                                     static_cast<float>(point.y) / scale_value};
+        event.paths = std::move(paths);
+        events_.push_back(std::move(event));
+        return 0;
+      }
       // **置底监督**（`stay_at_bottom_`）：桌面壳要“永远在最底层”，而这是一个
       // **每帧都要维持的不变量**——不是一次 `SetWindowPos(HWND_BOTTOM)` 就能达成的状态。
       //
@@ -3460,6 +3835,11 @@ class Win32Backend final : public Backend {
         // 托盘图标必须在窗口销毁**之前**移除：否则通知区会留下殫尸图标
         // （鼠标划过才消失）。
         remove_tray_icon();
+        // **全局热键必须显式注销**：`RegisterHotKey` 与窗口绑定，窗口没了系统
+        // 会回收，但应该自己先还——否则进程在窗口销毁后到退出前那一小段里，
+        // 那个组合键仍是“已被占用”（其它程序注册会失败）。
+        for (const int hotkey : registered_hotkeys_) ::UnregisterHotKey(window, hotkey);
+        registered_hotkeys_.clear();
         // **系统任务栏兜底还原**：我们 hid 了 explorer 的任务栏，如果就这么退出，
         // 用户会面对一个没有任务栏的桌面（且资源管理器里也找不到它）。
         //
@@ -4097,6 +4477,10 @@ class Win32Backend final : public Backend {
   }
 
   HWND window_{nullptr};
+  /// 已注册的全局热键 id（注销时用；也是幂等的依据）。
+  std::unordered_set<int> registered_hotkeys_{};
+  /// 自上次 `take_triggered_hotkeys` 以来被按下的热键 id（`WM_HOTKEY` 填）。
+  std::vector<int> hotkey_hits_{};
   /// 是否已 `ShowWindow`（与 `create_window` 分离，见 `show_when_ready`）。
   bool shown_{false};
   /// 是否让窗口系统画标题栏/边框（默认 `false` = 自绘，见 `CONVENTIONS.md` §10 第 7 条）。

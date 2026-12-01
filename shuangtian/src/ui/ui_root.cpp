@@ -1462,11 +1462,24 @@ auto UiRoot::dispatch(Event& event) -> bool {
       }
       break;
     }
-    case EventKind::Wheel: {
-      Element* target = hit_test(event.position);
-      handled = target != nullptr && dispatch_to(*target, event);
-      break;
-    }
+      case EventKind::Wheel: {
+    Element* target = hit_test(event.position);
+    handled = target != nullptr && dispatch_to(*target, event);
+    break;
+  }
+  case EventKind::FileDrop: {
+    // 拖放：按**松手那一点**命中，与它的祖先链逐级给机会。
+    //
+    // 为何不要求命中元素自己就接受（而是让冒泡去试祖先）：与点击同一姿态——
+    // 用户把图拖到卡片里的**图片预览区**上，真正装处理器的是卡片外层；
+    // 若只问命中元素，就得每个子元素都转一层（实测这个模式的组件总是漏几个）。
+    //
+    // 派发前把位置写进事件：`Element::on_event` 的默认实现会用它再核一次
+    // 自身矩形，那段判断依赖的就是这个字段。
+    Element* target = hit_test(event.position);
+    handled = target != nullptr && dispatch_to(*target, event);
+    break;
+  }
     case EventKind::KeyDown: {
       // 键盘一到就恢复焦点环（见 `focus_ring_visible()`）：用键盘的人需要看到
       // 焦点在哪；用鼠标的人不该被一圈边框打扰。

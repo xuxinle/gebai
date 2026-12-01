@@ -2416,6 +2416,23 @@ auto Element::on_event(const RenderContext& context, Event& event) -> bool {
       return true;
     }
   }
+  // **文件拖放**（基类能力，默认无处理器）：装了就转给 `on_file_drop`。
+  //
+  // 为何在基类做这道转接而不是让每个组件自己在 `on_event` 里判：
+  // 拖放是“把外部东西交给某个元素”的一件事，而组件的 switch 里没人会记得
+  // 加这个 case（实测 49 个文件写 `case EventKind::`，新增一种就全部漏）。
+  // 在这里转一次，只需装回调就能用。
+  if (event.kind == EventKind::FileDrop && enabled()) {
+    if (on_file_drop) {
+      // 用户松手的**那一点**决定归属：命中测试已经在 `UiRoot` 做过（派发到
+      // 命中元素及其祖先链），这里只再核一次自身矩形——防止祖先链上的元素
+      // 把明明拖在别处的文件吃掉。
+      if (bounds_.contains(event.position)) {
+        event.handled = true;
+        return on_file_drop(event.paths);
+      }
+    }
+  }
   // 基类不消费；但行为注入的 handler 仍要给机会（组件覆写若已消费则不会走到这里）。
   if (event_handler_) return event_handler_(event);
   return false;

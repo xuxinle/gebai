@@ -42,6 +42,7 @@
 #include "st/ui/components/divider.hpp"
 #include "st/ui/components/heading.hpp"
 #include "st/ui/components/icon_view.hpp"
+#include "st/ui/components/image_view.hpp"
 #include "st/ui/components/key_value_row.hpp"
 #include "st/ui/components/panel.hpp"
 #include "st/ui/components/progress_bar.hpp"
@@ -159,7 +160,7 @@ namespace st::ui {
 inline void import_all_components() {
   import_components<
       // 基础
-      Text, Heading, IconView, Button, Card, Divider, KeyValueRow, Panel, Spacer,
+      Text, Heading, IconView, ImageView, Button, Card, Divider, KeyValueRow, Panel, Spacer,
       ProgressBar, Spinner, Badge, Chip, Avatar, Tooltip,
       // 导航与定位
       Breadcrumb, Pagination, SegmentedControl, Steps,

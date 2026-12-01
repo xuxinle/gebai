@@ -577,6 +577,26 @@ auto run_all(std::string_view filter) -> int {
     }
     st::log::out("  单条复现：st test <用例名>\n");
   }
+  // ## 另一种同型盲区：**一个用例都没有注册**（无过滤词也一样）
+  //
+  // 上面的 `matched_nothing` 要求 `!filter.empty()`；那时它报 126 是对的。
+  // 但**不带过滤词、工程里又一条用例都没注册**时，同样会静默退 0——
+  // 而这是「新建的工程还没来得及写用例」与「`tests` glob 写错/为空」的
+  // 共同形态，也是 CI 里最容易被当成“全绿”的那一种。
+  //
+  // 为何用 126 而不是 2：它不是“用例断言红”（那种情况失败数会进退码），
+  // 而是“什么都没验”——与“过滤未命中”同类，脚本也只需判非 0。
+  //
+  // ⚠ 不适用于分片：单片本来就可能分到 0 个（正常调度）。
+  const bool empty_suite = passed_cases == 0 && failed_cases == 0 && skipped_env == 0 &&
+                           filter.empty() && g_shard_count <= 1;
+  if (empty_suite) {
+    st::log::out("\n  \x1b[31m一条用例都没跑\x1b[0m：本工程注册的用例数为 0。\n");
+    st::log::out("  常见成因：`st.pkg` 的 `tests` glob 没命中任何文件，或者刚建的工程还没写用例。\n");
+    st::log::out("  用 `st test --list` 可以确认到底注册了哪些用例。\n");
+    st::log::out("  （退出码 126：什么都没验证不是“通过”）\n");
+    return 126;
+  }
   st::log::out("\n  {} passed, {} failed, {} assertions", passed_cases, failed_cases, checks);
   if (skipped_env > 0) {
     // 运行中跳过必须在汇总里可见：CI 门禁看到"跳过 N"才能发现"环境没配好，

@@ -219,3 +219,108 @@ ST_TEST_WITH_TIMEOUT_SLOW(independent_project_builds_links_and_runs, 60'000) {
                    {"--headless", "--control-port", "0", "--shots", root + "/shots"}),
       0);
 }
+
+/// `st test` 在**独立工程**上能跑：模板自带的那两条用例真能链上 `src/` 的实现。
+///
+/// ## 为何必须单独一条（而不是并进上面那条）
+///
+/// 上面那条只验“应用能构建并跑”。而测试二进制是**另一套源集合**：它要
+/// ① 把工程的实现链进来，② 不能把 `main.cpp` 链进来（两份 `main`），
+/// ③ 要能拿到工程的 `include_dirs`。这三件事任缺其一，现象都是链接失败，
+/// 而错误信息（`undefined symbol` / `multiple definition of main`）
+/// 完全不指向“清单/源集合怎么算的”。
+///
+/// 实测背景（2026-12-01）：dev-tools 工程只在 `targets.X.sources` 里写代码，
+/// `st test` 因此报 `undefined symbol: ChunkPaster::load`——旧实现只读顶层 `sources`。
+/// 这条用例把“模板工程 + 它自带的用例”整条链验住。
+ST_TEST_WITH_TIMEOUT_SLOW(independent_project_runs_unit_tests, 120'000) {
+  if (const char* disabled = std::getenv("ST_INTEGRATION_BUILD");
+      disabled != nullptr && std::string_view(disabled) == "0") {
+    ST_SKIP("[独立工程测试] ST_INTEGRATION_BUILD=0 → 跳过（真构建被显式关闭，非通过）");
+    return;
+  }
+  const std::string framework = framework_root();
+  if (framework.empty()) {
+    ST_SKIP("[独立工程测试] 未提供 ST_TEST_FRAMEWORK_ROOT → 跳过（不猜仓库布局）");
+    return;
+  }
+  if (!st::fs::is_regular_file(st::fs::join(framework, "st.pkg"))) {
+    ST_SKIP(std::format("[独立工程测试] {} 下没有 st.pkg → 跳过", framework));
+    return;
+  }
+  const std::string tool = st::fs::join(framework, "build/bin/st");
+  if (!st::fs::is_regular_file(tool) && !st::fs::is_regular_file(tool + ".exe")) {
+    ST_SKIP(std::format("[独立工程测试] 找不到 st 工具链（{}）→ 跳过", tool));
+    return;
+  }
+
+  const std::string root = st::fs::join(
+      st::fs::temp_dir(), std::format("st-integration-tests-{}", st::process::current_id()));
+  (void)st::fs::remove_all(root);
+  struct Cleanup {
+    std::string path;
+    ~Cleanup() { (void)st::fs::remove_all(path); }
+  } cleanup_guard{root};
+
+  // ① 用 `st init` 生成工程（**走真实模板**，而不是手写一份 st.pkg——
+  //    手写的那份永远跟模板漂移，而模板才是用户实际拿到的东西）。
+  const std::string executable = st::fs::is_regular_file(tool) ? tool : tool + ".exe";
+  // ## 子进程的 cwd 必须显式指定（不靠继承）
+  //
+  // `st` 默认在**当前工作目录**找 `st.pkg`。测试进程的 cwd 是跑测试的地方
+  // （本仓根），所以不传 cwd 时 `st test` 会去跑**框架自己**的用例——
+  // 实测就是这个形状：断言拿到 9 条失败（框架的用例跑进了独立工程目录里）。
+  st::process::Options child{};
+  // 注意：此时 `root` **还不存在**（`st init` 的职责就是创建它）——
+  // 把 cwd 指向它会让子进程启动失败（Windows 上报的是“目录名无效”，
+  // 而错误文本是 GBK 乱码，很容易误判成“可执行文件没了”）。
+  // 取它的**父目录**：存在、且不带任何工程语义（`st init` 不看 cwd，
+  // 只看传入的路径）。
+  child.cwd = st::fs::parent(root);
+  st::log::out("[独立工程测试] st init {}（framework={}）\n", root, framework);
+  const auto init_result =
+      st::process::run(executable, {"init", root, "--framework=" + framework}, child);
+  if (!init_result) {
+    st::log::out("[独立工程测试] 无法执行 st init: {}\n", init_result.error().to_string());
+    ST_CHECK(false);
+    return;
+  }
+  if (init_result->exit_code != 0) {
+    st::log::out("[独立工程测试] st init 失败: {}{}\n", init_result->stdout_text,
+                 init_result->stderr_text);
+    ST_CHECK_EQ(init_result->exit_code, 0);
+    return;
+  }
+  ST_REQUIRE(st::fs::is_regular_file(st::fs::join(root, "st.pkg")));
+  ST_REQUIRE(st::fs::is_regular_file(st::fs::join(root, "tests/greeting_test.cpp")));
+
+  // ② 生成的清单必须能被解析（`st init` 曾把 Windows 路径里的反斜杠原样写进 JSON，
+  //    生成一个**解析就失败**的工程；而它在 Linux 上永远复现不了）。
+  auto manifest = st::pkg::Manifest::load(st::fs::join(root, "st.pkg"));
+  if (!manifest) {
+    st::log::out("[独立工程测试] 生成的清单无法解析: {}\n", manifest.error().to_string());
+    ST_CHECK(false);
+    return;
+  }
+
+  // ③ `st test` 真能跑起来：模板自带两条用例，必须**两条都过**。
+  //    退出码非 0 = 有失败用例 / 构建失败 / 过滤未命中，脚本与 CI 直接靠它判。
+  //
+  //    cwd 此时改到 `root`：`st` 默认在**当前工作目录**找 `st.pkg`。
+  //    实测两种错法都撞过：不传 cwd 时它去跑框架自己的用例（坏路径会报 9 条失败）；
+  //    传父目录时它报“未找到 st.pkg”。
+  child.cwd = root;
+  const auto test_result = st::process::run(executable, {"test", "--no-self-rebuild"}, child);
+  if (!test_result) {
+    st::log::out("[独立工程测试] 无法执行 st test: {}\n", test_result.error().to_string());
+    ST_CHECK(false);
+    return;
+  }
+  if (test_result->exit_code != 0) {
+    st::log::out("[独立工程测试] st test 输出:\n{}\n{}", test_result->stdout_text,
+                 test_result->stderr_text);
+  }
+  ST_CHECK_EQ(test_result->exit_code, 0);
+  // 两条都过才算真的“测到了”：只跑 0 条也能退 0（过滤未命中是 126，但空套件不是）。
+  ST_CHECK(test_result->stdout_text.find("2 passed") != std::string::npos);
+}

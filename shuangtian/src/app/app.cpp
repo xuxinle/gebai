@@ -1266,6 +1266,54 @@ auto Application::take_tray_clicks() noexcept -> std::uint32_t {
   return impl_->backend->take_tray_clicks();
 }
 
+// ── 全局热键（2026-12-01 补齐）──
+
+auto Application::global_hotkey_available() const noexcept -> bool {
+  return impl_->backend != nullptr && impl_->backend->supports_global_hotkey();
+}
+
+auto Application::register_global_hotkey(int id, std::string_view key,
+                                         shell::HotkeyModifiers mods) -> Status {
+  if (impl_->backend == nullptr) {
+    return unexpected(ErrorCode::Unsupported, "后端未就绪");
+  }
+  return impl_->backend->register_global_hotkey(id, key, mods);
+}
+
+void Application::unregister_global_hotkey(int id) {
+  if (impl_->backend == nullptr) return;
+  impl_->backend->unregister_global_hotkey(id);
+}
+
+auto Application::take_triggered_hotkeys() -> std::vector<int> {
+  if (impl_->backend == nullptr) return {};
+  return impl_->backend->take_triggered_hotkeys();
+}
+
+auto Application::registered_global_hotkeys() const -> std::vector<int> {
+  // 后端是**真源**（真实平台的注册表在系统里）。控制通道/自检只回读它，
+  // 不另存一份——两份必然漂移（注了/注册了/注销了三种状态各说各话）。
+  if (impl_->backend == nullptr) return {};
+  std::vector<int> out;
+  for (const int id : impl_->backend->registered_global_hotkey_ids()) out.push_back(id);
+  return out;
+}
+
+auto Application::simulate_hotkey(int id) -> bool {
+  if (impl_->backend == nullptr) return false;
+  return impl_->backend->simulate_hotkey(id);
+}
+
+auto Application::keystroke_injection_supported() const noexcept -> bool {
+  return impl_->backend != nullptr && impl_->backend->supports_keystroke_injection();
+}
+
+auto Application::simulate_keystroke(std::string_view key, shell::HotkeyModifiers mods)
+    -> Status {
+  if (impl_->backend == nullptr) return unexpected(ErrorCode::Unsupported, "后端未就绪");
+  return impl_->backend->simulate_keystroke(key, mods);
+}
+
 auto Application::set_tray_tooltip(std::string_view tooltip) -> Status {
   if (!impl_->tray_ready || impl_->backend == nullptr) {
     return unexpected(ErrorCode::Unsupported, "托盘未启用（后端不支持，或启动时 tray_enabled 为 false）");
@@ -2249,6 +2297,16 @@ auto Application::start() -> Status {
     root_.set_clipboard_write_provider([backend_ptr](std::string_view text) -> bool {
       return backend_ptr->set_clipboard_text(text).has_value();
     });
+    // 图片（2026-12-01 补齐）：与文本侧同一姿态——读失败降级为空 vector，
+    // 写失败如实返回 false。能力位也一并接上（界面据此决定按钮要不要置灰）。
+    root_.set_clipboard_image_provider([backend_ptr]() -> std::vector<std::uint8_t> {
+      auto png = backend_ptr->clipboard_image_png();
+      return png.has_value() ? *png : std::vector<std::uint8_t>{};
+    });
+    root_.set_clipboard_image_write_provider(
+        [backend_ptr](std::span<const std::uint8_t> png) -> bool {
+          return backend_ptr->set_clipboard_image_png(png).has_value();
+        });
 
     // 运行时显示缩放（DPI）：标题栏主题弹窗底部的“显示缩放”区经 `host_set_device_scale`
     // 走到这里。

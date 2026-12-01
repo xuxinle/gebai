@@ -40,6 +40,7 @@ OUT_DIR = ROOT / "docs" / "agent-docs" / "components"
 FAMILY: dict[str, str] = {
     # basic.hpp
     "Text": "basic", "Heading": "basic", "Icon": "basic", "Button": "basic",
+    "ImageView": "basic",
     "Card": "basic", "Divider": "basic", "KeyValueRow": "basic",
     "DividerLabel": "basic", "Kbd": "basic", "Link": "basic",
     # feedback.hpp

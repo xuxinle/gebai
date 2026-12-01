@@ -317,6 +317,30 @@ auto clear_content_hash_cache() -> void;
                              std::string_view shard_log_dir = {}, bool skip_build = false)
     -> Result<int>;
 
+/// 测试二进制要链接的**工程自己的**库源（不含框架源 / 用例 / runner）。
+///
+/// ## 为何导出（而不藏在 build.cpp 里）
+///
+/// 这条规则只能靠“测试链接能不能过”暴露，而链接失败给出的是一堆
+/// `undefined symbol`——完全指不到真因。做成纯函数就能单测它
+/// （回归：`tests/pkg_test_sources_test.cpp`）。
+///
+/// ## 规则：顶层优先，顶层空才用目标级
+///
+/// 独立工程的代码几乎总写在目标里（`"sources": []` + `targets.X.sources`
+/// 是 `st init` 的默认形态）。2026-12-01 修的真实缺口：只读顶层时，
+/// 那类工程的 `st test` 把自己的实现全部漏掉，链接期报 `undefined symbol`
+/// （实测：dev-tools 的 `st test chunk` 报 `undefined symbol: ChunkPaster::load`）。
+///
+/// 但**不能无条件合并**：框架自己的清单两侧都写（顶层 = 库，目标级 = 应用与探针），
+/// 合并会把全部探针编进测试二进制（实测 23 个单元编译失败 + 两份 `main`）。
+/// 判据：顶层展开后**非空**就只用它。
+///
+/// 排除：`src/test/`、`tools/`、以及 **`main.cpp`**（测试二进制自带 runner 的
+/// `main`，两个会在链接期撞成 `multiple definition of main`）。
+[[nodiscard]] auto collect_test_library_sources(const Manifest& manifest)
+    -> std::vector<std::string>;
+
 /// 链接诊断文本是否表示「产物被运行中的实例占用」（跨三套工具链的文案判定；
 /// 命中时 `st build` 的报错会直接给出「结束实例再重编」的下一步）。
 /// 纯函数，供 `pkg_build_lock_test` 断言三套文案各命中/不误报。

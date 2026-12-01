@@ -2302,7 +2302,15 @@ void Canvas::draw_canvas(const Surface& source, math::Rect destination, DrawOpti
       //
       // `coverage` 取的是**源 alpha**（预乘缓冲的第 0 通道）：双线性插值后
       // 它就是逐像素覆盖率，与 `draw_mask` 同一口径（那里也是这么传的）。
-      row[x] = blend_pixel_premul(row[x], blended, coverage, options.blend);
+      //
+      // ⚠ **也必须过遮罩裁剪**（2026-12-01 实测缺陷）：`area` 只是与
+      // `clip_rect()` 求交，而 `push_clip_rounded_rect` 的圆角活在
+      // `ClipFrame::mask` 里。只查矩形就等于“圆角裁不住贴图”——
+      // 实测表现是图片四个直角盖在卡片圆角之外（“边框没画”），
+      // 而同一处的 `fill_rect` / `blur_region` 都正确地看了遮罩。
+      const float masked = effective_alpha(x, y, coverage);
+      if (masked <= kCoverageEpsilon) continue;
+      row[x] = blend_pixel_premul(row[x], blended, masked, options.blend);
     }
   }
 }

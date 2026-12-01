@@ -31,7 +31,7 @@ auto w = std::make_unique<st::ui::LabelOverlay>();
 
 ## 头注释里的逐条取舍（读源码前先看这里）
 
-- 「三版的失败链与最终形态」— `include/st/ui/components/label_overlay.hpp:89`
+- 「三版的失败链与最终形态」— `include/st/ui/components/label_overlay.hpp:90`
 
 > 这些是**为什么这样做**的记录（多半是踩过的坑）。改行为之前逐条读，否则会重新踩一遍。
 
