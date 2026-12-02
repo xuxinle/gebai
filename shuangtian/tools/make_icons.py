@@ -403,6 +403,39 @@ def icon_xiaobai(c):
     thick_line(c, cx, 198, cx, 232, 10, fg, alpha=0.45)
 
 
+def icon_netlab(c):
+    """织网（可视化神经网络）：**三层节点 + 跨层连线**。
+
+    ## 为什么是这个记号
+
+    职责就是把神经网络的结构画出来，所以图标直接取它的可视形态：三列节点、
+    列间连线（就是应用里那个三维网络的侧视剪影）。
+    刻意不用“大脑/神经元”这类造型：它们在 32px 下会糊成一团光猪，
+    而三层节点 + 连线即使缩到 16px 也还能读出“网络”这个结构。
+
+    ## 参数取值
+
+    用层弧线而不是直连：直连在节点间会形成一片密度均匀的网格（远看像底纹），
+    弧线才能让人看出“从前向后”的方向。中列节点故意画小一点（透视），
+    两侧与中间节点尺寸差是三维感的唯一线索（实测同尺寸时看着像二维表格）。
+    """
+    fg = (1.0, 1.0, 1.0)
+    xs = (44.0, 128.0, 212.0)
+    # 每层节点的 y（中列少一个、两侧多一个——只为主题上像“网络”而不是“表格”）
+    layers = [(88.0, 168.0), (108.0, 148.0), (128.0,)]
+    radii = (17.0, 15.0, 19.0)
+    # 连线先画（压在节点下面），只连相邻层
+    for layer_index in range(2):
+        for y_from in layers[layer_index]:
+            for y_to in layers[layer_index + 1]:
+                mx = (xs[layer_index] + xs[layer_index + 1]) * 0.5
+                thick_line(c, xs[layer_index], y_from, mx, (y_from + y_to) * 0.5, 3.0, fg, alpha=0.28)
+                thick_line(c, mx, (y_from + y_to) * 0.5, xs[layer_index + 1], y_to, 3.0, fg, alpha=0.28)
+    for layer_index, layer in enumerate(layers):
+        for y in layer:
+            disc(c, xs[layer_index], y, radii[layer_index], fg, alpha=0.98)
+
+
 APPS = {
     # name: (源图输出路径, 底色, 画法)
     "gallery": ("apps/gallery/assets/gallery-icon.png", (0.36, 0.42, 0.86), icon_gallery),
@@ -412,8 +445,9 @@ APPS = {
     "cefu":    ("apps/cefu/assets/cefu-icon.png",       (0.42, 0.36, 0.68), icon_cefu),
     "xiangqi": ("apps/xiangqi/assets/xiangqi-icon.png", (0x14 / 255.0, 0x11 / 255.0, 0x0E / 255.0), icon_xiangqi),
     "gbcode":  ("apps/gbcode/assets/gbcode-icon.png",   (0.33, 0.42, 0.95), icon_gbcode),
-"jianmu":  ("apps/jianmu/assets/jianmu-icon.png",   (0x2F / 255.0, 0x6E / 255.0, 0x52 / 255.0), icon_jianmu),
-"xiaobai": ("apps/xiaobai/assets/xiaobai-icon.png", (0.08, 0.46, 0.78), icon_xiaobai),
+    "jianmu":  ("apps/jianmu/assets/jianmu-icon.png",   (0x2F / 255.0, 0x6E / 255.0, 0x52 / 255.0), icon_jianmu),
+    "xiaobai": ("apps/xiaobai/assets/xiaobai-icon.png", (0.08, 0.46, 0.78), icon_xiaobai),
+    "netlab":  ("apps/netlab/assets/netlab-icon.png",   (0x0E / 255.0, 0x1A / 255.0, 0x33 / 255.0), icon_netlab),
 }
 
 

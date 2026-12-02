@@ -135,8 +135,8 @@ using IconEmbed = std::pair<std::string, std::span<const char>>;
     const auto add = [&list](std::string id, auto asset) {
       list.emplace_back(std::move(id), std::span<const char>(asset.data(), asset.length()));
     };
-    // 顺序与 `default_apps()` 一致，便于对照；**八件套一个不少**
-    //（`st.pkg` 的 `group "all"` 那八个应用，加上桌面自己）。
+    // 顺序与 `default_apps()` 一致，便于对照；**九件套一个不少**
+    //（`st.pkg` 的 `group "all"` 那九个应用，加上桌面自己）。
     add("gallery", b::embed<"apps/gallery/assets/gallery-icon.png">());
     add("gbcode", b::embed<"apps/gbcode/assets/gbcode-icon.png">());
     add("jianmu", b::embed<"apps/jianmu/assets/jianmu-icon.png">());
@@ -145,6 +145,7 @@ using IconEmbed = std::pair<std::string, std::span<const char>>;
     add("xiangqi", b::embed<"apps/xiangqi/assets/xiangqi-icon.png">());
     add("cefu", b::embed<"apps/cefu/assets/cefu-icon.png">());
     add("gedou", b::embed<"apps/gedou/assets/gedou-icon.png">());
+    add("netlab", b::embed<"apps/netlab/assets/netlab-icon.png">());
     // 桌面自己：霜天桌面本来只有 `.ico`（PE 资源）与一份 32×32 的 raw RGBA，
     // 没有可用的 PNG。这份 256×256 是从 `gebai.ico` 里**抽出来的那张 PNG 条目**
     //（`.ico` 允许内嵌 PNG，最大那档就是 256²），所以它与任务栏图标**同一份像素**，
@@ -172,8 +173,8 @@ using IconEmbed = std::pair<std::string, std::span<const char>>;
 ///
 /// ## 为什么是这九个（“全套”的定义）
 ///
-/// 前八个 = `st.pkg` 里 `group "all"` 的成员（`st build all` 构建的那批真实应用），
-/// 不多不少；第九个是**桌面自己**，让用户能从桌面里重开一份（换配置/多实例调试都要它）。
+/// 前九个 = `st.pkg` 里 `group "all"` 的成员（`st build all` 构建的那批真实应用），
+/// 不多不少；最后一个是**桌面自己**，让用户能从桌面里重开一份（换配置/多实例调试都要它）。
 ///
 /// 为什么把“构建清单”当权威而不是凭印象列：漏掉一个应用的表现是“桌面上没有那个图标”，
 /// 而用户无从判断是没装、没配、还是清单漏了。以 `group "all"` 为准能保证
@@ -184,6 +185,7 @@ using IconEmbed = std::pair<std::string, std::span<const char>>;
       make_default("jianmu", "建木", "木"),   make_default("caiyun", "裁云", "云"),
       make_default("louyue", "镂月", "月"),   make_default("xiangqi", "相期", "期"),
       make_default("cefu", "册府", "册"),     make_default("gedou", "格斗", "斗"),
+      make_default("netlab", "织网", "网"),
       make_default("st_desktop", "霜天桌面", "桌"),
   };
 }
