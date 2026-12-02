@@ -26,7 +26,7 @@ import { renderDiffBlock } from "./diff"
 import { renderHtmlBlock } from "./html-view"
 import { lockToBottom, scrollIfSticky } from "./jump-bottom"
 import { createStickyFollow, type StickyFollowHandle } from "./sticky-follow"
-import { activePane, paneOf, type MsgPane } from "./msg-panes"
+import { activePane, destroyPane, paneOf, type MsgPane } from "./msg-panes"
 import { autosize } from "./composer"
 import { confirmDialog, copyText, tip, toast } from "./ui"
 import { speak } from "./voice"
@@ -339,8 +339,16 @@ function addMetaActions(meta: HTMLElement, wrapper: HTMLElement, bubble: HTMLEle
       if (!(await confirmDialog({ title: "撤回消息", text }))) return
       try {
         await client.truncateSession(cur.id, msg.id)
+        // 回显缓冲随之作废（该条及其后续）：服务端已删，缓冲里留着它，紧接着的 loadMessages 会
+        // 把它补回容器——现象就是「后端已撤回、界面还在显示」，刷新（内存态缓冲清空）才消失
+        forgetUserMessageEcho(cur.id, msg.id)
         // 确认期间用户可能已切到其他会话：视图/输入框只操作原会话，不打断当前浏览
-        if (getCurrentSession()?.id !== cur.id) return
+        if (getCurrentSession()?.id !== cur.id) {
+          // 但该会话的容器此刻已与存储不一致（撤回的段落还在 DOM 与块表里），而它被 LRU 缓存着，
+          // 下次切回走快速路径（纯显隐、不重拉）——旧内容会原样复现。销毁它，切回时全量重建。
+          destroyPane(cur.id)
+          return
+        }
         await loadMessages(cur.id)
         if (isUser && msg.content) {
           // 回滚：将该用户消息内容填充到输入框，便于重新编辑/发送
@@ -618,6 +626,29 @@ function pruneEchoBuffer(): void {
   for (const [sid, list] of userEchoBuffer) {
     if (!list.some((m) => now - m.at <= USER_ECHO_TTL_MS)) userEchoBuffer.delete(sid)
   }
+}
+
+/**
+ * 剔除回显缓冲里「该消息及其后续（更新）的条目」——撤回（truncate 按 id 删到尾）后必须同步剔除。
+ *
+ * 为何必须有：缓冲的职责是「历史重载后补回刚上屏、但本次快照里还没有的用户消息」，而撤回之后
+ * 那条消息**在服务端真的已不存在**，却仍在缓冲里——紧随其后的 `loadMessages` 重置容器再读历史，
+ * `replayUserMessageEcho` 会把它当「快照还没跟上」重新挂回容器。用户看到的就是「后端已撤回、
+ * 界面上还在」（刷新才消失，因为缓冲是内存态）。
+ *
+ * 语义与 truncate 一致：删该 id **及其后（更晚）**的条目——缓冲按「新→旧」排列，所以命中位置的
+ * 后面（索引更大）才是更早的消息；更晚的都在索引更小那一侧，一并剔除。只按 id 命中，
+ * 不用时间比较（客户端与服务端时钟不保证同源，错杀或漏杀都会重现同一现象）。
+ */
+export function forgetUserMessageEcho(sessionId: string, msgId: string): void {
+  const list = userEchoBuffer.get(sessionId)
+  if (!list?.length || !msgId) return
+  const idx = list.findIndex((m) => m.id === msgId)
+  // 不在缓冲里（已过期/非本页上屏/根本未回显）：无事可做——缓冲里没有的条目本就无法被补回
+  if (idx === -1) return
+  const kept = list.slice(idx + 1)
+  if (kept.length) userEchoBuffer.set(sessionId, kept)
+  else userEchoBuffer.delete(sessionId)
 }
 
 /**

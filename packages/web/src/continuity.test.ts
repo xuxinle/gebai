@@ -298,6 +298,19 @@ describe("用户消息回显（event.user.message）接线", () => {
     expect(after).toContain("new Set(")
   })
 
+  test("撤回后必须作废回显缓冲（否则 loadMessages 把已删消息补回，刷新才消失）", () => {
+    const s = src("messages.ts")
+    const at = s.indexOf("await client.truncateSession(")
+    expect(at).toBeGreaterThan(-1)
+    const branch = s.slice(at, at + 700)
+    // truncate 成功后、loadMessages 之前：缓冲条目必须按同一 id 作废（该条及其后续都已被服务端删）
+    const forgetAt = branch.indexOf("forgetUserMessageEcho(")
+    expect(forgetAt).toBeGreaterThan(-1)
+    expect(branch.indexOf("await loadMessages(")).toBeGreaterThan(forgetAt)
+    // 确认期间已切走的会话：容器与存储已不一致，而它会被 LRU 缓存（切回走纯显隐）——必须销毁重建
+    expect(branch).toContain("destroyPane(cur.id)")
+  })
+
   test("发送即上屏的那条也进回显缓冲（否则重载就是它消失的唯一时机）", () => {
     const s = src("main.ts")
     expect(s).toContain("noteUserMessageEcho(")

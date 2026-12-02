@@ -37,7 +37,8 @@ import { initFileDisplay } from "./file-display"
 import { installMainKeys } from "./keymap-main"
 import { initFxPanels } from "./fx-panels"
 import { attachRunningIfNeeded, bindSessionActions, enterDraftView, enterSessionView, exportSessionJson, hideEmptyState, loadMessages, markSessionRunning, maybeAutoTitle, refreshSessions, setRuntimeInfo, updateSessionCtx } from "./sessions"
-import { appendMsg, appendServerUserMessage, bindMessagesSessions, clearInteractionCards, noteUserMessageEcho, releaseMsgAttachments, renderMsgAttachments, sealSegment } from "./messages"
+import { appendMsg, appendServerUserMessage, bindMessagesSessions, clearInteractionCards, forgetUserMessageEcho, noteUserMessageEcho, releaseMsgAttachments, renderMsgAttachments, sealSegment } from "./messages"
+import { destroyPane } from "./msg-panes"
 import { createSessionWithDraftModel, initModelPicker } from "./model-picker"
 import { createSubmitQueue } from "./submit-queue"
 import { sendPending } from "./attachments"
@@ -461,6 +462,12 @@ bindShortcutSheet() // 轮盘「快捷键」按钮 → 由键位表生成的快�
       // 只清本会话：其他会话的待决交互与本任务无关
       clearApprovals(ev.sessionId)
       clearInteractionCards(ev.sessionId)
+    } else if (ev.type === "event.session.truncated") {
+      // 消息撤回（truncate）广播：另一页面/设备撤回了消息，本页不会自发重拉，旧段落会一直显示到刷新。
+      // 本页自己撤回的那一条也已收到此事件（它自己已经重载过）——重载幂等（按存储重建），重复一次无副作用。
+      forgetUserMessageEcho(ev.sessionId, String(ev.payload.before ?? ""))
+      if (getCurrentSession()?.id === ev.sessionId) void loadMessages(ev.sessionId).catch(() => {})
+      else destroyPane(ev.sessionId) // 后台会话的容器已与存储不一致，且切回走快速路径（不重拉）——丢弃它
     } else if (ev.type === "event.queue.update") {
       // 排队输入变化（入队/出队/编辑/撤回/置顶）：服务端权威，本页只重渲染排队条
       applyQueuedUpdate(ev.sessionId, (ev.payload.items as QueuedPrompt[]) ?? [])

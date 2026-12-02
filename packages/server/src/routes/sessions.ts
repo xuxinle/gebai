@@ -144,6 +144,9 @@ export function registerSessionRoutes(rc: RouteCtx): void {
     const body = await c.req.json<{ before: string }>()
     if (!body.before) return c.json({ error: "before required" }, 400)
     await d.store.truncateMessages(sessionId, user.id, body.before)
+    // 广播给该用户的所有连接：同一账号开着多个标签页/多台设备时，其他页面也没有任何历史重读信号
+    //（它们不会因本页的撤回而重拉），旧消息会继续显示到刷新为止。前端收到后只重建该会话视图。
+    d.events.publish({ type: "event.session.truncated", sessionId, payload: { sessionId, before: body.before }, timestamp: Date.now() })
     return c.json({ ok: true })
   })
   app.post("/api/v1/sessions/:id/attachments", async (c) => {

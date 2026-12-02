@@ -416,4 +416,40 @@ describe("truncate route (消息撤回)", () => {
       engine.opts.provider = orig
     }
   })
+
+  test("truncate 广播 event.session.truncated（其他页面/设备不会一直显示已删的消息）", async () => {
+    // 同一账号开两个标签页：A 页撤回，B 页不能没有任何信号（否则只能刷新才消失）
+    const ws = new WebSocket(`ws://127.0.0.1:${handle.server.port}/ws`)
+    await new Promise<void>((resolve, reject) => {
+      ws.onopen = () => resolve()
+      ws.onerror = () => reject(new Error("ws connect failed"))
+    })
+    const events: Array<{ type: string; payload: Record<string, unknown> }> = []
+    ws.onmessage = (m) => {
+      const data = JSON.parse(String(m.data)) as { type: string; payload: Record<string, unknown> }
+      if (data.type.startsWith("event.")) events.push(data)
+    }
+    try {
+      const s = (await (
+        await fetch(`${base()}/api/v1/sessions`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) })
+      ).json()) as { id: string }
+      const owner = handle.store.ownerOf(s.id)
+      expect(owner).toBeTruthy()
+      await handle.store.appendMessage(s.id, { id: "keep9999", role: "user", content: "保留", createdAt: 1 }, owner!)
+      await handle.store.appendMessage(s.id, { id: "drop9999", role: "user", content: "要撤回", createdAt: 2 }, owner!)
+      const res = await fetch(`${base()}/api/v1/sessions/${s.id}/truncate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ before: "drop9999" }),
+      })
+      expect(res.status).toBe(200)
+      await waitFor(() => events.some((e) => e.type === "event.session.truncated"))
+      const ev = events.find((e) => e.type === "event.session.truncated")!
+      // before = 被删的首条 id：前端据此作废回显缓冲并重建该会话视图
+      expect(ev.payload.before).toBe("drop9999")
+      expect(ev.payload.sessionId).toBe(s.id)
+    } finally {
+      ws.close()
+    }
+  })
 })

@@ -112,6 +112,44 @@ describe("回显缓冲：历史重载后补回尚未进历史的消息", () => {
   })
 })
 
+describe("撤回后缓冲作废（后端已删的消息不得被补回）", () => {
+  test("撤回命中缓冲条目：重载后不复活", () => {
+    state.setCurrentSession({ id: "r1s", name: "会话" } as never)
+    panes.activatePane("r1s")
+    messages.appendServerUserMessage("r1s", { id: "u-1", content: "要撤回的", createdAt: 100 })
+    const pane = panes.paneOf("r1s")!
+    // 撤回：服务端删掉了它，前端同步作废缓冲条目（随后 loadMessages 重置容器再读历史）
+    messages.forgetUserMessageEcho("r1s", "u-1")
+    pane.virtualizer.reset([])
+    expect(msgNodes(pane).length).toBe(0)
+    messages.replayUserMessageEcho("r1s", new Set())
+    expect(msgNodes(pane).length).toBe(0) // 否则就是“后端撤了、界面还在”，刷新才消失
+  })
+
+  test("撤回连带剔除更晚的条目（truncate 删该消息及其后）", () => {
+    state.setCurrentSession({ id: "r2s", name: "会话" } as never)
+    panes.activatePane("r2s")
+    messages.appendServerUserMessage("r2s", { id: "u-a", content: "保留", createdAt: 10 })
+    messages.appendServerUserMessage("r2s", { id: "u-b", content: "同批删除", createdAt: 20 })
+    messages.appendServerUserMessage("r2s", { id: "u-c", content: "同批删除（更晚）", createdAt: 30 })
+    // 缓冲为新→旧：u-c, u-b, u-a。撤回 u-b 时 u-c（更晚）同属被删区间
+    messages.forgetUserMessageEcho("r2s", "u-b")
+    panes.paneOf("r2s")!.virtualizer.reset([])
+    messages.replayUserMessageEcho("r2s", new Set())
+    expect(msgNodes(panes.paneOf("r2s")!).map((n) => n.dataset.msgId)).toEqual(["u-a"])
+  })
+
+  test("id 不在缓冲里时无副作用（已过期/非本页上屏）", () => {
+    state.setCurrentSession({ id: "r3s", name: "会话" } as never)
+    panes.activatePane("r3s")
+    messages.appendServerUserMessage("r3s", { id: "u-x", content: "历史消息", createdAt: 10 })
+    messages.forgetUserMessageEcho("r3s", "nope")
+    panes.paneOf("r3s")!.virtualizer.reset([])
+    messages.replayUserMessageEcho("r3s", new Set())
+    expect(msgNodes(panes.paneOf("r3s")!).length).toBe(1)
+  })
+})
+
 describe("压缩通知标题写明用户输入条数", () => {
   test("有 userMessages 时标题带「含 N 条你的输入」", () => {
     expect(messages.compactNoticeTitle(12, undefined, 3)).toBe("已压缩 12 条历史消息（含 3 条你的输入）")
