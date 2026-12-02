@@ -1314,6 +1314,11 @@ auto Application::simulate_keystroke(std::string_view key, shell::HotkeyModifier
   return impl_->backend->simulate_keystroke(key, mods);
 }
 
+auto Application::release_modifiers() -> Status {
+  if (impl_->backend == nullptr) return unexpected(ErrorCode::Unsupported, "后端未就绪");
+  return impl_->backend->release_modifiers();
+}
+
 auto Application::set_tray_tooltip(std::string_view tooltip) -> Status {
   if (!impl_->tray_ready || impl_->backend == nullptr) {
     return unexpected(ErrorCode::Unsupported, "托盘未启用（后端不支持，或启动时 tray_enabled 为 false）");

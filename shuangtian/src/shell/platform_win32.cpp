@@ -2242,6 +2242,27 @@ class Win32Backend final : public Backend {
     return out;
   }
 
+  /// **模拟**一次热键按下（控制通道 `app.hotkey` / 自动化回归用）。
+  ///
+  /// ## 为何 win32 后端必须覆写（2026-12-01 修的真实缺口）
+  ///
+  /// 基类默认返回 `false`（= “本后端不支持模拟”）。而这条能力对 win32 **必须**有：
+  /// 真机上热键由系统 `WM_HOTKEY` 送达，自动化进程没法“手动按一下真实键盘”，
+  /// 于是驱动方（包括回归测试与歌白）**完全无法验证“按下热键之后发生了什么”**。
+  ///
+  /// 实测现象：`app hotkey id=1001` 在真实窗口下报
+  /// “热键 1001 未注册（或本后端不支持模拟）”，而 `app hotkeys` 同时回
+  /// `registered:[1001]` —— 两句话直接矛盾，把排查引向“热键没注册”。
+  ///
+  /// 语义与 headless 后端一致：**只把 id 推进自己的队列**，与 `WM_HOTKEY`
+  /// 走同一条 `hotkey_hits_`，所以后续 `take_triggered_hotkeys()` 看到的
+  /// 与真按键完全一样。未注册的 id 返回 false（不伪造“按了一个不存在的键”）。
+  [[nodiscard]] auto simulate_hotkey(int id) -> bool override {
+    if (registered_hotkeys_.find(id) == registered_hotkeys_.end()) return false;
+    hotkey_hits_.push_back(id);
+    return true;
+  }
+
   [[nodiscard]] auto registered_global_hotkey_ids() const -> std::vector<int> override {
     std::vector<int> out(registered_hotkeys_.begin(), registered_hotkeys_.end());
     return out;
@@ -2273,35 +2294,42 @@ class Win32Backend final : public Backend {
     } else {
       return unexpected(ErrorCode::Invalid, std::format("不支持注入的键「{}」", key));
     }
-    std::vector<INPUT> inputs;
-    const auto push = [&inputs](WORD vk) {
-      INPUT input{};
-      input.type = INPUT_KEYBOARD;
-      input.ki.wVk = vk;
-      input.ki.wScan = static_cast<WORD>(::MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
-      input.ki.dwFlags = 0;
-      inputs.push_back(input);
-    };
-    const auto push_release = [&inputs]() {
-      INPUT input{};
-      input.type = INPUT_KEYBOARD;
-      input.ki.dwFlags = KEYEVENTF_KEYUP;
-      inputs.push_back(input);
-    };
-    // 顺序必须：修饰键按下 → 主键按下 → 主键释放 → 修饰键释放。
-    // 反了的话目标应用会收到“先按 V 再按 Ctrl”——那是两个单键，不是组合键
-    //（实测：粘贴没反应，因为单独一个 `v` 只是输入字母）。
-    if (mods.ctrl) push(VK_CONTROL);
-    if (mods.shift) push(VK_SHIFT);
-    if (mods.alt) push(VK_MENU);
-    if (mods.meta) push(VK_LWIN);
-    push(static_cast<WORD>(virtual_key));
-    push_release();
-    if (mods.meta) push_release();
-    if (mods.alt) push_release();
-    if (mods.shift) push_release();
-    if (mods.ctrl) push_release();
-    const UINT sent = ::SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
+  std::vector<INPUT> inputs;
+  // 按下与释放**填完全相同的一组键码**（只差 `dwFlags` 那一位）：  // 系统靠 `wVk`/`wScan` 匹配哪一次按下对应哪一次释放。
+  const auto push_key = [&inputs](WORD vk, bool release) {
+    INPUT input{};
+    input.type = INPUT_KEYBOARD;
+    input.ki.wVk = vk;
+    input.ki.wScan = static_cast<WORD>(::MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
+    input.ki.dwFlags = release ? KEYEVENTF_KEYUP : 0U;
+    inputs.push_back(input);
+  };
+  const auto push = [&push_key](WORD vk) { push_key(vk, false); };
+  // ## 释放事件**必须带上键码**（2026-12-01 修的实测缺陷）
+  //
+  // 旧写法是 `push_release()` 不带参数——它只把 `dwFlags` 置为
+  // `KEYEVENTF_KEYUP`，而 `wVk`/`wScan` 停留在零初始化的 0。于是 `SendInput`
+  // 收到的是“释放 VK 0、扫描码 0”——**任何键都没被释放**。
+  //
+  // 后果不是“偶尔失控”而是**每次注定**：注入 Ctrl+V 之后，Ctrl（以及 shift/alt/win）
+  // 与主键全部卡在按下态。实测（同一会话）：贴完最后一段，
+  // `GetAsyncKeyState(VK_CONTROL/VK_SHIFT/VK_V)` 三个都报按下，用户接下来
+  // 敲的每一个键都变成 Ctrl+某键——看起来就像“程序把键盘弄坏了”。
+  const auto push_release = [&push_key](WORD vk) { push_key(vk, true); };
+  // 顺序必须：修饰键按下 → 主键按下 → 主键释放 → 修饰键释放。
+  // 反了的话目标应用会收到“先按 V 再按 Ctrl”——那是两个单键，不是组合键
+  //（实测：粘贴没反应，因为单独一个 `v` 只是输入字母）。
+  if (mods.ctrl) push(VK_CONTROL);
+  if (mods.shift) push(VK_SHIFT);
+  if (mods.alt) push(VK_MENU);
+  if (mods.meta) push(VK_LWIN);
+  push(static_cast<WORD>(virtual_key));
+  push_release(static_cast<WORD>(virtual_key));
+  if (mods.meta) push_release(VK_LWIN);
+  if (mods.alt) push_release(VK_MENU);
+  if (mods.shift) push_release(VK_SHIFT);
+  if (mods.ctrl) push_release(VK_CONTROL);
+  const UINT sent = ::SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
     if (sent != static_cast<UINT>(inputs.size())) {
       const DWORD error = ::GetLastError();
       // `ERROR_ACCESS_DENIED` 的典型成因：前台窗口是**提权进程**，
@@ -2315,6 +2343,39 @@ class Win32Backend final : public Backend {
   }
 
   [[nodiscard]] auto supports_keystroke_injection() const noexcept -> bool override { return true; }
+
+  /// 释放当前按下的修饰键（左右变体全算）。
+  ///
+  /// 为何要逐个变体发：Windows 的按键状态表按 **`VK_LSHIFT` / `VK_RSHIFT`**
+  /// 分开记账，而 `simulate_keystroke` 发的通用 `VK_SHIFT` KEYUP **盖不住**
+  /// 用户按住的 `VK_LSHIFT`——这正是“热键触发后前几段丢失”的机理。
+  [[nodiscard]] auto release_modifiers() -> Status override {
+    // 先查实际状态，只发真正按着的（避免多余事件干扰目标应用）。
+    const auto is_down = [](int vk) {
+      return (::GetAsyncKeyState(vk) & 0x8000) != 0;
+    };
+    std::vector<WORD> to_release;
+    for (const int vk : {VK_LCONTROL, VK_RCONTROL, VK_LSHIFT, VK_RSHIFT, VK_LMENU, VK_RMENU,
+                         VK_LWIN, VK_RWIN}) {
+      if (is_down(vk)) to_release.push_back(static_cast<WORD>(vk));
+    }
+    if (to_release.empty()) return ok();   // 都已经松了
+    std::vector<INPUT> inputs;
+    inputs.reserve(to_release.size());
+    for (const WORD vk : to_release) {
+      INPUT input{};
+      input.type = INPUT_KEYBOARD;
+      input.ki.wVk = vk;
+      input.ki.wScan = static_cast<WORD>(::MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
+      input.ki.dwFlags = KEYEVENTF_KEYUP;
+      inputs.push_back(input);
+    }
+    const UINT sent = ::SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
+    if (sent != static_cast<UINT>(inputs.size())) {
+      return unexpected(ErrorCode::Io, std::format("释放修饰键失败（错误码 {}）", ::GetLastError()));
+    }
+    return ok();
+  }
 
   /// `CF_DIB` 内存块 → PNG 字节。
   ///
@@ -3948,6 +4009,26 @@ class Win32Backend final : public Backend {
             const int min_height = static_cast<int>(std::lround(k_min_client_height * scale_));
             if (info->ptMinTrackSize.x < min_width) info->ptMinTrackSize.x = min_width;
             if (info->ptMinTrackSize.y < min_height) info->ptMinTrackSize.y = min_height;
+          }
+          // **无边框窗口的最大化矩形必须显式给出**。
+          //
+          // `WM_NCCALCSIZE` 返回 0（客户区 = 整窗）之后，系统算最大化尺寸时
+          // 拿不到“该给非客户区留多少”，会按**含隐式边框的整体矩形**算。
+          // 这里直接告诉系统“最大化就占满工作区”：`ptMaxSize` 给尺寸、
+          // `ptMaxPosition` 给左上角（**相对显示器原点**，不是屏幕绝对坐标）。
+          // 两处都必须写：只给尺寸不给位置时，非主显示器上窗口会偏出屏幕。
+          if (!decorations_) {
+            MONITORINFO monitor_info{};
+            monitor_info.cbSize = sizeof(monitor_info);
+            const HMONITOR monitor = ::MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+            if (::GetMonitorInfoW(monitor, &monitor_info) != 0) {
+              const RECT& work = monitor_info.rcWork;
+              const RECT& area = monitor_info.rcMonitor;
+              info->ptMaxSize.x = work.right - work.left;
+              info->ptMaxSize.y = work.bottom - work.top;
+              info->ptMaxPosition.x = work.left - area.left;
+              info->ptMaxPosition.y = work.top - area.top;
+            }
           }
           return 0;
         }

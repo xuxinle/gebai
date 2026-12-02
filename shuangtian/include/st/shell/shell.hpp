@@ -659,6 +659,26 @@ class Backend {
       [[maybe_unused]] std::string_view key, [[maybe_unused]] HotkeyModifiers mods) -> Status {
     return unexpected(ErrorCode::Unsupported, "本后端不支持向其它窗口注入按键");
   }
+
+  /// **把当前处于按下状态的修饰键全部释放**（左右变体都算）。
+  ///
+  /// ## 为何必须有它（2026-12-02 实测的根因）
+  ///
+  /// 用户按 `Ctrl+Shift+V` 触发热键时，他的 Ctrl/Shift **还物理按着**。
+  /// 此时注入 `Ctrl+V`，目标应用收到的修饰键集合并**不是** Ctrl——
+  /// 物理按下状态与注入的合成键会叠加，变成 `Ctrl+Shift+V`（多数应用里没绑定），
+  /// 于是那几段**静默丢失**。实测：目标窗口的 `KeyDown` 回调拿到的就是 `Ctrl+Shift`。
+  ///
+  /// 而 `simulate_keystroke` 自己发的释放事件盖不住物理状态：它发的是通用
+  /// `VK_SHIFT`，用户按的是 **`VK_LSHIFT`**，系统按键状态表按左右变体分别记账。
+  ///
+  /// 所以需要这个接口：逐个发**左右具体变体**的 KEYUP。
+  /// 调用方在开始注入前调一次，就能把“用户还没松手”这个时间窗消掉。
+  ///
+  /// 默认返回 `Unsupported`（未实现的后端如实拒绝，调用方据此降级为“等固定时长”）。
+  [[nodiscard]] virtual auto release_modifiers() -> Status {
+    return unexpected(ErrorCode::Unsupported, "本后端不支持释放修饰键");
+  }
   /// 本后端是否支持按键注入。
   [[nodiscard]] virtual auto supports_keystroke_injection() const noexcept -> bool {
     return false;

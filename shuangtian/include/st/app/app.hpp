@@ -776,6 +776,15 @@ class Application final : public control::Host, public ui::WindowControl {
   [[nodiscard]] auto simulate_keystroke(std::string_view key, shell::HotkeyModifiers mods)
       -> Status;
 
+  /// 把当前按着的修饰键全部释放（左右变体都算）。
+  ///
+  /// 为何需要：用户按 `Ctrl+Shift+V` 触发热键时手指还在键上，此时注入 `Ctrl+V`
+  /// 会被目标应用收成 `Ctrl+Shift+V`（多数应用无绑定）——那几段就静默丢失。
+  /// 而 `simulate_keystroke` 发的通用 `VK_SHIFT` KEYUP 盖不住用户按住的 `VK_LSHIFT`
+  /// （系统按键状态表按左右变体分别记账）。
+  /// 详见 `shell::Backend::release_modifiers`。
+  [[nodiscard]] auto release_modifiers() -> Status;
+
   /// 注册一个全局热键。`key` 支持单字母/数字与 `F1`..`F24`。
   ///
   /// **必须带修饰键**（无修饰的全键位会被系统拒，见后端实现里的说明）。

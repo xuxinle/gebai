@@ -130,6 +130,13 @@ class TextArea : public Element {
 
   void measure(const RenderContext& context, const Constraints& constraints) override;
   void arrange(const RenderContext& context, math::Rect rect) override;
+  /// 底色/描边必须随主题重落（与 `Input::apply_theme` 同一个缺陷、同一个修法）。
+  ///
+  /// 缺陷形态（2026-12-02 实测）：切到亮色主题后，整个页面都变亮，
+  /// **只有多行文本框还是一块暗色**。根因是底色只在 `measure` 里由
+  /// `sync_control_style` 做一次“未设则填”，填完 `a != 0` 就再也不会改，
+  /// 而 `paint_box` 正是用 `style_.background` 画的——它停在首次主题上。
+  void apply_theme(const Theme& theme) override;
   void paint_content(const RenderContext& context, raster::Surface& canvas) const override;
   auto on_event(const RenderContext& context, Event& event) -> bool override;
   void activate() override;
@@ -216,6 +223,12 @@ class TextArea : public Element {
   bool read_only_{false};
   /// 无缝背景（不画底色、透出父级）；见 `set_seamless_background`。
   bool seamless_bg_{false};
+  /// 主题落的底色/描边，用于区分“这份色是主题落的”与“调用方显式设的”。
+  /// 与 `Input` 同名同义（见 `input_box.hpp` 的说明）。
+  math::Color applied_theme_bg_{};
+  math::Color applied_theme_border_{};
+  /// 底色/描边是否已由主题接管（首轮无条件接管一次，之后才看“有没有被调用方改过”）。
+  bool theme_style_owned_{false};
   /// 是否绘制描边与焦点环（默认 true）；见 `set_show_border`。
   bool show_border_{true};
   /// 自动增高（高度跟随内容行数）；见 `set_auto_grow`。

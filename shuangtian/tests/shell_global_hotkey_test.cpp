@@ -98,6 +98,45 @@ ST_TEST(global_hotkey_unregistered_trigger_is_rejected) {
   ST_CHECK(backend.take_triggered_hotkeys().empty());
 }
 
+/// ⑤ **每个声称支持全局热键的后端，都必须同时支持 `simulate_hotkey`**。
+///
+/// ## 为何这条必须存在（2026-12-01 实测代价）
+///
+/// `simulate_hotkey` 在基类里默认返回 `false`（= “本后端不支持模拟”），
+/// 而只有 **headless** 后端覆写了它。于是 win32 后端上：
+///
+/// - `registered_global_hotkey_ids()` 回 `[1001]`（热键**真的注册了**）；
+/// - `simulate_hotkey(1001)` 却回 `false`（“不支持模拟”）。
+///
+/// 两句话直接矛盾，而驱动方（自动化回归、歌白）靠 `app.hotkey` 驱动
+/// “用户按下 Ctrl+Shift+V”这个动作——在真实窗口上永远做不到，于是
+/// **分段粘贴这类功能在真机上无法被自动化验证**，只能靠人手试。
+///
+/// 判据写在这里而不是各个平台的用例里：它是**后端契约**，不是某个平台的细节。
+ST_TEST(global_hotkey_every_capable_backend_supports_simulation) {
+  for (const std::string_view name : {"headless", "win32"}) {
+    auto created = st::shell::create_backend(std::string(name));
+    if (!created.has_value()) continue;   // 该平台没有这个后端（如 Linux 上的 win32）
+    auto& backend = **created;
+    if (!backend.supports_global_hotkey()) continue;
+    // 注册成功而模拟失败 = 契约违背（正是上面那个缺陷的形状）。
+    const bool registered = backend.register_global_hotkey(11, "v", ctrl_v()).has_value();
+    if (!registered) continue;   // 系统拒绝注册（真机被别的程序占着）——不是本用例要查的
+    if (!backend.simulate_hotkey(11)) {
+      ST_FAIL(std::format(
+          "后端「{}」支持全局热键却不支持模拟按下：`registered` 回 true 而 "
+          "`simulate_hotkey` 回 false。这会让“按下热键之后发生了什么”在真机上无法自动化验证",
+          name));
+    }
+    const auto hits = backend.take_triggered_hotkeys();
+    ST_CHECK_EQ(hits.size(), 1U);
+    if (!hits.empty()) ST_CHECK_EQ(hits[0], 11);
+    // 未注册的 id 仍然要被拒（模拟不能变成“随便造事件”）。
+    ST_CHECK(!backend.simulate_hotkey(12));
+    (void)backend.unregister_global_hotkey(11);
+  }
+}
+
 ST_TEST(global_hotkey_reregister_replaces) {
   // 同一个 id 重复注册 = 换键（不是"注册失败"）。
   // 应用切设置时是这个形态：用户改组合键，不该先注销再注册。

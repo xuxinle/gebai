@@ -7,12 +7,14 @@
 #include <utility>
 #include <optional>
 
+#include "st/core/log.hpp"
 #include "st/core/string.hpp"
 #include "st/math/color.hpp"
 #include "st/raster/canvas.hpp"
 #include "st/raster/paint.hpp"
 #include "st/math/path.hpp"
 #include "st/ui/icon.hpp"
+#include "st/ui/wheel.hpp"
 
 #include "components_internal.hpp"
 
@@ -1384,6 +1386,41 @@ void TextArea::arrange(const RenderContext& context, math::Rect rect) {
   }
 }
 
+void TextArea::apply_theme(const Theme& theme) {
+  Element::apply_theme(theme);
+  // **多行文本框的底色/描边必须随主题重落**（与 `Input::apply_theme` 同源，2026-12-02 补）。
+  //
+  // 缺陷形态（用户截图实测）：切到亮色主题后整页都亮了，**只有多行文本框仍是暗色**。
+  // 根因是底色只在 `measure` 里由 `sync_control_style` 做一次“未设则填”，
+  // 填完之后 `style.background.a != 0`，后续每次 measure 都跳过——
+  // 而 `paint_box`（基类通用路径）正是用 `style_.background` 画整块背景的，
+  // 于是它永久停在首次主题色上。
+  //
+  // 为何 `paint_content` 里那段“补状态色差异”盖不住它：那里只在
+  // `background != style_.background` 时才自己 `fill_rect`；两个值都来自同一份旧主题，
+  // 判定为“相同”于是什么都不画，直接由 `paint_box` 用旧色画完。
+  //
+  // “显式设置优先”的保住方式与 `Input` 一致：只在我方上次写入的值未被别人改过时才覆盖。
+  const math::Color next_bg =
+      seamless_bg_ ? math::Color{0, 0, 0, 0} : theme.colors().surface_sunken;
+  const math::Color next_border = theme.colors().border;
+  const auto untouched = [](math::Color current, math::Color mine) {
+    return current.r == mine.r && current.g == mine.g && current.b == mine.b &&
+           current.a == mine.a;
+  };
+  if (!theme_style_owned_ || untouched(style_.background, applied_theme_bg_)) {
+    style_.background = next_bg;
+    applied_theme_bg_ = next_bg;
+    theme_style_owned_ = true;
+  }
+  if (!theme_style_owned_ || untouched(style_.border_color, applied_theme_border_)) {
+    style_.border_color = next_border;
+    applied_theme_border_ = next_border;
+  }
+  // 同 `Input`：**不要在这里 `mark_dirty()`**——`apply_theme` 每帧都会被调，
+  // 无条件标脏等于把增量重绘整体作废；真正的全局变化由 `UiRoot::set_theme` 标脏。
+}
+
 void TextArea::measure(const RenderContext& context, const Constraints& constraints) {
   sync_control_style(*this, context);
   // `sync_control_style` 只做“未设则填”，填过就不再动它；两个开关都要**每帧**盖回去：
@@ -1496,7 +1533,23 @@ void TextArea::paint_content(const RenderContext& context, raster::Surface& canv
       }
       if (seg_to == seg_from) continue;
       const math::Point head = index_to_point(context, seg_from);
-      const math::Point tail = index_to_point(context, seg_to);
+      // ## 右端**必须在本行内结束**（2026-12-02 修的实测缺陷）
+      //
+      // 旧写法直接 `index_to_point(seg_to)`。而 `seg_to` 在“选到行尾”时等于
+      // `entry.end`，而 `entry.end` 也正是**下一行的 `begin`**——
+      // `row_of()` 取“最后一个 begin ≤ index 的行”，于是它把行尾判到了**下一行**，
+      // 返回的 `tail` 是下一行行首的坐标：`tail.x == head.x`，宽度算出 0。
+      //
+      // 经 `max(..., 1.0f)` 兜底后画出来是 1px —— 肉眼看到的就是
+      // **“全选了但只有最后一行有高亮”**（最后一行是最后的段落，其后没有下一行，
+      // 所以只有它算出了真实宽度）。
+      //
+      // 修法：右端用“本行行尾”的坐标 = `head.x + 本行选中片段的像素宽`。
+      // 这样跨行选区的每一行都从自己的起点量到自己终点的长度。
+      const std::string_view selected_piece =
+          whole.substr(seg_from, seg_to - seg_from);
+      const float tail_x = head.x + port.measure_width(selected_piece, size);
+      const math::Point tail{tail_x, head.y};
       if (head.y + band_h < box.y || head.y > box.bottom()) continue;
       const math::Rect band{head.x, head.y, std::max(tail.x - head.x, 1.0f), band_h};
       canvas.fill_rect(band, raster::Paint::solid(colors.selection));
@@ -1739,11 +1792,26 @@ auto TextArea::on_event(const RenderContext& context, Event& event) -> bool {
       return true;
     case EventKind::Click:
       return true;   // 与 MouseDown 不重复连击计数
-    case EventKind::Wheel:
-      scroll_ = scroll_ - event.wheel_delta;
-      sync_scroll(context);
+    case EventKind::Wheel: {
+      // **自身滚不动时把滚轮让给外层容器**（`st/ui/wheel.hpp` 的约定：
+      // 嵌套滚动必须如此，否则贴在大列表里的小文本框会绰住整页滚动）。
+      // 旧写法无条件 `scroll_ -= wheel_delta; return true;`：
+      // 内容只有几行时 `scroll_` 被夹回 0，视觉上滚不动，事件却已被吞掉——
+      // 实测（dev-tools 分段粘贴页）：页面可滚 146px，滚轮落在样本框上时滚轮全无效。
+      const math::Rect wheel_box = inner_box(context);
+      float wheel_max = 0.0f;
+      if (!wheel_box.is_empty()) {
+        const float wheel_line = line_height(context);
+        const float content_height =
+            static_cast<float>(layout_lines(context, wheel_box.width).size()) * wheel_line;
+        wheel_max = std::max(0.0f, content_height - wheel_box.height);
+      }
+      const float target = wheel_target(scroll_, event, wheel_max, context.theme);
+      if (target < 0.0f) return false;   // 没内容可滚：冒泡给外层
+      scroll_ = target;
       mark_dirty();
       return true;
+    }
     case EventKind::TextInput:
       if (event.text.empty()) return false;
       // 只读：**不进字**（但落到底部的 KeyDown 导航分支仍放行——
