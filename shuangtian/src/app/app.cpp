@@ -2425,29 +2425,34 @@ auto Application::start() -> Status {
     if (options_.text_darken == "off") enabled = false;
     impl_->renderer->set_stem_darkening(enabled);
   }
-  // **Skia 式逐颜色校正**（见 `docs/SKIA_TEXT_RENDERING_STUDY.md`）：默认仍走 Gamma 模式，
-  // 因为它是已验证过的现网观感；这条曲线留作对照与深色主题的候选。
-  {
-    using Correct = st::text::TextRenderer::CoverageCorrect;
-    Correct mode = Correct::Gamma;
-    // 命令行 `--st-text-correct` > 环境变量 `ST_TEXT_SKIA_LUT` > 默认 Gamma。
-    if (options_.text_correct == "skia") {
-      mode = Correct::Skia;
-    } else if (options_.text_correct == "gamma") {
-      mode = Correct::Gamma;
-    } else if (std::getenv("ST_TEXT_SKIA_LUT") != nullptr) {
-      mode = Correct::Skia;
-    }
-    if (impl_->renderer->coverage_gamma() == 1.0f) {
-      // `--st-text-gamma off` 语义就是“不校正”——不要被 Skia 模式覆盖。
-    } else {
-      impl_->renderer->set_coverage_correct(mode);
-      // Skia 路径的对比度系数（只有该路径才读）。
-      if (const auto parsed = optional_float(options_.text_skia_contrast); parsed.has_value()) {
-        impl_->renderer->set_coverage_contrast(*parsed);
+      // **Skia 式逐颜色校正**（见 `docs/SKIA_TEXT_RENDERING_STUDY.md`）：默认仍走 Gamma 模式，
+    // 因为它是已验证过的现网观感；这条曲线留作对照与深色主题的候选。
+    //
+    // `skia-full` 是**完整 Skia 管线**（4 采样 + 12 项三组 FIR + 分桶查表），
+    // 与 `skia`（仅换映射曲线）不是同一件事，故单列一档。
+    {
+      using Correct = st::text::TextRenderer::CoverageCorrect;
+      Correct mode = Correct::Gamma;
+      // 命令行 `--st-text-correct` > 环境变量 `ST_TEXT_SKIA_LUT` > 默认 Gamma。
+      if (options_.text_correct == "skia") {
+        mode = Correct::Skia;
+      } else if (options_.text_correct == "skia-full") {
+        mode = Correct::SkiaCorrect;
+      } else if (options_.text_correct == "gamma") {
+        mode = Correct::Gamma;
+      } else if (std::getenv("ST_TEXT_SKIA_LUT") != nullptr) {
+        mode = Correct::Skia;
+      }
+      if (impl_->renderer->coverage_gamma() == 1.0f) {
+        // `--st-text-gamma off` 语义就是“不校正”——不要被 Skia 模式覆盖。
+      } else {
+        impl_->renderer->set_coverage_correct(mode);
+        // Skia 路径的对比度系数（只有该路径才读）。
+        if (const auto parsed = optional_float(options_.text_skia_contrast); parsed.has_value()) {
+          impl_->renderer->set_coverage_contrast(*parsed);
+        }
       }
     }
-  }
   // **亚像素低通滤波开关**：`--st-text-lcd-filter` > 环境变量 > 默认开。
   {
     bool filter_on = true;

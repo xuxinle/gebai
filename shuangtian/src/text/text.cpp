@@ -18,7 +18,7 @@
 #include "st/core/string.hpp"
 #include "st/core/time.hpp"
 #include "st/raster/paint.hpp"
-
+#include "st/text/skia_glyph.hpp"
 // 内置字体（Fira Code / Inter）的字节：按能力宏裁剪。
 //
 // **为何包含是被宏包住的**：`b::embed<"…">()` 是编译期模板——它一旦被编进某个
@@ -450,9 +450,92 @@ inline constexpr int kSubpixelColumns = 3;
 /// 位图的 `format` 字段会随之写成 Grayscale，所以混合端不会按 3 通道去读）。
 inline constexpr int kMaxSubpixelWidth = 4096;
 
+/// Skia 模式的光栅化：横轴 `skia::kSamplesPerPixel` 采样 → 12 项三组 FIR → 分桶查表。
+///
+/// `scratch` 已是横轴放大 `skia::kSamplesPerPixel` 倍、纵向 `supersample` 倍的采样画布；
+/// 本函数负责聚合、滤波、映射三段，产出与 `GlyphBitmap` 同口径的覆盖率。
+///
+/// 与其余模式的三个关键差异（都是 Skia 的语义，不是调参）：
+///   1. **先滤波后映射**。其余模式先映射后滤波；Skia 把映射做在 FIR 之后的同一循环里
+///      （`SkScalerContext.cpp:437-441`）。
+///   2. **三通道各自查表**，不是用整像素均值去反推同一个增益。
+///   3. 灰度路径取 `(r+g+b)/3` 再只查**绿**表。
+[[nodiscard]] auto rasterize_skia_lcd(raster::Canvas& scratch, int supersample, int out_width,
+                                      int out_height,
+                                      const skia::MaskGamma& gamma) -> std::vector<float> {
+  constexpr int kSpp = skia::kSamplesPerPixel;
+  std::vector<float> coverage(
+      static_cast<std::size_t>(out_width) * static_cast<std::size_t>(out_height) * 3, 0.0f);
+  const float samples_y = static_cast<float>(std::max(1, supersample));
+  // 横轴 4 采样的 A8 缓冲（`pack4xHToMask` 的 src 口径）。
+  const int sample_width = out_width * kSpp;
+  std::vector<std::uint8_t> samples(static_cast<std::size_t>(sample_width));
+
+  for (int y = 0; y < out_height; ++y) {
+    std::fill(samples.begin(), samples.end(), std::uint8_t{0});
+    // 纵向仍用 N 个子行平均（Skia 纵向不超采样，只是把 4x 横向采样交给 FIR）。
+    for (int sy = 0; sy < supersample; ++sy) {
+      const int py = y * supersample + sy;
+      for (int index = 0; index < sample_width; ++index) {
+        const float a = static_cast<float>(scratch.pixel_at(index, py).a);
+        // 多个子行的覆盖率先累加，最后统一除以子行数（与上方的 int 缓冲同口径）。
+        samples[static_cast<std::size_t>(index)] = static_cast<std::uint8_t>(std::min(
+            255.0f, static_cast<float>(samples[static_cast<std::size_t>(index)]) + a / samples_y));
+      }
+    }
+    for (int x = 0; x < out_width; ++x) {
+      const auto rgb = skia::fir_pixel(samples.data(), sample_width, x);
+      const std::size_t base =
+          (static_cast<std::size_t>(y) * static_cast<std::size_t>(out_width) +
+           static_cast<std::size_t>(x)) *
+          3;
+      for (int c = 0; c < 3; ++c) {
+        const std::uint8_t raw = rgb[static_cast<std::size_t>(c)];
+        const auto& table = gamma.table_for(static_cast<std::uint8_t>(raw));
+        coverage[base + static_cast<std::size_t>(c)] =
+            static_cast<float>(table[static_cast<std::size_t>(raw)]) / 255.0f;
+      }
+    }
+  }
+  return coverage;
+}
+
+/// Skia 模式的灰度光栅化：4x 采样 → FIR → `(r+g+b)/3` → 查**绿**表。
+[[nodiscard]] auto rasterize_skia_gray(raster::Canvas& scratch, int supersample, int out_width,
+                                       int out_height,
+                                       const skia::MaskGamma& gamma) -> std::vector<float> {
+  constexpr int kSpp = skia::kSamplesPerPixel;
+  std::vector<float> coverage(
+      static_cast<std::size_t>(out_width) * static_cast<std::size_t>(out_height), 0.0f);
+  const float samples_y = static_cast<float>(std::max(1, supersample));
+  const int sample_width = out_width * kSpp;
+  std::vector<std::uint8_t> samples(static_cast<std::size_t>(sample_width));
+  const uint32_t dummy = 0;
+  (void)dummy;
+  for (int y = 0; y < out_height; ++y) {
+    std::fill(samples.begin(), samples.end(), std::uint8_t{0});
+    for (int sy = 0; sy < supersample; ++sy) {
+      const int py = y * supersample + sy;
+      for (int index = 0; index < sample_width; ++index) {
+        const float a = static_cast<float>(scratch.pixel_at(index, py).a);
+        samples[static_cast<std::size_t>(index)] = static_cast<std::uint8_t>(std::min(
+            255.0f, static_cast<float>(samples[static_cast<std::size_t>(index)]) + a / samples_y));
+      }
+    }
+    for (int x = 0; x < out_width; ++x) {
+      // 灰度路径：平均后只查绿表（Skia `SkScalerContext.cpp:430-435`）。
+      const std::uint8_t a = skia::fir_pixel_to_a8(
+          samples.data(), sample_width, x, [](std::uint8_t v) { return v; });
+      const auto& table = gamma.table_for(a);
+      coverage[static_cast<std::size_t>(y) * static_cast<std::size_t>(out_width) +
+               static_cast<std::size_t>(x)] =
+          static_cast<float>(table[static_cast<std::size_t>(a)]) / 255.0f;
+    }
+  }
+  return coverage;
+}
+
 /// 子像素轴低通滤波（权重默认见 `TextRenderer::lcd_taps_default()`）。
-/// 输入/输出都是**子像素序列**（三值交错、长度 = 3 × 像素数），就地修改；
-/// 边缘按夹取处理（FreeType 同样复制边界，否则笔画端部会凭空变暗）。
 void apply_lcd_filter(std::span<float> subpixels, const std::array<float, 5>& kWeights) {
   const std::size_t count = subpixels.size();
   if (count == 0) return;
@@ -1280,7 +1363,8 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
   // 校正模式与 Skia 模式的对比度也要进键：同理由——不同映射 = 不同位图。
   const auto correct_bucket =
       static_cast<std::uint64_t>(coverage_correct_) * 1000U +
-      (coverage_correct_ == CoverageCorrect::Skia
+      (coverage_correct_ == CoverageCorrect::Skia ||
+               coverage_correct_ == CoverageCorrect::SkiaCorrect
            ? static_cast<std::uint64_t>(std::lround(coverage_contrast_ * 100.0f))
            : 0U);
   // 渲染模式**必须进键**：灰度与亚像素的覆盖率位图排布不同（1 项/像素 vs 3 项/像素），
@@ -1373,6 +1457,9 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
   /// 白字时输出 137/188/225（另一条曲线，且 contrast 完全无效）。
   const auto build_skia_lut = [](std::uint32_t argb, float contrast) noexcept
       -> std::array<float, 256> {
+    // 新版路径（SkiaCorrect 模式）走独立的 `rasterize_skia`，本 LUT 只为旧的
+    // `CoverageCorrect::Skia` 保留：两者语义不同（旧版不分桶、不分通道），
+    // 不能共用一个实现，否则旧模式的输出会静默变样。
     const auto srgb_to_linear = [](float u) noexcept -> float {
       return u <= 0.04045f ? u / 12.92f : std::pow((u + 0.055f) / 1.055f, 2.4f);
     };
@@ -1480,6 +1567,16 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
     }
     return true;
   }();
+  // Skia 完整管线模式（`CoverageCorrect::SkiaCorrect`）：采样密度、滤波、映射三层
+  // 全部按 Skia 语义，两条分支（灰度/亚像素）各自走 `rasterize_skia_*`。
+  const bool skia_mode = coverage_correct_ == CoverageCorrect::SkiaCorrect;
+  // Skia 的参数用**量化后**的值建表（`SkScalerContextRec` 就是这么存的），
+  // 否则与 Skia 差一档。默认取 Skia 的宏：gamma=0（sRGB）、contrast=0.5。
+  const skia::MaskGamma skia_gamma = skia_mode
+      ? skia::MaskGamma::build(skia::external_contrast(
+                                   skia::internal_contrast(coverage_contrast_)),
+                               skia::external_gamma(skia::kDefaultGamma))
+      : skia::MaskGamma{};
   auto bitmap = std::make_shared<GlyphBitmap>();
   bitmap->cache_key = key;   // 稳定身份 = 上面那份缓存键（与内存地址无关）
   // 通道布局先按当前模式写好；下面若因尺寸护栏退回灰度，这里会同步改掉
@@ -1623,14 +1720,43 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
           // 连 `format` 一起改成灰度，混合端才不会按 3 通道去读一张单通道图。
           bitmap->format = raster::CoverageFormat::Grayscale;
         }
-        // 合成加粗在**位图内按采样格平移叠填**（灰度下 1 个采样格 = 1/supersample 物理像素）
-        // ——与亚像素分支同一套口径，见 `rasterize_grayscale`。
-        const std::vector<float> raw =
-            rasterize_grayscale(fitted, width, height, out_width, out_height, supersample, steps);
-        bitmap->coverage.resize(raw.size());
-        for (std::size_t index = 0; index < raw.size(); ++index) {
-          bitmap->coverage[index] = correct(raw[index]);
+        if (skia_mode) {
+          // Skia 管线：横轴 `skia::kSamplesPerPixel` 采样（不是 `supersample`）×
+          // 纵向 `supersample`。几何必须按同一比例重建，否则采样密度与轮廓尺度不匹配。
+          constexpr int kSpp = skia::kSamplesPerPixel;
+          raster::Canvas skia_scratch(width * kSpp, height);
+          const math::Path skia_local =
+              build_path(static_cast<float>(kSpp))
+                  .translated(static_cast<float>(-min_x * kSpp), static_cast<float>(-min_y));
+          skia_scratch.fill_path(skia_local,
+                                 raster::Paint::solid(math::Color::rgb(255, 255, 255)));
+          bitmap->coverage = rasterize_skia_gray(skia_scratch, supersample, out_width, out_height,
+                                                 skia_gamma);
+        } else {
+          // 合成加粗在**位图内按采样格平移叠填**（灰度下 1 个采样格 = 1/supersample 物理像素）
+          // ——与亚像素分支同一套口径，见 `rasterize_grayscale`。
+          const std::vector<float> raw =
+              rasterize_grayscale(fitted, width, height, out_width, out_height, supersample, steps);
+          bitmap->coverage.resize(raw.size());
+          for (std::size_t index = 0; index < raw.size(); ++index) {
+            bitmap->coverage[index] = correct(raw[index]);
+          }
         }
+      } else if (skia_mode) {
+        // —— Skia 亚像素分支 ——
+        // 横轴 4 采样：每个物理像素占 4 个采样列，三个子像素由 FIR 从这 4 个采样里加权而来
+        // （而不是“每子像素一组采样”）。这是 Skia 与 FreeType 的结构差异：
+        // FreeType 是 3 sample/px + 5-tap，Skia 是 4 sample/px + 12-tap 三组系数。
+        constexpr int kSpp = skia::kSamplesPerPixel;
+        raster::Canvas skia_scratch(width * kSpp, height);
+        const math::Path skia_local =
+            build_path(static_cast<float>(kSpp))
+                .translated(static_cast<float>(-min_x * kSpp), static_cast<float>(-min_y));
+        skia_scratch.fill_path(skia_local,
+                               raster::Paint::solid(math::Color::rgb(255, 255, 255)));
+        bitmap->format = raster::CoverageFormat::Lcd;
+        bitmap->coverage = rasterize_skia_lcd(skia_scratch, supersample, out_width, out_height,
+                                              skia_gamma);
       } else {
         // —— 亚像素（LCD）分支 ——
         // 几何按 x×3 光栅化到 **3×supersample 列 × supersample 行** 的 scratch：
@@ -1852,7 +1978,7 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
     // 幂次保持端点（0→0、1→1），因而**不会把背景提黑**；且与 gamma 同一口径——
     // 对亚像素也必须**整像素同一标量**（逐通道会破坏“三通道覆盖率按同一比例缩放”
     // 的物理前提，那是彩边的来源）。
-    if (ink_compensate && bitmap->width > 0 && bitmap->height > 0) {
+    if (ink_compensate && !skia_mode && bitmap->width > 0 && bitmap->height > 0) {
       const std::vector<float> reference_raw =
           rasterize_grayscale(local_unfitted, width, height, bitmap->width, bitmap->height, supersample,
                               steps);

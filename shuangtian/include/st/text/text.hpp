@@ -441,7 +441,16 @@ class TextRenderer {
   ///    **深色主题（浅字深底）**——这正是两者分岔之处，也是全局 γ 表达不了的方向性。
   ///
   /// `mode = Skia` 时 `coverage_gamma` 不生效。缓存键含模式与对比度分档。
-  enum class CoverageCorrect : std::uint8_t { Gamma, Skia };
+  ///
+  /// `SkiaCorrect`：**完整的 Skia 管线**（`skia_glyph.hpp`）。与 `Skia` 的区别：
+  ///   · 4 采样/像素的覆盖率（其余模式是 `supersample` 的 N×N）
+  ///   · 12 项三组 FIR（R/G/B 各自一组系数）代替 5-tap 单组
+  ///   · 按通道亮度分 8 桶各用一张表（`SkTMaskGamma<3,3,3>`）
+  ///   · 先滤波后映射（其余模式先映射后滤波）
+  ///   · 灰度路径取 `(r+g+b)/3` 再查**绿**表
+  ///   · 不施加子像素强度收缩与墨量补偿（Skia 也没有）
+  /// 参数默认值取 Skia 的宏（gamma=0 即 sRGB、contrast=0.5）。
+  enum class CoverageCorrect : std::uint8_t { Gamma, Skia, SkiaCorrect };
   void set_coverage_correct(CoverageCorrect mode) noexcept;
   [[nodiscard]] auto coverage_correct() const noexcept -> CoverageCorrect {
     return coverage_correct_;

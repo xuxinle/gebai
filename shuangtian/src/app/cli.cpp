@@ -92,7 +92,7 @@ auto common_options_usage(std::string_view program) -> std::string {
       "  --st-text-contrast C     覆盖率对比度 S 曲线强度 0~3（补 γ 抬不满黑那段）\n"
       "  --st-text-darken MODE    笔画加墨：auto（= 开）/ on / off\n"
       "  --st-text-lcd-filter M  亚像素低通滤波：auto（= 开）/ on / off\n"
-      "  --st-text-correct M     覆盖率校正：auto（= gamma）/ gamma / skia\n"
+      "  --st-text-correct M     覆盖率校正：auto（= gamma）/ gamma / skia / skia-full\n"
       "  --st-text-skia-contrast C skia 路径的对比度系数（auto = 内置）\n"
       "  --st-text-fit-slant N    拟合斜率上限（物理 px，auto = 内置）\n"
       "  --st-text-min-stem N     笔画最低覆盖率（auto = 内置）\n"
@@ -368,11 +368,12 @@ auto parse_common_options(int argc, char** argv, CommonOptions& options) -> Stat
     } else if (argument == "--st-text-correct") {
       auto parsed = value(argument);
       if (!parsed) return forward_error(parsed.error());
-      if (*parsed != "auto" && *parsed != "gamma" && *parsed != "skia") {
-        return unexpected(ErrorCode::Invalid,
-                          std::format("--st-text-correct 只接受 auto / gamma / skia，收到「{}」",
-                                      *parsed));
-      }
+        if (*parsed != "auto" && *parsed != "gamma" && *parsed != "skia" &&
+      *parsed != "skia-full") {
+    return unexpected(ErrorCode::Invalid,
+                      std::format("--st-text-correct 只接受 auto / gamma / skia / skia-full，收到「{}」",
+                                  *parsed));
+  }
       options.app.text_correct = *parsed;
     } else if (argument == "--st-text-skia-contrast" || argument == "--st-text-fit-slant" ||
                argument == "--st-text-min-stem") {

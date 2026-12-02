@@ -1,0 +1,110 @@
+# Skia 字体渲染算法复刻
+
+本文件记录 `skia_glyph.hpp` 与 `CoverageCorrect::SkiaCorrect` 如何对应 Skia 的实现，
+以及**为什么某些差异是设计决定、不是遗漏**。
+
+源码参考：`skia@8643b1d`（用户本地 `C:\Users\Administrator\code\skia`）。
+
+## 一、为什么需要一整条新管线
+
+霜天原有的覆盖率映射是**单向**的：黑字白底一套 γ，白字黑底靠另设一个默认值。
+Skia 的是**方向性**的：
+
+```
+dst = 1 − src          ← 猜背景（感知反色）
+adjustedContrast = contrast · linDst   ← 浅字侧对比度自动衰减到 0
+table[i] = (out − dst) / (src − dst)   ← 反解 blitter 在编码空间的混合
+```
+
+后者不是"另一种 γ 曲线"，而是一套完整语义：它假定 blitter 在线性错误的
+（编码）空间混合，并预先反向补偿。要与之逐字节一致，就必须按同一语义重算，
+不能靠调 γ 逼近——两者的中间调分布形状不同。
+
+## 二、逐项对照
+
+| 环节 | Skia | 本实现 | 位置 |
+|---|---|---|---|
+| 色彩空间 | sRGB / 幂 / 线性三式 | 同 | `to_luma` / `from_luma` |
+| 对比度 | `α + (1−α)·c·α` | 同 | `apply_contrast` |
+| 校正 LUT | 256 项，方向性 | 同，逐字节一致 | `build_correcting_lut` |
+| 亮度分桶 | `SkTMaskGamma<3,3,3>`，8 桶 | 同 | `MaskGamma` |
+| 参数编码 | gamma 2.6 定点 / contrast 8bit | 同 | `internal_*` / `external_*` |
+| 通道滤波 | 12 项 × 3 组 FIR，4 采样/像素 | 同 | `kFirCoefficients` / `fir_pixel` |
+| 取整 | `acc / 0x100` 向下取整 | 同（有黄金值用例钉住） | `fir_pixel` |
+| 灰度路径 | `(r+g+b)/3` 后只查绿表 | 同 | `fir_pixel_to_a8` |
+| 顺序 | 先滤波，后查表 | 同 | `rasterize_skia_*` |
+| 默认值 | gamma=0（sRGB）、contrast=0.5 | 同 | `kDefaultGamma` / `kDefaultContrast` |
+
+## 三、四类刻意的差异
+
+这些**不是**移植遗漏。每一条都是因为「照搬会更糟」或「库里没有对应设施」。
+
+### 1. 栅格化器（唯一影响像素输出的差异）
+
+Skia 用解析面积抗锯齿（`src/core/SkScan_AAAPath.cpp`，1579 行）：它把轮廓与
+扫描线做布尔运算得到**精确覆盖面积**。霜天用自己的采样栅格化器。
+
+实测这一层的残差（Skia 真实 FIR 系数下逐字节模拟）：
+
+| 采样倍率 | 相对解析面积的平均误差 | 覆盖率档数 |
+|---|---|---|
+| 1x | 51~85 / 255 | 2 |
+| 4x | 8~12 / 255 | 5~7 |
+| 8x | 4~9 / 255 | 6~8 |
+| 16x | 2~3 / 255 | 6~8 |
+
+即 4 采样已把栅格化差异压到 ~4%（相对 255），余下的是"解析 vs 采样"的固有差别。
+
+### 2. 2-bit 亚像素定位
+
+Skia 的 `SkPackedGlyphID` 带 `kSubPixelPosLen = 2`，横纵各 4 档（0.25px 粒度），
+**同一字形的 4 个相位是分别缓存的位图**。霜天仍按整像素定位。
+
+未做的原因：它要求缓存键带亚像素相位，且每个字形最多膨胀 4 倍。
+影响面主要在拉丁文与非整数 DPI 下的中文（整数字号的全角中文字进位恰好是整数，
+量化误差为 0）。这是一条独立于本管线的改动，未包含在本次范围内。
+
+### 3. >48px 关闭亚像素 / 几何未知降级
+
+Skia 在 `SkScalerContext.cpp:1241` 有两条降级：字号超过 `SK_MAX_SIZE_FOR_LCDTEXT`
+（48）时退回 A8，pixelGeometry 未知时也退回 A8 并从 LCD 生成。霜天没有这条闸。
+
+未做的原因：它属于"策略"而非"算法"，且需要接入 `SkSurfaceProps` 的等价概念。
+`fir_pixel_to_a8` 已按 Skia 语义实现，接上这条闸只是判断条件的事。
+
+### 4. 子像素强度收缩与墨量补偿
+
+Skia 没有这两个步骤。本管线也不施加——但只在 `SkiaCorrect` 模式下不施加，
+`Gamma` / `Skia` 两个旧模式行为完全不变。
+
+## 四、怎么用
+
+```
+--st-text-correct gamma       默认，霜天既有观感（不受本次改动影响）
+--st-text-correct skia        旧的 Skia 映射曲线（不分桶、不走 FIR）
+--st-text-correct skia-full   完整 Skia 管线（本文件描述的那条）
+```
+
+对比度用 `--st-text-skia-contrast`（默认 0.5，即 Skia 的 `SK_GAMMA_CONTRAST`）。
+
+## 五、验证
+
+三层，缺一不可：
+
+1. **算法层**：`tests/text_skia_full_test.cpp` 的 LUT 与 FIR **黄金值**用例——
+   直接钉住 Skia 公式在默认参数下算出的具体字节。改动任何一处取整、色彩空间、
+   量化，这些数字就会变。
+2. **接线层**：同文件的 `skia_full_gray_differs_from_gamma`（模式切换真的换了位图）
+   与 `skia_full_cache_key_distinguishes_modes`（缓存键区分模式）。
+   这两条防的是"改了看不出变化"这个最隐蔽的失效模式。
+3. **逆向验证**：把 `acc / 0x100` 改成四舍五入、把 `skia_mode` 短路成 `false`，
+   必须看到对应用例变红。做过——第一次逆向验证时**结构性断言全部仍通过**，
+   正是这次失败逼出了第 1 层的黄金值用例。
+
+## 六、已知的未覆盖点
+
+- 上述三类刻意差异。
+- `SK_USE_LCD_TEXT_3X_FILTER` 编译分支（FreeType 5-tap 路径）未复刻——
+  默认构建不走它。
+- 彩色字形（COLR/CPAL）、SVG、嵌入位图字体的特殊路径未对照。
+- `kGenA8FromLCD` 的触发条件未接入（见差異 3），但 A8 的**生成算法**已按 Skia 实现。

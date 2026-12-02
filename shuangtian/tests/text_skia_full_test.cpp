@@ -1,0 +1,236 @@
+/// 完整 Skia 管线（`CoverageCorrect::SkiaCorrect`）的回归护栏。
+///
+/// 本文件钉住四件事，每一条都对应一个"能静默失效"的接线点：
+///
+/// 1. **模式真的换了位图**：同一字形在两个模式下必须是两份不同的覆盖率。
+///    这一条最容易被"改了参数看不出变化"掩盖（缓存键漏字段、分支没接上都表现为此）。
+/// 2. **亚像素模式产出三通道**：4 采样 FIR 的通道数必须是 3×像素数，
+///    传错长度会让混合端按错误布局解读（症状是"字缺一块"）。
+/// 3. **灰度模式满足 Skia 的端点语义**：全 0 采样→0、全满采样→255。
+///    这两端不对说明 FIR 归一化或查表索引错了。
+/// 4. **单调性**：覆盖率沿笔画边缘不减。校正表若把顺序搞反，
+///    画面会出现"边缘比墨心还黑"这种肉眼可见的倒挂。
+///
+/// 与 `text_coverage_gamma_test` 的分工：那边量「γ 映射对不对」，
+/// 这边量「整条 Skia 管线接上了没有」。
+
+#include "st/test/test.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <vector>
+
+#include "st/text/skia_glyph.hpp"
+#include "st/text/text.hpp"
+
+namespace {
+
+using st::text::FontStack;
+using st::text::TextRenderer;
+
+struct FontFixture {
+  std::unique_ptr<FontStack> stack{};
+  bool ok{false};
+  FontFixture() {
+    if (auto loaded = FontStack::system_default(); loaded.has_value()) {
+      stack = std::make_unique<FontStack>(std::move(*loaded));
+      ok = !stack->empty();
+    }
+  }
+};
+
+/// 取某模式下的覆盖率。subpixel 为真时走 LCD 分支。
+[[nodiscard]] auto coverage_of(const FontStack& stack, char32_t codepoint,
+                               TextRenderer::CoverageCorrect mode, bool subpixel)
+    -> std::vector<float> {
+  TextRenderer renderer(stack, 1.0f);
+  renderer.set_subpixel(subpixel);
+  renderer.set_coverage_correct(mode);
+  const auto bitmap = renderer.glyph_bitmap_of(codepoint, 15.0f);
+  if (bitmap == nullptr) return {};
+  return std::vector<float>(bitmap->coverage.begin(), bitmap->coverage.end());
+}
+
+[[nodiscard]] auto max_abs_diff(const std::vector<float>& a, const std::vector<float>& b)
+    -> float {
+  if (a.size() != b.size()) return 999.0f;
+  float worst = 0.0f;
+  for (std::size_t i = 0; i < a.size(); ++i) {
+    worst = std::max(worst, std::abs(a[i] - b[i]));
+  }
+  return worst;
+}
+
+}  // namespace
+
+/// ① 灰度：SkiaCorrect 与 Gamma 必须产出不同的位图。
+///
+/// 若两者逐位相同，说明 SkiaCorrect 分支根本没被走到（最可能是
+/// `glyph_bitmap` 里的 `skia_mode` 判据没接上，或缓存键没区分模式取到了旧位图）。
+ST_TEST(skia_full_gray_differs_from_gamma) {
+  FontFixture fixture;
+  if (!fixture.ok) return;  // 无系统字体时跳过（与既有文字用例同口径）
+
+  bool anyDifference = false;
+  for (char32_t cp : {U'A', U'g', U'8', static_cast<char32_t>(0x4E2D)}) {
+    const auto gamma = coverage_of(*fixture.stack, cp, TextRenderer::CoverageCorrect::Gamma, false);
+    const auto skiaFull =
+        coverage_of(*fixture.stack, cp, TextRenderer::CoverageCorrect::SkiaCorrect, false);
+    if (gamma.empty() || skiaFull.empty()) continue;
+    if (max_abs_diff(gamma, skiaFull) > 0.01f) anyDifference = true;
+  }
+  ST_CHECK(anyDifference);
+}
+
+/// ② 亚像素：SkiaCorrect 必须产出 3 通道，且长度 = 像素数 × 3。
+ST_TEST(skia_full_lcd_has_three_channels) {
+  FontFixture fixture;
+  if (!fixture.ok) return;
+
+  TextRenderer renderer(*fixture.stack, 1.0f);
+  renderer.set_subpixel(true);
+  renderer.set_coverage_correct(TextRenderer::CoverageCorrect::SkiaCorrect);
+  const auto bitmap = renderer.glyph_bitmap_of(U'A', 15.0f);
+  if (bitmap == nullptr || bitmap->width == 0) return;
+
+  ST_CHECK(bitmap->format == st::raster::CoverageFormat::Lcd);
+  const std::size_t expected = static_cast<std::size_t>(bitmap->width) *
+                               static_cast<std::size_t>(bitmap->height) * 3;
+  ST_CHECK(bitmap->coverage.size() == expected);
+}
+
+/// ③ 灰度端点：满覆盖处必须是满值，空处必须是 0。
+///
+/// FIR 的系数和是 0x110（>0x100），全满采样经滤波会超过 255 然后被饱和——
+/// 这一条正是钉住"饱和发生在除法之后"这个顺序（写反会让满黑变成 255/272 ≈ 94%）。
+ST_TEST(skia_full_gray_endpoints) {
+  using st::text::skia::MaskGamma;
+  const auto mg = MaskGamma::build(0.5f, 0.0f);
+
+  // 构造全满 / 全空的采样行，走 FIR + 查表
+  constexpr int kPixels = 8;
+  std::vector<std::uint8_t> full(static_cast<std::size_t>(kPixels) * 4, 255);
+  std::vector<std::uint8_t> empty(static_cast<std::size_t>(kPixels) * 4, 0);
+
+  const auto lut = [&mg](std::uint8_t v) {
+    return mg.table_for(v)[static_cast<std::size_t>(v)];
+  };
+
+  const auto fullA8 = st::text::skia::fir_pixel_to_a8(full.data(), kPixels * 4, 2, lut);
+  const auto emptyA8 = st::text::skia::fir_pixel_to_a8(empty.data(), kPixels * 4, 2, lut);
+  ST_CHECK(fullA8 == 255);   // 满墨心必须是满黑（端点不动）
+  ST_CHECK(emptyA8 == 0);    // 空白必须是 0
+
+  // 三通道也各自满
+  const auto rgb = st::text::skia::fir_pixel(full.data(), kPixels * 4, 2);
+  ST_CHECK(rgb[0] == 255);
+  ST_CHECK(rgb[1] == 255);
+  ST_CHECK(rgb[2] == 255);
+}
+
+/// ④ 校正表单调不减。
+///
+/// 单调性是"边缘比墨心黑"这类倒挂的唯一护栏；Skia 的公式（先线性混合、
+/// 再反解）在数学上保证单调，但实现里任何一处取整方向写错都会破坏它。
+ST_TEST(skia_full_lut_is_monotonic) {
+  using st::text::skia::MaskGamma;
+  for (float contrast : {0.0f, 0.5f, 1.0f}) {
+    const auto mg = MaskGamma::build(contrast, 0.0f);
+    for (int bucket = 0; bucket < st::text::skia::kNumTables; ++bucket) {
+      const auto& table = mg.tables[static_cast<std::size_t>(bucket)];
+      bool monotonic = true;
+      for (std::size_t i = 1; i < table.size(); ++i) {
+        if (table[i] < table[i - 1]) monotonic = false;
+      }
+      ST_CHECK(monotonic);
+    }
+  }
+}
+
+/// ⑤ 对比度分桶语义：白字（高亮度桶）不受 contrast 影响。
+///
+/// 这是 Skia `adjustedContrast = contrast · linDst` 的直接后果，
+/// 也是"为什么深色主题下 Skia 的 contrast 完全无效"的答案。
+ST_TEST(skia_full_contrast_taper_is_preserved) {
+  using st::text::skia::MaskGamma;
+  const auto withContrast = MaskGamma::build(0.5f, 0.0f);
+  const auto withoutContrast = MaskGamma::build(0.0f, 0.0f);
+
+  // 最高桶（桶 7，代表白色文字）：contrast 不应改变它
+  bool unchanged = true;
+  for (std::size_t i = 0; i < 256; ++i) {
+    if (withContrast.tables[7][i] != withoutContrast.tables[7][i]) unchanged = false;
+  }
+  ST_CHECK(unchanged);
+
+  // 最低桶（黑色文字）：contrast 必须显著改变它
+  bool changed = false;
+  for (std::size_t i = 0; i < 256; ++i) {
+    if (withContrast.tables[0][i] != withoutContrast.tables[0][i]) changed = true;
+  }
+  ST_CHECK(changed);
+}
+
+/// ⑥ 缓存分桶：同一字形在两种模式下必须是两份位图（不同的 cache_key）。
+///
+/// 这一条防的是"缓存键漏了模式字段"这个最隐蔽的接线错误：
+/// 症状是切换模式后画面不变，直到缓存淘汰才"突然生效"。
+ST_TEST(skia_full_cache_key_distinguishes_modes) {
+  FontFixture fixture;
+  if (!fixture.ok) return;
+
+  TextRenderer renderer(*fixture.stack, 1.0f);
+  renderer.set_coverage_correct(TextRenderer::CoverageCorrect::Gamma);
+  const auto gamma = renderer.glyph_bitmap_of(U'A', 15.0f);
+  renderer.set_coverage_correct(TextRenderer::CoverageCorrect::SkiaCorrect);
+  const auto skiaFull = renderer.glyph_bitmap_of(U'A', 15.0f);
+  if (gamma == nullptr || skiaFull == nullptr) return;
+
+  ST_CHECK(gamma->cache_key != skiaFull->cache_key);
+}
+
+/// ⑦ FIR 黄金值：钉住**取整方向**。
+///
+/// 这一条是逆向验证逼出来的：上面那些"结构性"断言（通道数、单调性、端点）
+/// 在把 `acc / 0x100`（向下取整）改成四舍五入后**全部仍然通过**——
+/// 因为端点与饱和段恰好不受影响。所以必须直接钉住一个"商带小数"的具体字节。
+///
+/// px=4 是阶跃边缘所在像素，其商带小数，两法相差 1：
+///   向下取整（Skia 语义）→ [5,31,92]
+///   四舍五入             → [6,32,93]
+/// 期望值由 Skia 的 `pack4xHToMask`（SkScalerContext.cpp:399-443）算出。
+ST_TEST(skia_full_fir_golden_values) {
+  constexpr int kPixels = 8;
+  std::vector<std::uint8_t> buf(static_cast<std::size_t>(kPixels) * 4, 0);
+  for (std::size_t i = 20; i < buf.size(); ++i) buf[i] = 255;
+
+  const auto edge = st::text::skia::fir_pixel(buf.data(), kPixels * 4, 4);
+  ST_CHECK(edge[0] == 5);    // 向下取整；四舍五入会给 6
+  ST_CHECK(edge[1] == 31);
+  ST_CHECK(edge[2] == 92);
+
+  // 全 255 缓冲的中段必须饱和到 255（系数和为 0x110 > 0x100）
+  std::vector<std::uint8_t> full(static_cast<std::size_t>(kPixels) * 4, 255);
+  const auto sat = st::text::skia::fir_pixel(full.data(), kPixels * 4, 4);
+  ST_CHECK(sat[0] == 255);
+  ST_CHECK(sat[1] == 255);
+  ST_CHECK(sat[2] == 255);
+}
+
+/// ⑧ LUT 黄金值：钉住 Skia 默认参数下的具体字节。
+///
+/// 默认 (gamma=0 即 sRGB, contrast=0.5)、黑字桶（lum=0）的表在几个关键输入上的值。
+/// 这些数字是 Skia 公式的直接产物，改动任何一处（色彩空间、量化、取整）都会让它们变。
+ST_TEST(skia_full_lut_golden_values) {
+  using st::text::skia::MaskGamma;
+  const auto mg = MaskGamma::build(0.5f, 0.0f);
+  const auto& black = mg.tables[0];
+
+  ST_CHECK(black[0] == 0);      // 全透明仍全透明
+  ST_CHECK(black[255] == 255);  // 满覆盖仍满黑
+  // 中间调的具体值（Skia 默认参数下，由 SkTMaskGamma_build_correcting_lut 算出）
+  ST_CHECK(black[64] == 43);
+  ST_CHECK(black[128] == 91);
+  ST_CHECK(black[192] == 146);
+}
