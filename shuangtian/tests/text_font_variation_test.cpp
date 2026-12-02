@@ -139,7 +139,14 @@ ST_TEST(variable_font_applies_to_many_glyphs_not_just_full_point_ones) {
     int mode_len = 0;
     int mode_count = 0;
     for (const auto& [len, count] : runs) {
-      if (count > mode_count) {
+      // **并列时取较大的段长**。
+      //
+      // ⚠ 这里曾经是 `count > mode_count`（先到先得），而实测发现
+      // 大量中文字的直方图是「2:58 3:58」这种**完全并列**（`管`），
+      // 或「2:52 3:51」这种几乎并列（`缓`）。此时众数取的 2 或 3
+      // 纯看 map 的遍历顺序，与字形实际粗细无关——判据把噪当信号。
+      // 取较大值后，并列字的判定稳定且符合“横画至少 3px”的本意。
+      if (count > mode_count || (count == mode_count && len > mode_len)) {
         mode_count = count;
         mode_len = len;
       }

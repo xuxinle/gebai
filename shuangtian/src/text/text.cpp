@@ -17,7 +17,7 @@
 #include "st/core/print.hpp"
 #include "st/core/string.hpp"
 #include "st/core/time.hpp"
-#include "st/raster/analytic_aa.hpp"
+#include "st/raster/analytic_aa_skia_aet.hpp"
 #include "st/raster/paint.hpp"
 #include "st/text/skia_glyph.hpp"
 // 内置字体（Fira Code / Inter）的字节：按能力宏裁剪。
@@ -1356,16 +1356,21 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
                           static_cast<float>(-min_y) + phase_y * static_cast<float>(supersample));
       // —— 栅格化：解析面积抗锯齿（复刻 Skia 的 SkScan_AAAPath）——
       //
+      // 三层与 Skia 对齐：
+      //   ① 顶点量化到 1/64 像素（`SkScalarRoundToFDot6`，银行家舍入）；
+      //   ② X 吸附到 1/16 像素（`kSnapDigit = SK_Fixed1 >> 4`）；
+      //   ③ 面积用 16.16 定点算，再 `fixed_to_alpha`（round(255·f)）量化。
+      //
       // 与采样法的区别：覆盖率由**像素与路径的交集面积**解析算出，
-      // 所以纵向不再靠 `supersample` 重复采样来收敛（解析值本身就是收敛极限）。
+      // 所以纵向不再靠 `supersample` 重复采样来收敛。
       // 但**采样空间的尺度必须一致**：轮廓坐标已整体乘过 `supersample`，
       // 故解析画布就是 `sample_width · ss` × `height`（宽度已含 kSpp 放大）。
       const int ss = std::max(1, supersample);
       const int analytic_width = sample_width * ss;
       const int analytic_height = height;   // = out_height · ss
       std::vector<float> analytic;
-      raster::analytic_rasterize(skia_local.flatten(0.2f), analytic_width, analytic_height,
-                                 analytic);
+      raster::skia_fixed::rasterize_aet(skia_local.flatten(0.2f), analytic_width,
+                                        analytic_height, analytic);
       // 聚合成 FIR 的 A8 口径（`pack4xHToMask` 的 src）：每输出像素取 ss × ss 块的平均。
       //
       // ⚠ 漏了这步 = 只取到字形左上角 1/ss² 的小块。实测（2026-12-02，

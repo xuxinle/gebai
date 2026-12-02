@@ -162,15 +162,14 @@ ST_TEST(cli_unified_rejects_common_option_without_value) {
 /// 对它**不在**表里的通用布尔开关，单独喂它必须成功。任一条不成立即变红。
 ST_TEST(cli_value_flag_table_matches_parser) {
   const std::vector<std::string_view> value_flags{
-      "--st-backend",           "--st-width",             "--st-height",
-      "--st-scale",             "--st-renderer",          "--st-text-lcd",
-      "--st-text-fit",          "--st-text-fit-max-size", "--st-text-digit-gamma",
-      "--st-text-letter-gamma", "--st-text-han-gamma",    "--st-text-gamma",
-      "--st-ui-font-scale",     "--st-title",             "--st-theme",
-      "--st-theme-file",        "--st-control-port",      "--st-control-file",
-      "--st-shots",             "--st-frames",            "--st-ms",
-      "--st-perf-frames",       "--st-perf-report",       "--st-log-file",
-      "--st-log-level",         "--st-crash-dir",
+      "--st-backend",      "--st-width",        "--st-height",
+      "--st-scale",        "--st-renderer",     "--st-text-lcd",
+      "--st-text-skia-contrast", "--st-text-color-emoji", "--st-ui-font-scale",
+      "--st-title",        "--st-theme",        "--st-theme-file",
+      "--st-control-port", "--st-control-file", "--st-shots",
+      "--st-frames",       "--st-ms",           "--st-perf-frames",
+      "--st-perf-report",  "--st-log-file",     "--st-log-level",
+      "--st-crash-dir",
   };
   for (const std::string_view flag : value_flags) {
     // 表说吃值 → 实现也必须说缺值（否则表多登了）
