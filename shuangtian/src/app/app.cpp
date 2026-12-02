@@ -25,7 +25,7 @@
 #include "st/perf/startup.hpp"
 #include "st/perf/report.hpp"
 #include "st/shell/webview.hpp"
-#include "st/text/text.hpp"
+#include "st/text/skia_glyph.hpp"
 #include "st/ui/builtin_themes.hpp"
 #include "st/ui/theme_io.hpp"
 
@@ -157,44 +157,6 @@ auto resolve_text_lcd(std::string_view mode) -> bool {
   return true;
 }
 
-auto resolve_text_fit(std::string_view mode) -> st::text::GridFitMode {
-  const auto from_word = [](std::string_view value) -> std::optional<st::text::GridFitMode> {
-    if (value == "off" || value == "0" || value == "false") return st::text::GridFitMode::Off;
-    if (value == "light") return st::text::GridFitMode::Light;
-    if (value == "normal" || value == "on" || value == "1" || value == "true") {
-      return st::text::GridFitMode::Normal;
-    }
-    return std::nullopt;
-  };
-  if (mode != "auto") {
-    if (const auto parsed = from_word(mode); parsed.has_value()) return *parsed;
-  }
-  if (const auto value = fs::read_env("ST_TEXT_FIT"); value.has_value() && !value->empty()) {
-    if (const auto parsed = from_word(*value); parsed.has_value()) return *parsed;
-  }
-  // **默认 `off`**（2026-10-06 定，以真窗口浏览器为基准逐轴标定）。
-  //
-  // 下面这段 light 的推导仍然成立，但它是**单指标、无参照**的推理——"比不拟合更锐/更均匀"
-  // 成立，却回答不了"该有多锐"。补上真窗口浏览器这个参照后：**参照的锐度就在不拟合那一档**
-  // （边缘柔度：不拟合 3.27~6.66、拟合 light 2.81~4.86、浏览器 3.22~8.74），
-  // 即拟合偏锐；覆盖离散上拟合也更大。三个正交轴都指向 `off`，详见 `docs/BACKLOG.md` P1。
-  //
-  // 用户线索（同一菜单栏）：同一字号字重下「运行」0.684 而「文件」0.511，**差 34%**。
-  // 实测（gbcode 菜单栏，同一构建）：
-  //
-  // | 配置 | 墨量极差 |
-  // |---|---|
-  // | fit=off | 18% |
-  // | normal | **34%** |
-  // | normal + 墨量补偿 | **40%**（更差） |
-  // | **light + 墨量补偿** | **18%**（追平不拟合） |
-  //
-  // 即：normal 的吸附幅度大、对字间墨量的扰乱已无法用补偿救回，而 light
-  //（吸附幅度更小）+ 墨量补偿能同时拿到“锐度基本无损（过渡带 0.435 vs 不拟合 0.439）”
-  // 与“字间均匀度追平不拟合”。这正是“全面优化、不要顾此失彼”的解。
-  return st::text::GridFitMode::Off;
-}
-
 /// 拟合墨量补偿是否应开启（与 `resolve_text_fit` 成对，测试与实现走同一入口）。
 ///
 /// **只有拟合开着时才需要它**：补偿解决的是「拟合对每个字的墨量改变幅度不一致」
@@ -207,113 +169,7 @@ auto resolve_text_fit(std::string_view mode) -> st::text::GridFitMode {
 /// 默认档后来改为 `Off`（浏览器基准），补偿也随之无事可做；
 /// 状态当时只改了该函数的返回值，而 `app.cpp` 仍无条件 `set_ink_compensation(true)`、
 /// 测试也自己写死 `Normal`——三处各自写一份默认值，必然错位。
-[[nodiscard]] auto resolve_ink_compensation(st::text::GridFitMode fit) -> bool {
-  return fit != st::text::GridFitMode::Off;
-}
-
-/// 解析覆盖率 gamma：命令行 > 环境变量 > `fallback`。
-///
-/// `fallback` 由调用方按**当前主题**给（见 `default_gamma_for`）——浅底/深底的正确值
-/// 相差近 2 倍，写死一个必然错一个主题。
-auto resolve_text_gamma(std::string_view mode, float fallback) -> float {
-  const auto from_word = [](std::string_view value) -> std::optional<float> {
-    if (value.empty() || value == "auto") return std::nullopt;
-    if (value == "off" || value == "none" || value == "0" || value == "1") return 1.0f;
-    // `std::stof` 对 "1.4abc" 也会成功（只读前缀）——但那个容错只惠及拼写错误，
-    // 而参数值是要写进日志与复现步骤的，所以宁可**整串严格**：读到尾部才算数。
-    try {
-      std::size_t consumed = 0;
-      const float parsed = std::stof(std::string(value), &consumed);
-      if (consumed != value.size()) return std::nullopt;
-      return parsed;
-    } catch (const std::exception&) {
-      return std::nullopt;
-    }
-  };
-  if (const auto parsed = from_word(mode); parsed.has_value()) {
-    return st::text::TextRenderer::sanitize_coverage_gamma(*parsed);
-  }
-  if (const auto value = fs::read_env("ST_TEXT_GAMMA"); value.has_value() && !value->empty()) {
-    if (const auto parsed = from_word(*value); parsed.has_value()) {
-      return st::text::TextRenderer::sanitize_coverage_gamma(*parsed);
-    }
-  }
-  return fallback;
-}
-
-/// 解析 5-tap 低通滤波权重（字面串 `"8,77,86,77,8"`）。
-///
-/// 优先级：`explicit_value`（命令行）> 环境变量 `ST_TEXT_LCD_TAPS` > `fallback`（主题分档）。
-auto resolve_lcd_taps(std::string_view explicit_value, const std::array<float, 5>& fallback)
-    -> std::array<float, 5> {
-  const auto from_word = [](std::string_view value) -> std::optional<std::array<float, 5>> {
-    std::array<float, 5> parsed{};
-    for (std::size_t index = 0; index < parsed.size(); ++index) {
-      const std::size_t comma = value.find(',');
-      const std::string_view piece = value.substr(0, comma);
-      try {
-        std::size_t consumed = 0;
-        const float number = std::stof(std::string(piece), &consumed);
-        if (consumed != piece.size()) return std::nullopt;   // 整段严格：半截数字算拼错
-        parsed[index] = number;
-      } catch (const std::exception&) {
-        return std::nullopt;
-      }
-      if (index + 1U < parsed.size()) {
-        if (comma == std::string_view::npos) return std::nullopt;
-        value.remove_prefix(comma + 1U);
-      } else if (comma != std::string_view::npos) {
-        return std::nullopt;   // 多于 5 个分量：拼错，不静默截断
-      }
-    }
-    float sum = 0.0f;
-    for (const float tap : parsed) {
-      if (!(tap >= 0.0f)) return std::nullopt;
-      sum += tap;
-    }
-    if (!(sum > 0.0f)) return std::nullopt;
-    return parsed;
-  };
-  if (explicit_value != "auto") {
-    if (const auto parsed = from_word(explicit_value); parsed.has_value()) return *parsed;
-  }
-  if (const auto value = fs::read_env("ST_TEXT_LCD_TAPS"); value.has_value() && !value->empty()) {
-    if (const auto parsed = from_word(*value); parsed.has_value()) return *parsed;
-  }
-  return fallback;
-}
-
-/// 亮色主题的 5-tap 滤波权重。
-///
-/// **= 暗色同一组（与历史行为一致）**。分档的**接线**保留（`set_lcd_taps` 可随时改），
-/// 但默认不分成两档：实测在 **1x DPI**（真实使用场景）下，窄核 `{0,51,205,51,0}`
-/// 相对默认核**是负优化**——拿卡片副标题整行量（底色/墨色就地采样）：
-///
-/// | 档位 | 彩边均值 | 彩边 P90 | 实心 | 过渡 | mid/solid |
-/// |---|---|---|---|---|---|
-/// | `{8,77,86,77,8}`（现） | **25.3** | **52** | **1115** | 1547 | **1.387** |
-/// | `{0,51,205,51,0}`（窄核） | 38.2 | 78 | 1044 | 1508 | 1.444 |
-/// | `{0,0,256,0,0}`（关滤波） | 44.4 | 101 | 1021 | 1473 | 1.443 |
-///
-/// 即：窄核把彩边抬高 51%，同时**实心像素反而减少、过渡带变宽**（更糊）。
-/// 1.5x DPI 下两者的差异被摊薄到几乎看不见（像素差异 1.4%），很容易误判为“改善”——
-/// 那个口径与用户实际看的不是同一条链路。
-///
-/// 与 `BACKLOG.md` 的历史结论一致（窄核曾被回滚：“量尺上更实，人眼上更差”）。
-///
-/// ⚠ **2026-12-02 又一次证实“要更锐不该往这里找”**：
-/// 另一条候选路线是对比度 S 曲线（`--st-text-contrast`），它确实能把实心像素推高，
-/// 但它对**每个子像素通道独立施加**，会同步放大彩边；笔画密集的小字
-/// （如“阴影图空间压缩”）会因字怀（字内空白）被填而聚成一团黑——
-/// 用户实测判为“太糊、一大坨墨”，已作为亮色曲线默认关闭。
-/// 详见 `docs/BACKLOG.md` 的低 DPI 条目。
-constexpr std::array<float, 5> light_lcd_taps = st::text::TextRenderer::lcd_taps_default();
-
-/// 亮色主题的亚像素强度。
-///
-/// 与暗色同一值（0.5，复刻 Chromium 的 ClearTypeLevel）。
-/// 它是“向灰度收缩”的比例：三通道和守恒，只改彩边强度，不碰墨量与笔画粗细。
-constexpr float light_subpixel_strength = 0.5f;
+[[nodiscard]] 
 
 [[nodiscard]] auto dark_theme_of(st::ui::ThemeMode mode) noexcept -> bool {
   return mode == st::ui::ThemeMode::Dark;
@@ -333,48 +189,26 @@ auto optional_float(std::string_view value) -> std::optional<float> {
     return std::nullopt;
   }
 }
-
-/// 把**按主题分档**的文字参数一次性写进渲染器。
+/// 把**与主题相关**的文字参数写进渲染器。
 ///
-/// 为何要抽成函数：这三项（对比度 S 曲线 / 亚像素强度 / 滤波权重）在启动时按主题选定，
-/// 而主题可以在**运行期**切换（控制通道 `theme`）。不重施就是“切到亮色还用着暗色的档位”
-/// ——界面确实变了，只有文字渲染没变，比不接分档更难发现。
+/// Skia 管线只有一项按主题可调：对比度（`SK_GAMMA_CONTRAST`）。
+/// 主题可在**运行期**切换（控制通道 `theme`），所以必须能重施——否则会出现
+/// "切到亮色还用着暗色的档位"：界面变了，只有文字渲染没变，比不接分档更难发现。
 ///
-/// **优先级：命令行选项 > 环境变量 > 主题分档**。命令行必须压过环境变量
-/// （否则同一台机器上残存的 `ST_TEXT_*` 会静默盖掉命令行，调试时最难查）；
-/// 两者又都必须能压过分档（这正是“不改代码就能试参数”的需求）。
+/// **优先级：命令行选项 > 环境变量 > Skia 默认**。命令行必须压过环境变量
+/// （否则同一台机器上残存的 `ST_TEXT_*` 会静默盖掉命令行，调试时最难查）。
 void apply_theme_text_params(st::text::TextRenderer& renderer, st::ui::ThemeMode mode,
                              const st::app::AppOptions& options) {
-  const bool dark = dark_theme_of(mode);
-
-  // 亚像素强度：命令行 > 环境变量 > 分档。
-  float strength = dark ? st::text::TextRenderer::subpixel_strength_default()
-                        : light_subpixel_strength;
-  if (const auto value = fs::read_env("ST_TEXT_SUBPIXEL_STRENGTH");
-      value.has_value() && !value->empty()) {
-    if (const auto parsed = optional_float(*value); parsed.has_value()) strength = *parsed;
-  }
-  if (const auto parsed = optional_float(options.text_subpixel_strength); parsed.has_value()) {
-    strength = *parsed;
-  }
-  renderer.set_subpixel_strength(strength);
-
-  // 滤波权重：命令行 > 环境变量 > 分档。
-  const std::array<float, 5> taps =
-      dark ? st::text::TextRenderer::lcd_taps_default() : light_lcd_taps;
-  renderer.set_lcd_taps(resolve_lcd_taps(options.text_lcd_taps, taps));
-
-  // 对比度 S 曲线：命令行 > 环境变量 > 分档。
-  float contrast = dark ? st::text::TextRenderer::coverage_contrast_strength_default()
-                        : st::app::kLightContrastStrength;
-  if (const auto value = fs::read_env("ST_TEXT_CONTRAST_STRENGTH");
+  (void)mode;   // Skia 的对比度与主题无关（方向性由 LUT 自身按文字色处理）
+  float contrast = st::text::skia::kDefaultContrast;
+  if (const auto value = fs::read_env("ST_TEXT_SKIA_CONTRAST");
       value.has_value() && !value->empty()) {
     if (const auto parsed = optional_float(*value); parsed.has_value()) contrast = *parsed;
   }
-  if (const auto parsed = optional_float(options.text_contrast); parsed.has_value()) {
+  if (const auto parsed = optional_float(options.text_skia_contrast); parsed.has_value()) {
     contrast = *parsed;
   }
-  renderer.set_coverage_contrast_strength(contrast);
+  renderer.set_coverage_contrast(contrast);
 }
 
 auto resolve_ui_font_scale(std::string_view mode) -> float {
@@ -397,17 +231,6 @@ auto resolve_ui_font_scale(std::string_view mode) -> float {
     if (const auto parsed = from_word(*value); parsed.has_value()) return clamp(*parsed);
   }
   return 1.0f;
-}
-
-/// 构造主题并按 `factor` 缩放整条字号阶梯（`factor == 1` 时等同 `Theme::by_mode`）。
-/// 该主题模式下的**默认覆盖率 gamma**。
-///
-/// 两个主题的默认值必须不同：预校正的方向按**黑字白底**推导，白字黑底的观感由反方向
-/// 的对比决定。真窗口实测（`tools/calibrate_text_gamma.py measure --st-theme dark`）深底理想 γ≈**0.57~0.77**，
-/// 而浅底是 **1.05~1.6**——相差近 2 倍，单一默认值必然错一个主题。
-[[nodiscard]] auto default_gamma_for(ui::ThemeMode mode) noexcept -> float {
-  return mode == ui::ThemeMode::Dark ? st::text::TextRenderer::kDefaultCoverageGammaOnDark
-                                     : st::text::TextRenderer::kDefaultCoverageGamma;
 }
 
 [[nodiscard]] auto scaled_theme(ui::ThemeMode mode, float factor) -> ui::Theme {
@@ -1347,13 +1170,8 @@ void Application::set_theme_mode(ui::ThemeMode mode) {
   custom_theme_ = *composed;
   root_.set_theme(custom_theme_);
   options_.theme = mode;
-  // **gamma 跟着主题走**：不切的话深色会拿到浅色标定的值（偏亮）、浅色拿到深色的（偏暗）。
-  // 只在用户没显式配置时覆盖——显式值是他自己要的，不该被主题悄悄改掉。
+  // 按主题分档的文字参数要重施（见 `apply_theme_text_params`）。
   if (impl_->renderer != nullptr) {
-    if (options_.text_gamma.empty()) {
-      impl_->renderer->set_coverage_gamma(default_gamma_for(mode));
-    }
-    // 同理，其余按主题分档的文字参数也要重施（见 `apply_theme_text_params`）。
     apply_theme_text_params(*impl_->renderer, mode, options_);
   }
 }
@@ -1376,9 +1194,6 @@ auto Application::set_theme_name(std::string_view name) -> Status {
   }
   custom_theme_ = *composed;
   root_.set_theme(custom_theme_);
-  if (impl_->renderer != nullptr && options_.text_gamma.empty()) {
-    impl_->renderer->set_coverage_gamma(default_gamma_for(options_.theme));
-  }
   return ok();
 }
 
@@ -1531,17 +1346,9 @@ auto Application::metrics() const -> control::Metrics {
   metrics.present_note = impl_->backend->present_note();
   if (impl_->renderer != nullptr) {
     metrics.text_renderer = impl_->renderer->subpixel() ? "lcd" : "grayscale";
-    // 把拟合模式一并上报：它不是“开关”而是三档（off/light/normal），
-    // 只说“开了”不足以复现一个渲染结果。
-      metrics.text_fit = "";
-  switch (impl_->renderer->grid_fit()) {
-    case st::text::GridFitMode::Off: metrics.text_fit = "off"; break;
-    case st::text::GridFitMode::Light: metrics.text_fit = "light"; break;
-    case st::text::GridFitMode::Normal: metrics.text_fit = "normal"; break;
-  }
-  // 覆盖率 gamma 同样如实上报：它是“字看着多重”的直接决定量，
-  // 不报就无法从一个现场截图复现同一种字。
-  metrics.text_gamma = impl_->renderer->coverage_gamma();
+    // Skia 管线的对比度：它是“字看着多重”的直接决定量，
+    // 不报就无法从一个现场截图复现同一种字。
+    metrics.text_gamma = impl_->renderer->coverage_contrast();
   }
   metrics.headless = headless();
   metrics.device_scale = impl_->device_scale;
@@ -2161,314 +1968,14 @@ auto Application::start() -> Status {
             ? impl_->backend->device_scale()
             : (options_.scale > 0.0f ? options_.scale : 1.0f);
     impl_->renderer = std::make_unique<st::text::TextRenderer>(*impl_->fonts, resolved_scale);
-    // 文字形态：命令行 > 环境变量 > 默认（两侧同源，见 resolve_text_* 的说明）。
+    // 文字形态：命令行 > 环境变量 > 默认。
     impl_->renderer->set_subpixel(resolve_text_lcd(options_.text_lcd));
-    const st::text::GridFitMode fit = resolve_text_fit(options_.text_fit);
-    impl_->renderer->set_grid_fit(fit);
-    impl_->renderer->set_coverage_gamma(
-      resolve_text_gamma(options_.text_gamma, default_gamma_for(options_.theme)));
-    // **小字号分档**（见 `AppOptions::text_gamma_small`）：单档 gamma 消不掉“小字比正文
-    // 偏重”的落差，小字号单独压一档。未配置就不动（行为与以前完全一致）。
-    if (!options_.text_gamma_small.empty()) {
-      const float small =
-          resolve_text_gamma(options_.text_gamma_small, default_gamma_for(options_.theme));
-      impl_->renderer->set_fitted_gamma(options_.text_gamma_small_max, small);
-    }
-    // **拟合墨量补偿**：拟合对每个字的墨量改变幅度不一致，是“有的字清晰、有的字发灰”
-    // 的来源；补偿把它归一化回不拟合基准（只改墨色、不动几何）。
-    //
-    // 它与拟合档位是**一对**（应用层实测：fit=off 18% / normal 34% / normal+补偿 40%
-    // / **light+补偿 18%**），所以开关跟着上面解析出的 `fit` 走（`resolve_ink_compensation`）
-    // ——不再无条件 `true`：默认档已改为 `Off`，那里拟合不再扰乱墨量、补偿无事可做。
-    // 可用 `--st-text-ink-compensation on|off` 显式覆盖这个自动判据。
-    {
-      bool compensate = resolve_ink_compensation(fit);
-      if (options_.text_ink_compensation == "on") compensate = true;
-      if (options_.text_ink_compensation == "off") compensate = false;
-      impl_->renderer->set_ink_compensation(compensate);
-    }
-  // **按字形类的覆盖率分档**（`TextRenderer::set_class_gamma`）。
-  //
-  // 为什么要分档：各字类的偏差**方向与幅度不同**，全局 γ 只能整体压黑，
-  // 做不到"只补偏轻的那一类"。三档都由**逐字形总量比**扫描定
-  // （量具：`tools/text_ab_allglyphs_page.html` 数字/字母、`tools/text_ab_han_page.html` 汉字）：
-  //
-  // | 类 | 不覆盖（基准，逐字号） | 采用档 | 采用后 |
-  // |---|---|---|---|
-  // | 数字 | 0.880 / 0.917 / 0.908 / 0.921（10~13px） | **0.92** | 0.957~0.983 |
-  // | 字母 | 大写 0.975/0.950/0.943/0.952；小写 0.989/0.974/0.941/0.943 | **0.98** | 0.969~1.021 |
-  // | 汉字 | 0.929 / 0.933 / 0.944 / 0.940 / 0.949 / 0.938（10/11/12/13/15/20px） | **0.93** | 0.992~1.002（20px 0.974） |
-  //
-  // 汉字档的取法说明：不覆盖时偏轻 5~7% 且**跨字号符号一致**；压到 0.93 后 10~15px
-  // 落在 0.992~1.002，20px 仍略低（0.974）——那是"字号越大越接近"的自然趋势，
-  // 不做过度补偿（再压一档会让小字号过冲）。
-  //
-  // 三档各自可用环境变量覆盖（诊断/复标用）：
-  // `ST_TEXT_DIGIT_GAMMA` / `ST_TEXT_LETTER_GAMMA` / `ST_TEXT_HAN_GAMMA`。
-  {
-    // **类 gamma 用内置默认档**（`ClassGammas`：亮底 0.84/0.84/0.88、暗底 0.64/0.62/0.75）。
-    // 它与 `--st-text-fit`（默认 off）共同构成"以真窗口浏览器三轴标定"的默认观感；
-    // 两者是**正交参数**，各自可单独覆盖，不做"打包成一个档位名"的设计——
-    // 打包出来的代号（A/B/C 之类）对使用者毫无意义，且把两个可独立调的旋钮捆成一个，
-    // 想只改其中一个就不得不整体换档。
-    st::app::ClassGammas gammas{};
-    // 暗色主题换一组（见 `DarkClassGammas`：覆盖率→码值的映射在亮/暗底下不对称，
-    // 沿用亮底 γ 会让暗底系统性偏轻 5~6%，真窗口实测）。
-    if (dark_theme_of(options_.theme)) {
-      const st::app::DarkClassGammas dark{};
-      gammas.digit = dark.digit;
-      gammas.letter = dark.letter;
-      gammas.han = dark.han;
-    }
-    // 逐类覆盖：命令行 > 环境变量 > 内置默认。
-    // 三类的 γ 本就是**独立旋钮**（各字形的度量特性不同），命令行因此也按类给。
-    const auto class_gamma = [&](std::string_view cli_value, std::string_view env_name,
-                                 float fallback) {
-      if (!cli_value.empty() && cli_value != "auto") {
-        try {
-          return std::stof(std::string(cli_value));
-        } catch (const std::exception&) {
-          // 解析失败落到环境变量/默认——不静默用一个错值（`resolve_text_gamma` 同一姿态）。
-        }
-      }
-      if (const auto value = fs::read_env(std::string(env_name));
-          value.has_value() && !value->empty()) {
-        try {
-          return std::stof(*value);
-        } catch (const std::exception&) {
-          return fallback;
-        }
-      }
-      return fallback;
-    };
-    gammas.digit = class_gamma(options_.text_digit_gamma, "ST_TEXT_DIGIT_GAMMA", gammas.digit);
-    gammas.letter = class_gamma(options_.text_letter_gamma, "ST_TEXT_LETTER_GAMMA", gammas.letter);
-    gammas.han = class_gamma(options_.text_han_gamma, "ST_TEXT_HAN_GAMMA", gammas.han);
-    // 拟合的适用字号上限（`0` = 不限）：大字号上拟合两轴都无收益（见 BACKLOG P1），
-    // 需要"只在小字号拟合"时用它，而不必整体关掉拟合。
-    float fit_max_size = 0.0f;
-    if (!options_.text_fit_max_size.empty() && options_.text_fit_max_size != "auto") {
-      try {
-        fit_max_size = std::stof(options_.text_fit_max_size);
-      } catch (const std::exception&) {
-        fit_max_size = 0.0f;
-      }
-    } else if (const auto value = fs::read_env("ST_TEXT_FIT_MAX_SIZE");
-               value.has_value() && !value->empty()) {
-      try {
-        fit_max_size = std::stof(*value);
-      } catch (const std::exception&) {
-        fit_max_size = 0.0f;
-      }
-    }
-    if (fit_max_size > 0.0f) impl_->renderer->set_grid_fit_max_size(fit_max_size);
-    // **显式指定全局 gamma 时关掉类 gamma**：渲染器的生效优先级是
-    // “字形类 > 字重曲线 > 字号二档 > 全局”，而类 gamma 默认就有值（亮 1.60 / 暗各自一套），
-    // 于是 `--st-text-gamma` / `ST_TEXT_GAMMA` **完全不生效**。
-    //
-    // 实测代价：一次扫描里 `--st-text-gamma` 传 1.2 / 1.4 / 1.6，三张截图的
-    // 实心/过渡/**每一个统计量都相同**——很容易误以为“gamma 对该字号无影响”，
-    // 而实际是参数被上层的类 gamma 吃了。调试旋钮静默失效比不提供它更贵。
-    //
-    // 语义：类 γ 是“按字形类的成品默认档”，用户显式给全局 γ 就是“我要自己定”，
-    // 后者应压过前者（与“命令行 > 环境变量 > 主题默认”同一姿态）。
-    // 只给某一类 γ（`--st-text-han-gamma`）时不影响其余类。
-    const bool explicit_global_gamma =
-        (!options_.text_gamma.empty() && options_.text_gamma != "auto") ||
-        [&] {
-          const auto value = fs::read_env("ST_TEXT_GAMMA");
-          return value.has_value() && !value->empty() && *value != "auto";
-        }();
-    if (explicit_global_gamma) {
-      apply_class_gammas(*impl_->renderer, st::app::ClassGammas{0.0f, 0.0f, 0.0f});
-    } else {
-      apply_class_gammas(*impl_->renderer, gammas);
-    }
-    // ── 下面三项此前**只接到探针上**，应用层漏接——实测后果：
-    //    gbcode 截图的彩边均值 89.6，而探针同条件只有 ~40（差一倍多），
-    //    即“探针调好的参数，真实应用根本没生效”。
-    // ──
-    // **亚像素强度 / 滤波权重 / 对比度 S 曲线**：三项都是**按主题分档**的参数，
-    // 一并交给 `apply_theme_text_params`（启动与运行期切主题走**同一个入口**，
-    // 避免两处各写一份默认值而漂移）。
     apply_theme_text_params(*impl_->renderer, options_.theme, options_);
-    // **字重曲线**（跨字号连续映射）：从文件加载。
-    //
-    // ⚠ **曲线表是主题相关的**：`text_weight_curve.txt` 是在**暗色**（浅字深底）上
-    // 标定的（表里 15px = γ1.12/c0.22）。亮色用同一张表会把亮色的类 γ / contrast 盖掉
-    //——它是“全字号覆盖”，比类 γ 更强势（contrast 直接乘在全局强度上）。
-    //
-    // 因此按主题选文件：暗色用原表；亮色**不加载**（回落到 `ClassGammas` +
-    // `kLightContrastStrength` 这组已按亮色参照重标的参数）。
-    //
-    // ⚠ **亮色曲线试过、已撤除**（2026-12-02）：按物理字号给 S 曲线能把实心像素推高
-    // （1x 下 +74%），但 S 曲线逐通道施加会同步放大彩边，且笔画密集的小字
-    // 因字怀被填而聚成一团黑——用户实测判为“太糊、一大坨墨”。
-    // 要紧的是：当时的度量（实心像素 / 墨覆盖 / Σ墨）**都看不出这个问题**，
-    // 因为字怀被填与“更实”在同一个数字上是同一个方向。
-    // 再做这类改动前需先解决两个前提：① S 曲线保住三通道相对差；
-    // ② 有一个能量“字怀保留率”的指标，且必须在 gbcode 真窗口上验。
-    {
-      const bool dark_theme = dark_theme_of(options_.theme);
-      const std::string curve_name = dark_theme ? "text_weight_curve.txt" : std::string{};
-      st::text::WeightCurve curve;
-      std::size_t loaded = 0;
-      // 优先级：命令行 `--st-text-weight-curve` > 环境变量 > 按主题取内置文件名。
-      // 命令行写 `off` = 显式不加载（做“曲线到底管什么”的对照时必需）。
-      const std::string_view explicit_path = options_.text_weight_curve;
-      if (explicit_path == "off" || explicit_path == "none") {
-        loaded = 0;
-      } else if (!explicit_path.empty() && explicit_path != "auto") {
-        loaded = curve.load_from_file(std::string(explicit_path));
-      } else if (const auto env = fs::read_env("ST_TEXT_WEIGHT_CURVE");
-                 env.has_value() && !env->empty()) {
-        loaded = curve.load_from_file(*env);
-      } else {
-        // **候选路径查找**：应用的工作目录不固定（从仓库根、从 build/dev/bin、
-        // 从任意目录 `Start-Process` 都可能），单一相对路径会静默加载不到。
-        //
-        // ⚠ 实测（2026-12-02）：只靠“相对工作目录上看”的四个候选时，
-        // 用 `Start-Process` 从别处启动的应用**四个全落空**——曲线未加载，
-        // 而 `ST_TEXT_DEBUG` 只报“未加载”不带路径，看不出是路径问题。
-        // 分发形态（exe 与 resources 不在一起）更必然失败。
-        //
-        // 因此除了相对工作目录，还要**从可执行文件位置**找：
-        //   1. 相对工作目录（仓库内开发/测试）
-        //   2. <exe目录>/resources（分发形态：资源与 exe 放一起）
-        //   3. <exe目录>/../resources、../../resources（构建产物目录向上找仓库根）
-        const std::vector<std::string> candidates = [&] {
-          std::vector<std::string> list;
-          if (curve_name.empty()) return list;   // 亮色默认不加载任何曲线
-          for (const auto& prefix :
-               {"resources/", "../resources/", "../../resources/", "../../../resources/"}) {
-            list.emplace_back(std::string(prefix) + curve_name);
-          }
-          // 从 exe 所在目录出发再找一遍（不依赖工作目录）。
-          if (const auto exe = st::process::executable_path(); exe.has_value()) {
-            const std::string dir = st::fs::parent(*exe);
-            for (const auto& up : {"", "../", "../../", "../../../"}) {
-              list.push_back(dir + "/" + up + "resources/" + curve_name);
-            }
-          }
-          return list;
-        }();
-        for (const auto& path : candidates) {
-          loaded = curve.load_from_file(path);
-          if (loaded > 0) {
-            if (fs::read_env("ST_TEXT_DEBUG").has_value()) {
-              st::log::out("[text] weight_curve 命中路径：{}\n", path);
-            }
-            break;
-          }
-        }
-      }
-      if (loaded > 0) {
-        impl_->renderer->set_weight_curve(std::move(curve));
-        // **只有亮色才让类 gamma 归位**：暗色的默认观感（类 γ 0.58/0.50/0.85 +
-        // 暗色曲线）已按 VS Code 实拍验收过，用户明确要求“暗色表现很好不要动”。
-        // 在那套参数上再把类 γ 清零，等于把已验收的观感换掉——不属于本次改动范围。
-        //
-        // 亮色侧：渲染器优先级是“字形类 > 字重曲线 > 字号二档 > 全局”，
-        // 而类 gamma 默认有值（1.60），不禁它们曲线的 gamma 轴**完全被吃掉**。
-        const bool keep_class = dark_theme_of(options_.theme);
-        if (!keep_class) {
-          apply_class_gammas(*impl_->renderer, st::app::ClassGammas{0.0f, 0.0f, 0.0f});
-        }
-        if (fs::read_env("ST_TEXT_DEBUG").has_value()) {
-          st::log::out("[text] weight_curve={} ({}) · {}\n", loaded, curve_name,
-                       keep_class ? "保留类 gamma（暗色档不动）"
-                                  : "类 gamma 已让位（曲线接管 gamma 轴）");
-        }
-      } else if (fs::read_env("ST_TEXT_DEBUG").has_value()) {
-        st::log::out("[text] weight_curve=未加载（{}）\n",
-                     curve_name.empty() ? "亮色默认不启用" : curve_name);
-      }
-    }
-    // 生效值自检（`ST_TEXT_DEBUG=1`）：测"参数是否真的生效"的**唯一**可靠手段——
-    // 实测踩到两次：补丁被回退后两份渲染出几乎一样的图、应用自带解析器把新参数静默吃掉。
     if (fs::read_env("ST_TEXT_DEBUG").has_value()) {
-      // 按主题分档的三项（权重/强度/对比度）**必须一并打出来**：
-      // 它们是本次新增的调试旋钮，“命令行设了却没生效”是这类参数最常见的事故；
-      // 只看“没有报错”判断不了任何事，必须回读渲染器的实际生效值。
-      const auto& taps = impl_->renderer->lcd_taps();
-      // **类 gamma 必须回读渲染器的实际值**，不能打局部的 `gammas`：
-      // 两者在“显式全局 γ 关掉类覆盖”后会不同（局部仍是 1.6，实际是 0）。
-      // 实测踩过：打局部值导致“看日志以为参数没生效”，去错地方排查。
-      st::log::out(
-          "[text] theme_gamma={:.2f} fit={} fit_max_size={} class_gamma={}/{}/{}\n"
-          "[text] lcd_taps={:.0f},{:.0f},{:.0f},{:.0f},{:.0f} subpixel_strength={:.2f} "
-          "contrast={:.2f} darken={}\n",
-          impl_->renderer->coverage_gamma(), static_cast<int>(impl_->renderer->grid_fit()),
-          fit_max_size,
-          impl_->renderer->class_gamma(st::text::GlyphClass::Digit),
-          impl_->renderer->class_gamma(st::text::GlyphClass::Letter),
-          impl_->renderer->class_gamma(st::text::GlyphClass::Han), taps[0], taps[1], taps[2],
-          taps[3], taps[4], impl_->renderer->subpixel_strength(),
-          impl_->renderer->coverage_contrast_strength(),
-          impl_->renderer->stem_darkening() ? "on" : "off");
-    }
-  }
-  // **笔画加墨（stem darkening）**：与浏览器逐带对照后（`docs/TEXT_AB_REPORT.md`）确认，
-  // 汉字的差距是"笔画没到满黑"（实心像素比 0.87~0.90）而非几何——FreeType 在这条路上
-  // 做的是**笔画加墨**（CFF 引擎默认开、随 ppem 衰减），霜天原先没有。
-  // 开启后汉字过渡像素比 0.874 → 0.960（更接近浏览器），而**拉丁/等宽逐位不变**
-  // （实现里按轮廓类型只对 CFF 生效：真型字体本来就比浏览器重 1.09，加墨会过粗）。
-  // 可用 `--st-text-darken=off`（或 `ST_TEXT_DARKEN=0`）关掉做对照。
-  {
-    bool enabled = true;
-    const auto flag = fs::read_env("ST_TEXT_DARKEN");
-    if (flag.has_value() && (*flag == "0" || *flag == "false" || *flag == "off")) {
-      enabled = false;
-    }
-    // 命令行压过环境变量（与其余文字参数同一优先级）。
-    if (options_.text_darken == "on") enabled = true;
-    if (options_.text_darken == "off") enabled = false;
-    impl_->renderer->set_stem_darkening(enabled);
-  }
-      // **Skia 式逐颜色校正**（见 `docs/SKIA_TEXT_RENDERING_STUDY.md`）：默认仍走 Gamma 模式，
-    // 因为它是已验证过的现网观感；这条曲线留作对照与深色主题的候选。
-    //
-    // `skia-full` 是**完整 Skia 管线**（4 采样 + 12 项三组 FIR + 分桶查表），
-    // 与 `skia`（仅换映射曲线）不是同一件事，故单列一档。
-    {
-      using Correct = st::text::TextRenderer::CoverageCorrect;
-      Correct mode = Correct::Gamma;
-      // 命令行 `--st-text-correct` > 环境变量 `ST_TEXT_SKIA_LUT` > 默认 Gamma。
-      if (options_.text_correct == "skia") {
-        mode = Correct::Skia;
-      } else if (options_.text_correct == "skia-full") {
-        mode = Correct::SkiaCorrect;
-      } else if (options_.text_correct == "gamma") {
-        mode = Correct::Gamma;
-      } else if (std::getenv("ST_TEXT_SKIA_LUT") != nullptr) {
-        mode = Correct::Skia;
-      }
-      if (impl_->renderer->coverage_gamma() == 1.0f) {
-        // `--st-text-gamma off` 语义就是“不校正”——不要被 Skia 模式覆盖。
-      } else {
-        impl_->renderer->set_coverage_correct(mode);
-        // Skia 路径的对比度系数（只有该路径才读）。
-        if (const auto parsed = optional_float(options_.text_skia_contrast); parsed.has_value()) {
-          impl_->renderer->set_coverage_contrast(*parsed);
-        }
-      }
-    }
-  // **亚像素低通滤波开关**：`--st-text-lcd-filter` > 环境变量 > 默认开。
-  {
-    bool filter_on = true;
-    if (const auto value = fs::read_env("ST_TEXT_LCD_FILTER"); value.has_value()) {
-      filter_on = !(*value == "0" || *value == "false" || *value == "off");
-    }
-    if (options_.text_lcd_filter == "on") filter_on = true;
-    if (options_.text_lcd_filter == "off") filter_on = false;
-    impl_->renderer->set_subpixel_filter(filter_on);
-  }
-  // **拟合的斜率上限**与**笔画最低覆盖率**：都不是日常旋钮，但调试时必须能设。
-  if (const auto parsed = optional_float(options_.text_fit_slant); parsed.has_value()) {
-    impl_->renderer->set_fit_slant(*parsed);
-  }
-  if (const auto parsed = optional_float(options_.text_min_stem); parsed.has_value()) {
-    impl_->renderer->set_min_stem_coverage(*parsed);
+      st::log::out("[text] skia pipeline · subpixel={} contrast={:.2f} supersample={:.1f}\n",
+                   impl_->renderer->subpixel() ? "on" : "off",
+                   static_cast<double>(impl_->renderer->coverage_contrast()),
+                   static_cast<double>(impl_->renderer->supersample()));
   }
   // **彩色 emoji**：`--st-text-color-emoji` > 默认开。
   if (options_.text_color_emoji == "off") {
@@ -2479,18 +1986,11 @@ auto Application::start() -> Status {
   // **扁平化容差的对照实验**：中文是 CFF 立方曲线轮廓，笔画侧边大量是微弯曲线，
   // 扁平化成折线后近似位置会随字形漂移。开关在 `rasterizer.cpp` 里直接读
   // `ST_TEXT_FLATTEN`（诊断项不进公共 API）。实测结论：**容差不是瓶颈**（见该处注释）。
-    // 如实说清这一帧的字是怎么画的：“字看着糊”的第一个分歧点就在这里。
-    // `fit_name` 只服务这条日志，所以**不单独声明**（裁日志时会变成未使用变量，
-    // 而 `-Werror` 直接断构建）——直接把三元表达式写进实参里。
-    ST_LOG_INFO(
-        "文字渲染：{} · 网格拟合 {} · 覆盖率 gamma {}（中文字形为 CFF：只做几何拟合，不依赖字体自带指令）",
-        impl_->renderer->subpixel() ? "LCD 亚像素（每像素 R/G/B 三重覆盖率）" : "灰度抗锯齿",
-        impl_->renderer->grid_fit() == st::text::GridFitMode::Normal
-            ? "normal"
-            : (impl_->renderer->grid_fit() == st::text::GridFitMode::Light ? "light" : "关"),
-        impl_->renderer->coverage_gamma() == 1.0f
-            ? std::string("关（1.0，不校正）")
-            : std::format("{}", impl_->renderer->coverage_gamma()));
+    // 如实说清这一帧的字是怎么画的。
+    ST_LOG_INFO("文字渲染：{} · Skia 管线 · 对比度 {:.2f}",
+                impl_->renderer->subpixel() ? "LCD 亚像素（4 采样/像素 + 12 项 FIR）"
+                                            : "灰度抗锯齿",
+                static_cast<double>(impl_->renderer->coverage_contrast()));
     impl_->text_port = std::make_unique<RendererTextPort>(*impl_->renderer);
     root_.set_text_port(impl_->text_port.get());
     // 指针形态出口：UI 层解析出语义光标后，由**装配处**转给后端。

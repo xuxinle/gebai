@@ -46,113 +46,6 @@ namespace st::app {
 /// （通道极差 P99 208 vs 173）。要修的是实现，不是关掉这个模式。
 [[nodiscard]] auto resolve_text_lcd(std::string_view mode) -> bool;
 
-/// 解析字形网格拟合模式（命令行 `--st-text-fit` 取值；`auto` 时再看 `ST_TEXT_FIT`）。
-///
-/// **默认档位由 `resolve_text_fit("auto")` 给出**（当前是 `Off`，以真窗口浏览器
-/// 为基准逐轴标定后的结论）。下面那句“默认 `Normal`”是**单指标、无参照**时的推理，
-/// 已被参照推翻；留这个提醒是因为“实现改了、注释不改”正是默认档静默漂移的温床。
-///
-/// **测试必须走 `resolve_text_fit("auto")` 拿默认档**，不要自己写 `GridFitMode::Normal`：
-/// 实测踩过——`text_ink_compensation_evens_out_glyph_weight` 一直钉的是 `Normal`，
-/// 而产品默认早已是 `Off`，于是它变成一条**与产品行为无关的恒红**：
-/// 既不能证明补偿坏了，也不能证明它好着。
-[[nodiscard]] auto resolve_text_fit(std::string_view mode) -> st::text::GridFitMode;
-
-/// **拟合墨量补偿是否应开启**。与 `resolve_text_fit` 成对——补偿解决的是「拟合对每个字
-/// 的墨量改变幅度不一致」，所以**只有拟合开着时才需要它**（拟合关掉时逐字墨量恒为 1.000）。
-///
-/// 抽成函数而不是在 `app.cpp` 里写 `set_ink_compensation(true)`：实测踩过“三处各写一份默认值”
-/// 的错位——应用无条件开补尝、而拟合默认档已改为 `Off`；回归用例又自己写死 `Normal`，
-/// 于是它测的不是产品行为（详见 `text_ink_compensation_evens_out_glyph_weight`）。
-[[nodiscard]] auto resolve_ink_compensation(st::text::GridFitMode fit) -> bool;
-
-/// **按字形类的覆盖率 gamma 档位**（数字 / 拉丁字母 / 汉字）。
-///
-/// 为什么要放在头文件里当常量：这三个值是"应用默认观感"的一部分，而它们**在
-/// `TextRenderer` 之外**（渲染器只提供机制）。曾经漏接过一次——字母档只写到渲染器与探针里、
-/// `app.cpp` 当时只接了数字，于是"探针测得好、实际应用没变"，接口层测试抓不到。
-/// 抽成常量后，回归用例可以直接断言它，改档位时测试与实现必须一起动。
-/// **亮色主题的对比度 S 曲线强度**（暗色用 `coverage_contrast_strength_default()` = 0.6）。
-///
-/// 为何分主题：这一层管“满黑像素占比”，而亮/暗底下同一强度的效果不同
-/// （与 `ClassGammas` / `DarkClassGammas` 同一理由）。
-/// 亮色重标后（类 γ 统一到 1.60）配 1.0 让四个字形类的平均覆盖率最接近参照：
-///
-/// | 分类 | 参照 mean | c=0.6 | **c=1.0** |
-/// |---|---|---|---|
-/// | han | 0.5958 | 0.5675 | **0.6087** |
-/// | latin | 0.6003 | 0.5767 | **0.6071** |
-/// | mixed | 0.5885 | 0.5651 | **0.6026** |
-inline constexpr float kLightContrastStrength = 1.0f;
-
-/// 亮色主题的字形类 gamma。
-struct ClassGammas {
-  /// ASCII 数字。**亮色 1.60**（2026-10-22 重标）。
-  ///
-  /// 三类统一到 1.60 是量尺的结论：以 `--st-theme light` 的 DWrite natural 为参照，
-  /// 按**字形类分带统计平均覆盖率**，三类的最优 γ 都落在 1.60 附近。
-  /// 旧值（0.84/0.70/0.62）是错位标定——它们让亮色整体偏黑（han +0.092、latin +0.048）。
-  float digit{1.60f};
-  /// 拉丁字母。**亮色 1.60**：latin `mean` 0.5999 vs 参照 0.6003（差 0.0004）。
-  float letter{1.60f};
-  /// 汉字。**亮色 1.60**：han `mean` 0.6087 vs 参照 0.5958（配 `kLightContrastStrength`）。
-  ///
-  /// 旧 `han` 是 0.62，而它的注释写着“暗色主题 15px”——暗色本就另有一套
-  /// `DarkClassGammas`，这个值是从暗色档混进来的。后果：亮色汉字**偏黑 0.092**
-  /// （平均覆盖率 0.688 vs 参照 0.596），笔画显得比拉丁重、发腻。
-  float han{1.60f};
-};
-
-/// **暗色主题**的类 gamma——与亮色**不是同一组值**，必须分开标定。
-///
-/// 为什么（2026-10-06 实测）：覆盖率 → 码值的映射在亮/暗底下**不对称**。
-/// 亮底是"白底黑字"（覆盖率把码值**压暗**），暗底是"黑底白字"（覆盖率把码值**提亮**），
-/// 同一个 gamma 指数在两个方向上产生的对比度变化不同。实测（真窗口浏览器为基准，
-/// 逐字形墨量比）：沿用亮色档（0.84/0.84/0.88）时暗底**系统性偏轻 5~6%**
-/// （字母 0.936 / 数字 0.936 / 汉字 0.934~0.954，而亮底是 0.996）。
-/// 按暗底重扫后：**字母 0.62 / 数字 0.64 / 汉字 0.75**（三类落到 0.97~1.01）。
-struct DarkClassGammas {
-  // **2026-10-21 重标**：旧值（0.64/0.62/0.75）的参照是**亚像素时代**的浏览器测量，
-  // 且当时没有对比度 S 曲线层。现在两者都变了，必须重标。
-  //
-  // ⚠ **标定必须用 VS Code 的真实字号**：实测其 `devicePixelRatio=1.5`、`fontSize=13px CSS`
-  // ⇒ **物理 19.5px**。早期用 15px 对比是**尺度错配**，得出的"已对齐"有相当部分是巧合
-  // （同参数下 15px 实心 37.7%，19.5px 是 43.2%——字号一变结论就变）。
-  //
-  // 正确口径（scale=1.3 = 19.5px、subpixel_strength=0.5、coverage_contrast_strength=0.6）：
-  //   汉字实心 39.6%（VS Code 38.2%）· 拉丁 52.1%（52.3%）· 数字 52.1%（51.4%）
-  //
-  // 注意：**数字/字母档从 0.64/0.62 降到 0.58/0.50**（加墨方向），而汉字档**升到 0.85**
-  // （减墨方向）——方向相反是因为对比度层把汉字推过头了，必须用更高的 γ 拉回来。
-  float digit{0.58f};
-  float letter{0.50f};
-  float han{0.85f};
-};
-
-/// 把三档**真的**应用到渲染器上——`app.cpp` 与回归用例共用这一个函数。
-///
-/// 为什么不是"在 app.cpp 里各写一行 `set_class_gamma`"：那样测试只能核对本文件里的
-/// 常量，核对不到"应用是否真的接上了"（实测漏接过一次：字母档只写进渲染器与探针，
-/// `app.cpp` 当时只接了数字，"探针测得好、实际应用没变"）。
-/// 抽成函数后，测试调用它、再读渲染器的 `class_gamma()`——**同一个入口**，
-/// 接线漏了就必然红。
-inline void apply_class_gammas(st::text::TextRenderer& renderer, const ClassGammas& gammas) {
-  renderer.set_class_gamma(st::text::GlyphClass::Digit, gammas.digit);
-  renderer.set_class_gamma(st::text::GlyphClass::Letter, gammas.letter);
-  renderer.set_class_gamma(st::text::GlyphClass::Han, gammas.han);
-}
-
-/// 解析覆盖率 gamma 预校正指数（命令行 `--st-text-gamma` 取值）。
-///
-/// 取值：`auto`（→ `ST_TEXT_GAMMA` → 默认 `0.6`）/ `off`（= 1.0）/ 数值字面量（`[0.3, 4]`）。
-/// **γ < 1 加墨（压黑），γ > 1 提亮/减墨**。
-///
-/// 默认 **0.6（加墨方向的部分校正）**：由**真机非无头浏览器**对照页 + 朴素像素口径定出——
-/// 四条真实行带全部显示参照比霜天更黑更实（实心像素 75.6/67.5/78.2/79.4% vs 67.0/58.3/50.8/65.6%）。
-/// ⚠ 该默认值曾被改成 2.2（提亮方向）并被用户实测驳回；改动前请读
-/// `st::text::TextRenderer::set_coverage_gamma` 的事故记录与验收口径。
-[[nodiscard]] auto resolve_text_gamma(std::string_view mode, float fallback) -> float;
-
 /// 解析界面字号缩放（命令行 `--st-ui-font-scale` 取值；`auto` 时再看 `ST_UI_FONT_SCALE`）。
 ///
 /// 取值：`auto`（→ `ST_UI_FONT_SCALE` → 1.0）/ 数值字面量（限定在 `[0.5, 3]`——
@@ -310,81 +203,17 @@ struct AppOptions {
   /// 截图里的文字与实际运行看到的是同一种合成方式，开发闭环的视觉判断才成立。
   /// 需要可逐像素断言的灰度基准（跨版本回归对比等）时显式传 `--st-text-lcd=off`。
   std::string text_lcd{"auto"};
-  /// 字形网格拟合（hinting）：`auto` / `off` / `light` / `normal`。
-  ///
-  /// **默认 `off`**（= `auto` 的解析结果）：以真窗口浏览器为基准逐轴标定后，
-  /// 拟合在"覆盖墨量 / 覆盖离散 / 边缘柔度"三个正交轴上**都偏离参照**——
-  /// 它在单指标（边缘落网格比例）下看着更"锐"，而参照本身的锐度就在不拟合那一档
-  /// （详见 `docs/BACKLOG.md` P1）。
-  /// 需要它带来的锐度时显式传 `--st-text-fit=light|normal`。
-  std::string text_fit{"auto"};
-  /// 拟合的**适用字号上限**（物理 px；`auto` = 不限）。
-  ///
-  /// 拟合在 10~15px 对覆盖墨量是正收益、20px 以上转负；要"只在小字号拟合"时用它，
-  /// 不必整体关掉拟合。
-  std::string text_fit_max_size{"auto"};
-  /// 逐字形类的覆盖率 gamma（`auto` = 用内置默认档；数值直接给）。
-  ///
-  /// 三类的度量特性不同（数字笔画最细、汉字最密），本就是**独立旋钮**——
-  /// 因此按类给参数，而不是打包成一个"观感档位"名。
-  std::string text_digit_gamma{"auto"};
-  std::string text_letter_gamma{"auto"};
-  std::string text_han_gamma{"auto"};
-  /// 覆盖率 gamma 预校正：`auto` / `off` / 数值字面量（见 `resolve_text_gamma`）。
-  ///
-  /// **默认 0.6（加墨）**：γ < 1 压黑加墨、γ > 1 提亮减墨。
-  /// 该默认值由**真机非无头浏览器**参照 + 朴素像素口径定出；曾被设成 2.2（提亮）
-  /// 并引发回归——依据与教训见 `st::text::TextRenderer::set_coverage_gamma`。
-  std::string text_gamma{"auto"};
-  /// **亚像素低通滤波权重**（`--st-text-lcd-taps`）：`auto` / 5 个逗号分隔的数（如 `8,77,86,77,8`）。
-  ///
-  /// 锐度与彩边的取舍旋钮：越窄笔画芯越实而彩边越重。`auto` = 按主题取默认档。
-  std::string text_lcd_taps{"auto"};
-  /// **亚像素强度**（`--st-text-subpixel-strength`）：`auto` / `[0,1]` 数值。
-  ///
-  /// 三通道 α 向像素均值收缩的比例，只改彩边、不改墨量与笔画粗细。`auto` = 按主题取默认档。
-  std::string text_subpixel_strength{"auto"};
-  /// **覆盖率对比度 S 曲线强度**（`--st-text-contrast`）：`auto` / `[0,3]` 数值。
-  ///
-  /// 它补的是 γ 补不了的那一段（幂函数抬不满黑像素）。`auto` = 按主题取默认档。
-  std::string text_contrast{"auto"};
-  /// **笔画加墨**（`--st-text-darken`）：`auto`（= 开）/ `on` / `off`。
-  std::string text_darken{"auto"};
-  /// **亚像素低通滤波开关**（`--st-text-lcd-filter`）：`auto`（= 开）/ `on` / `off`。
-  ///
-  /// 关掉后彩边更浓、单像素对比更硬；与 `--st-text-lcd-taps` 是**两个旋钮**——
-  /// 后者调权重，前者整个关（历史上只有 `ST_TEXT_LCD_FILTER` 环境变量，故补上）。
-  std::string text_lcd_filter{"auto"};
-  /// **覆盖率校正模式**（`--st-text-correct`）：`auto`（= Gamma）/ `gamma` / `skia`。
-  ///
-  /// `skia` 是逐颜色 LUT（参照浏览器的对比度增强环节），留作对照。
-  std::string text_correct{"auto"};
-  /// **Skia 路径的对比度系数**（`--st-text-skia-contrast`）：`auto` / `[0,3]` 数值。
-  std::string text_skia_contrast{"auto"};
-  /// **拟合的斜率上限**（`--st-text-fit-slant`，物理 px）：`auto` / 数值。
-  std::string text_fit_slant{"auto"};
-  /// **笔画最低覆盖率**（`--st-text-min-stem`）：`auto` / `[0,1]` 数值。
-  std::string text_min_stem{"auto"};
-  /// **拟合墨量补偿**（`--st-text-ink-compensation`）：`auto`（= 跟着拟合开关）/ `on` / `off`。
-  std::string text_ink_compensation{"auto"};
+/// **Skia 管线的对比度系数**（`--st-text-skia-contrast`）：`auto` / `[0,1]` 数值。
+/// 对应 Skia 的 `SK_GAMMA_CONTRAST`（默认 0.5）。
+std::string text_skia_contrast{"auto"};
   /// **彩色 emoji（COLR 分层）**（`--st-text-color-emoji`）：`auto`（= 开）/ `on` / `off`。
   std::string text_color_emoji{"auto"};
-  /// **字重曲线表文件**（`--st-text-weight-curve`）：`auto` = 按主题选内置文件名；空 = 不加载。
-  std::string text_weight_curve{"auto"};
   /// **界面字号缩放**：`auto` / 数值字面量（见 `resolve_ui_font_scale`）。
   ///
   /// 作用在整条字号阶梯上（xs/sm/base/lg/xl/2xl/3xl 同乘），间距与控件高度不动——
   /// 理由见 `Metrics::scale_fonts`。默认 1.0（不改基准），可用命令行或 `ST_UI_FONT_SCALE`
   /// 在不重编的前提下调档。
   std::string ui_font_scale{"auto"};
-  /// **小字号覆盖率 gamma 分档**：`--st-text-gamma-small` / `ST_TEXT_GAMMA_SMALL`。
-  ///
-  /// 为什么需要分档（实测）：单档 gamma 是把整条曲线同比例平移，**消不掉“小字比正文
-  /// 偏重”**——γ 从 0.6 到 1.0，小字/正文字重落差只从 12.5% 收到 7.5%。
-  /// 所以小字号单独压一档、正文维持原档。空 = 不分档（行为与以前完全一致）。
-  std::string text_gamma_small{};
-  /// 分档适用的**物理**字号上限（`--st-text-gamma-small-max`）。默认 21 ≈ 14 逻辑 px × 1.5。
-  float text_gamma_small_max{21.0f};
   std::string control_bind{"127.0.0.1"};
   std::uint16_t control_port{0};      ///< 0=自动分配
   std::string control_file{};         ///< 写入 {port,pid,...} 供客户端发现

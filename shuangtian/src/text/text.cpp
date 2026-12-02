@@ -554,58 +554,6 @@ inline constexpr float kMaxSizeForLcd = 48.0f;
   return coverage;
 }
 
-/// 子像素轴低通滤波（权重默认见 `TextRenderer::lcd_taps_default()`）。
-void apply_lcd_filter(std::span<float> subpixels, const std::array<float, 5>& kWeights) {
-  const std::size_t count = subpixels.size();
-  if (count == 0) return;
-  const std::vector<float> source(subpixels.begin(), subpixels.end());
-  const auto last = static_cast<std::ptrdiff_t>(count) - 1;
-  for (std::size_t index = 0; index < count; ++index) {
-    float sum = 0.0f;
-    for (int tap = -2; tap <= 2; ++tap) {
-      const std::ptrdiff_t position = static_cast<std::ptrdiff_t>(index) + tap;
-      const std::ptrdiff_t clamped = std::clamp(position, std::ptrdiff_t{0}, last);
-      sum += source[static_cast<std::size_t>(clamped)] *
-             kWeights[static_cast<std::size_t>(tap + 2)];
-    }
-    subpixels[index] = sum / 256.0f;
-  }
-}
-
-/// **把一份轮廓栅格化成覆盖率**（灰度分支）——1 个输出像素 = `supersample²` 个采样。
-///
-/// 抽出来的理由：它是「同一字形、不同轮廓 → 两份位图」的那一步，而**墨量补偿**
-/// 需要对同一字形栅格化两次（基准 + 拟合后）后比墨量（见 `TextRenderer::glyph_bitmap`）。
-/// 复刻两份会把"两模式各做一次加粗"这类细节漏在副本里。
-[[nodiscard]] auto rasterize_grayscale(const math::Path& local, int width, int height,
-                                       int out_width, int out_height, int supersample,
-                                       int steps) -> std::vector<float> {
-  raster::Canvas scratch(width, height);
-  const raster::Paint fill = raster::Paint::solid(math::Color::rgb(255, 255, 255));
-  scratch.fill_path(local, fill);
-  for (int step = 1; step <= steps; ++step) {
-    scratch.fill_path(local.translated(static_cast<float>(step), 0.0f), fill);
-  }
-  std::vector<float> coverage(static_cast<std::size_t>(out_width) *
-                              static_cast<std::size_t>(out_height));
-  const float sample_count = static_cast<float>(supersample) * static_cast<float>(supersample);
-  for (int y = 0; y < out_height; ++y) {
-    for (int x = 0; x < out_width; ++x) {
-      float total = 0.0f;
-      for (int sy = 0; sy < supersample; ++sy) {
-        for (int sx = 0; sx < supersample; ++sx) {
-          total +=
-              static_cast<float>(scratch.pixel_at(x * supersample + sx, y * supersample + sy).a) /
-              255.0f;
-        }
-      }
-      coverage[static_cast<std::size_t>(y) * static_cast<std::size_t>(out_width) +
-               static_cast<std::size_t>(x)] = sample_count > 0.0f ? total / sample_count : 0.0f;
-    }
-  }
-  return coverage;
-}
-
 }  // namespace
 
 // —— FontStack ——
@@ -779,10 +727,6 @@ struct TextRenderer::Cache {
 TextRenderer::TextRenderer(const FontStack& stack, float supersample)
     : stack_(&stack), supersample_(supersample < 1.0f ? 1.0f : supersample),
       cache_(std::make_unique<Cache>()) {
-  // 亚像素低通滤波可由环境变量关掉（对照实验/排障用）：`ST_TEXT_LCD_FILTER=0`。
-  if (const auto value = fs::read_env("ST_TEXT_LCD_FILTER"); value.has_value()) {
-    subpixel_filter_ = !(*value == "0" || *value == "off" || *value == "false");
-  }
   // 彩色 emoji 同样留一个对照开关（`ST_TEXT_COLOR_EMOJI=0`）：彩色与单色是
   // 两种产品取向（单色跟主题色、彩色信息更丰富），得能一次切换对比。
   if (const auto value = fs::read_env("ST_TEXT_COLOR_EMOJI"); value.has_value()) {
@@ -805,112 +749,6 @@ auto glyph_class_of(char32_t codepoint) noexcept -> GlyphClass {
     return GlyphClass::Han;
   }
   return GlyphClass::Default;
-}
-
-void TextRenderer::set_coverage_correct(CoverageCorrect mode) noexcept {
-  if (mode == coverage_correct_) return;
-  coverage_correct_ = mode;
-  // 与 `set_coverage_gamma` 同理：位图随映射变，旧位图留着只会白占预算。
-  const std::scoped_lock lock(cache_->mutex);
-  cache_->glyphs.clear();
-  cache_->lru_order.clear();
-  cache_->glyph_bytes = 0;
-}
-
-void TextRenderer::set_coverage_contrast(float contrast) noexcept {
-  const float clamped = std::clamp(contrast, 0.0f, 1.0f);
-  if (clamped == coverage_contrast_) return;
-  coverage_contrast_ = clamped;
-  const std::scoped_lock lock(cache_->mutex);
-  cache_->glyphs.clear();
-  cache_->lru_order.clear();
-  cache_->glyph_bytes = 0;
-}
-
-void TextRenderer::set_subpixel_strength(float strength) noexcept {
-  const float clamped = std::clamp(strength, 0.0f, 1.0f);
-  if (clamped == subpixel_strength_) return;
-  subpixel_strength_ = clamped;
-  // 与 gamma 同理：强度改的是**位图内容**，旧位图留着只会白占预算。
-  const std::scoped_lock lock(cache_->mutex);
-  cache_->glyphs.clear();
-  cache_->lru_order.clear();
-  cache_->glyph_bytes = 0;
-}
-
-void TextRenderer::set_lcd_taps(std::span<const float, 5> taps) noexcept {
-  std::array<float, 5> normalized{};
-  float sum = 0.0f;
-  for (float tap : taps) {
-    if (!(tap >= 0.0f)) return;   // 负数/NaN 一律拒绝（保持当前权重）
-    sum += tap;
-  }
-  if (!(sum > 0.0f)) return;      // 全零没有方向，同样拒绝
-  for (std::size_t i = 0; i < normalized.size(); ++i) {
-    normalized[i] = taps[i] / sum * 256.0f;   // 归一化到 256，与历史默认核同一量级
-  }
-  if (normalized == lcd_taps_) return;
-  lcd_taps_ = normalized;
-  // 权重改的是**位图内容**（子像素值被重新分配），旧位图必须作废。
-  const std::scoped_lock lock(cache_->mutex);
-  cache_->glyphs.clear();
-  cache_->lru_order.clear();
-  cache_->glyph_bytes = 0;
-}
-
-void TextRenderer::set_weight_curve(WeightCurve curve) {
-  weight_curve_ = std::move(curve);
-  // 曲线改的是**位图内容**（每字号的 γ/对比度），旧位图必须作废。
-  const std::scoped_lock lock(cache_->mutex);
-  cache_->glyphs.clear();
-  cache_->lru_order.clear();
-  cache_->glyph_bytes = 0;
-}
-
-void TextRenderer::set_coverage_contrast_strength(float strength) noexcept {
-  const float clamped = std::clamp(strength, 0.0f, 3.0f);
-  if (clamped == coverage_contrast_strength_) return;
-  coverage_contrast_strength_ = clamped;
-  // 与 gamma 同理：改的是**位图内容**。
-  const std::scoped_lock lock(cache_->mutex);
-  cache_->glyphs.clear();
-  cache_->lru_order.clear();
-  cache_->glyph_bytes = 0;
-}
-
-void TextRenderer::set_ink_compensation(bool enabled) noexcept {
-  if (enabled == ink_compensation_) return;
-  ink_compensation_ = enabled;
-  // 与 gamma 同理：补偿改变的是**位图内容**，旧位图留着只会白占预算。
-  const std::scoped_lock lock(cache_->mutex);
-  cache_->glyphs.clear();
-  cache_->lru_order.clear();
-  cache_->glyph_bytes = 0;
-}
-
-void TextRenderer::set_coverage_gamma(float gamma) noexcept {
-  const float clamped = sanitize_coverage_gamma(gamma);
-  if (clamped == coverage_gamma_) return;
-  coverage_gamma_ = clamped;
-  // 覆盖率位图随指数变（见头文件），旧位图不能留着——留着不会出错（键已区分），
-  // 但会白占最多 24 MiB 预算把当前指数下的热字形挤出去。
-  const std::scoped_lock lock(cache_->mutex);
-  cache_->glyphs.clear();
-  cache_->lru_order.clear();
-  cache_->glyph_bytes = 0;
-}
-
-void TextRenderer::set_fitted_gamma(float pixel_size, float gamma) noexcept {
-  const float size = pixel_size > 0.0f ? pixel_size : 0.0f;
-  const float value = size > 0.0f ? sanitize_coverage_gamma(gamma) : 0.0f;
-  if (size == fitted_gamma_size_ && value == fitted_gamma_) return;
-  fitted_gamma_size_ = size;
-  fitted_gamma_ = value;
-  // 与 `set_coverage_gamma` 同理：它改的是**位图内容**，旧位图留着只会白占预算。
-  const std::scoped_lock lock(cache_->mutex);
-  cache_->glyphs.clear();
-  cache_->lru_order.clear();
-  cache_->glyph_bytes = 0;
 }
 
 void TextRenderer::set_supersample(float factor) {
@@ -1304,6 +1142,17 @@ void TextRenderer::trim_cache(std::size_t incoming_bytes) const {
   }
 }
 
+void TextRenderer::set_coverage_contrast(float contrast) noexcept {
+  const float clamped = std::clamp(contrast, 0.0f, 1.0f);
+  if (clamped == coverage_contrast_) return;
+  coverage_contrast_ = clamped;
+  // 对比度改的是**位图内容**（不同 LUT），旧位图必须作废。
+  const std::scoped_lock lock(cache_->mutex);
+  cache_->glyphs.clear();
+  cache_->lru_order.clear();
+  cache_->glyph_bytes = 0;
+}
+
 auto TextRenderer::glyph_bitmap_of(char32_t codepoint, float pixel_size, FontRole role,
                                     int embolden_steps, bool bold) const
     -> std::shared_ptr<const GlyphBitmap> {
@@ -1343,6 +1192,9 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
                                 int embolden_steps, GlyphClass glyph_class, int subpixel_x,
                                 int subpixel_y) const
     -> std::shared_ptr<const GlyphBitmap> {
+  // Skia 管线按**文字色**索引 LUT，不按字形类分档，故该参数不再参与位图生成
+  // （保留签名是为了调用方不必改动）。
+  (void)glyph_class;
   const std::uint32_t size_bucket = size_key(pixel_size);
   const int steps = std::clamp(embolden_steps, 0, TextRenderer::kMaxEmboldenSteps);
   // 缓存键 = 逐字段 FNV-1a 混合，而不是"移位后 XOR 拼装"。
@@ -1350,51 +1202,11 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
   // 两者看起来等价，实际不然：XOR 拼装**只有位段互不重叠**时才等价于元组，
   // 一旦重叠（或字段被移出 64 位）不同的 (face, glyph, size) 就会落到同一个键，
   // 症状是**取到别人的字形**——字宽不变（CJK 全角等宽）、肉眼看到的就是"字变了"。
-  // 实测就踩到过：`supersample*8 << 60` 在 supersample ≥ 4 时会整体移出 64 位，
-  // 也就是"没有参与键"。混合式写法对任意位宽的字段都安全，也不需要人肉核对位段。
+  // 混合式写法对任意位宽的字段都安全，也不需要人肉核对位段。
   const auto mix = [](std::uint64_t seed, std::uint64_t value) noexcept -> std::uint64_t {
     return (seed ^ value) * 1099511628211ULL;
   };
-  /// 吸附幅度上限（物理像素）——**恒为网格拟合的默认值 0.5**。
-  ///
-  /// 为什么要有这个具名常量而不是直接把默认值写在选项里：它是**被实测排除过的旋钮**，
-  /// 留个名字与依据，免得下一个人重复摸它。
-  ///
-  /// 实测（`tools/weight_spread_probe.cpp` + `ST_TEXT_MAXSHIFT` 对照，汉字 @物理 20.25px）：
-  /// 把它从 0.5 扫到 0.05，**逐字墨量分布逐位不变**——因为宽度量化分支给护栏的预算是
-  /// `max_shift + grid/2`，`grid/2`（ss=2 时 = 1.0 物理像素）把差异全淹没了。
-  /// 即**它不是“字间不一致”的杠杆**；真正的杠杆见 DESIGN §4.3.7.8。
-  ///
-  /// 本常量**按物理像素定义**（与头文件口径一致），不随采样倍率变。
-  const float fit_max_shift = 0.5f;
-  // 墨量补偿由渲染器开关决定（`set_ink_compensation`）：它是**位图内容**的一部分，
-  // 所以既进缓存键、也由调用方（app）按默认档位设置，而不是在这里读环境变量——
-  // 读写环境变量的开关既不可测、也不会进键。
-  // ⚠ 这里 `effective_size` 还没定义（缓存键在函数前段），用 `size_bucket` 自己换算——
-  // 与下面 `gamma_bucket` 同一手法。漏了这一步会在编译期报"使用未定义变量"。
-  const float fit_size_px = static_cast<float>(size_bucket) / 4.0f;
-  const bool ink_compensate =
-      ink_compensation_ && effective_grid_fit(fit_size_px) != GridFitMode::Off;
   const auto supersample_bucket = static_cast<std::uint64_t>(std::lround(supersample_ * 8.0f));
-  // 覆盖率 gamma 同样进键：它是对**同一字形**的位图做不同映射，不进键就会取到上一个指数的字
-  // （症状是“改了参数却看不出变化”，直到某个字形被淘汰才“突然生效”）。
-  // **用逐字形实际生效值**：分档覆盖生效时，`coverage_gamma_` 不足以区分两个字号档。
-  // **用逐字形实际生效值**：分档覆盖生效时，`coverage_gamma_` 不足以区分两个字号档。
-  // 这里必须用 `size_bucket` 自己换算（`effective_size` 到后面才定义——缓存键在函数前段）。
-  // **字形类分档也必须进键**：同一个字形在"默认档"与"类覆盖档"下是两份不同位图，
-  // 键里只放 `effective_gamma` 会让两档互相取到对方的位图（症状：改了类 γ 看不出变化，
-  // 直到缓存淘汰才"突然生效"——与 gamma/加墨/量化同类的疏漏）。
-  const float size_px = static_cast<float>(size_bucket) / 4.0f;
-  const float class_gamma_for_key = class_gamma_[glyph_class_index(glyph_class)];
-  const auto gamma_bucket = static_cast<std::uint64_t>(std::lround(
-      (      class_gamma_for_key > 0.0f ? class_gamma_for_key : effective_gamma(size_px)) * 100.0f));
-  // 校正模式与 Skia 模式的对比度也要进键：同理由——不同映射 = 不同位图。
-  const auto correct_bucket =
-      static_cast<std::uint64_t>(coverage_correct_) * 1000U +
-      (coverage_correct_ == CoverageCorrect::Skia ||
-               coverage_correct_ == CoverageCorrect::SkiaCorrect
-           ? static_cast<std::uint64_t>(std::lround(coverage_contrast_ * 100.0f))
-           : 0U);
   // 渲染模式**必须进键**：灰度与亚像素的覆盖率位图排布不同（1 项/像素 vs 3 项/像素），
   // 混用等于按错误长度解读（表现是"字缺一块"或"字整片消失"，且只在切换模式的那一刻出现）。
   //
@@ -1402,69 +1214,22 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
   // `SkScalerContext.cpp:1156-1176`）：超过该字号时亚像素的提升不可觉察，
   // 却总是更占内存、画得更慢。
   const bool lcd = subpixel_ && pixel_size < kMaxSizeForLcd;
-  // 网格拟合模式同样要进键：拟合前后是两份不同的位图（边缘相位不同），
-  // 与亚像素同理——混用会取到“不符合当前模式”的字形（症状是“开关看起来没生效”）。
-    // **拟合的字号上限也必须进键**：同一 `grid_fit_` 下，上限 15 与 16 在 15.5px 上
-    // 产生不同位图（一个拟合、一个不拟合）——不进键就会互相取到对方的位图。
-    const auto fit_bucket = static_cast<std::uint64_t>(grid_fit_) * 100000U +
-                            static_cast<std::uint64_t>(
-                                std::lround(grid_fit_max_size_ * 10.0f));
-  // **拟合的数值参数也必须进键**（`max_shift` 等）：它们改变的是**位图内容**
-  //（边缘吸附到哪、吸不吸），与模式位同理。
-  // 实测踩到：加了 `ST_TEXT_MAXSHIFT` 对照开关后扫描四个值得到**逐位相同**的结果，
-  // 排查半天才发现是取到了缓存里同一份位图——“参数改了却看不出变化”。
-  const auto fit_shift_bucket = static_cast<std::uint64_t>(std::lround(fit_max_shift * 100.0f));
-  // 墨量补偿同样进键：它改变位图内容（同 gamma 一类的映射变化）。
-  //
-  // ⚠ 字面量一律写成 `std::uint64_t{…}` 而不是 `1ULL`：在 LP64 平台上
-  // `unsigned long` ≠ `unsigned long long`，而初始化列表要求**所有**元素同一类型——
-  // 一个 `1ULL` 会让整条链推导失败（-Werror 下直接编译不过，且只在 Linux/macOS 暴露）。
-  const auto ink_bucket = ink_compensation_ ? std::uint64_t{1} : std::uint64_t{0};
-  // **笔画加墨同样进键**：它改的是位图里笔画的宽度（形变），与墨量补偿/gamma 同一类疏漏
-  // ——漏了就会"开了加墨看不出变化"。
-  const auto darken_bucket =
-      (stem_darkening_ && face.is_cff()) ? std::uint64_t{1} : std::uint64_t{0};
-  // **亚像素滤波强度也进键**：它直接改位图的子像素值（锐度与彩边的取舍），
-  // 漏掉就会“改了 ST_TEXT_LCD_TAPS 看不出变化”（与 gamma/墨量补偿同一类疏漏）。
-  std::uint64_t taps_bucket = 0;
-  for (const float tap : lcd_taps_) {
-    taps_bucket = taps_bucket * 31ULL + static_cast<std::uint64_t>(std::lround(tap * 16.0f));
-  }
-  // **亚像素强度同样进键**：它改的是三通道 α 的相对差（彩边强度），与滤波同一类
-  // ——漏掉就会“改了 ST_TEXT_SUBPIXEL_STRENGTH 看不出变化”。
-  const auto strength_bucket =
-      static_cast<std::uint64_t>(std::lround(subpixel_strength_ * 100.0f));
-  // **对比度（S 曲线）同样进键**：它改位图映射（与 gamma 同一类）。
+  // **对比度进键**：它改的是位图映射（不同 contrast = 不同 LUT = 不同位图）。
   const auto contrast_bucket =
-      static_cast<std::uint64_t>(std::lround(coverage_contrast_strength_ * 100.0f));
-  // **字重曲线必须进键**：它按物理字号改每档的 γ/对比度，不进键会取到别的字号的位图。
-  // 用采样点数量 + 每点量化值拼一个摘要（曲线变更时几乎必然不同）。
-  std::uint64_t curve_bucket = static_cast<std::uint64_t>(weight_curve_.samples().size());
-  for (const auto& s : weight_curve_.samples()) {
-    curve_bucket = curve_bucket * 31ULL +
-                   static_cast<std::uint64_t>(std::lround(s.pixel_size * 4.0f));
-    curve_bucket = curve_bucket * 31ULL +
-                   static_cast<std::uint64_t>(std::lround(s.gamma * 100.0f));
-    curve_bucket = curve_bucket * 31ULL +
-                   static_cast<std::uint64_t>(std::lround(s.contrast * 100.0f));
-  }
-  // **合成加粗步数必须进键**：它是同一字形的不同笔画宽度版本，
-  // 混用等于把 Regular 的位图当成 SemiBold 的（症状：“字重一会儿生效一会儿不生效”）。
-  // **逐字段顺序混合**（不是“移位后 XOR 拼装”）——六层嵌套的 `mix(mix(...))` 写起来
-  // 极易多一个或少一个括号（改这条链时就当场出现过：多了一层）。折成列表既不可能数错括号，
-  // 也让“键里到底有哪几个字段”一眼可数——而这份字段表就是缓存正确性的全部依据。
-    // **亚像素相位也必须进键**：同一字形的 4 个相位是**不同位图**（边缘相位不同），
-  // 混用等于把上一个相位的位图当这个用——症状是“某些字突然变模糊/变锐”。
+      static_cast<std::uint64_t>(std::lround(coverage_contrast_ * 100.0f));
+  // **亚像素相位也必须进键**：同一字形的 4 个相位是**不同位图**（边缘相位不同），
+  // 混用等于把上一个相位的位图当这个用——症状是"某些字突然变模糊/变锐"。
   // 按 Skia 的 `SkPackedGlyphID` 语义：它把亚像素位置直接编进字形 ID。
   const auto subpixel_bucket = static_cast<std::uint64_t>(std::clamp(subpixel_x, 0, 3)) * 4U +
                                static_cast<std::uint64_t>(std::clamp(subpixel_y, 0, 3));
+  // **合成加粗步数必须进键**：它是同一字形的不同笔画宽度版本，
+  // 混用等于把 Regular 的位图当成 SemiBold 的（症状："字重一会儿生效一会儿不生效"）。
   std::uint64_t key = st::hash::fnv1a64(face.path());
   for (const std::uint64_t field :
        {static_cast<std::uint64_t>(face.face_index()), static_cast<std::uint64_t>(glyph),
-        static_cast<std::uint64_t>(size_bucket), supersample_bucket, gamma_bucket,
-        correct_bucket, lcd ? std::uint64_t{1} : std::uint64_t{0}, fit_bucket, fit_shift_bucket,
-        ink_bucket, darken_bucket, taps_bucket, strength_bucket, contrast_bucket, curve_bucket,
-        static_cast<std::uint64_t>(steps), subpixel_bucket}) {
+        static_cast<std::uint64_t>(size_bucket), supersample_bucket, contrast_bucket,
+        lcd ? std::uint64_t{1} : std::uint64_t{0}, static_cast<std::uint64_t>(steps),
+        subpixel_bucket}) {
     key = mix(key, field);
   }
   {
@@ -1481,140 +1246,16 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
   const float units = metrics.units_per_em > 0.0f ? metrics.units_per_em : 1000.0f;
   const float effective_size = static_cast<float>(size_bucket) / 4.0f;
   const int supersample = std::max(1, static_cast<int>(std::lround(supersample_)));
-  // **降采样在 gamma 空间做**（见 `set_coverage_gamma`）：子样本平均是 gamma 空间的线性操作，
-  // 若先把每个子样本拉到线性光再平均、再回 gamma 空间，两次变换的开销就落到字形栅格化的内层循环
-  // （一个 CJK 字形 ss=2 时有 3×2×2 = 12 次每像素）。两种口径的差异在 α∈[0.2,0.8] 处最大约 3%，
-  // 低于本校正要消的 13.6% 一个数量级，所以取便宜的那个。
-  /// Skia 模式的 LUT（256 项，`[0,1]` 浮点）。逐行复刻 `skia@8643b1d`
-  /// `SkTMaskGamma_build_correcting_lut`，与 `tools/skia_lut_compare.py` 同口径。
-  ///
-  /// 与 gama 模式的根本区别：**它是方向性的**。`dst = 1 − src` 是“对背景的猜测”，
-  /// 所以黑字（src=0）走「线性反解 + 对比度补回」、白字（src=255）只走线性反解。
-  /// 实测：黑字 contrast=0 时输出 31/68/119（≈ 我们的 γ=2.2）；
-  /// 白字时输出 137/188/225（另一条曲线，且 contrast 完全无效）。
-  const auto build_skia_lut = [](std::uint32_t argb, float contrast) noexcept
-      -> std::array<float, 256> {
-    // 新版路径（SkiaCorrect 模式）走独立的 `rasterize_skia`，本 LUT 只为旧的
-    // `CoverageCorrect::Skia` 保留：两者语义不同（旧版不分桶、不分通道），
-    // 不能共用一个实现，否则旧模式的输出会静默变样。
-    const auto srgb_to_linear = [](float u) noexcept -> float {
-      return u <= 0.04045f ? u / 12.92f : std::pow((u + 0.055f) / 1.055f, 2.4f);
-    };
-    const auto linear_to_srgb = [](float u) noexcept -> float {
-      return u <= 0.0031308f ? u * 12.92f : 1.055f * std::pow(u, 1.0f / 2.4f) - 0.055f;
-    };
-    // 只用**绿通道**当亮度索引（SkTMaskGamma<3,3,3> 也是每通道一张小表；
-    // 而覆盖率是三通道同一个标量，按亮度选表才是正确口径，见 `correct` 的说明）。
-    const float src = static_cast<float>((argb >> 8) & 0xFFU) / 255.0f;
-    const float lin_src = srgb_to_linear(src);
-    const float dst = 1.0f - src;
-    const float lin_dst = srgb_to_linear(dst);
-    const float adjusted = contrast * lin_dst;   // ← 只对深字浅底生效的那一项
-    std::array<float, 256> lut{};
-    for (int i = 0; i < 256; ++i) {
-      const float raw = static_cast<float>(i) / 255.0f;
-      const float srca = raw + (1.0f - raw) * adjusted * raw;   // apply_contrast
-      const float dsta = 1.0f - srca;
-      const float out = linear_to_srgb(lin_src * srca + dsta * lin_dst);
-      const float result = (out - dst) / (src - dst);            // 反解 blit 会做的事
-      lut[static_cast<std::size_t>(i)] = std::clamp(result, 0.0f, 1.0f);
-    }
-    return lut;
-  };
-  const std::array<float, 256> skia_lut =
-      coverage_correct_ == CoverageCorrect::Skia ? build_skia_lut(text_color_, coverage_contrast_)
-                                                 : std::array<float, 256>{};
-  const bool use_skia_lut = coverage_correct_ == CoverageCorrect::Skia;
-  // **生效 gamma 的优先级**（从高到低）：
-  //   1. 字形类分档（`set_class_gamma`）——“只动这一类”的窄口径修正
-  //   2. **字重曲线**（`set_weight_curve`）——按实际物理字号连续查表
-  //   3. 字号二档（`set_fitted_gamma`）——历史接口，已知会在边界跳变
-  //   4. 全局 `coverage_gamma_`
-  const float class_gamma = class_gamma_[glyph_class_index(glyph_class)];
-  const WeightCurve::Value curve_value =
-      weight_curve_.evaluate(effective_size, effective_gamma(effective_size),
-                             coverage_contrast_strength_);
-  const float glyph_gamma = class_gamma > 0.0f ? class_gamma : curve_value.gamma;
-  const float contrast_strength = curve_value.contrast;
-  const auto correct = [&skia_lut, use_skia_lut, glyph_gamma, contrast_strength](
-                           float value) noexcept -> float {
-    if (value <= 0.0f || value >= 1.0f) return value;
-    if (use_skia_lut) {
-      const float scaled = value * 255.0f;
-      const auto index = static_cast<std::size_t>(std::clamp(scaled, 0.0f, 255.0f));
-      const std::size_t next = std::min<std::size_t>(index + 1U, 255U);
-      const float frac = scaled - static_cast<float>(index);
-      return skia_lut[index] * (1.0f - frac) + skia_lut[next] * frac;
-    }
-    float result = value;
-    if (glyph_gamma != 1.0f) {
-      // 1 − (1−α)^(1/g)：黑字白底时码值 code' = (1−α)^(1/g)
-      result = 1.0f - std::pow(1.0f - result, 1.0f / glyph_gamma);
-    }
-    // —— **对比度（S 曲线）层**：γ 之后的第二步 ——
-    //
-    // 为什么 γ 不够：γ 是单调幂函数，只能把整条曲线往一个方向拉。
-    // 实测（暗色主题 15px，以 VS Code 为参照的覆盖率分布）：
-    //   gamma 0.30 → 满黑 30.5%，但中段(0.2~0.4) 只剩 5.0%（目标 9.8%）
-    //   gamma 0.40 → 满黑 26.5%，中段 7.7%
-    // 即：**压低 γ 能把中段压死，却换不来足够的满黑像素**。
-    // VS Code 的分布是“两端抬、中段压”，而幂函数做不出这个形状。
-    //
-    // 这条 S 曲线复刻 Skia 的 `apply_contrast`：`a' = a + (1−a)·c·a`
-    // —— 它把 a∈(0,1) 整体往上推（低覆盖率推得多、满黑不动），
-    // 正好补上“满黑不够”那一段，且**保留 γ 已经调好的中段位置**。
-    //
-    // 与 Skia 模式的区别：Skia 那条用 `contrast·lin_dst` 做方向选择，
-    // 在**浅字深底**（用户编辑器场景）下 `lin_dst≈0` → 完全失效（实测 c=0~3 输出逐位相同）。
-    // 这里不分方向、直接施加，所以两种主题都能用。
-    if (contrast_strength > 0.0f) {
-      result = result + (1.0f - result) * contrast_strength * result;
-    }
-    return std::clamp(result, 0.0f, 1.0f);
-  };
+  // —— Skia 的校正表（`SkTMaskGamma<3,3,3>`）——
+  //
+  // 参数取 Skia 的量化口径（gamma 2.6 定点、contrast 8bit），建表用**量化后**还原的值，
+  // 否则与 Skia 差一档。gamma 用 `SK_GAMMA_EXPONENT`（0 = sRGB），contast 用
+  // `coverage_contrast_`（默认 `SK_GAMMA_CONTRAST` = 0.5）。
+  const skia::MaskGamma skia_gamma = skia::MaskGamma::build(
+      skia::external_contrast(skia::internal_contrast(coverage_contrast_)),
+      skia::external_gamma(skia::internal_gamma(skia::kDefaultGamma)));
   const float scale = effective_size * static_cast<float>(supersample) / units;
-  /// 宽度量化的适用上限（**物理像素**）。
-  ///
-  /// 量化（把宽度取到整数像素 + 放宽远边位移预算）的收益是「整根笔画落成满黑像素」——
-  /// 这只在笔画本身细到无法自己盖满一个像素时才有意义。笔画粗了之后自己就有满黑像素，
-  /// 量化只剩代价（墨量偏差最大 0.5px，实测 22px CJK 会从 +0.4% 升到 +3.5%）。
-  ///
-  /// 边界值 21 不是拍的：UI 正文最大 14 逻辑 px × 1.5 DPI = **21 物理像素**，
-  /// 而 22 以上（大标题/大数字）已经不需要量化——两个区间的实测各有依据。
-  /// 宽度量化的适用上限（**物理像素**）。
-  ///
-  /// 量化（把宽度取到整数像素）的收益是「整根笔画落成满黑像素」——只在笔画细到
-  /// 无法自己盖满一个像素时才有意义；笔画粗了之后自己就有满黑像素，量化只剩代价。
-  ///
-  /// ⚠ 2026-10-06 起**量化本身另有一道适用闸**（`grid_fit` 的 `kMaxQuantizeErrorPx`）：
-  /// 取整误差超过 0.2 物理像素的笔画不量化。原因是实测发现量化会把"字体设计上的
-  /// 宽度小差异"放大成大差异（11px 下大写竖笔 1.7→2、小写 1.5→1，比值 1.10 → 1.56，
-  /// 用户看到的就是「H/1/B 比浏览器粗、a/n/l 比浏览器细」）。
-  /// 有了那道闸，本阈值只需回答"哪些**字号档**值得考虑量化"，21 这个值仍成立。
-  constexpr float kQuantizeBelowPx = 21.0f;
-  /// **宽度量化开关的环境变量覆写**（对照实验用，`ST_TEXT_QUANTIZE=0/1`）。
-  ///
-  /// 为什么要这个口子：实测发现在 20.25px 上**字间墨量极差从 18%（fit=off）
-  /// 涨到 34%（fit=normal）**——而本档（≤21px）正好开着宽度量化，
-  /// 它是“逐条笔画各自 `round`”且**逐字独立**，因此是“字间不一致”的首要嫌疑。
-  /// 用这个开关把它单独二分（其余拟合逻辑不动），而不是靠推断。
-  const bool quantize_enabled = [] {
-    if (const auto value = fs::read_env("ST_TEXT_QUANTIZE"); value.has_value() && !value->empty()) {
-      return !(*value == "0" || *value == "false" || *value == "off");
-    }
-    return true;
-  }();
-  // Skia 完整管线模式（`CoverageCorrect::SkiaCorrect`）：采样密度、滤波、映射三层
-  // 全部按 Skia 语义，两条分支（灰度/亚像素）各自走 `rasterize_skia_*`。
-  const bool skia_mode = coverage_correct_ == CoverageCorrect::SkiaCorrect;
-  // Skia 的参数用**量化后**的值建表（`SkScalerContextRec` 就是这么存的），
-  // 否则与 Skia 差一档。默认取 Skia 的宏：gamma=0（sRGB）、contrast=0.5。
-  const skia::MaskGamma skia_gamma = skia_mode
-      ? skia::MaskGamma::build(skia::external_contrast(
-                                   skia::internal_contrast(coverage_contrast_)),
-                               skia::external_gamma(skia::kDefaultGamma))
-      : skia::MaskGamma{};
-  auto bitmap = std::make_shared<GlyphBitmap>();
+      auto bitmap = std::make_shared<GlyphBitmap>();
   bitmap->cache_key = key;   // 稳定身份 = 上面那份缓存键（与内存地址无关）
   // 通道布局先按当前模式写好；下面若因尺寸护栏退回灰度，这里会同步改掉
   // （blend 端读的是**位图自带的** format，不是渲染器的当前模式，所以两者必须一致）。
@@ -1685,7 +1326,10 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
     // 1.788、22.0px 只有 0.037），且与抗锯齿模式、网格拟合全都无关——
     // 所以它必须在这里修，而不是在拟合里修。
     const math::Rect bounds = transformed.flattened_bounds(0.2f);
-    const int padding = 1;
+    // **留白 2 像素**：Skia 的 12 项 FIR 在横轴上跨 ±1 个输出像素（`sample_x` 从
+    // −4 起、到 `sample_width + 4`）。只留 1 像素时边缘那圈会被核读到、却已超出位图，
+    // 结果墨迹贴边（实测：`text_glyphs_are_not_clipped` 报 115 个字形贴边）。
+    const int padding = 2;
     // 向下/向上对齐到 `supersample` 的整数倍（负数也按 floor 语义，不用整数截断）。
     const auto align_down = [supersample](int value) -> int {
       const int remainder = value % supersample;
@@ -1715,56 +1359,8 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
         transformed
             .translated(static_cast<float>(-min_x) + phase_x * static_cast<float>(supersample),
                         static_cast<float>(-min_y) + phase_y * static_cast<float>(supersample));
-    // **该字号下实际生效的拟合模式**（见 `set_grid_fit_max_size`）：拟合在 UI 字号段
-    // 对覆盖墨量是正收益、大字号转为轻微负收益；本变量是所有拟合路径的**唯一入口**，
-    // 漏改任何一处都会让"按字号闸"只对某一条分支生效。
-    //
-    // **有亚像素相位时关闭拟合**：拟合的职责就是“把边缘吸到网格上”，
-    // 而相位的职责恰恰是“把边缘放到非网格位置”——两者直接对冲。
-    // 实测：不做这个互斥，相位平移会被拟合吸回去，
-    // `skia_full_subpixel_phase_changes_bitmap` 的覆盖率差异降到 0（看起来“相位没生效”）。
-    // 与 Skia 的取向也一致：它没有网格拟合这一层，完全靠亚像素位置定相位。
-    const bool has_phase = subpixel_x != 0 || subpixel_y != 0;
-    const st::text::GridFitMode active_fit =
-        has_phase ? st::text::GridFitMode::Off : effective_grid_fit(effective_size);
-    st::text::GridFitOptions fit_options{.mode = active_fit,
-                                               // **细笔画才量化宽度**：量化的收益（根笔画落成满黑像素）只存在于
-                                               // 「宽度 < 2 物理像素」的字号区间；粗笔画自己就有满黑像素，
-                                               // 量化只剩墨量偏差（实测 22px CJK 从 +2.5% 升到 +3.5%）。
-                                               .quantize_width = quantize_enabled && effective_size <= kQuantizeBelowPx,
-                                               // **吸附幅度上限**（物理像素）：见下方常量说明。
-                                               .max_shift = fit_max_shift,
-                                               .grid = static_cast<float>(supersample)};
-    // 加墨在**指定初始化器之外**单独赋值：`-Werror` 下指定初始化器的顺序必须与
-    // 结构体声明顺序一致，而加墨字段声明在 `grid` 之后——写在列表里就会编译失败。
-    // **加墨只对 CFF 字体**（FreeType 的规则：TrueType 的指令已保证笔画不为零宽，
-    // 再加墨会过粗。实测真型字体本来就比浏览器深 1.09）。
-    fit_options.stem_darkening = stem_darkening_ && face.is_cff();
-    // `fit_slant_ == 0` = 不覆盖，用头文件的默认值（不在两处各写一份常数）。
-    st::text::GridFitOptions effective_options = fit_options;
-    if (fit_slant_ > 0.0f) effective_options.max_edge_slant = fit_slant_;
-    if (min_stem_coverage_ >= 0.0f) effective_options.min_stem_coverage = min_stem_coverage_;
-    // **字体自带的笔画提示**（CFF `vstem`/`hstem`）——把"笔画在哪"从猜测换成权威数据。
-    //
-    // 按 `build_path` 的同一变换换算到拟合空间（y 翻转、乘 `scale`），
-    // 并缩放到**拟合坐标空间**（`supersample`）。两条轴分开传：`vertical=true` 的
-    // 横轴是 x（用 `scale * horizontal`），`false` 的横轴是 y（用 `-scale`）。
-    // ⚠ **hints 只在亚像素分支（3× 横轴）注入**，见下方 `local_lcd` 处：
-    //    上面这次拟合跑在 `horizontal=1` 的轮廓上，把 1× 空间的提示喂进去会与
-    //    “该空间的 1 物理像素 = 3 子像素”口径冲突（`stems_from_hints` 按 `options.grid`
-    //    把 hint 乘到空间单位里）；而亚像素分支会重建 3× 空间及其提示。
-    const st::text::GridFitResult fit_result = st::text::grid_fit(local_unfitted, effective_options);
-    const math::Path& fitted = fit_result.path;
-    // 把“本可以对齐却没对”的漏网报出来（见 `GlyphBitmap::fit_rejected_stems`）：
-    // 被拒笔画多的字形就是“同一字里粗细不一”的现场。
-    bitmap->fit_rejected_stems = fit_result.rejected_stems;
-    bitmap->fit_worst_rejected_shift = fit_result.worst_rejected_shift;
-    bitmap->fit_stems = fit_result.vertical_stems + fit_result.horizontal_stems;
-    bitmap->fit_hint_stems = fit_result.hint_stems;
-    bitmap->fit_hint_seen = fit_result.hint_seen;
-    bitmap->fit_hint_bound = fit_result.hint_bound;
-    bitmap->fit_applied = fit_result.applied;
-    bitmap->fit_funnel = fit_result.funnel;
+    // Skia 管线不做网格拟合：边缘相位由亚像素定位（`subpixel_x/y`）承担，
+    // 拟合会把相位吸回网格（两者直接对冲，实测覆盖率差异降到 0）。
     if (width > 0 && height > 0 && width <= 4096 && height <= 4096) {
       const int out_width = std::max(1, width / supersample);
       const int out_height = std::max(1, height / supersample);
@@ -1776,344 +1372,30 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
       // 否则输出像素平均的采样窗口横跨两个物理像素（诊断字段见头文件）。
       bitmap->origin_x = min_x;
       bitmap->origin_y = min_y;
-      const std::size_t output_pixels =
-          static_cast<std::size_t>(out_width) * static_cast<std::size_t>(out_height);
 
-      if (!lcd || width * kSubpixelColumns > kMaxSubpixelWidth) {
-        if (lcd) {
-          // 荒唐字号（子像素 scratch 会超宽）→ 退回灰度：**如实退回**，
-          // 连 `format` 一起改成灰度，混合端才不会按 3 通道去读一张单通道图。
-          bitmap->format = raster::CoverageFormat::Grayscale;
-        }
-        if (skia_mode) {
-          // Skia 管线：横轴 `skia::kSamplesPerPixel` 采样（不是 `supersample`）×
-          // 纵向 `supersample`。几何必须按同一比例重建，否则采样密度与轮廓尺度不匹配。
-          //
-          // **相位在这里也必须乘上 `kSpp`**：坐标被横向放大 `kSpp` 倍，
-          // 同样的物理相位在采样空间里也就是 `kSpp` 倍。
-          constexpr int kSpp = skia::kSamplesPerPixel;
-          raster::Canvas skia_scratch(width * kSpp, height);
-          const math::Path skia_local =
-              build_path(static_cast<float>(kSpp))
-                  .translated(static_cast<float>(-min_x * kSpp) +
-                                  phase_x * static_cast<float>(kSpp * supersample),
-                              static_cast<float>(-min_y) +
-                                  phase_y * static_cast<float>(supersample));
-          skia_scratch.fill_path(skia_local,
-                                 raster::Paint::solid(math::Color::rgb(255, 255, 255)));
-          bitmap->coverage = rasterize_skia_gray(skia_scratch, supersample, out_width, out_height,
-                                                 skia_gamma);
-        } else {
-          // 合成加粗在**位图内按采样格平移叠填**（灰度下 1 个采样格 = 1/supersample 物理像素）
-          // ——与亚像素分支同一套口径，见 `rasterize_grayscale`。
-          const std::vector<float> raw =
-              rasterize_grayscale(fitted, width, height, out_width, out_height, supersample, steps);
-          bitmap->coverage.resize(raw.size());
-          for (std::size_t index = 0; index < raw.size(); ++index) {
-            bitmap->coverage[index] = correct(raw[index]);
-          }
-        }
-      } else if (skia_mode) {
-        // —— Skia 亚像素分支 ——
-        // 横轴 4 采样：每个物理像素占 4 个采样列，三个子像素由 FIR 从这 4 个采样里加权而来
-        // （而不是“每子像素一组采样”）。这是 Skia 与 FreeType 的结构差异：
-        // FreeType 是 3 sample/px + 5-tap，Skia 是 4 sample/px + 12-tap 三组系数。
-        constexpr int kSpp = skia::kSamplesPerPixel;
-        raster::Canvas skia_scratch(width * kSpp, height);
-        const math::Path skia_local =
-            build_path(static_cast<float>(kSpp))
-                .translated(static_cast<float>(-min_x * kSpp) +
-                                phase_x * static_cast<float>(kSpp * supersample),
-                            static_cast<float>(-min_y) +
-                                phase_y * static_cast<float>(supersample));
-        skia_scratch.fill_path(skia_local,
-                               raster::Paint::solid(math::Color::rgb(255, 255, 255)));
+      // —— 栅格化：唯一路径（Skia 管线）——
+      //
+      // 横轴 `skia::kSamplesPerPixel` 采样（不是 `supersample`）× 纵向 `supersample`。
+      // 几何必须按同一比例重建，否则采样密度与轮廓尺度不匹配。
+      //
+      // **相位在这里也必须乘上 `kSpp`**：坐标被横向放大 `kSpp` 倍，
+      // 同样的物理相位在采样空间里也就是 `kSpp` 倍。
+      constexpr int kSpp = skia::kSamplesPerPixel;
+      raster::Canvas skia_scratch(width * kSpp, height);
+      const math::Path skia_local =
+          build_path(static_cast<float>(kSpp))
+              .translated(static_cast<float>(-min_x * kSpp) +
+                              phase_x * static_cast<float>(kSpp * supersample),
+                          static_cast<float>(-min_y) + phase_y * static_cast<float>(supersample));
+      skia_scratch.fill_path(skia_local,
+                             raster::Paint::solid(math::Color::rgb(255, 255, 255)));
+      if (lcd) {
         bitmap->format = raster::CoverageFormat::Lcd;
-        bitmap->coverage = rasterize_skia_lcd(skia_scratch, supersample, out_width, out_height,
-                                              skia_gamma);
+        bitmap->coverage =
+            rasterize_skia_lcd(skia_scratch, supersample, out_width, out_height, skia_gamma);
       } else {
-        // —— 亚像素（LCD）分支 ——
-        // 几何按 x×3 光栅化到 **3×supersample 列 × supersample 行** 的 scratch：
-        // 每个物理像素横跨 3·supersample 列，其中第 c 个子像素占连续 supersample 列。
-        // 覆盖率逐子像素聚合 ⇒ 水平分辨率 3 倍（这就是 ClearType 类渲染的全部机理）。
-        //
-        // 包围盒**按灰度口径 ×3 推导**（而不是把 3 倍坐标重新算一遍 bounds）：
-        // 两种模式的位图网格由此**逐像素重合**——开/关亚像素只改边缘合成方式，不挪字。
-        raster::Canvas scratch(width * kSubpixelColumns, height);
-        // **只能水平放大**：用 `build_path(horizontal=3)` 重新构一次，
-        // 而不是 `Path::scaled(3)`——后者会把 x 与 y **一起**乘 3，
-        // 于是字形被纵向拉到 3 倍高、只有上半部分落在画布里
-        // （症状：文字像被切成两半。实测就踩到了，靠 1:1 截图对比定位）。
-        // 只因为“反正是同一个轮廓”而换成 scaled 是错的：那两个函数的语义不同。
-        math::Path local = build_path(static_cast<float>(kSubpixelColumns));
-        // **亚像素空间里用字体自带的笔画提示重跑一次拟合**（方案 B 的落点）。
-        //
-        // 为什么必须在这里重跑而不是沿用上面那次：上面那次拟合跑在 `horizontal=1`
-        // 的轮廓上（1 物理像素 = `supersample` 单位），而本分支的轮廓水平放大了 3 倍
-        // （1 物理像素 = 3·supersample 单位）。hints 是按**物理像素**给的
-        // （`stems_from_hints` 内部乘 `options.grid` 换算），在 3× 空间里必须重新换算，
-        // 否则提示边缘会偏出三个子像素、`bind_hint_points` 接不上任何点
-        // （实测症状：`fit_hint_seen` 恒为 0，看起来像"hint 没生效"，其实是换算口径错）。
-        //
-        // 位移的**水平 ×3** 由 `options.grid` 自身承担——吸附目标、宽度阈值、护栏预算
-        // 全部按物理像素定义再乘 `grid`，所以这里只需换 hint 的换算与轮廓。
-        // **字体自带的 hints：默认关闭（实验能力）**。
-        //
-        // 实测结论（2026-10-06，`docs/BACKLOG.md` P1 有完整数据）：解析、绑定、参与拟合
-        // 三条链路都通了（`fit_hint_seen/bound/stems` 非零），但**收益极小**
-        // （实心像素比 1.033 → 1.013），而且会破坏一条核心不变式——
-        // `grid_fit_combines_with_subpixel_without_distortion` 报出「墨迹贴到位图上下边」
-        // 与墨量变化 >6%：位图网格是**拟合之前**按未拟合轮廓定的、按设计不能随拟合变，
-        // 而 hints 带来的额外位移把轮廓推出了那个预计算的包围盒。
-        //
-        // 语义错配是根因：hints 的正确用法是**先把提示吸附到网格、再让轮廓跟随**
-        // （FreeType Adobe 引擎），那需要"提示 → 轮廓边"的归属并在提示后重算包围盒；
-        // 当前实现是在"预计算网格 + 位移预算"的框架里复用几何法的路径。
-        // 因此默认关闭，`ST_TEXT_USE_FONT_HINTS=1` 可开启（配合 `ST_TEXT_HINT_LOOSE=1`
-        // 可复现上面那组缺陷，用于后续把它做对时对照）。
-        const bool use_font_hints = [] {
-          const auto value = fs::read_env("ST_TEXT_USE_FONT_HINTS");
-          return value.has_value() && !(*value == "0" || *value == "false" || *value == "off");
-        }();
-        std::optional<st::text::GridFitResult> lcd_fit;
-        if (active_fit != GridFitMode::Off && use_font_hints) {
-          st::text::GridFitOptions lcd_options = effective_options;
-          lcd_options.stem_hints.clear();
-          const auto& raw_hints = face.stem_hints(glyph);
-          // 传**物理像素**（`to_pixels`），`grid` 由 `options.grid` 自己承担。
-          const float to_pixels = effective_size / units;
-          lcd_options.stem_hints.reserve(raw_hints.size());
-          for (const auto& hint : raw_hints) {
-            const float factor = hint.vertical ? to_pixels : -to_pixels;
-            lcd_options.stem_hints.push_back(
-                StemHint{hint.lo * factor, hint.hi * factor, hint.vertical});
-          }
-          lcd_options.grid = static_cast<float>(supersample * kSubpixelColumns);
-          // **hints 默认守几何法同一套护栏**（实测决定，不是保守起见）：
-          //
-          // 曾把 hints 的护栏放宽到 `max_stem_width=4 / max_shift=1 / max_drift=0.75`
-          // （理由是"提示是字体设计者的权威数据，不该被猜错用的护栏拦住"），
-          // 后果由回归测试当场抓住：`grid_fit_combines_with_subpixel_without_distortion`
-          // 出现**墨迹贴到位图上下边**（形变把轮廓推出了预计算的包围盒——而网格是
-          // 拟合**之前**定的、按设计不能随拟合变）与墨量变化 >6%。
-          //
-          // 根因是语义错配：hints 的"正确"用法是**先把提示吸附到网格、再让轮廓去跟随**
-          // （FreeType Adobe 引擎），那需要"提示 → 轮廓边"的归属信息并在提示后重算包围盒；
-          // 而我们是在"预计算的网格 + 0.5px 位移预算"下复用几何法的框架。
-          // 因此这里如实退回同一套护栏（此时 Noto CJK 上多数提示会被拒，
-          // 收益有限——见 `docs/BACKLOG.md` P1 的那条，别再重复调松它）。
-          // `ST_TEXT_HINT_LOOSE=1` 保留宽松档，仅用于复现上面那组缺陷。
-          if (fs::read_env("ST_TEXT_HINT_LOOSE").has_value()) {
-            lcd_options.max_stem_width = 4.0f;
-            lcd_options.max_shift = 1.0f;
-            lcd_options.max_drift = 0.75f;
-          }
-          const math::Path local_lcd = local.translated(static_cast<float>(-min_x * kSubpixelColumns),
-                                                          static_cast<float>(-min_y));
-          lcd_fit = st::text::grid_fit(local_lcd, lcd_options);
-          bitmap->fit_hint_stems = lcd_fit->hint_stems;
-          bitmap->fit_hint_seen = lcd_fit->hint_seen;
-          bitmap->fit_hint_bound = lcd_fit->hint_bound;
-          bitmap->fit_stems = lcd_fit->vertical_stems + lcd_fit->horizontal_stems;
-          bitmap->fit_applied = lcd_fit->applied;
-          bitmap->fit_rejected_stems = lcd_fit->rejected_stems;
-          bitmap->fit_worst_rejected_shift = lcd_fit->worst_rejected_shift;
-          bitmap->fit_funnel = lcd_fit->funnel;
-          local = lcd_fit->path;
-        }
-        // 网格拟合的位移是**灰度口径**的，水平放大后同步 ×3；竖直方向不动。
-        // （不这么做的话，亚像素路径会把拟合后的轮廓直接放大，
-        //   位移也跟着被乘 3——相位就完全错了。）
-        if (active_fit != GridFitMode::Off && !lcd_fit.has_value()) {
-          const auto base_points = local_unfitted.raw_points();
-          const auto fitted_points = fitted.raw_points();
-          if (base_points.size() == fitted_points.size() &&
-              fitted_points.size() == local.raw_points().size()) {
-            // `fit_dx` 是**位图局部**位移（拟合在局部坐标里做的），与轮廓坐标
-            // 只差平移：delta 逐点相减后平移量自然消去。水平放大 3 倍同步。
-            const float horizontal = static_cast<float>(kSubpixelColumns);
-            auto scaled_points = local.raw_points();
-            for (std::size_t index = 0; index < scaled_points.size(); ++index) {
-              scaled_points[index].x +=
-                  (fitted_points[index].x - base_points[index].x) * horizontal;
-              scaled_points[index].y += fitted_points[index].y - base_points[index].y;
-            }
-            (void)local.set_raw_points(scaled_points);
-          }
-        }
-        if (!lcd_fit.has_value()) {
-          local = local.translated(static_cast<float>(-min_x * kSubpixelColumns),
-                                   static_cast<float>(-min_y));
-        }
-        // **合成加粗**：把同一份轮廓沿水平正方向按**采样格**平移后重复填充。
-        //
-        // 为什么在**位图内**做而不是在贴图外层叠绘：位图的采样格固定（1 个 scratch 列
-        // = 1 个子像素的 supersample 分之一），位移落在格点上、结果精确可缓存；
-        // 而且**灰度与亚像素两条分支各做一次**，不会出现「亚像素下生效、
-        // 灰度下被取整吃成 0」这类静默失效。
-        scratch.fill_path(local, raster::Paint::solid(math::Color::rgb(255, 255, 255)));
-        for (int step = 1; step <= steps; ++step) {
-          const float shift = static_cast<float>(step);  // 采样格
-          scratch.fill_path(
-              local.translated(shift, 0.0f),
-              raster::Paint::solid(math::Color::rgb(255, 255, 255)));
-        }
-
-        bitmap->coverage.assign(
-            output_pixels * static_cast<std::size_t>(kSubpixelColumns), 0.0f);
-        const float sample_count =
-            static_cast<float>(supersample) * static_cast<float>(supersample);
-        std::vector<float> row_subpixels(static_cast<std::size_t>(out_width) *
-                                         static_cast<std::size_t>(kSubpixelColumns));
-        for (int y = 0; y < out_height; ++y) {
-          for (int x = 0; x < out_width; ++x) {
-            for (int channel = 0; channel < kSubpixelColumns; ++channel) {
-              float total = 0.0f;
-              for (int sy = 0; sy < supersample; ++sy) {
-                const int py = y * supersample + sy;
-                for (int sx = 0; sx < supersample; ++sx) {
-                  const int px = (x * kSubpixelColumns + channel) * supersample + sx;
-                  total += static_cast<float>(scratch.pixel_at(px, py).a) / 255.0f;
-                }
-              }
-              row_subpixels[static_cast<std::size_t>(x) * static_cast<std::size_t>(kSubpixelColumns) +
-                            static_cast<std::size_t>(channel)] =
-                  sample_count > 0.0f ? total / sample_count : 0.0f;
-            }
-          }
-          // **gamma 校正整像素施加，且用同一个标量**（见下方说明）。
-          // 标量取三通道均值而不是逐通道各自映射：逐通道会把彩边信息“各自拉直”，
-          // 破坏“三通道覆盖率按同一比例缩放”的前提（而那个前提正是本模式的物理含义——
-          // 一个像素只有一个几何覆盖率，R/G/B 只是同一条边的三种采样）。
-          // **门禁必须把类 γ 算上**：只查 `coverage_gamma_` 时，若全局 γ=1.0（应用默认档
-          // 在 γ=1 下调试、或用户显式关掉全局校正），类 γ 就**整段被跳过**——
-          // 实测症状：`--gamma=1.00` 时开关 `ST_TEXT_HAN_GAMMA` 像素完全不变（两张图逐字节相同），
-          // 而 `glyph_gamma` 明明已是类档值。灰度分支（1279 行）无此门禁，所以两边行为还不一致。
-          if (coverage_gamma_ != 1.0f || use_skia_lut || glyph_gamma != 1.0f) {
-            for (int x = 0; x < out_width; ++x) {
-              const std::size_t base = static_cast<std::size_t>(x) * kSubpixelColumns;
-              const float mean = (row_subpixels[base] + row_subpixels[base + 1U] +
-                                  row_subpixels[base + 2U]) /
-                                 3.0f;
-              const float gain =
-                  mean > 0.0f ? correct(mean) / mean : 0.0f;  // 0 → 保持全 0
-              for (int channel = 0; channel < kSubpixelColumns; ++channel) {
-                row_subpixels[base + static_cast<std::size_t>(channel)] *= gain;
-              }
-            }
-          }
-          // 滤波在**子像素轴**上做（像素边界对它无意义），所以整行 3×out_width 一起过。
-          // 顺序：先 gamma 后滤波（不是相反）——滤波是“把墨在相邻子像素间摊开”的物理过程，
-          // 发生在我们已经决定每个子像素该多黑的**之后**；反过来做会先把彩边摊平再映射，
-          // 得到的不是任何一个真实混合空间的结果。
-          if (subpixel_filter_) apply_lcd_filter(row_subpixels, lcd_taps_);
-          // —— 亚像素强度（向灰度收缩）——
-          //
-          // 为什么需要这一步：三通道 α 直接用**几何覆盖率原样**时，彩边强度完全由字形
-          // 轮廓与像素网格的相对位置决定，**没有任何可调旋钮**。实测对比：
-          //   霜天原生亚像素 彩边均值 **74.4** / P90 166
-          //   VS Code 实拍　 彩边均值 **43.7** / P90  80
-          //   系统 ClearType 彩边均值  75.0 / P90 139
-          // 即 VS Code（Chromium）用的是**弱化版的亚像素**，而我们的实现比系统 ClearType 还硬。
-          //
-          // 收缩公式：`α_c' = mean + (α_c − mean) · k`
-          //   k = 1 → 原样（三通道完全独立，彩边最强）
-          //   k = 0 → 三通道全等于 mean（退化为灰度，彩边为 0）
-          // 关键性质：**逐像素均值不变**（Σα' = Σα），所以墨量与笔画粗细完全不受影响，
-          // 只把“三通道的差异”按比例缩小。这正是 Chromium 的 ClearTypeLevel 做的事。
-          //
-          // 次序：放在滤波**之后**——滤波是物理摊墨（已在 gamma 后），
-          // 而强度是“合成决策”；先摊平再收缩，才对应“先算真实覆盖率、再决定彩边多强”。
-          if (subpixel_strength_ < 1.0f) {
-            for (int x = 0; x < out_width; ++x) {
-              const std::size_t base = static_cast<std::size_t>(x) * kSubpixelColumns;
-              const float mean = (row_subpixels[base] + row_subpixels[base + 1U] +
-                                  row_subpixels[base + 2U]) /
-                                 3.0f;
-              for (int channel = 0; channel < kSubpixelColumns; ++channel) {
-                float& value = row_subpixels[base + static_cast<std::size_t>(channel)];
-                value = mean + (value - mean) * subpixel_strength_;
-              }
-            }
-          }
-          std::copy(row_subpixels.begin(), row_subpixels.end(),
-                    bitmap->coverage.begin() +
-                        static_cast<std::ptrdiff_t>(static_cast<std::size_t>(y) *
-                                                        static_cast<std::size_t>(out_width) *
-                                                        static_cast<std::size_t>(kSubpixelColumns)));
-        }
-      }
-    }
-    // **拟合墨量补偿**（见 `ink_compensate` 的说明）。
-    //
-    // 比一次“不拟合”基准的墨量，把差用**幂次**归一化回 1.0——几何（边缘相位）不动，
-    // 只改墨色深浅，所以锐度不受影响、而字间墨量一致拿回来。
-    //
-    // 幂次保持端点（0→0、1→1），因而**不会把背景提黑**；且与 gamma 同一口径——
-    // 对亚像素也必须**整像素同一标量**（逐通道会破坏“三通道覆盖率按同一比例缩放”
-    // 的物理前提，那是彩边的来源）。
-    if (ink_compensate && !skia_mode && bitmap->width > 0 && bitmap->height > 0) {
-      const std::vector<float> reference_raw =
-          rasterize_grayscale(local_unfitted, width, height, bitmap->width, bitmap->height, supersample,
-                              steps);
-      double fitted_ink = 0.0;
-      double reference_ink = 0.0;
-      const int channels = subpixel_ ? kSubpixelColumns : 1;
-      for (int y = 0; y < bitmap->height; ++y) {
-        for (int x = 0; x < bitmap->width; ++x) {
-          const std::size_t base_index =
-              static_cast<std::size_t>(y) * static_cast<std::size_t>(bitmap->width) *
-                  static_cast<std::size_t>(channels) +
-              static_cast<std::size_t>(x) * static_cast<std::size_t>(channels);
-          float mean_reference = 0.0f;
-          for (int channel = 0; channel < channels; ++channel) {
-            fitted_ink += static_cast<double>(bitmap->coverage[base_index +
-                                                             static_cast<std::size_t>(channel)]);
-            mean_reference +=
-                correct(reference_raw[static_cast<std::size_t>(y) *
-                                          static_cast<std::size_t>(bitmap->width) +
-                                      static_cast<std::size_t>(x)]);
-          }
-          reference_ink += static_cast<double>(mean_reference) / static_cast<double>(channels);
-        }
-      }
-      // **口径对齐**：子像素路径的覆盖率有 3 个通道，逐通道求和 ≈ 3 × 几何覆盖率，
-      // 而灰度基准是 1 通道——不在同一口径上比会得到恒为 ~3 的 ratio
-      // （实测踩到：ratio 全在 2.47~3.03，遂把补偿幂次算成荒唐值）。
-      // 因此把主路径墨量除以通道数，与基准同口径。
-      if (channels > 0) fitted_ink /= static_cast<double>(channels);
-      if (fitted_ink > 0.0 && reference_ink > 0.0) {
-        // 映射已发生（gamma/skia 已在其上）——幂次把**平均墨量**改回基准。
-        // 界限防极端字形（如只有一根细竖）把幂次拉爆；0.01 的不敏感带避开浮点抖动。
-        // **只提亮、不压暗**（`ST_TEXT_INK_DIRECTION=up`，默认）：
-        // 拟合主要让字**变轻**（实测平均 −13%），把轻的补回基准即可修正观感上的
-        // “有的字发灰”；而反向压暗一个**本来就对**的字，只会把另一个字弄坏——
-        // 应用层实测：整向补偿让菜单栏极差从 34% 反而升到 40%，单向则站在 fit=off 的 18%。
-        double ratio = fitted_ink / reference_ink;
-        if (ratio > 1.0) ratio = 1.0;
-        ratio = std::clamp(ratio, 0.5, 2.0);
-        if (std::abs(ratio - 1.0) > 0.01) {
-          // 通道均值口径：映射用同一标量 ⇒ 平均墨量 M' ≈ M^k ⇒ k = ln(M'/M) / ln(M)。
-          double mean_mapped = 0.0;
-          std::size_t counted = 0;
-          for (const float value : bitmap->coverage) {
-            if (value > 0.02f && value < 0.98f) {
-              mean_mapped += static_cast<double>(value);
-              ++counted;
-            }
-          }
-          if (counted > 0) {
-            mean_mapped /= static_cast<double>(counted);
-            const double target = std::clamp(mean_mapped / ratio, 1.0e-3, 0.999);
-            const double exponent = std::log(target) / std::log(mean_mapped);
-            if (std::isfinite(exponent) && exponent > 0.0) {
-              for (float& value : bitmap->coverage) {
-                value = static_cast<float>(std::pow(static_cast<double>(value), exponent));
-              }
-              bitmap->ink_compensation = static_cast<float>(exponent);
-            }
-          }
-        }
+        bitmap->coverage =
+            rasterize_skia_gray(skia_scratch, supersample, out_width, out_height, skia_gamma);
       }
     }
   }

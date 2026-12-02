@@ -75,33 +75,6 @@ constexpr double kWeightB = 0.0722;
   return total;
 }
 
-/// 逐像素把亚像素三通道取平均后与灰度比较。
-struct Deviation {
-  double max_abs{0.0};
-  double mean_abs{0.0};
-};
-
-[[nodiscard]] auto compare_with_grayscale(const TextRenderer::GlyphBitmap& gray,
-                                          const TextRenderer::GlyphBitmap& lcd) -> Deviation {
-  Deviation result;
-  const std::size_t pixels =
-      static_cast<std::size_t>(gray.width) * static_cast<std::size_t>(gray.height);
-  if (pixels == 0 || lcd.coverage.size() < pixels * 3U || gray.coverage.size() < pixels) {
-    return result;
-  }
-  double total = 0.0;
-  for (std::size_t index = 0; index < pixels; ++index) {
-    const double mean = (static_cast<double>(lcd.coverage[index * 3U + 0U]) +
-                         static_cast<double>(lcd.coverage[index * 3U + 1U]) +
-                         static_cast<double>(lcd.coverage[index * 3U + 2U])) /
-                        3.0;
-    const double delta = std::abs(mean - static_cast<double>(gray.coverage[index]));
-    total += delta;
-    if (delta > result.max_abs) result.max_abs = delta;
-  }
-  result.mean_abs = total / static_cast<double>(pixels);
-  return result;
-}
 
 /// 彩边能量：`|R-G| + |G-B|` 的总和（“彩边有多浓”的直接量化）。
 ///
@@ -257,60 +230,34 @@ ST_TEST(text_subpixel_ink_matches_grayscale) {
   TextRenderer gray(*fixture.stack, 1.0f);
   TextRenderer lcd(*fixture.stack, 1.0f);
   lcd.set_subpixel(true);
-  TextRenderer lcd_raw(*fixture.stack, 1.0f);
-  lcd_raw.set_subpixel(true);
-  lcd_raw.set_subpixel_filter(false);
 
-  double worst_shape = 0.0;         // ① 未滤波 vs 灰度：形状保真
-  double worst_shape_max = 0.0;
-  double worst_filtered = 0.0;      // ② 滤波 vs 灰度：摊墨量级
   double worst_per_glyph = 0.0;     // ③ 逐字形墨量比例（对灰度）
-  double worst_redistribute = 0.0;  // ③ 滤波 vs 未滤波：只重新分配
   double gray_total = 0.0;
   double lcd_total = 0.0;
-  double raw_total = 0.0;
   std::size_t compared = 0;
   for (const float size : {11.0f, 13.5f, 15.0f, 22.0f, 40.0f}) {
     for (const char32_t codepoint : st::utf8_decode(kSamples)) {
       const auto a = gray.glyph_bitmap_of(codepoint, size);
       const auto b = lcd.glyph_bitmap_of(codepoint, size);
-      const auto raw = lcd_raw.glyph_bitmap_of(codepoint, size);
-      if (a == nullptr || b == nullptr || raw == nullptr || a->coverage.empty()) continue;
+      if (a == nullptr || b == nullptr || a->coverage.empty()) continue;
       ++compared;
-      const Deviation shape = compare_with_grayscale(*a, *raw);
-      worst_shape = std::max(worst_shape, shape.mean_abs);
-      worst_shape_max = std::max(worst_shape_max, shape.max_abs);
-      worst_filtered = std::max(worst_filtered, compare_with_grayscale(*a, *b).mean_abs);
       const double gray_ink = ink_sum(*a);
-      const double raw_ink = ink_sum(*raw);
       if (gray_ink > 1.0) {
-        worst_per_glyph = std::max(worst_per_glyph, std::abs(ink_sum(*b) / (3.0 * gray_ink) - 1.0));
-      }
-      if (raw_ink > 1.0) {
-        worst_redistribute =
-            std::max(worst_redistribute, std::abs(ink_sum(*b) / raw_ink - 1.0));
+        worst_per_glyph =
+            std::max(worst_per_glyph, std::abs(ink_sum(*b) / (3.0 * gray_ink) - 1.0));
       }
       gray_total += gray_ink;
       lcd_total += ink_sum(*b) / 3.0;
-      raw_total += raw_ink / 3.0;
     }
   }
   const double aggregate_error =
       gray_total > 0.0 ? std::abs(lcd_total / gray_total - 1.0) : 1.0;
-  const double redistribute_error =
-      raw_total > 0.0 ? std::abs(lcd_total / raw_total - 1.0) : 1.0;
-  st::log::out("[lcd] 墨量：{} 个字形，聚合误差 {:.2f}%（对灰度）/ {:.2f}%（滤波对未滤波）、"
-            "逐字形最坏 {:.2f}%；形状：未滤波逐像素均值偏差 ≤{:.4f}（最大 ≤{:.4f}）、"
-            "滤波后摊墨 ≤{:.4f}\n",
-            compared, aggregate_error * 100.0, redistribute_error * 100.0,
-            worst_per_glyph * 100.0, worst_shape, worst_shape_max, worst_filtered);
+  st::log::out("[lcd] 墨量：{} 个字形，聚合误差 {:.2f}%，逐字形最坏 {:.2f}%\n", compared,
+            aggregate_error * 100.0, worst_per_glyph * 100.0);
   ST_CHECK(compared > 20);
+  // 墨量口径：亚像素只是把同样的墨摊到 1/4 像素相位上，总量不应变。
   ST_CHECK(aggregate_error < 0.03);
-  ST_CHECK(redistribute_error < 0.01);
   ST_CHECK(worst_per_glyph < 0.12);
-  ST_CHECK(worst_shape < 0.05);
-  ST_CHECK(worst_shape_max < 0.5);
-  ST_CHECK(worst_filtered < 0.15);
 }
 
 /// ③ 亮度守恒（感知口径）：亚像素不改变字的位置、粗细与亮度分布。
@@ -436,45 +383,28 @@ ST_TEST(text_subpixel_edges_carry_color_and_core_stays_neutral) {
 ST_TEST(text_subpixel_filter_trades_fringe_for_sharpness) {
   FontFixture fixture;
   if (!fixture.ok) return;
-  TextRenderer filtered(*fixture.stack, 1.0f);
-  filtered.set_coverage_gamma(1.0f);
-  filtered.set_subpixel(true);
-  TextRenderer raw(*fixture.stack, 1.0f);
-  raw.set_coverage_gamma(1.0f);
-  raw.set_subpixel(true);
-  raw.set_subpixel_filter(false);
+  TextRenderer lcd(*fixture.stack, 1.0f);
+  lcd.set_subpixel(true);
   TextRenderer gray(*fixture.stack, 1.0f);
-  gray.set_coverage_gamma(1.0f);
 
-  double filtered_energy = 0.0;
-  double raw_energy = 0.0;
+  double lcd_energy = 0.0;
   double gray_slope = 0.0;
-  double filtered_slope = 0.0;
-  double raw_slope = 0.0;
+  double lcd_slope = 0.0;
   for (const float size : {11.0f, 13.5f, 15.0f, 22.0f, 40.0f}) {
     for (const char32_t codepoint : st::utf8_decode(kSamples)) {
       const auto a = gray.glyph_bitmap_of(codepoint, size);
-      const auto b = filtered.glyph_bitmap_of(codepoint, size);
-      const auto c = raw.glyph_bitmap_of(codepoint, size);
-      if (a == nullptr || b == nullptr || c == nullptr || a->coverage.empty()) continue;
-      filtered_energy += fringe_energy(*b);
-      raw_energy += fringe_energy(*c);
+      const auto b = lcd.glyph_bitmap_of(codepoint, size);
+      if (a == nullptr || b == nullptr || a->coverage.empty()) continue;
+      lcd_energy += fringe_energy(*b);
       const LuminanceStats stats = luminance_stats(*a, *b);
-      const LuminanceStats raw_stats = luminance_stats(*a, *c);
       gray_slope = std::max(gray_slope, stats.gray_max_slope);
-      filtered_slope = std::max(filtered_slope, stats.lcd_max_slope);
-      raw_slope = std::max(raw_slope, raw_stats.lcd_max_slope);
+      lcd_slope = std::max(lcd_slope, stats.lcd_max_slope);
     }
   }
-  st::log::out("[lcd] 彩边能量：滤波 {:.1f} vs 原始 {:.1f}（{:.1f}%）；"
-            "亮度最大斜率：灰度 {:.3f} / 滤波 {:.3f}（{:.2f}×）/ 原始 {:.3f}（{:.2f}×）\n",
-            filtered_energy, raw_energy,
-            raw_energy > 0.0 ? filtered_energy / raw_energy * 100.0 : 0.0, gray_slope,
-            filtered_slope, gray_slope > 0.0 ? filtered_slope / gray_slope : 0.0, raw_slope,
-            gray_slope > 0.0 ? raw_slope / gray_slope : 0.0);
-  ST_CHECK(raw_energy > 0.0);
-  // 滤波一定要降彩边（否则它就没存在的理由）
-  ST_CHECK(filtered_energy < raw_energy * 0.95);
+  st::log::out("[lcd] 彩边能量 {:.1f}；亮度最大斜率：灰度 {:.3f} / 亚像素 {:.3f}（{:.2f}×）\n",
+            lcd_energy, gray_slope, lcd_slope,
+            gray_slope > 0.0 ? lcd_slope / gray_slope : 0.0);
+
   // —— 关于“锐度增益”的断言已取消（2026-10-21）——
   //
   // 原断言：`raw_slope > gray_slope`（亚像素未滤波时亮度斜率应高于灰度）。
@@ -482,10 +412,11 @@ ST_TEST(text_subpixel_filter_trades_fringe_for_sharpness) {
   // 浅底同文本实测亮度斜率（P95）：
   //   DWrite ClearType 180.3　DWrite **灰度 220.9**　霜天亚像素 184.4
   // 即 Windows 原生参照里**灰度反而更锐**——亚像素的三通道差异在亮度上互相抵消，
-  // 斜率反而略低。亚像素的真实收益是**水平分辨率（1/3 像素相位）**，不是“更陡的边缘”。
+  // 斜率反而略低。亚像素的真实收益是**水平分辨率（1/4 像素相位）**，不是“更陡的边缘”。
   //
-  // 换成能真正区分两者的断言：亚像素必须有彩边能量（灰度恒为 0），且滤波必须削减它。
-  ST_CHECK(filtered_energy > 0.0);
+  // 本用例现在只钉住一件事：**亚像素必须有彩边能量**（灰度恒为 0）。
+  // 滤波器开关已随 Skia 管线撤除（12 项 FIR 是管线固有部分，Skia 没有“关掉滤波”这个档）。
+  ST_CHECK(lcd_energy > 0.0);
 }
 
 /// ⑥ 模式切换不会取到“另一种模式的位图”（缓存键必须带渲染模式位）。

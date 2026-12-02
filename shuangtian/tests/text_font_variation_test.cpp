@@ -111,8 +111,6 @@ ST_TEST(variable_font_applies_to_many_glyphs_not_just_full_point_ones) {
   faces.push_back(std::move(*face));
   const st::text::FontStack stack(std::move(faces));
   st::text::TextRenderer renderer(stack, 1.0f);
-  renderer.set_coverage_gamma(1.0f);
-  renderer.set_coverage_contrast_strength(0.0f);
 
   constexpr std::string_view kCommon =
       "资源管理器设计文档旧世界你要回答融合方法的是一个在人们中来时间为国家工作管理者"

@@ -66,7 +66,6 @@ ST_TEST(ui_text_weight_reaches_pixels) {
   st::text::FontStack stack = std::move(*loaded);
   st::text::TextRenderer renderer(stack, 1.5f);
   renderer.set_subpixel(true);
-  renderer.set_grid_fit(st::text::GridFitMode::Normal);
   st::app::RendererTextPort port(renderer);
   st::log::out("[ui-weight] has_bold={} has_real_bold={}\n", stack.has_bold(), port.has_real_bold());
   st::log::out("[ui-weight] faces={} bold_faces={}\n", stack.faces().size(),
@@ -159,7 +158,6 @@ ST_TEST(ui_semibold_uses_the_real_bold_face) {
   if (!stack.has_bold()) return;
   st::text::TextRenderer renderer(stack, 1.5f);
   renderer.set_subpixel(true);
-  renderer.set_grid_fit(st::text::GridFitMode::Normal);
   st::app::RendererTextPort port(renderer);
 
   // 直接问端口：SemiBold 会不会走真粗体面。

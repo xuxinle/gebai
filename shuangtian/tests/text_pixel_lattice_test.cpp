@@ -40,7 +40,6 @@ using st::math::Point;
 using st::raster::Canvas;
 using st::text::FontRole;
 using st::text::FontStack;
-using st::text::GridFitMode;
 using st::text::TextRenderer;
 using st::ui::FontWeight;
 
@@ -104,7 +103,6 @@ ST_TEST(text_bitmap_origin_anchors_to_supersample_lattice) {
     const int supersample = std::max(1, static_cast<int>(std::lround(device_scale)));
     TextRenderer renderer(*fixture.stack, device_scale);
     renderer.set_subpixel(false);
-    renderer.set_grid_fit(GridFitMode::Normal);
     int checked = 0;
     for (const char32_t codepoint : st::utf8_decode("霜天三H口国A")) {
       for (const float physical : {13.5f, 16.5f, 20.25f, 20.0f, 21.5f, 22.0f, 31.5f}) {
@@ -146,7 +144,6 @@ ST_TEST(text_embolden_is_disabled_in_all_modes) {
     for (const float device_scale : {1.0f, 1.5f, 2.0f, 3.0f}) {
       TextRenderer renderer(*fixture.stack, device_scale);
       renderer.set_subpixel(lcd);
-      renderer.set_grid_fit(GridFitMode::Normal);
       // 各种半径都不能换出步数（包括过去三档的实际值）。
       for (const float radius : {0.0f, 0.2f, 0.6f, 1.0f, 2.5f, 10.0f, -1.0f}) {
         ST_CHECK(renderer.embolden_steps(radius) == 0);
@@ -189,7 +186,6 @@ ST_TEST(text_bold_uses_a_distinct_face) {
   // 但两者都必须可渲染且**不相等**（相等就说明选了同一面）。
   TextRenderer renderer(*fixture.stack, 1.5f);
   renderer.set_subpixel(false);
-  renderer.set_grid_fit(GridFitMode::Normal);
   const InkStats plain = render_stats(renderer, "霜天概览", 20.25f, 0.0f);
   const auto bold_bitmap = renderer.glyph_bitmap_of(U'霜', 20.25f);
   ST_CHECK(plain.ink > 1.0);
@@ -212,7 +208,6 @@ ST_TEST(text_bold_and_regular_do_not_share_cache_entries) {
   for (const bool lcd : {true, false}) {
     TextRenderer renderer(*fixture.stack, 1.5f);
     renderer.set_subpixel(lcd);
-    renderer.set_grid_fit(GridFitMode::Normal);
     // 整形结果的宽度可以相同（等宽 CJK），但**取到的字体面必须不同**。
     const auto* regular =
         fixture.stack->find_face(U'霜', st::text::FontRole::Proportional, false);
