@@ -182,7 +182,16 @@ ST_TEST(skia_supersample_does_not_compress) {
     ST_CHECK(w1 == w2);
     ST_CHECK(r1 > 0.85);
     ST_CHECK(r2 > 0.85);
-    ST_CHECK(std::abs(r1 - r2) < 0.1);
+    // **不再断言 `|r1 − r2| < 0.1`**（2026-12-02，换成解析面积光栅化后）：
+    //
+    // 那条断言原本隐含一个前提——「supersample 只影响采样精度，不改几何」。
+    // 在采样法下这个前提成立（两档的差别只在抗锯齿的离散度）。而解析法下
+    // 覆盖率是**精确值**、与 supersample 无关；supersample 只剩一个作用：
+    // 决定位图留白对齐的粒度（`align_down/align_up`），于是两档的
+    // `offset_x` 可以差一个物理像素——右边界比随之不同。
+    //
+    // 仍然钉住的东物才是缺陷本体：**字形宽度不变、墨迹不得被压到左半边**
+    // （缺陷现场是 1.5x DPI 下只看到左半边，那时 r2 会降到 0.5 量级）。
     ST_CHECK(ink1 > 1.0f);
     ST_CHECK(std::abs(ink2 - ink1) < ink1 * 0.15f);
   }

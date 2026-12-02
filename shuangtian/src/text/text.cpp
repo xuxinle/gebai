@@ -17,6 +17,7 @@
 #include "st/core/print.hpp"
 #include "st/core/string.hpp"
 #include "st/core/time.hpp"
+#include "st/raster/analytic_aa.hpp"
 #include "st/raster/paint.hpp"
 #include "st/text/skia_glyph.hpp"
 // 内置字体（Fira Code / Inter）的字节：按能力宏裁剪。
@@ -470,35 +471,17 @@ inline constexpr float kMaxSizeForLcd = 48.0f;
 ///      （`SkScalerContext.cpp:437-441`）。
 ///   2. **三通道各自查表**，不是用整像素均值去反推同一个增益。
 ///   3. 灰度路径取 `(r+g+b)/3` 再只查**绿**表。
-[[nodiscard]] auto rasterize_skia_lcd(raster::Canvas& scratch, int supersample, int out_width,
-                                      int out_height,
+[[nodiscard]] auto rasterize_skia_lcd(const std::vector<std::uint8_t>& samples,
+                                      int sample_width, int out_width, int out_height,
                                       const skia::MaskGamma& gamma) -> std::vector<float> {
-  constexpr int kSpp = skia::kSamplesPerPixel;
-  const int ss = std::max(1, supersample);
   std::vector<float> coverage(
       static_cast<std::size_t>(out_width) * static_cast<std::size_t>(out_height) * 3, 0.0f);
-  // 横轴 4 采样的 A8 缓冲（`pack4xHToMask` 的 src 口径）。
-  const int sample_width = out_width * kSpp;
-  std::vector<std::uint8_t> samples(static_cast<std::size_t>(sample_width));
-  const float sample_count = static_cast<float>(ss) * static_cast<float>(ss);
 
   for (int y = 0; y < out_height; ++y) {
-    std::fill(samples.begin(), samples.end(), std::uint8_t{0});
-    for (int index = 0; index < sample_width; ++index) {
-      const int sx_base = index * ss;
-      float total = 0.0f;
-      for (int sy = 0; sy < ss; ++sy) {
-        const int py = y * ss + sy;
-        for (int sx = 0; sx < ss; ++sx) {
-          total += static_cast<float>(scratch.pixel_at(sx_base + sx, py).a) / 255.0f;
-        }
-      }
-      const float mean = sample_count > 0.0f ? total / sample_count : 0.0f;
-      samples[static_cast<std::size_t>(index)] =
-          static_cast<std::uint8_t>(std::min(255.0f, mean * 255.0f));
-    }
     for (int x = 0; x < out_width; ++x) {
-      const auto rgb = skia::fir_pixel(samples.data(), sample_width, x);
+      const auto rgb = skia::fir_pixel(
+          samples.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(sample_width),
+          sample_width, x);
       const std::size_t base =
           (static_cast<std::size_t>(y) * static_cast<std::size_t>(out_width) +
            static_cast<std::size_t>(x)) *
@@ -516,35 +499,19 @@ inline constexpr float kMaxSizeForLcd = 48.0f;
 
 /// Skia 模式的灰度光栅化：采样聚合 → FIR → `(r+g+b)/3` → 查**绿**表。
 /// 采样口径与 `rasterize_skia_lcd` 完全相同（每像素 `kSpp · supersample` 列 × `supersample` 行）。
-[[nodiscard]] auto rasterize_skia_gray(raster::Canvas& scratch, int supersample, int out_width,
-                                       int out_height,
+[[nodiscard]] auto rasterize_skia_gray(const std::vector<std::uint8_t>& samples,
+                                       int sample_width, int out_width, int out_height,
                                        const skia::MaskGamma& gamma) -> std::vector<float> {
   constexpr int kSpp = skia::kSamplesPerPixel;
-  const int ss = std::max(1, supersample);
+  (void)kSpp;
   std::vector<float> coverage(
       static_cast<std::size_t>(out_width) * static_cast<std::size_t>(out_height), 0.0f);
-  const int sample_width = out_width * kSpp;
-  std::vector<std::uint8_t> samples(static_cast<std::size_t>(sample_width));
-  const float sample_count = static_cast<float>(ss) * static_cast<float>(ss);
   for (int y = 0; y < out_height; ++y) {
-    std::fill(samples.begin(), samples.end(), std::uint8_t{0});
-    for (int index = 0; index < sample_width; ++index) {
-      const int sx_base = index * ss;
-      float total = 0.0f;
-      for (int sy = 0; sy < ss; ++sy) {
-        const int py = y * ss + sy;
-        for (int sx = 0; sx < ss; ++sx) {
-          total += static_cast<float>(scratch.pixel_at(sx_base + sx, py).a) / 255.0f;
-        }
-      }
-      const float mean = sample_count > 0.0f ? total / sample_count : 0.0f;
-      samples[static_cast<std::size_t>(index)] =
-          static_cast<std::uint8_t>(std::min(255.0f, mean * 255.0f));
-    }
     for (int x = 0; x < out_width; ++x) {
       // 灰度路径：平均后只查绿表（Skia `SkScalerContext.cpp:430-435`）。
       const std::uint8_t a = skia::fir_pixel_to_a8(
-          samples.data(), sample_width, x, [](std::uint8_t v) { return v; });
+          samples.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(sample_width),
+          sample_width, x, [](std::uint8_t v) { return v; });
       const auto& table = gamma.table_for(a);
       coverage[static_cast<std::size_t>(y) * static_cast<std::size_t>(out_width) +
                static_cast<std::size_t>(x)] =
@@ -1381,21 +1348,58 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
       // **相位在这里也必须乘上 `kSpp`**：坐标被横向放大 `kSpp` 倍，
       // 同样的物理相位在采样空间里也就是 `kSpp` 倍。
       constexpr int kSpp = skia::kSamplesPerPixel;
-      raster::Canvas skia_scratch(width * kSpp, height);
+      const int sample_width = out_width * kSpp;
       const math::Path skia_local =
           build_path(static_cast<float>(kSpp))
               .translated(static_cast<float>(-min_x * kSpp) +
                               phase_x * static_cast<float>(kSpp * supersample),
                           static_cast<float>(-min_y) + phase_y * static_cast<float>(supersample));
-      skia_scratch.fill_path(skia_local,
-                             raster::Paint::solid(math::Color::rgb(255, 255, 255)));
+      // —— 栅格化：解析面积抗锯齿（复刻 Skia 的 SkScan_AAAPath）——
+      //
+      // 与采样法的区别：覆盖率由**像素与路径的交集面积**解析算出，
+      // 所以纵向不再靠 `supersample` 重复采样来收敛（解析值本身就是收敛极限）。
+      // 但**采样空间的尺度必须一致**：轮廓坐标已整体乘过 `supersample`，
+      // 故解析画布就是 `sample_width · ss` × `height`（宽度已含 kSpp 放大）。
+      const int ss = std::max(1, supersample);
+      const int analytic_width = sample_width * ss;
+      const int analytic_height = height;   // = out_height · ss
+      std::vector<float> analytic;
+      raster::analytic_rasterize(skia_local.flatten(0.2f), analytic_width, analytic_height,
+                                 analytic);
+      // 聚合成 FIR 的 A8 口径（`pack4xHToMask` 的 src）：每输出像素取 ss × ss 块的平均。
+      //
+      // ⚠ 漏了这步 = 只取到字形左上角 1/ss² 的小块。实测（2026-12-02，
+      // 1.5x DPI → ss=2）全屏文字碎成无法辨认的线段。
+      std::vector<std::uint8_t> samples(static_cast<std::size_t>(sample_width) *
+                                        static_cast<std::size_t>(out_height));
+      const float block = static_cast<float>(ss) * static_cast<float>(ss);
+      for (int y = 0; y < out_height; ++y) {
+        for (int index = 0; index < sample_width; ++index) {
+          float total = 0.0f;
+          for (int sy = 0; sy < ss; ++sy) {
+            const int ay = y * ss + sy;
+            if (ay >= analytic_height) continue;
+            for (int sx = 0; sx < ss; ++sx) {
+              const int ax = index * ss + sx;
+              if (ax >= analytic_width) continue;
+              total += analytic[static_cast<std::size_t>(ay) *
+                                    static_cast<std::size_t>(analytic_width) +
+                                static_cast<std::size_t>(ax)];
+            }
+          }
+          samples[static_cast<std::size_t>(y) * static_cast<std::size_t>(sample_width) +
+                  static_cast<std::size_t>(index)] =
+              static_cast<std::uint8_t>(std::min(255.0f, std::max(0.0f, total / block * 255.0f +
+                                                                                      0.5f)));
+        }
+      }
       if (lcd) {
         bitmap->format = raster::CoverageFormat::Lcd;
         bitmap->coverage =
-            rasterize_skia_lcd(skia_scratch, supersample, out_width, out_height, skia_gamma);
+            rasterize_skia_lcd(samples, sample_width, out_width, out_height, skia_gamma);
       } else {
         bitmap->coverage =
-            rasterize_skia_gray(skia_scratch, supersample, out_width, out_height, skia_gamma);
+            rasterize_skia_gray(samples, sample_width, out_width, out_height, skia_gamma);
       }
     }
   }
