@@ -21,7 +21,7 @@
   bw        墨迹包围盒宽高（几何未被画歪的直接判据）
 
 用法：
-  python tools/dw_ab_diff.py <dir> [--theme light|dark] [--ref natural|gdi|gray]
+  python tools/dw_ab_diff.py <dir> [--st-theme light|dark] [--ref natural|gdi|gray]
                               [--class filter] [--csv out.csv]
 """
 import argparse
@@ -118,7 +118,7 @@ def metrics(t, rgb, y0, y1, suffix=True):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("dir", nargs="?", default=str(DWAB))
-    ap.add_argument("--theme", default="light")
+    ap.add_argument("--st-theme", default="light")
     ap.add_argument("--ref", default="natural", choices=["natural", "gdi", "gray"])
     ap.add_argument("--class", dest="cls", default=None)
     ap.add_argument("--stfile", default=None, help="霜天侧图片文件名（默认 st-<theme>.png）")

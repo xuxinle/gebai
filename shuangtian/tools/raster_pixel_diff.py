@@ -25,8 +25,8 @@ def capture(exe: str, png: str) -> bool:
     os.makedirs(os.path.dirname(png) or ".", exist_ok=True)
     if os.path.exists(png):
         os.remove(png)
-    proc = subprocess.Popen([exe, "--headless", "--control-port", "0",
-                             "--control-file", ctl, "--renderer", "software"],
+    proc = subprocess.Popen([exe, "--st-headless", "--st-control-port", "0",
+                             "--st-control-file", ctl, "--st-renderer", "software"],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         info = {}

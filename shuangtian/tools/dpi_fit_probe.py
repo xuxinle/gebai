@@ -45,9 +45,9 @@ def probe(scale, work):
     ctl = shots / 'ctl.json'
     logf = open(shots / 'log.txt', 'wb')
     proc = subprocess.Popen(
-        [str(BIN), '--headless', '--scale', str(scale),
+        [str(BIN), '--st-headless', '--st-scale', str(scale),
          '--work-area', f'{work[0]}x{work[1]}',
-         '--control-port', '0', '--control-file', str(ctl), '--shots', str(shots),
+         '--st-control-port', '0', '--st-control-file', str(ctl), '--st-shots', str(shots),
          '--workspace', str(ROOT)],
         stdout=logf, stderr=subprocess.STDOUT)
     client = None

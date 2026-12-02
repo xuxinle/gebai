@@ -28,7 +28,7 @@ def one_run(tag: str, samples: int = 10) -> list[float]:
     control = WORK / f"control-{tag}.json"
     control.unlink(missing_ok=True)
     proc = subprocess.Popen(
-        [str(BIN), "--headless", "--control-port", "0", "--control-file", str(control)],
+        [str(BIN), "--st-headless", "--st-control-port", "0", "--st-control-file", str(control)],
         cwd=str(BIN.parent),
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,

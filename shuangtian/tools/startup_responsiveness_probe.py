@@ -93,7 +93,7 @@ def main() -> int:
 
     samples: list[tuple[float, float, bool]] = []
     t0 = time.time()
-    proc = subprocess.Popen([str(exe), "--control-file", str(ctl), "--frames", "3"],
+    proc = subprocess.Popen([str(exe), "--st-control-file", str(ctl), "--st-frames", "3"],
                             cwd=str(ROOT))
     try:
         hwnd = None

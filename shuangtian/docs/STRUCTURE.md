@@ -57,7 +57,7 @@ xml / test / edit / lsp / pkg，共 9 个（详见 `AS_LIBRARY.md`）。
    而那套语义与 `Element` 的 `type()` / 属性表强耦合。抽掉之后，
    `control` 只能操作"某种抽象节点"，而智能体需要的是**这个应用里这个按钮**。
 
-3. **`ScriptHost` / `dsl` 是 UI 侧的执行入口**。控制通道的 `script` 方法（`--enable-script`）
+3. **`ScriptHost` / `dsl` 是 UI 侧的执行入口**。控制通道的 `script` 方法（`--st-enable-script`）
    直接调 UI 的脚本宿主。这不是依赖错误，是**功能本身跨层**。
 
 **结论**：这不是"分类错误"，是真实的能力需求。要让 `control` 独立，

@@ -2766,7 +2766,7 @@ struct ExhibitSlot {
   };
 
   // Terminal：行模式静态输出 + 按钮注入/清屏（行模式不需要每帧 pump）。
-  terminal_ptr->append("$ stpm run gallery --headless");
+  terminal_ptr->append("$ stpm run gallery --st-headless");
   terminal_ptr->append("[就绪] 行模式静态回显（无 PTY；真终端见 gbcode Ctrl+`）");
   terminal_ptr->append("[提示] 点「注入一条命令回显」看 append；「清屏」走 clear()");
   const auto refresh_terminal_state = [terminal_ptr, terminal_state_ptr]() {

@@ -81,7 +81,7 @@ def one_run(rounds: int = 3, cold: bool = False) -> dict:
         t0 = time.perf_counter()
         with log.open("wb") as err:
             process = subprocess.Popen(
-                [str(exe), "--control-port", "0", "--control-file", str(control)],
+                [str(exe), "--st-control-port", "0", "--st-control-file", str(control)],
                 cwd=str(ROOT),
                 stdout=subprocess.DEVNULL,
                 stderr=err,

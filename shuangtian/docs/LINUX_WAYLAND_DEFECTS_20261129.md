@@ -14,7 +14,7 @@
 | # | 缺陷 | 症状 | 影响面 |
 |---|---|---|---|
 | 1 | `st` 自举在 Linux 上编不过 | `git pull` 后**任何** `st` 命令都失败 | 全仓（开发入口） |
-| 2 | CLI 不认 `--backend=x11` | 验证工具全线「未知参数」退出 | 文档 + 4 个验证工具 |
+| 2 | CLI 不认 `--st-backend=x11` | 验证工具全线「未知参数」退出 | 文档 + 4 个验证工具 |
 | 3 | 缺 `set_buffer_scale` | 2× 屏上界面被合成器**再放大一倍** | 所有 HiDPI 用户 |
 | 4 | `set_window_geometry` 用物理坐标 | 窗口被合成器强制顶成工作区整屏 | 所有 Wayland 应用 |
 | 5 | 建窗未锁定尺寸 | 合成器把窗口填满工作区 | 固定尺寸应用（相期/格斗） |
@@ -51,22 +51,22 @@ src/core/platform_instance.cpp:210: error: ignoring return value of
 
 ## 2. 命令行方言：`--name=value` 不是可选装饰
 
-README 的启动示例、`tools/x11_win_check.py` 的启动命令行都写 `--backend=x11`，
-而解析器只认 `--backend x11`。于是：
+README 的启动示例、`tools/x11_win_check.py` 的启动命令行都写 `--st-backend=x11`，
+而解析器只认 `--st-backend x11`。于是：
 
 ```
-gallery: invalid: 未知参数: --backend=x11（--help 查看用法）
+gallery: invalid: 未知参数: --st-backend=x11（--st-help 查看用法）
 ```
 
 外部驱动方的症状是「**应用起不来、等不到控制通道就绪**」——看上去像 Linux 适配坏了，
 实际是命令行方言不兼容。这也是为什么本轮的验证工具**一开始全是红的**。
 
 修法：解析层统一拆 `--name=value`（GNU 长选项惯例），两种写法走同一条解析路径；
-并对「不带值的开关写成 `--x=v`」明确报错（`--headless=0` 若静默当开关，
+并对「不带值的开关写成 `--x=v`」明确报错（`--st-headless=0` 若静默当开关，
 用户以为关掉了无头）。
 
 由 6 条新用例守住（`tests/app_cli_test.cpp`），含一条反面：
-**内联值里带 `--` 不得被当成下一个开关**（`--title=--width` 里 `--width` 是标题）。
+**内联值里带 `--` 不得被当成下一个开关**（`--st-title=--st-width` 里 `--st-width` 是标题）。
 
 ## 3. Wayland：`set_buffer_scale` 从未被调用（最严重）
 
@@ -161,8 +161,8 @@ void toplevel_configure_bounds(void* /*data*/, ..., std::int32_t /*width*/, ...)
 
 | 请求 | 实际得到 |
 |---|---|
-| `--width 900 --height 600` | 828×552 |
-| `--width 1280 --height 720` | 1178×662 |
+| `--st-width 900 --st-height 600` | 828×552 |
+| `--st-width 1280 --st-height 720` | 1178×662 |
 
 危害不在真窗口（真后端读真实工作区，口径正确），而在**所有无头验证**：
 截图尺寸永远不等于请求尺寸，于是"无头与真窗口逐像素一致"这条核心承诺
@@ -215,7 +215,7 @@ elif abs(logical_w - win_w) > 2:   # 2× 屏上恒成立
 ### 8.4 附带：`fill_work_area` 没有命令行入口
 
 验证工具想要一个"我说多大就多大"的窗口，但 `fill_work_area` 只能各应用自己写死。
-补通用开关 `--fill-work-area on|off`（白名单校验，拼错报错）。
+补通用开关 `--st-fill-work-area on|off`（白名单校验，拼错报错）。
 
 ## 8A. 运行时 DPI 切换（用户报告 ⇒ **分两轮才修对**）
 
@@ -441,7 +441,7 @@ return 1.0f;      // ← 从 2.0 绕回 **1.0**
 
 这一句直接指出了我方法论上的根本错误：
 
-> 我所有验证都写着 `--backend wayland --width 800 --height 500 --fill-work-area off`。
+> 我所有验证都写着 `--st-backend wayland --st-width 800 --st-height 500 --st-fill-work-area off`。
 > **而用户是直接 `./gallery`。** 那是两条完全不同的代码路径。
 
 ### 8D.1 缺陷一：默认选中 X11（而 Xwayland 报的屏幕是假的）
@@ -488,7 +488,7 @@ DisplayWidthMM 也被同比膨胀: 真实 508×285 → 报 812×457
 | 先 `set_min/max(0,0)` 解除再设 | 仍 1280×720 |
 | 只抬 `set_min_size(1351,765)` | 仍 1280×720（只保证不小于，不主动放大）|
 
-**关键对照实验**：`./gallery --width 1469 --height 832` → configure **就是 1469×832**。
+**关键对照实验**：`./gallery --st-width 1469 --st-height 832` → configure **就是 1469×832**。
 于是结论明确：GNOME **接受建窗时声明的尺寸**，只是**一旦锁成某个值就不再接受扩大**。
 
 正确修法（三处小改，合起来才成立）：
@@ -502,7 +502,7 @@ DisplayWidthMM 也被同比膨胀: 真实 508×285 → 报 812×457
 
 ### 8D.3 验证工具：`tools/linux_default_launch_check.py`
 
-核心是**零参数启动**（不加任何 `--backend/--width/--height`），因为那才是用户的路径。
+核心是**零参数启动**（不加任何 `--st-backend/--st-width/--st-height`），因为那才是用户的路径。
 判据里最关键两条：
 
 - **窗口物理尺寸不得超过真实屏幕**（原来最刺眼的错：2938 > 1920）；
@@ -525,14 +525,14 @@ DisplayWidthMM 也被同比膨胀: 真实 508×285 → 报 812×457
 这一轮我一共发了三个 commit（§8B、§8C、§8D），后两个都是因为
 **我的验证方式与用户的启动方式不同**。
 
-`--backend wayland --width 800 --height 500 --fill-work-area off`
+`--st-backend wayland --st-width 800 --st-height 500 --st-fill-work-area off`
 这串参数把三个缺陷同时绕开了：
 
 | 参数 | 绕开的缺陷 |
 |---|---|
-| `--backend wayland` | probe_backend 选了 x11（§8D.1） |
-| `--width 800 --height 500` | 默认 1280×720 写死（§8D.2） |
-| `--fill-work-area off` | 铺开工作区的整条路径（§8D.2） |
+| `--st-backend wayland` | probe_backend 选了 x11（§8D.1） |
+| `--st-width 800 --st-height 500` | 默认 1280×720 写死（§8D.2） |
+| `--st-fill-work-area off` | 铺开工作区的整条路径（§8D.2） |
 
 以后凡是“启动观感”类问题，**第一个要跑的就是零参数启动**。
 这条已固化成 `tools/linux_default_launch_check.py`。

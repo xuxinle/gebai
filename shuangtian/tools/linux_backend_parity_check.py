@@ -39,7 +39,7 @@ DPI 按钮 / 运行时 DPI / 默认启动）。但"**Linux 后端和 Win32 后�
 ## 用法
 
     python3 tools/linux_backend_parity_check.py                 # x11 + wayland 都验
-    python3 tools/linux_backend_parity_check.py --backend x11
+    python3 tools/linux_backend_parity_check.py --st-backend x11
     python3 tools/linux_backend_parity_check.py --expect-scale 2.0   # 强制指定缩放
 
 退出码：0 通过 / 1 失败 / 2 环境不满足无法判定（会说明原因）。
@@ -77,8 +77,8 @@ class Probe:
         self.log_path = OUT_DIR / f"parity-{tag}.log"
         self._log = open(self.log_path, "wb")  # noqa: SIM115
         self.proc = subprocess.Popen(
-            [str(exe), "--backend", backend, "--no-splash", "--fill-work-area", "off",
-             "--control-port", "0", "--control-file", str(self.control), "--ms", "180000",
+            [str(exe), "--st-backend", backend, "--st-no-splash", "--st-fill-work-area", "off",
+             "--st-control-port", "0", "--st-control-file", str(self.control), "--st-ms", "180000",
              *extra],
             stdout=self._log, stderr=subprocess.STDOUT, start_new_session=True)
         self.port = 0
@@ -147,7 +147,7 @@ def check_dpi_two_paths(backend: str, exe: pathlib.Path, checks: list[str],
       - **不叠加**（应用已选档）：系统缩放变化不改变 device_scale。
     """
     tag = f"dpi-{backend}"
-    probe = Probe(exe, backend, tag, ["--width", "800", "--height", "500"])
+    probe = Probe(exe, backend, tag, ["--st-width", "800", "--st-height", "500"])
     try:
         if not probe.port:
             failures.append(f"[{backend}] DPI 检查：控制通道未就绪")
@@ -290,7 +290,7 @@ def check_pointer_mapping(backend: str, exe: pathlib.Path, expect_scale: float,
       - Wayland 上页内缩放后仍恒等 → surface 800 应当映射成 640。
     """
     tag = f"ptr-{backend}"
-    probe = Probe(exe, backend, tag, ["--width", "800", "--height", "500"])
+    probe = Probe(exe, backend, tag, ["--st-width", "800", "--st-height", "500"])
     try:
         if not probe.port:
             failures.append(f"[{backend}] 指针换算：控制通道未就绪")
@@ -365,7 +365,7 @@ def check_capability_surface(backend: str, exe: pathlib.Path, checks: list[str],
                              failures: list[str]) -> None:
     """判据 3/4：启动期能力真生效 + 窗口控制动作**如实**（成功或明确 Unsupported）。"""
     tag = f"cap-{backend}"
-    probe = Probe(exe, backend, tag, ["--width", "800", "--height", "500"])
+    probe = Probe(exe, backend, tag, ["--st-width", "800", "--st-height", "500"])
     try:
         if not probe.port:
             failures.append(f"[{backend}] 能力面：控制通道未就绪")
@@ -432,7 +432,7 @@ def check_backend(backend: str, exe: pathlib.Path, expect_scale: float,
 def main() -> int:
     parser = argparse.ArgumentParser(description="Linux 后端 vs Win32 契约对齐检查")
     parser.add_argument("--exe", default=str(DEFAULT_EXE))
-    parser.add_argument("--backend", choices=["x11", "wayland", "both"], default="both")
+    parser.add_argument("--st-backend", choices=["x11", "wayland", "both"], default="both")
     parser.add_argument("--expect-scale", type=float, default=0.0,
                         help="强制按该缩放做换算断言（0 = 用应用实测值）")
     args = parser.parse_args()

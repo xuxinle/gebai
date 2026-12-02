@@ -18,7 +18,7 @@
 
 用法：
   python tools/live_resize_probe.py --exe build/dev/bin/gallery.exe --label baseline
-  python tools/live_resize_probe.py --exe build/dev/bin/gallery.exe --renderer software
+  python tools/live_resize_probe.py --exe build/dev/bin/gallery.exe --st-renderer software
 """
 
 from __future__ import annotations
@@ -247,11 +247,11 @@ def run(args) -> int:
     control = OUT_DIR / f"ctl-{args.label}.json"
     if control.exists():
         control.unlink()
-    command = [str(exe), "--control-file", str(control), "--theme", args.theme]
+    command = [str(exe), "--st-control-file", str(control), "--st-theme", args.theme]
     if args.renderer:
-        command += ["--renderer", args.renderer]
+        command += ["--st-renderer", args.renderer]
     if args.scale:
-        command += ["--scale", str(args.scale)]
+        command += ["--st-scale", str(args.scale)]
     print(f"启动：{' '.join(command)}", flush=True)
     proc = subprocess.Popen(command, cwd=str(ROOT))
 
@@ -406,9 +406,9 @@ def main() -> int:
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--exe", default=str(DEFAULT_EXE))
-    parser.add_argument("--renderer", default="")
-    parser.add_argument("--scale", default="")
-    parser.add_argument("--theme", default="light")
+    parser.add_argument("--st-renderer", default="")
+    parser.add_argument("--st-scale", default="")
+    parser.add_argument("--st-theme", default="light")
     parser.add_argument("--steps", type=int, default=30)
     parser.add_argument("--delta", type=int, default=240)
     parser.add_argument("--mid-at", type=float, default=0.6)

@@ -7,7 +7,7 @@
 //   浅底 bg #E8E8EE / text #141418 / primary #4655D8 / danger #D13B40
 //   深底 bg #0A0F1A / text #F2F2F5 / primary #8B9AFF
 //
-// 用法：dw_ab_colors_probe <outdir> [--scale 1.0] [--lcd]
+// 用法：dw_ab_colors_probe <outdir> [--st-scale 1.0] [--lcd]
 #include "text_ab_common.hpp"
 
 #include "st/core/log.hpp"
@@ -57,7 +57,7 @@ auto main(int argc, char** argv) -> int {
   for (int i = 2; i < argc; ++i) {
     const std::string a = argv[i];
     if (a == "--lcd") lcd = true;
-    else if (a.rfind("--scale=", 0) == 0) scale = std::stof(a.substr(8));
+    else if (a.rfind("--st-scale=", 0) == 0) scale = std::stof(a.substr(8));
   }
 
   auto stack = st::text::FontStack::system_default();

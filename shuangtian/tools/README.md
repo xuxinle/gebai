@@ -72,7 +72,7 @@
 | `st_visual_check.py` | 视觉树与截图核对 |
 | `st_project_check.py` | 独立工程结构检查 |
 | `st_win_check.py` | Windows 后端专项检查 |
-| `title_bar_probe.py` | **窗框无头探针**：`#titlebar` 类型/属性面/无窗口时动作**如实拒绝**（自动退出的 `--frames` 形态，不依赖 quit 路径） |
+| `title_bar_probe.py` | **窗框无头探针**：`#titlebar` 类型/属性面/无窗口时动作**如实拒绝**（自动退出的 `--st-frames` 形态，不依赖 quit 路径） |
 | `title_bar_win_check.py` | **窗框真窗口检查**：去装饰建窗（无 `WS_CAPTION`）、保留 `WS_THICKFRAME`、**客户区 == 窗口矩形**、最大化 == 工作区、三动作生效、`--decorations` 对照——用 Win32 API 读真实窗口矩形/样式（无需 X 服务器） |
 | `gallery_titlebar_shot.py` | 窗框巡检卡取证截图（切到组件页 + 滚轮滑到卡片再截） |
 | `gallery_frame_shot.py` | **示例换壳取证**：gallery 的 `WindowFrame` 几何自检（标题栏/品牌/三控件/内容槽）+ 整窗截图（应用自行退出，不依赖 quit 路径） |
@@ -133,10 +133,10 @@
 | 维度 | 统一后 |
 |---|---|
 | 入口 | `auto main(int argc, char** argv) -> int` + `options::from(argc, argv)` |
-| 参数 | `options`：具名取值 + 越界安全；`--help` / `--json` 自动支持 |
+| 参数 | `options`：具名取值 + 越界安全；`--st-help` / `--json` 自动支持 |
 | 结论 | `result` + `check`：一个探针可报多条，便于定位是哪一条不过 |
 | 退出码 | `0` 合格 / `1` 不合格 / `77` 条件不具备（跳过）/ `2` 参数错 |
-| 帮助 | `--help` 由 `spec` 生成，取代手写用法段落 |
+| 帮助 | `--st-help` 由 `spec` 生成，取代手写用法段落 |
 
 **关键口径：`skip` 不是 `ok`。** 探针经常“条件不具备”（缺字体、非真窗口）。
 把这种情形报成退出码 0，会让 CI 把「本机没字体」当成「量规合格」——正是本仓反复出现的假绿形态。
@@ -228,6 +228,6 @@ py -3 tools/harness_probes.py --dry-run     # 只报会改什么
 py -3 tools/harness_probes.py --apply       # 全部可机械改造的
 ```
 
-它只改**外壳**（入口签名、`--help`/`--json`、条件不具备→skip、结尾交退出码），
+它只改**外壳**（入口签名、`--st-help`/`--json`、条件不具备→skip、结尾交退出码），
 **不改任何测量语句与阈值**——“合格线”需要人读注释决定，脚本猜错会静默改变量规含义。
 所以改造后 `spec.criterion` 留空，由人补。

@@ -19,8 +19,8 @@ ctl = f"{SHOTS}/seq-{app}-control.json"
 if os.path.exists(ctl):
     os.remove(ctl)
 log = open(f"{SHOTS}/seq-{app}.log", "wb")
-subprocess.Popen([f"{ROOT}/build/{PROFILE}/bin/{app}", "--headless", "--control-port", "0",
-                  "--control-file", ctl, "--shots", SHOTS],
+subprocess.Popen([f"{ROOT}/build/{PROFILE}/bin/{app}", "--st-headless", "--st-control-port", "0",
+                  "--st-control-file", ctl, "--st-shots", SHOTS],
                  stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True)
 port = None
 TOKEN = ""  # 鉴权 token（控制文件读出；hello 必须携带）

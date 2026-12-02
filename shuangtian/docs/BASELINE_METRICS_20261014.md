@@ -113,11 +113,11 @@ gallery（20+ 页全组件）实测几乎同值（183 vs 184 MB，Windows）。
 ```bash
 # 内存/线程采样（Linux /proc；Windows 侧请用 ProcessStartInfo 读 WorkingSet64）
 python3 tools/mem_sample.py --exe build/dev/bin/gallery --hold 5 -- \
-    --headless --control-port 0 --frames 100000 --renderer software
+    --st-headless --st-control-port 0 --st-frames 100000 --st-renderer software
 
 # 内存预算低档
 ST_MEM_BUDGET=low python3 tools/mem_sample.py --exe build/dev/bin/gallery --hold 4 -- \
-    --headless --control-port 0 --frames 100000 --renderer software
+    --st-headless --st-control-port 0 --st-frames 100000 --st-renderer software
 
 # 产物分离前后
 ls -l build/dev/bin/gallery build/dev/bin/gallery.debug

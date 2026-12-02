@@ -134,7 +134,7 @@ def main() -> int:
         f.write(open(slice_json, encoding="utf-8").read())
     try:
         r = subprocess.run(
-            [CAIYUN, "--headless", "--script", same_dir, "--render", slice_mp4],
+            [CAIYUN, "--st-headless", "--script", same_dir, "--render", slice_mp4],
             cwd=ROOT, env=env, capture_output=True, text=True, errors="replace", timeout=300,
         )
         if not os.path.exists(slice_mp4) or os.path.getsize(slice_mp4) < 1000:

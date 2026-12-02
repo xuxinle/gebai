@@ -283,7 +283,7 @@ def run_case(exe: pathlib.Path, decorations: bool, label: str) -> None:
     ctl = OUT_DIR / f"ctl-{label}.json"
     if ctl.exists():
         ctl.unlink()
-    args = [str(exe), "--control-file", str(ctl), "--frames", "0"]
+    args = [str(exe), "--st-control-file", str(ctl), "--st-frames", "0"]
     if decorations:
         args.append("--decorations")
     print(f"\n=== {label}（decorations={decorations}）===", flush=True)

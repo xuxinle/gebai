@@ -123,7 +123,7 @@ struct Options {
       ++index;
       return std::string_view{argv[index]};
     };
-    if (argument == "--help" || argument == "-h") {
+    if (argument == "--st-help" || argument == "-h") {
       options.show_help = true;
     } else if (argument == "--schema") {
       options.schema = true;
@@ -569,7 +569,7 @@ auto run(int argc, char** argv) -> int {
   const auto parsed = parse(argc, argv);
   if (!parsed.has_value()) {
     std::fprintf(stderr, "%s\n",
-                 "参数错误（--help 查看用法）");
+                 "参数错误（--st-help 查看用法）");
     return 2;
   }
   const Options& options = *parsed;

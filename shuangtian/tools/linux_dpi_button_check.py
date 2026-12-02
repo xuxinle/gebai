@@ -36,7 +36,7 @@
 ## 用法
 
     python3 tools/linux_dpi_button_check.py                 # 两端都验
-    python3 tools/linux_dpi_button_check.py --backend x11
+    python3 tools/linux_dpi_button_check.py --st-backend x11
     python3 tools/linux_dpi_button_check.py --keep-shots    # 保留截图供人工复核
 
 退出码 0 = 全部通过。非 Linux 直接跳过（退出 0）。
@@ -151,9 +151,9 @@ def check_backend(backend: str, exe: pathlib.Path, steps: int,
     # 固定小窗口 + 不铺开：判据要能直接算出期望物理尺寸，且窗口必须装得下整个界面。
     logical_w, logical_h = 800, 500
     proc = subprocess.Popen(
-        [str(exe), "--backend", backend, "--no-splash",
-         "--width", str(logical_w), "--height", str(logical_h), "--fill-work-area", "off",
-         "--control-port", "0", "--control-file", str(control), "--ms", "180000"],
+        [str(exe), "--st-backend", backend, "--st-no-splash",
+         "--st-width", str(logical_w), "--st-height", str(logical_h), "--st-fill-work-area", "off",
+         "--st-control-port", "0", "--st-control-file", str(control), "--st-ms", "180000"],
         stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     try:
         info: dict = {}
@@ -306,7 +306,7 @@ def check_backend(backend: str, exe: pathlib.Path, steps: int,
 def main() -> int:
     parser = argparse.ArgumentParser(description="应用内 DPI 按钮验证")
     parser.add_argument("--exe", default=str(DEFAULT_EXE))
-    parser.add_argument("--backend", choices=["x11", "wayland", "both"], default="both")
+    parser.add_argument("--st-backend", choices=["x11", "wayland", "both"], default="both")
     parser.add_argument("--steps", type=int, default=2,
                         help="点几次按钮（默认 2：1.0→1.5→2.0）")
     parser.add_argument("--keep-shots", action="store_true", help="保留截图（默认也保留，此开关仅为显式确认）")

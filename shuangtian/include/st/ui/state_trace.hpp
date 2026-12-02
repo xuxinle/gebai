@@ -7,7 +7,7 @@
 ///
 /// 用法：
 /// ```
-/// ST_TRACE_STATE=1 ./build/dev/bin/gbcode --headless ...
+/// ST_TRACE_STATE=1 ./build/dev/bin/gbcode --st-headless ...
 /// ```
 /// 崩溃时 stderr 会自动附带最近 64 次写入；也可主动调 `st::ui::trace::snapshot()`。
 ///

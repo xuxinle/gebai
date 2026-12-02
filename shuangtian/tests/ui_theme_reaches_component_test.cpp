@@ -13,7 +13,7 @@
 /// 而 `UiRoot::set_theme` 是 `theme_ = std::move(theme); mark_dirty_all();`
 /// ——**同一地址、内容变了**。指针比较恒等，于是切主题后：
 ///
-/// - `theme_base_font_` 永远停在第一次套用的值 → `--ui-font-scale` 对编辑器无效；
+/// - `theme_base_font_` 永远停在第一次套用的值 → `--st-ui-font-scale` 对编辑器无效；
 /// - 亮/暗切换时编辑区的语法配色仍读实时 `theme`（这条侥幸没事），
 ///   但字号、`style_.background` 等落下来的值全部过期。
 ///

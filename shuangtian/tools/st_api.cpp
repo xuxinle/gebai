@@ -15,7 +15,7 @@
 //   st_api --example       # 只输出起步脚本
 //   st_api --scopes        # 只列各层名字（快速查"有哪些 scope"）
 //   st_api --shape <名字>  # 这个形状的 size 怎么写（最高频的问题）
-//   st_api --theme         # 主题令牌清单（自定主题/控制通道共用的名字表）
+//   st_api --st-theme         # 主题令牌清单（自定主题/控制通道共用的名字表）
 //   st_api --check <文件>  # 校验并自检一份场景脚本（**写完后自查**）
 //   st_api --normalize <文件>  # 读入再重新写出（看引擎"理解成了什么"）
 #include <cstdio>
@@ -59,9 +59,9 @@ int main(int argc, char** argv) {
       normalize_path = argv[++i];
     } else if (arg == "--shape" && i + 1 < argc) {
       shape_query = argv[++i];
-    } else if (arg == "--theme") {
+    } else if (arg == "--st-theme") {
       theme_only = true;
-    } else if (arg == "--help" || arg == "-h") {
+    } else if (arg == "--st-help" || arg == "-h") {
       std::printf(
           "用法: st_api [选项]\n"
           "  无参数      输出完整能力清单（JSON，缩进）\n"
@@ -69,7 +69,7 @@ int main(int argc, char** argv) {
           "  --example   只输出最小可运行脚本（--format xml 出 XML 形态）\n"
           "  --scopes    只列各层名字（objects[] / animation.tracks[] ...）\n"
           "  --shape <n> 某个形状的 size 怎么写（含义/示例/旧写法换算）\n"
-          "  --theme     主题令牌清单（颜色 + 尺寸）\n"
+          "  --st-theme     主题令牌清单（颜色 + 尺寸）\n"
           "  --format <xml|json>  强制指定形态（check/normalize 缺省按内容识别）\n"
           "  --check <f>      校验场景脚本并输出自检摘要（退出码非 0 = 有问题）\n"
           "  --normalize <f>  读入后重新写出，XML 进 XML 出（看引擎理解成了什么）\n");

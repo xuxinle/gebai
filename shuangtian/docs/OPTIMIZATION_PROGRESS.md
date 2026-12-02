@@ -110,5 +110,5 @@ cd /workspace/gebai/shuangtian
 ./build/bin/st test lint             # 18 个 lint 用例（L8/L14 回归）
 ./build/bin/st test dsl_registry     # 4 个注册表一致性用例（P3 护栏）
 ./build/bin/st test capabilities_list_matches_implemented_methods   # 能力清单漂移护栏
-./build/bin/st build gallery --profile dev && ./build/dev/bin/gallery --headless --frames 3 --control-port 0
+./build/bin/st build gallery --profile dev && ./build/dev/bin/gallery --st-headless --st-frames 3 --st-control-port 0
 ```

@@ -16,7 +16,7 @@
 
 ## 用法
 
-    python3 tools/cefu_graph_e2e.py [--exe <路径>] [--shots <目录>] [--keep]
+    python3 tools/cefu_graph_e2e.py [--exe <路径>] [--st-shots <目录>] [--keep]
 
 退出码 0 = 全部断言通过。
 """
@@ -226,7 +226,7 @@ def png_unique_colors(path: Path, target_samples: int = 20000) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description="册府知识图谱 e2e 核验")
     parser.add_argument("--exe", default=str(DEFAULT_EXE))
-    parser.add_argument("--shots", default="", help="截图目录（缺省临时目录）")
+    parser.add_argument("--st-shots", default="", help="截图目录（缺省临时目录）")
     parser.add_argument("--keep", action="store_true", help="保留临时数据目录（排查用）")
     parser.add_argument("--seed-entries", type=int, default=0,
                         help="先用 put 灌入 N 条示例词条（0 = 用内置种子）")
@@ -247,8 +247,8 @@ def main() -> int:
     print(f"截图目录：{shots}")
 
     proc = subprocess.Popen(  # noqa: S603 —— 被测程序是仓内构建产物
-        [str(exe), "--db", str(db_path), "--control-port", "0",
-         "--control-file", str(ctl_path), "--shots", str(shots)],
+        [str(exe), "--db", str(db_path), "--st-control-port", "0",
+         "--st-control-file", str(ctl_path), "--st-shots", str(shots)],
         cwd=str(ROOT / "apps" / "cefu"),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -350,7 +350,7 @@ def main() -> int:
         #
         # ⚠ `capture` 的落盘路径有**白名单**（截图是「让应用进程写文件」的原语，
         #   不限路径 = 本地越权写）。白名单含应用自己的 shots 目录与系统临时目录——
-        #   所以这里必须用 `--shots` 那个目录并 **resolve 成绝对路径**。
+        #   所以这里必须用 `--st-shots` 那个目录并 **resolve 成绝对路径**。
         #   白名单比较按**路径身份**（大小写不敏感 + 长名展开），所以短名/长名不会互误。
         capture = control.call("capture", {"encode": "file", "path": str(shot_path)})
         ok_capture = bool(capture.get("ok", False))

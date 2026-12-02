@@ -78,7 +78,7 @@ def main() -> int:
 
     merged_env = {**os.environ, **env}
     process = subprocess.Popen(
-        [str(exe), "--headless", "--control-port", "0", "--control-file", str(control)],
+        [str(exe), "--st-headless", "--st-control-port", "0", "--st-control-file", str(control)],
         cwd=str(exe.parent),
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,

@@ -58,7 +58,7 @@ def main() -> int:
     results = []
     for theme, dark_flag in (("light", False), ("dark", True)):
         for gray in (True, False):
-            args = [str(PROBE), str(D), f"--scale={scale}"]
+            args = [str(PROBE), str(D), f"--st-scale={scale}"]
             if dark_flag:
                 args.append("--dark")
             if gray:

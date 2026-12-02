@@ -21,8 +21,8 @@
 // 渲染参数（gamma/增强对比/ClearType 强度/像素几何）取**系统当前调校**
 // （CreateRenderingParams —— 用户 ClearType 设置，与真实桌面一致）。
 //
-// 用法：dwrite_ref.exe <rows.tsv> <outdir> [--scale 1.5] [--mode all|natural|gdi|gray]
-//                       [--theme light|dark] [--w 640] [--h 504.6]
+// 用法：dwrite_ref.exe <rows.tsv> <outdir> [--st-scale 1.5] [--mode all|natural|gdi|gray]
+//                       [--st-theme light|dark] [--w 640] [--h 504.6]
 // TSV 列：label\tsize\ttop\tmono\tbold\ttext（UTF-8，由 tools/gen_dw_ab.py 生成）
 #define INITGUID
 #include <d2d1.h>
@@ -106,8 +106,8 @@ static bool write_ppm(const char* path, const unsigned char* rgb, int w, int h) 
 
 int main(int argc, char** argv) {
   if (argc < 3) {
-    std::printf("usage: dwrite_ref <rows.tsv> <outdir> [--scale 1.5] [--mode all] "
-                "[--theme light] [--w 640] [--h 504.6]\n");
+    std::printf("usage: dwrite_ref <rows.tsv> <outdir> [--st-scale 1.5] [--mode all] "
+                "[--st-theme light] [--w 640] [--h 504.6]\n");
     return 1;
   }
   const char* rows_path = argv[1];
@@ -119,9 +119,9 @@ int main(int argc, char** argv) {
   float logical_h = 504.6f;
   for (int i = 3; i < argc; ++i) {
     const std::string a = argv[i];
-    if (a == "--scale" && i + 1 < argc) scale = (float)::atof(argv[++i]);
+    if (a == "--st-scale" && i + 1 < argc) scale = (float)::atof(argv[++i]);
     else if (a == "--mode" && i + 1 < argc) mode = argv[++i];
-    else if (a == "--theme" && i + 1 < argc) theme = argv[++i];
+    else if (a == "--st-theme" && i + 1 < argc) theme = argv[++i];
     else if (a == "--w" && i + 1 < argc) logical_w = (float)::atof(argv[++i]);
     else if (a == "--h" && i + 1 < argc) logical_h = (float)::atof(argv[++i]);
   }

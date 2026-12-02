@@ -175,8 +175,8 @@ def start(binary, shots):
     except FileNotFoundError:
         pass
     log = open(os.path.join(shots, "louyue-e2e.log"), "wb")
-    process = subprocess.Popen([binary, "--headless", "--control-port", "0",
-                                "--control-file", ctl, "--shots", shots],
+    process = subprocess.Popen([binary, "--st-headless", "--st-control-port", "0",
+                                "--st-control-file", ctl, "--st-shots", shots],
                                stdout=log, stderr=subprocess.STDOUT)
     for _ in range(120):
         if os.path.exists(ctl):

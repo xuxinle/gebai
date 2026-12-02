@@ -24,7 +24,7 @@ using st::ui::sort_theme_names_by_popularity;
 ///   ① 生成脚本写了 `metrics.shadow_blur`——霜天没有这个 token，
 ///      解析直接失败 → `builtin_theme` 返回 nullopt → 应用**静默回退**到内置 dark。
 ///      症状是"界面能开、主题不生效"，靠看截图很难发现（深色主题都长得像）。
-///   ② `--theme cyberpunk` 不生效且不报错，因为构造期绕过了 `compose_theme`。
+///   ② `--st-theme cyberpunk` 不生效且不报错，因为构造期绕过了 `compose_theme`。
 /// 所以这里对每个名字都做**强断言**（不是"能返回就行"，还要检查调色板真的换了）。
 ST_TEST(builtin_themes_all_load) {
   static const std::vector<std::string_view> expected{

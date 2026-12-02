@@ -541,7 +541,7 @@ class Win32Backend final : public Backend {
   stay_at_bottom_ = options.stay_at_bottom;
   fill_monitor_ = options.fill_monitor;
   scale_ = options.scale > 0.0f ? options.scale : 1.0f;
-    // 显式给了 `--scale` 就**不再被窗口 DPI 覆盖**：它是测试/复现用的覆盖值。
+    // 显式给了 `--st-scale` 就**不再被窗口 DPI 覆盖**：它是测试/复现用的覆盖值。
     // 关键在于"窗口尺寸"与"缓冲尺寸"必须用**同一个** scale——早先窗口按请求值建、
     // 缓冲按查询值建，两者不一致时 GPU 呈现只能让 DXGI 缩放 → 整屏发糊。
     const bool explicit_scale = options.scale > 0.0f;
@@ -1055,7 +1055,7 @@ class Win32Backend final : public Backend {
   /// 窗口底色（**跟随主题**）。
   ///
   /// 早先它是成员初值 `0xF7F7FA`，等于把"亮色"写死进了后端——暗色主题的应用
-  /// 启动时会先白闪一块再跳深色（实测：`--theme dark` 采样到的启动底色仍是 `F7F7FA`）。
+  /// 启动时会先白闪一块再跳深色（实测：`--st-theme dark` 采样到的启动底色仍是 `F7F7FA`）。
   /// 底色是**产品口径**，由应用层按主题告知。
   void set_window_background(math::Color color) override {
     const std::uint32_t rgb = (static_cast<std::uint32_t>(color.r) << 16U) |
@@ -3332,10 +3332,10 @@ class Win32Backend final : public Backend {
   /// 而且两条路径性能接近时结论会**抖动**（实测同一机器两次启动分别选到 gpu/software）。
   ///
   /// 取「有就用」的理由：GPU 画得快是主流事实，而软件路径只在**没有可用 GPU**时
-  /// 才是正确选择。若真遇到“有 GPU 但更慢”的极端环境，用 `--renderer software` 显式指定
+  /// 才是正确选择。若真遇到“有 GPU 但更慢”的极端环境，用 `--st-renderer software` 显式指定
   /// ——那是用户/开发者的一次性判断，不该让每次启动都去测。
   ///
-  /// `--renderer gpu` 仍保留“不可用就回退软件”的语义（不能因为要不到就启不来）。
+  /// `--st-renderer gpu` 仍保留“不可用就回退软件”的语义（不能因为要不到就启不来）。
   [[nodiscard]] static auto create_surface_for(int physical_width, int physical_height, float scale,
                                                const std::string& renderer) -> SurfaceChoice {
     SurfaceChoice choice;
@@ -4637,9 +4637,9 @@ class Win32Backend final : public Backend {
   std::optional<math::Rect> last_ime_caret_{};
   /// 插入点的**字符偏移**（`IMECHARPOSITION::dwCharPos` 的来源）。
   std::size_t ime_char_offset_{0};
-  /// 绘制面：软件或 GPU（由 `--renderer` / `auto` 决定）。
+  /// 绘制面：软件或 GPU（由 `--st-renderer` / `auto` 决定）。
   /// 之前这里是具体 `Canvas` 且完全忽略 `options.renderer`——真实窗口下**永远走软件**，
-  /// `--renderer gpu` 静默失效（实测绘制耗时 22.95ms vs 无头 GPU 的 1.31ms 才发现）。
+  /// `--st-renderer gpu` 静默失效（实测绘制耗时 22.95ms vs 无头 GPU 的 1.31ms 才发现）。
   std::unique_ptr<raster::Surface> surface_{};
   /// DXGI 呈现器（仅 GPU 画布 + 真实窗口时存在）；为空时走 GDI blit。
   std::unique_ptr<raster::gpu::Presenter> presenter_{};
@@ -4659,7 +4659,7 @@ class Win32Backend final : public Backend {
   /// 仍走 `CopySubresourceRegion`（app.cpp:1082 的局部上屏另一条腿）。
   /// `present()` 每帧消费后清零——不消费会让下一帧误走局部路径。
   math::IntRect present_region_{};
-  /// 请求的渲染器（来自 `--renderer`；`auto` 表示"首次建面时实测选优"）。
+  /// 请求的渲染器（来自 `--st-renderer`；`auto` 表示"首次建面时实测选优"）。
   std::string renderer_{"auto"};
   /// **已解析**的渲染器（`"gpu"` / `"software"`）；空 = 尚未选型。
   /// 见 `allocate_buffers` 里的说明：选型只做一次，尺寸变化不再重跑基准。

@@ -65,7 +65,7 @@ def parse_stamp(line: str) -> float | None:
 def one_run() -> dict[str, float]:
     started = time.perf_counter()
     process = subprocess.Popen(
-        [str(EXE), "--headless", "--control-port", "0"],
+        [str(EXE), "--st-headless", "--st-control-port", "0"],
         cwd=str(ROOT),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,

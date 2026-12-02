@@ -45,7 +45,7 @@ gio set <file> metadata::custom-icon file:///path/to/icon.png
 ## 用法
 
     python3 tools/linux_desktop_icon_check.py                    # 检查默认 app_id
-    python3 tools/linux_desktop_icon_check.py --app-id X --exe Y
+    python3 tools/linux_desktop_icon_check.py --st-app-id X --exe Y
     python3 tools/linux_desktop_icon_check.py --install          # 先跑一次安装再检查
 
 退出码 0 = 全部通过。非 Linux 跳过（退出 0）。
@@ -169,10 +169,10 @@ def check(app_id: str, exe: pathlib.Path) -> tuple[list[str], list[str]]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Linux 桌面图标检查")
-    parser.add_argument("--app-id", default=DEFAULT_APP_ID)
+    parser.add_argument("--st-app-id", default=DEFAULT_APP_ID)
     parser.add_argument("--exe", default=str(DEFAULT_EXE))
     parser.add_argument("--install", action="store_true",
-                        help="先跑一次 --install-desktop-entry 再检查")
+                        help="先跑一次 --st-install-desktop-entry 再检查")
     args = parser.parse_args()
 
     exe = pathlib.Path(args.exe)
@@ -180,9 +180,9 @@ def main() -> int:
         if not exe.exists():
             print(f"跳过：可执行文件不存在 {exe}（先 st build gallery）")
             return 0
-        print(f"安装桌面入口：{exe} --app-id {args.app_id} --install-desktop-entry")
-        subprocess.run([str(exe), "--app-id", args.app_id, "--install-desktop-entry",
-                        "--ms", "3000"], capture_output=True, timeout=120)
+        print(f"安装桌面入口：{exe} --st-app-id {args.app_id} --st-install-desktop-entry")
+        subprocess.run([str(exe), "--st-app-id", args.app_id, "--st-install-desktop-entry",
+                        "--st-ms", "3000"], capture_output=True, timeout=120)
 
     checks, failures = check(args.app_id, exe)
     print(f"\n—— Linux 桌面图标检查（app_id={args.app_id}）——")

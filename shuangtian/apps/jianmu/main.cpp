@@ -71,8 +71,8 @@ using st::Json;
 
 /// 命令行选项（与其它示例同一套形态：`--key=value`）。
 struct Options {
-  /// 框架的通用解析结果（`--headless`/`--width`/`--height`/`--theme`/
-  /// `--control-*`/`--shots`/`--frames`…全在这里）。
+  /// 框架的通用解析结果（`--st-headless`/`--st-width`/`--st-height`/`--st-theme`/
+  /// `--control-*`/`--st-shots`/`--st-frames`…全在这里）。
   ///
   /// 为何整包带进来：这些开关的语义由框架定义，抄一遍就多一份口径——本文件原来
   /// 把它们逐个手写了**两遍**（分离式 + 等号式两条 if 链），改一个开关要动四处。
@@ -85,7 +85,7 @@ struct Options {
   /// 监控场景文件并在保存时热重载（缺省**开**：本应用的核心工作流就是边写边看）。
   bool watch{true};
   /// 帧剖析采样帧数（`--profile-frames`）：本应用的剖析入口，与框架的
-  /// `--perf-frames` 同义但保留旧名（工具脚本在用）。
+  /// `--st-perf-frames` 同义但保留旧名（工具脚本在用）。
   int probe_frames{0};
 };
 
@@ -97,14 +97,14 @@ struct Options {
       {.name = "--watch", .value_count = 0, .help = "监控场景文件并热重载（缺省开）"},
       {.name = "--no-watch", .value_count = 0, .help = "关闭热重载"},
       {.name = "--profile-frames", .value_count = 1, .help = "帧剖析采样帧数"},
-      {.name = "--screenshot-dir", .value_count = 1, .help = "--shots 的别名"},
+      {.name = "--screenshot-dir", .value_count = 1, .help = "--st-shots 的别名"},
   };
 }
 
 /// 把 `--key=value` 归一化成 `--key` `value` 两个 argv。
 ///
 /// 为何要这一层：本应用历来**同时收**分离式与等号式。这不是习惯问题——只认等号式
-/// 时框架 e2e 传的 `--control-file PATH` 被无视，控制文件永不落盘，e2e 等到 60 秒
+/// 时框架 e2e 传的 `--st-control-file PATH` 被无视，控制文件永不落盘，e2e 等到 60 秒
 /// 报"应用未写出控制文件"，看起来像启动失败（真事故）。
 ///
 /// 放在入口处做，而不是让框架认识 `=`：**全仓参数口径必须一致**，多一种语法就要
@@ -171,7 +171,7 @@ struct Options {
     }
     options.probe_frames = static_cast<int>(*number);
   }
-  // `--screenshot-dir` 是 `--shots` 的别名：给后者作废前者的优先。
+  // `--screenshot-dir` 是 `--st-shots` 的别名：给后者作废前者的优先。
   if (const std::string alias = values.get("--screenshot-dir"); !alias.empty()) {
     common.app.screenshot_dir = alias;
   }
@@ -589,17 +589,17 @@ auto run_app(int argc, char** argv) -> int {
   // ── 状态栏内容（每帧或状态变化时更新） ──
   std::string last_status_text;
   std::uint64_t ticks = 0;
-  // --ms 退出判据的基准时刻（框架通用开关，见循环内注释）。
+  // --st-ms 退出判据的基准时刻（框架通用开关，见循环内注释）。
   const std::int64_t started_ms = st::time::now_ms();
   while (!app.quit_requested()) {
     // ## `max_frames` 要自己判
     //
     // `AppOptions::max_frames` 只在 `Application::run()` 的内部循环里生效；
     // 本应用用 `start()` + `tick()` 自驱（因为要在每帧做文件监听），
-    // 那条路不会替你数帧。不自判的话 `--frames=N` 完全无效——
+    // 那条路不会替你数帧。不自判的话 `--st-frames=N` 完全无效——
     // 而症状是“无头跑不停”（不是报错），CI 里会直接挂到超时。
     if (options.common.max_frames > 0 && ticks >= options.common.max_frames) break;
-    // --ms 同属框架通用开关：同样要自己判（理由同上）。
+    // --st-ms 同属框架通用开关：同样要自己判（理由同上）。
     if (options.common.max_ms > 0 &&
         st::time::now_ms() - started_ms >=
             static_cast<std::int64_t>(options.common.max_ms)) {

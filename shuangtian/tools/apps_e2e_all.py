@@ -76,7 +76,7 @@ KNOWN_EXCLUDED = {
     "framework_gaps_e2e.py",    # ui.create/remove 能力面
     "input_action_e2e.py",      # Input 单行动作面原语
     "split_view_e2e.py",        # SplitView 拖拽原语
-    "theme_file_e2e.py",        # --theme-file 装载接线
+    "theme_file_e2e.py",        # --st-theme-file 装载接线
     "visual_assert_e2e.py",     # 视觉断言原语（capture.hash/visual.diff）
     # 逆向验证脚本：它**自己会**回退源码 + 重编 + 跑测试，单次耗时 ~15 分钟，
     # 与「示例 e2e 全跑」的定位（改完代码跑一遍）不同——属于专项验证，

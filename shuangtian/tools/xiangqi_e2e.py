@@ -231,8 +231,8 @@ def main():
     home = shots / "home"
     handle = open(shots / "log.txt", "wb")
     proc = subprocess.Popen(
-        [str(BIN), "--headless", "--control-port", "0", "--control-file", str(ctl),
-         "--shots", str(shots), "--home", str(home),
+        [str(BIN), "--st-headless", "--st-control-port", "0", "--st-control-file", str(ctl),
+         "--st-shots", str(shots), "--home", str(home),
          "--agent", f"ws://127.0.0.1:{server.port}/xiangqi"],
         stdout=handle, stderr=subprocess.STDOUT)
 
@@ -488,8 +488,8 @@ def main():
     handle_b = open(shots_b / "log.txt", "wb")
     # 指向一个确定没人听的端口
     proc_b = subprocess.Popen(
-        [str(BIN), "--headless", "--control-port", "0", "--control-file", str(ctl_b),
-         "--shots", str(shots_b), "--home", str(shots_b / "home"),
+        [str(BIN), "--st-headless", "--st-control-port", "0", "--st-control-file", str(ctl_b),
+         "--st-shots", str(shots_b), "--home", str(shots_b / "home"),
          "--agent", "ws://127.0.0.1:59999/xiangqi"],
         stdout=handle_b, stderr=subprocess.STDOUT)
     try:
@@ -530,8 +530,8 @@ def main():
     ctl_c = shots_c / "ctl.json"
     handle_c = open(shots_c / "log.txt", "wb")
     proc_c = subprocess.Popen(
-        [str(BIN), "--headless", "--control-port", "0", "--control-file", str(ctl_c),
-         "--shots", str(shots_c), "--home", str(shots_c / "home")],
+        [str(BIN), "--st-headless", "--st-control-port", "0", "--st-control-file", str(ctl_c),
+         "--st-shots", str(shots_c), "--home", str(shots_c / "home")],
         stdout=handle_c, stderr=subprocess.STDOUT)
     try:
         client_c = None

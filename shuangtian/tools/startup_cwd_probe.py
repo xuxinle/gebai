@@ -7,7 +7,7 @@
 
 **实测否定了这个怀疑**：仓库根 / 小项目 / 485 MB 的 bin，三者都是 **266~294 ms**。
 原因是目录树**惰性扫描 + 按层缓存**，启动期只列第一层。
-那 660 ms 的真因是**探针没传 `--headless`**（真窗口 = headless + 窗口创建 373 ms）。
+那 660 ms 的真因是**探针没传 `--st-headless`**（真窗口 = headless + 窗口创建 373 ms）。
 
 ## 这个探针量什么
 
@@ -41,7 +41,7 @@ def one_run(cwd: str, tag: str) -> tuple[float, float | None]:
     control.unlink(missing_ok=True)
     started = time.perf_counter()
     process = subprocess.Popen(
-        [str(EXE), "--headless", "--control-port", "0", "--control-file", str(control)],
+        [str(EXE), "--st-headless", "--st-control-port", "0", "--st-control-file", str(control)],
         cwd=cwd,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -105,7 +105,7 @@ def main() -> int:
         print(f"{label:<24}{statistics.median(controls):>12.0f} ms{frame_text:>14}")
 
     print("\n结论：三者接近 → **工作区大小不影响启动**（目录树惰性扫描 + 按层缓存）。")
-    print("    读 660 ms 那类数字时，先确认探针有没有传 `--headless`：")
+    print("    读 660 ms 那类数字时，先确认探针有没有传 `--st-headless`：")
     print("    headless 271 ms vs 真窗口 644 ms，差的 373 ms 全是窗口创建（D3D11 设备 357.8 ms）。")
     return 0
 

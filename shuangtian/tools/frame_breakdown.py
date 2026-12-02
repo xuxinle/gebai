@@ -5,16 +5,16 @@
 与 `tools/mem_sample.py` 同一姿态（一条命令复核基线），区别是这里量的是时间。
 
 口径：
-  - 每个组合新起一个进程（`--frames` 极大，靠 terminate 收尾），跑满 warmup 后取 `metrics`；
+  - 每个组合新起一个进程（`--st-frames` 极大，靠 terminate 收尾），跑满 warmup 后取 `metrics`；
   - `metrics` 里的 `present_ms` / `paint_ms` / `layout_ms` 是**最后一帧**的分段
     （所以先 sleep 让帧稳态），`frame_p50/p95` 是环形缓冲的统计量；
-  - 未显式给 `--scale` 时窗口按 Xft.dpi、无头按系统缩放——本脚本固定 `--scale 1.0`，
+  - 未显式给 `--st-scale` 时窗口按 Xft.dpi、无头按系统缩放——本脚本固定 `--st-scale 1.0`，
     排除 DPI 差异（口径一致才好比）。
 
 用法：
     python3 tools/frame_breakdown.py                     # headless/x11 × 720p/1080p
     python3 tools/frame_breakdown.py --sizes 1920x1080 --backends x11
-    python3 tools/frame_breakdown.py --renderer software --warmup 3
+    python3 tools/frame_breakdown.py --st-renderer software --warmup 3
 """
 from __future__ import annotations
 
@@ -39,9 +39,9 @@ def sample(exe: pathlib.Path, backend: str, width: int, height: int, renderer: s
     ctl = out_dir / f"ctl-{backend}-{width}x{height}.json"
     if ctl.exists():
         ctl.unlink()
-    cmd = [str(exe), "--backend", backend, "--width", str(width), "--height", str(height),
-           "--scale", "1.0", "--renderer", renderer, "--control-port", "0",
-           "--control-file", str(ctl), "--frames", "1000000"]
+    cmd = [str(exe), "--st-backend", backend, "--st-width", str(width), "--st-height", str(height),
+           "--st-scale", "1.0", "--st-renderer", renderer, "--st-control-port", "0",
+           "--st-control-file", str(ctl), "--st-frames", "1000000"]
     proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         info = {}
@@ -73,7 +73,7 @@ def main() -> int:
     parser.add_argument("--exe", default=str(ROOT / "build/dev/bin/gallery"))
     parser.add_argument("--backends", default="headless,x11")
     parser.add_argument("--sizes", default="1280x720,1920x1080")
-    parser.add_argument("--renderer", default="software")
+    parser.add_argument("--st-renderer", default="software")
     parser.add_argument("--warmup", type=float, default=3.0)
     parser.add_argument("--json", default="")
     args = parser.parse_args()

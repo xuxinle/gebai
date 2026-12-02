@@ -1,6 +1,6 @@
 """gallery 屋架截图（WindowFrame 换壳后取证）。
 
-用 `--frames` 让应用自己退出（不依赖客户端 quit 路径），截图经控制通道 `capture`。
+用 `--st-frames` 让应用自己退出（不依赖客户端 quit 路径），截图经控制通道 `capture`。
 """
 import os
 import subprocess
@@ -16,8 +16,8 @@ os.makedirs(os.path.dirname(CTL), exist_ok=True)
 if os.path.exists(CTL):
     os.remove(CTL)
 
-proc = subprocess.Popen(["build/dev/bin/gallery.exe", "--headless", "--control-file", CTL,
-                         "--frames", "400"])
+proc = subprocess.Popen(["build/dev/bin/gallery.exe", "--st-headless", "--st-control-file", CTL,
+                         "--st-frames", "400"])
 info = {}
 for _ in range(80):
     time.sleep(0.2)

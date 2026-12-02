@@ -41,7 +41,7 @@
 - ❌ **屏幕文本**：PSReadLine 会画**只有显示、不是输入**的内联预测文本，
   IME 组合窗也会叠字——2026-10-08 我因此把"预测文本"读成了"多回显的字符"。
 
-用法（库）：见 `demo_probe()`；命令行：`python tools/st_win_input.py --help`。
+用法（库）：见 `demo_probe()`；命令行：`python tools/st_win_input.py --st-help`。
 """
 from __future__ import annotations
 
@@ -309,7 +309,7 @@ def main() -> int:
         print("本工具仅 Windows 可用（真窗口注入依赖 user32）", file=sys.stderr)
         return 1
     parser = argparse.ArgumentParser(description="真窗口按键注入探针（见文件头说明）")
-    parser.add_argument("--title", default="歌白代码", help="窗口标题子串（默认 歌白代码）")
+    parser.add_argument("--st-title", default="歌白代码", help="窗口标题子串（默认 歌白代码）")
     parser.add_argument("--text", default="", help="要输入的字符（默认不输入，只报窗口）")
     parser.add_argument("--foreground", action="store_true",
                         help="走 keybd_event（需前台；修饰键/精确仿真用）")

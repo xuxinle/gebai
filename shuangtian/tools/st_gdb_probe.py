@@ -24,7 +24,7 @@ for path in (ctl, f"{SHOTS}/gdb-{app}.log"):
 gdb = subprocess.Popen(
     ["gdb", "-q", "-batch",
      "-ex", "set pagination off",
-     "-ex", f"run --headless --control-port 0 --control-file {ctl}",
+     "-ex", f"run --st-headless --st-control-port 0 --st-control-file {ctl}",
      "-ex", "bt 25",
      "-ex", "info threads",
      "--args", f"{ROOT}/build/{PROFILE}/bin/{app}"],

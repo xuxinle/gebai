@@ -318,6 +318,29 @@ libstdc++ 内部代码（`vector::insert`、`<regex>` 的 `std::function` 控制
 
 ## 5. 命名与文件
 
+### 5.1 命令行参数的命名空间（框架 vs 业务）
+
+两类参数共用一条命令行（`parse_options` 一次遍历同时识別），所以**归属必须能从名字直接看出**：
+
+| 类别 | 前缀 | 例 | 谁登记 |
+|---|---|---|---|
+| 框架通用参数 | `--st-` | `--st-headless`、`--st-text-lcd`、`--st-control-port` | `parse_common_options`（框架） |
+| 业务参数 | 裸 `--` | `--workspace`、`--scene`、`--dpi` | 应用自己的 `AppOption` 表 |
+
+**硬约束**：
+
+1. `--st-` 是框架保留前缀。应用登记以 `--st-` 开头的参数时，`validate_app_options`
+   **直接报错**（不是警告）——撞名的症状是“应用自己的开关静默变成框架的”（或反之），
+   那种缺陷从现象看不到命令行解析。回归：`cli_unified_validates_option_table`。
+2. `--help` 输出分**两段**且标注标题（「框架通用参数」/「业务参数」），
+   让“哪些是所有霜天应用都有的”不用靠猜。回归：`cli_usage_separates_app_options_from_common`。
+3. 新增框架通用参数时，**三张表同时改**：`parse_common_options` 分支、
+   `common_option_takes_value` 的 `kValueFlags`、`is_known_common_flag` 的 `kFlags`。
+   漏登由 `cli_every_value_flag_is_declared` 拦住。
+4. 渲染/调试类参数一律要有**命令行入口**（不只是 `ST_*` 环境变量）：同一台机器上残留的
+   环境变量会静默盖掉命令行，而命令行是“复现实验”时唯一可写进脚本与报告的形式。
+   优先级统一为 **命令行 > 环境变量 > 主题/内置默认**。
+
 | 项 | 规范 | 例 |
 |---|---|---|
 | 命名空间 | `st`，分层子命名空间 | `st::json`、`st::raster`、`st::ui` |
@@ -326,6 +349,8 @@ libstdc++ 内部代码（`vector::insert`、`<regex>` 的 `std::function` 控制
 | 常量 | `snake_case`（`inline constexpr`） | `block_gap`、`radius_md` |
 | 私有成员 | `name_`（尾部下划线） | `pixels_` |
 | 宏 | **不存在**（`#pragma once` + 平台 `#if` 除外） | — |
+| 框架通用命令行参数 | `--st-` 前缀（业务参数不得占用） | `--st-headless`、`--st-text-lcd` |
+| 业务命令行参数 | 裸 `--` + 应用自己的名字 | `--workspace`、`--scene` |
 | 头文件 | `include/st/<层>/<模块>.hpp`，**自包含 + `#pragma once`** | `include/st/raster/canvas.hpp` |
 | 实现 | `src/<层>/<模块>.cpp`（与头同名） | `src/raster/canvas.cpp` |
 | 测试 | `tests/<层>_<模块>_test.cpp`，入口 `int main()` 用自研 `st::test` | `tests/ext_json_test.cpp` |
@@ -442,7 +467,7 @@ libstdc++ 内部代码（`vector::insert`、`<regex>` 的 `std::function` 控制
 ### 7.3 逆向验证：把“回退必须变红”脚本化
 
 `tools/theme_reverse_verify.py`：逐条把关键改动**临时回退** → 跑对应用例 →
-断言它变红 → 恢复。覆盖对象：主题令牌、主题文件（`--theme-file`/`ST_THEME_FILE`）、
+断言它变红 → 恢复。覆盖对象：主题令牌、主题文件（`--st-theme-file`/`ST_THEME_FILE`）、
 悬浮态、文字垂直居中、卡片边框像素对齐、`capture` 区域与尺寸。
 **条目数不写死在文档里**（会随改动漂移）——脚本每轮自报「N 条全部通过」。
 
@@ -764,8 +789,8 @@ Windows 上可执行文件被运行中的进程锁住，`st build` 重链接时�
 这**不是代码错**——先 `shuangtian_run(action=stop)` 或 `Stop-Process` 再编。
 （实测本会话因此多跑了两轮；改了源码后构建报链接失败，第一反应应是查进程而不是改代码。）
 
-**② 启动后用 `--headless` 才是控制通道的常规形态。**
-需要真窗口时**不要**用起动工具的无头默认值：直拉二进制（不带 `--headless`）
+**② 启动后用 `--st-headless` 才是控制通道的常规形态。**
+需要真窗口时**不要**用起动工具的无头默认值：直拉二进制（不带 `--st-headless`）
 ——它自己后端探测、自动落到 `win32`；控制文件里 `backend=win32 / headless=false` 就是判据。
 两个形态**控制通道一样可用**，差别只在有没有真实窗口可接真按键。
 

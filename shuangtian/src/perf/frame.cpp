@@ -357,7 +357,7 @@ auto FrameProfiler::report(const MeasurementContext& context) const -> Report {
                                       cold_frames)
                         : std::format("稳态样本 {} 帧（共 {} 帧，已排除冷启动 {} 帧）",
                                       totals.size(), written, cold_frames);
-    caveat.fix = caveat.ok ? "" : "延长采样：--perf-frames 200 或让界面持续动起来";
+    caveat.fix = caveat.ok ? "" : "延长采样：--st-perf-frames 200 或让界面持续动起来";
     report.caveats.push_back(std::move(caveat));
   }
   if (cold_frames > 0) {
@@ -410,7 +410,7 @@ auto FrameProfiler::report(const MeasurementContext& context) const -> Report {
     finding.severity = "warn";
     finding.title = "没有稳态帧样本，无法判断帧预算";
     finding.evidence = std::format("共 {} 帧，其中冷启动 {} 帧", written, cold_frames);
-    finding.action = "延长采样（--perf-frames 200）或让界面持续动起来再接报告";
+    finding.action = "延长采样（--st-perf-frames 200）或让界面持续动起来再接报告";
     report.findings.push_back(std::move(finding));
   } else {
     Finding finding{};

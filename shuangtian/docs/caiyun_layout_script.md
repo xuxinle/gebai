@@ -200,7 +200,7 @@ function layout(t, duration, canvas, layers) {
 先跑一次带诊断的渲染，把四个选项分开：
 
 ```
-CAIYUN_SHAPES_DEBUG=1 caiyun --headless --script x.json --render /tmp/diag.mp4
+CAIYUN_SHAPES_DEBUG=1 caiyun --st-headless --script x.json --render /tmp/diag.mp4
 ```
 
 输出长这样（1080p）：

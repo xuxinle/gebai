@@ -1,8 +1,8 @@
 /// 霜天组件画廊（gallery）——框架的"美观"验证载体与无头协同开发的主要靶场。
 ///
 /// 用法：
-///   gallery --headless [--frames 3] [--scale 2.0] [--control-port 0] [--control-file path]
-///           [--theme dark] [--shots DIR] [--bench N]
+///   gallery --st-headless [--st-frames 3] [--st-scale 2.0] [--st-control-port 0] [--st-control-file path]
+///           [--st-theme dark] [--st-shots DIR] [--bench N]
 /// 无头模式下不创建窗口，控制通道（TCP）承担全部交互：tree / find / get / set / invoke /
 /// input.* / capture / visual / wait / metrics —— 智能体可据此开发与验证界面。
 ///
@@ -173,14 +173,14 @@ using st::ui::UiRoot;
 
 /// 本应用特有参数（框架通用开关全部在 `st::app::CommonOptions` 里）。
 ///
-/// 为何只留这三项：`--headless`/`--renderer`/`--theme` 等 24 个通用开关，本文件
+/// 为何只留这三项：`--st-headless`/`--st-renderer`/`--st-theme` 等 24 个通用开关，本文件
 /// 曾自己再接一遍，两个方向都出过事——框架新增的开关到这里被静默吐掉（实测：
 /// 三档渲染出来的图几乎一样，差点被当成"三档观感接近"的结论），而这里的开关到
 /// 别的应用又不存在。**参数的归属与"谁在用"一致**：通用的归框架，特有的归这张表。
 struct Options {
-  /// 框架的通用解析结果（`--frames`/`--ms`/`--perf-*`/`--shots`…）。
+  /// 框架的通用解析结果（`--st-frames`/`--st-ms`/`--perf-*`/`--st-shots`…）。
   ///
-  /// 为何把它整个带在 `Options` 里而不抄成一个个字段：`--frames`/`--ms` 这类
+  /// 为何把它整个带在 `Options` 里而不抄成一个个字段：`--st-frames`/`--st-ms` 这类
   /// “跑多久后退出”的语义由框架定义（`max_frames` / `max_ms`），拆成同名字段
   /// 就成了第二份口径。应用只读它，不重新解释。
   st::app::CommonOptions common{};
@@ -188,8 +188,6 @@ struct Options {
   std::uint32_t bench{0};
   /// 请求系统标题栏/边框（默认关：窗框一律自绘，见 `CONVENTIONS.md` §10 第 7 条）。
   bool decorations{false};
-  /// 覆盖率 gamma 的**小字号档**：通用表里没有它——只对"正文 + 小字"的界面有意义。
-  std::string text_gamma_small{"auto"};
 };
 
 /// 本应用特有参数表（框架通用开关**不在这里**，别重复声明）。
@@ -201,22 +199,19 @@ struct Options {
       {.name = "--decorations",
        .value_count = 0,
        .help = "使用系统标题栏/边框（默认自绘）"},
-      {.name = "--dpi",
-       .value_count = 1,
-       .help = "--scale 的旧名（等价）"},
-      {.name = "--text-gamma-small",
-       .value_count = 1,
-       .help = "小字号档的覆盖率 gamma（auto / off / 数值）"},
+        {.name = "--dpi",
+        .value_count = 1,
+        .help = "--st-scale 的旧名（等价）"},
   };
 }
 
 /// 解析命令行 → `(应用特有选项, 可直接交给 Application 的 AppOptions)`。
 ///
 /// 出错时**不 `exit`**：返回 `Result` 让入口统一处理。上一版这里用的是
-/// `int_or_die`，实测 `--scale abc` 直接 `std::exit(2)`——把参数解析写成了
+/// `int_or_die`，实测 `--st-scale abc` 直接 `std::exit(2)`——把参数解析写成了
 /// "会杀进程"的形状，测试与嵌入场景都没法调用。
 ///
-/// `--dpi` 是 `--scale` 的旧名：两个名字落两个地方就必然有"谁覆盖谁"的歧义，
+/// `--dpi` 是 `--st-scale` 的旧名：两个名字落两个地方就必然有"谁覆盖谁"的歧义，
 /// 所以在拼 `AppOptions` 之前先把别名折叠到同一个字段。
 [[nodiscard]] auto parse_options(int argc, char** argv)
     -> st::Result<std::pair<Options, st::app::AppOptions>> {
@@ -229,7 +224,7 @@ struct Options {
     std::exit(0);
   }
 
-  // 框架已按白名单/数值规则校验过 `--scale`；这里只需处理别名。
+  // 框架已按白名单/数值规则校验过 `--st-scale`；这里只需处理别名。
   if (const std::string dpi = values.get("--dpi"); !dpi.empty()) {
     auto number = st::parse_f64(dpi);
     if (!number.has_value() || *number <= 0.0) {
@@ -242,7 +237,6 @@ struct Options {
   Options options;
   options.common = common;
   options.decorations = values.has("--decorations");
-  options.text_gamma_small = values.get("--text-gamma-small", "auto");
   if (const std::string bench = values.get("--bench"); !bench.empty()) {
     auto number = st::parse_i64(bench);
     if (!number.has_value() || *number < 0) {
@@ -255,11 +249,10 @@ struct Options {
   // 框架的解析结果**原样**成为启动参数：不再往下一层抄一遍。
   st::app::AppOptions app = common.app;
   app.title = "霜天 · 组件画廊";
-  app.text_gamma_small = options.text_gamma_small;
   app.backend = !common.app.backend.empty()
                     ? common.app.backend
                     : (common.app.headless ? std::string("headless") : std::string{});
-  // `--theme` 既接受明暗两档，也接受**内置主题名**（`cyberpunk`/`ink`/`matrix`…）。
+  // `--st-theme` 既接受明暗两档，也接受**内置主题名**（`cyberpunk`/`ink`/`matrix`…）。
   // 未知名字不静默回退——那会让"我选的主题没生效"变成谜——交由
   // `compose_theme_with` 报错（`theme_name` 随参数一起传下去）。
   app.theme = common.app.theme_name == "dark"    ? st::ui::ThemeMode::Dark
@@ -525,19 +518,19 @@ inline constexpr float kDpiStep{0.25f};
 /// 每帧都先标脏整棵树——这是**最坏情况**，也正因为最坏才可复现：
 /// 否则"第二帧开始不重绘"会把排版成本静默地排除在测量之外（实测被坑过）。
 
-/// 把帧剖析报告写到 `--perf-report` 指定的位置（空则打 stdout）。
+/// 把帧剖析报告写到 `--st-perf-report` 指定的位置（空则打 stdout）。
 ///
-/// 只在给了 `--perf-frames` 时有意义（没开剖析时 `perf_report()` 返回空）。
+/// 只在给了 `--st-perf-frames` 时有意义（没开剖析时 `perf_report()` 返回空）。
 /// 单独成一个函数：`run_app` 有多条退路（bench / quit / 帧数用完），
 /// 每条都要调它——写两遍必然漂移。
 void emit_perf_report(st::app::Application& app, const Options& options) {
-  // 启动分解与帧剖析**独立**：前者不需要 `--perf-frames`（它答的是“首帧那 200ms 花在哪”），
+  // 启动分解与帧剖析**独立**：前者不需要 `--st-perf-frames`（它答的是“首帧那 200ms 花在哪”），
   // 而 gallery 用自己的主循环（不走 `Application::run` 的收尾），所以在这里主动打一次。
   st::perf::log_startup_summary();
   if (options.common.app.profile_frames == 0) return;
   const auto report = app.perf_report();
   if (!report.has_value()) {
-    st::eprint("未生成性能报告：剖析未开启（需要 --perf-frames N）\n");
+    st::eprint("未生成性能报告：剖析未开启（需要 --st-perf-frames N）\n");
     return;
   }
   const std::string json = st::perf::to_json(*report);
@@ -566,7 +559,7 @@ void emit_perf_report(st::app::Application& app, const Options& options) {
   present.reserve(frames);
   for (std::uint32_t index = 0; index < frames; ++index) {
     // 剖析时**强制画满**：否则第二帧起界面不脏、`paint_frame` 走空帧早退，
-    // 元素样本会是空（实测：--perf-frames 400 只拿到 5 帧样本，因为界面静止）。
+    // 元素样本会是空（实测：--st-perf-frames 400 只拿到 5 帧样本，因为界面静止）。
     app.root().mark_dirty_all();
     app.render_frame();
     const st::control::Metrics metrics = app.metrics();
@@ -1086,7 +1079,7 @@ auto run_app(int argc, char** argv) -> int {
                                             app.backend_name(), app.headless(),
                                             static_cast<double>(app.device_scale()),
                                             app.control_port()));
-  // 启动后**回读实际 DPI 再同步给缩放区**：构造时 `--scale` 还是 0（“自动”由后端
+  // 启动后**回读实际 DPI 再同步给缩放区**：构造时 `--st-scale` 还是 0（“自动”由后端
   // 解析，真窗口按系统缩放得到 1.25/1.5），拿它算出来的位置会与画面不符。
   // 回读走宿主契约（`current_scale()`），所以这里只用于本应用自己的显示。
   refresh_runtime();
@@ -1096,7 +1089,7 @@ auto run_app(int argc, char** argv) -> int {
   if (options.bench > 0) {
     const int bench_code = run_render_bench(app, options.bench);
     // **跑完不退出**：`st perf` 要靠控制通道来取报告。bench 只是一段“强制定量采样”
-    // 的前置动作，取完报告由外部发 `shutdown`（与 `--frames` 那条退路不同）。
+    // 的前置动作，取完报告由外部发 `shutdown`（与 `--st-frames` 那条退路不同）。
     // 若没人来取，进程会一直空转——所以只在开了剖析时才留着
     // （`--bench` 单独用是命令行看数字的老用法，那时应当跑完就退）。
     if (options.common.app.profile_frames > 0) {
@@ -1132,7 +1125,7 @@ auto run_app(int argc, char** argv) -> int {
   }
   st::log::out("gallery 退出：{} 帧，DPI {:.1f}，后端 {}\n", frames,
             static_cast<double>(app.device_scale()), std::string(app.backend_name()));
-  // 剖析报告：给了 `--perf-frames` 就把它落盘（不写路径则打到 stdout）。
+  // 剖析报告：给了 `--st-perf-frames` 就把它落盘（不写路径则打到 stdout）。
   //
   // 为何在退出处统一收口：`run` 里有多条退路（bench/控制通道 quit/帧数用完），
   // 在这里写才能保证**每一条**退路都留下证据（否则“跑完了但没有报告”会变成谜）。

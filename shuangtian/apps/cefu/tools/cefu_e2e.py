@@ -49,8 +49,8 @@ def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     ctl = SHOTS / "ctl.json"
     log_f = open(SHOTS / "log.txt", "wb")
-    proc = subprocess.Popen([str(BIN), "--headless", "--control-port", "0",
-                             "--control-file", str(ctl), "--shots", str(SHOTS)],
+    proc = subprocess.Popen([str(BIN), "--st-headless", "--st-control-port", "0",
+                             "--st-control-file", str(ctl), "--st-shots", str(SHOTS)],
                             cwd=str(ROOT), stdout=log_f, stderr=subprocess.STDOUT)
     client = None
     try:

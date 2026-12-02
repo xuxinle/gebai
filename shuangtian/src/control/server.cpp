@@ -1953,7 +1953,7 @@ auto Server::Impl::handle_script([[maybe_unused]] Client& client, [[maybe_unused
 ui::ScriptHost* script = host.script();
 if (script == nullptr) {
   return unexpected(ErrorCode::Unsupported,
-                    "脚本能力未启用（需以 --enable-script 启动；脚本=进程内执行代码，故默认关闭）");
+                    "脚本能力未启用（需以 --st-enable-script 启动；脚本=进程内执行代码，故默认关闭）");
 }
 // 一个方法覆盖四种用途：执行 / 调用 / 绑定 / 读状态（AI 用同一入口完成"写逻辑 → 触发 → 验证"）
 const std::string handler = json_get_string(params, "on");

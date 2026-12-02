@@ -25,7 +25,7 @@ st perf gallery            # → 一条命令，拿到"该改哪里"的结论
 
 | 参数 | 默认 | 说明 |
 |---|---|---|
-| `--frames N` | 200 | 剖析采样帧数。**≥30 才有统计意义**（报告会自己说样本够不够） |
+| `--st-frames N` | 200 | 剖析采样帧数。**≥30 才有统计意义**（报告会自己说样本够不够） |
 | `--bench N` | 同 frames | 让应用每帧强制全量重绘。**默认开启**——静止界面第二帧起不重绘，拿不到样本 |
 | `--bench 0` | — | 显式关闭 → 量**真实交互**（含局部重绘），帧数会少很多 |
 | `--profile NAME` | release | 构建/运行档。**用 dev/debug 的数字不能和 release 比** |
@@ -50,10 +50,10 @@ sections  证据层：metrics（可比较标量）/ phases / elements / hot_elem
 | kind | ok=false 的含义 | 怎么补救 |
 |---|---|---|
 | `profile` | 跑的是 debug 档（慢 2~4 倍），**不能与其他档比** | `--profile release` 重跑 |
-| `samples` | 稳态样本 < 30，分位不可作为结论 | 加大 `--frames` |
+| `samples` | 稳态样本 < 30，分位不可作为结论 | 加大 `--st-frames` |
 | `cold_start` | （信息，恒 ok）首 N 帧已排除出分位，另计 | — |
 | `clock` | 无 CPU 刻度，元素级读数含读表开销 | 相对排序仍有效，绝对值偏高 |
-| `coverage` | 逐帧序列被截断（只留最后 N 帧） | 加大 `--frames` |
+| `coverage` | 逐帧序列被截断（只留最后 N 帧） | 加大 `--st-frames` |
 | `instrumentation` | 埋点异常（栈溢出/未配对 end），读数会偏小 | 查埋点 |
 
 **规则：任何 `ok=false` 的条目，都要在结论里提一句。** 这是本体系存在的意义之一——
@@ -137,7 +137,7 @@ st::perf::startup_mark("font.load");   // 关键里程碑，同名多次会合�
 > **契约：实测（冻结）**。要更新就追加新一轮，**不要覆盖旧数字**。
 
 ```bash
-st perf gallery --frames 80      # 复现
+st perf gallery --st-frames 80      # 复现
 ```
 
 | 项 | 值 | 说明 |

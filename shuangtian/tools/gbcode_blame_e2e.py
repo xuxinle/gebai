@@ -73,8 +73,8 @@ def main():
     ctl = shots / "ctl.json"
     handle = open(shots / "log.txt", "wb")
     proc = subprocess.Popen(
-        [str(BIN), "--headless", "--control-port", "0", "--control-file", str(ctl),
-         "--shots", str(shots), "--tool-root", str(ROOT), "--workspace", str(repo),
+        [str(BIN), "--st-headless", "--st-control-port", "0", "--st-control-file", str(ctl),
+         "--st-shots", str(shots), "--tool-root", str(ROOT), "--workspace", str(repo),
          "--open", str((repo / "sample.cpp").resolve())],
         stdout=handle, stderr=subprocess.STDOUT)
     failures = []

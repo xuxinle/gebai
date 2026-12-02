@@ -4,8 +4,8 @@
 ///
 /// 调字号本身是一行常量，但排查时发现底下的**结构性缺陷**：本组件曾经把字号
 /// 硬写成绝对像素（`style_.font_size = 13.0f`），而主题才是缩放的真值源
-/// （`--ui-font-scale` → `Metrics::scale_fonts`）。后果：用户把 UI 缩放调大后，
-/// 普通文字跟着放大、**编辑器纹丝不动**（实测 `--ui-font-scale 1.5` 时
+/// （`--st-ui-font-scale` → `Metrics::scale_fonts`）。后果：用户把 UI 缩放调大后，
+/// 普通文字跟着放大、**编辑器纹丝不动**（实测 `--st-ui-font-scale 1.5` 时
 /// UI 文字 15→22.5，编辑器恒为 13.5）。
 ///
 /// 因此本组用例钉的是**关系**而不是数值：
@@ -28,7 +28,7 @@ namespace {
 using st::ui::CodeEditor;
 using st::ui::Theme;
 
-/// 造一个可施加“缩放”的主题（`--ui-font-scale` 走的就是 `Metrics::scale_fonts`）。
+/// 造一个可施加“缩放”的主题（`--st-ui-font-scale` 走的就是 `Metrics::scale_fonts`）。
 [[nodiscard]] auto theme_with_scale(float factor) -> Theme {
   Theme theme = Theme::light();
   theme.metrics().scale_fonts(factor);

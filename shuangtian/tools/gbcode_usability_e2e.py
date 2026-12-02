@@ -148,8 +148,8 @@ def start(binary: Path, workspace: Path, shots: Path) -> tuple[subprocess.Popen,
         ctl.unlink()
     except FileNotFoundError:
         pass
-    args = [str(binary), "--headless", "--control-port", "0", "--control-file", str(ctl),
-            "--shots", str(shots), "--workspace", str(workspace)]
+    args = [str(binary), "--st-headless", "--st-control-port", "0", "--st-control-file", str(ctl),
+            "--st-shots", str(shots), "--workspace", str(workspace)]
     env = dict(os.environ)
     # ST_HOME 重定向：会话恢复会让上一轮的工作区/标签污染本轮（见 gbcode_e2e 同注）。
     env["ST_HOME"] = str(shots)

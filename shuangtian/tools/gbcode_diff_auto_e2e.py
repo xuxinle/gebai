@@ -154,8 +154,8 @@ def start(workspace, shots, extra_args=()):
     ctl.unlink(missing_ok=True)
     log_file = open(shots / "gbcode-diff-auto.log", "wb")
     proc = subprocess.Popen(
-        [str(BIN), "--headless", "--control-port", "0", "--control-file", str(ctl),
-         "--shots", str(shots), "--tool-root", str(ROOT), "--workspace", str(workspace),
+        [str(BIN), "--st-headless", "--st-control-port", "0", "--st-control-file", str(ctl),
+         "--st-shots", str(shots), "--tool-root", str(ROOT), "--workspace", str(workspace),
          *extra_args],
         stdout=log_file, stderr=subprocess.STDOUT)
     for _ in range(160):

@@ -5,7 +5,7 @@
 其中字体整文件驻留 ~86MB——本脚本给出可一条命令复核的数字。
 
     python3 tools/mem_sample.py --exe build/dev/bin/gallery -- \
-        --headless --control-port 0 --frames 100000 --renderer software
+        --st-headless --st-control-port 0 --st-frames 100000 --st-renderer software
 
 口径与报告一致：**RSS/Private 取峰值**（字体加载后驻留），线程数取峰值。
 两平台键映射：Linux `VmRSS`/`VmHWM`/`VmSize`/`Threads`；

@@ -21,7 +21,7 @@ for w in [4, 6, 8, 10, 12, 14, 16]:
     t0 = time.time()
     status = "OK"
     try:
-        r = subprocess.run([EXE, "--headless", "--script", SCRIPT, "--render", out,
+        r = subprocess.run([EXE, "--st-headless", "--script", SCRIPT, "--render", out,
                             "--motion-blur", "4"],
                            env=env, capture_output=True, timeout=240)
         if r.returncode != 0:

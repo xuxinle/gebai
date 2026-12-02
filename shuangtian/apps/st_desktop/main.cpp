@@ -983,7 +983,7 @@ auto run_app(int argc, char** argv) -> int {
   }
 
   st::app::Application app("st_desktop", "1.0.0", options);
-  // Dock 几何先按**当前已知**的值算一份（构造后、start 前：视口还是 --width/--height，
+  // Dock 几何先按**当前已知**的值算一份（构造后、start 前：视口还是 --st-width/--st-height，
   // 工作区已能从后端问到）。真正的重算在 `start()` 之后（见下）——那时视口才是
   // 真实窗口尺寸（`fit_window_to_work_area` / 启动小窗恢复都会改它）。
   state.dock = resolve_dock_geometry(app.viewport(), app.work_area_logical());
@@ -1025,7 +1025,7 @@ auto run_app(int argc, char** argv) -> int {
 
   // ## Dock 几何在这里**重算并重建**（为什么不能在建界面前算）
   //
-  // `start()` 之前 `app.viewport()` 报的是 `--width/--height` 的初值，而不是真实
+  // `start()` 之前 `app.viewport()` 报的是 `--st-width/--st-height` 的初值，而不是真实
   // 窗口尺寸——`fit_window_to_work_area`（工作区 92%）与启动小窗恢复都在 `start()`
   // 里改它，直到 `start()` 末尾才把视口同步成后端真实尺寸。
   //

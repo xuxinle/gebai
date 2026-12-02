@@ -8,9 +8,11 @@
 ///   字形边缘同样锐利（覆盖率在物理像素空间计算，非放大插值）；
 /// - 字形位图按 `(face, glyph, 物理尺寸, 超采样)` 缓存，命中为常数时间。
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -266,6 +268,37 @@ class TextRenderer {
   void set_subpixel_filter(bool enabled) noexcept { subpixel_filter_ = enabled; }
   [[nodiscard]] auto subpixel_filter() const noexcept -> bool { return subpixel_filter_; }
 
+  /// **亚像素低通滤波权重**（5-tap，施加在子像素轴上；自动归一化到总和 256）。
+  ///
+  /// 它是**锐度与彩边的取舍旋钮**：越窄，笔画芯越实（满黑像素占比升高），
+  /// 但子像素之间的差异被原样保留，彩边随之变重；越宽，彩边越淡而笔画越软。
+  /// 取舍曲线（等宽 Cascadia Mono @物理 20.25px，过渡带 / 彩边）：
+  ///
+  /// | 权重 | 过渡带 | 彩边 |
+  /// |---|---|---|
+  /// | `{8,77,86,77,8}`（默认，FreeType 默认核） | 0.224 | 0.776 |
+  /// | `{2,20,212,20,2}`（1/4 强度） | **0.154** | 1.282 |
+  /// | `{0,0,256,0,0}`（关） | 0.160 | 1.458 |
+  ///
+  /// 注意“关掉”并不是最锐的点——滤波同时也在整形子像素分布，权重全压在中心会把
+  /// 边缘的**相邻子像素**留成台阶。
+  ///
+  /// 缓存：权重进位图缓存键（不同权重 = 不同位图）。
+  void set_lcd_taps(std::span<const float, 5> taps) noexcept;
+  [[nodiscard]] auto lcd_taps() const noexcept -> const std::array<float, 5>& {
+    return lcd_taps_;
+  }
+  /// **出厂默认权重**：FreeType `FT_LCD_FILTER_DEFAULT`（本项目历史默认值）。
+  [[nodiscard]] static constexpr auto lcd_taps_default() noexcept -> std::array<float, 5> {
+    return {8.0f, 77.0f, 86.0f, 77.0f, 8.0f};
+  }
+  /// **窄核权重**：3 子像素宽（旁瓣归零），以 DWrite 直调为参照标定。
+  /// 满黑像素占比显著高于默认核（12.2% → 20.7%），彩边同时更接近 DWrite
+  /// （64.3 vs 63.6）——即“变锐”不是靠牺牲彩边换的。属**候选档**，按主题/字族选用。
+  [[nodiscard]] static constexpr auto lcd_taps_narrow() noexcept -> std::array<float, 5> {
+    return {0.0f, 51.0f, 205.0f, 51.0f, 0.0f};
+  }
+
   /// **亚像素强度**：三通道 α 向像素均值收缩的比例，取值 `[0, 1]`。
   ///
   /// `α_c' = mean + (α_c − mean) · k`
@@ -344,7 +377,7 @@ class TextRenderer {
   /// 1. **用带口径假设的量当基准**：覆盖率那个投影隐含“屏幕是线性的”这个假设；
   ///    朴素亮度口径没有假设，给出相反且更接近眼睛的答案。两个口径冲突时，
   ///    先信**假设少**的那个；
-  /// 2. **参照选错了**：无头 `msedge --headless --screenshot` 不带桌面浏览器的
+  /// 2. **参照选错了**：无头 `msedge --st-headless --screenshot` 不带桌面浏览器的
   ///    GPU 合成与字体渲染链路，它渲染出的字比用户实际看到的浏览器字**更浅**
   ///    （即使同一台机器、同一 DPI）——拿它当“浏览器基准”本身就偏。
   ///
@@ -445,7 +478,7 @@ class TextRenderer {
   /// 这个方向是按**黑字白底**定的。白字黑底时，"看起来够不够实"由反方向的对比决定，
   /// 所以浅底标出来的 γ 不能直接沿用。
   ///
-  /// 真窗口实测（`tools/calibrate_text_gamma.py measure --theme dark`；底色 `#0A0F1A`、字色 `#E8EEF9`）：
+  /// 真窗口实测（`tools/calibrate_text_gamma.py measure --st-theme dark`；底色 `#0A0F1A`、字色 `#E8EEF9`）：
   ///
   /// | 逻辑px | 10 | 11 | 12 | 14 | 16 |
   /// |---|---|---|---|---|---|
@@ -695,6 +728,8 @@ class TextRenderer {
   bool subpixel_{false};
   /// 亚像素 5-tap 低通滤波开关（见 `set_subpixel_filter`）。
   bool subpixel_filter_{true};
+  /// 亚像素低通滤波权重（见 `set_lcd_taps`）。
+  std::array<float, 5> lcd_taps_{lcd_taps_default()};
   /// **亚像素强度**：三通道 α 向像素均值的收缩比例（见 `set_subpixel_strength`）。
   /// 1 = 原样（彩边最强）；0 = 退化为灰度（无彩边）；VS Code 实测 ≈ 0.5。
   /// **逐像素三通道之和不变**，所以不影响墨量与笔画粗细，只改彩边强度。

@@ -148,7 +148,7 @@ namespace {
   return unexpected(ErrorCode::Parse, "未收到目标响应（协议异常）");
 }
 
-/// 控制文件（`--control-file` 写出的握手信息）。
+/// 控制文件（`--st-control-file` 写出的握手信息）。
 struct ControlInfo {
   std::uint16_t port{0};
   std::string token{};
@@ -258,7 +258,7 @@ auto command_perf(const PerfRequest& request) -> int {
   }
 
   if (request.target.empty()) {
-    st::eprint("用法: st perf <目标名> [--frames N] [--bench N] [--baseline PATH] [--json]\n");
+    st::eprint("用法: st perf <目标名> [--st-frames N] [--bench N] [--baseline PATH] [--json]\n");
     st::eprint("      st perf --compare 旧.json,新.json\n");
     return 1;
   }
@@ -293,8 +293,8 @@ auto command_perf(const PerfRequest& request) -> int {
   (void)st::fs::remove_file(control_file);
   const std::string report_path =
       request.out.empty() ? st::fs::join(root, std::format("tmp/perf-{}.json", target)) : request.out;
-  std::vector<std::string> app_args{"--headless", "--control-port", "0", "--control-file",
-                                    control_file, "--perf-frames", std::to_string(frames)};
+  std::vector<std::string> app_args{"--st-headless", "--st-control-port", "0", "--st-control-file",
+                                    control_file, "--st-perf-frames", std::to_string(frames)};
   // **默认用 `--bench`**（每帧强制全量重绘）：不传的话，静止界面从第二帧起
   // 就不脏、`paint_frame` 走空帧早退——实测只会拿到 3 个稳态样本，
   // 而报告会诚实地说“样本不足”（那份报告没用）。
@@ -351,7 +351,7 @@ auto command_perf(const PerfRequest& request) -> int {
     if (info.has_value() && info->port != 0) break;
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
   }
-  // 给应用的**采样时间**：`--perf-frames N` 要攒够 N 帧才算样本够——
+  // 给应用的**采样时间**：`--st-perf-frames N` 要攒够 N 帧才算样本够——
   // 而 `st perf` 默认跑在静止界面上（无动画就不重绘），不等就是“回到 3 帧”。
   // 等待量按帧数估（60fps 下限最保守）：N/60 秒，封顶 6 秒。
   if (info.has_value()) {

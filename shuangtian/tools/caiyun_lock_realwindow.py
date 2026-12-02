@@ -9,7 +9,7 @@
 
 用法：
     # 先以真窗口 + AI 控制态启动（--ai-control 会把人控件置灰）
-    caiyun.exe --ai-control --control-file tmp/win2.json
+    caiyun.exe --ai-control --st-control-file tmp/win2.json
     python tools/caiyun_lock_realwindow.py tmp/win2.json
 """
 import ctypes

@@ -23,7 +23,7 @@
        这里立刻报出来（实测过：直接送 `0xRRGGBBAA` 会整屏红蓝互换）。
 
 用法：
-    python3 tools/x11_win_check.py [--exe PATH] [--display :9] [--scale 1.0]
+    python3 tools/x11_win_check.py [--exe PATH] [--display :9] [--st-scale 1.0]
     python3 tools/x11_win_check.py --spawn-xwayland    # 自己起一个无 WM 的私有 X 显示
 
 退出码 0 = 全部通过。
@@ -84,7 +84,7 @@ class XImage(ctypes.Structure):
 def find_window(x11, display, name_hint: str, pid: int = 0):  # noqa: ANN001
     """找目标窗口：优先按 `_NET_WM_PID` 匹配（最可靠），否则退回标题关键字。
 
-    为什么不只按名字：应用可以不设标题（`--title` 未给时用默认值），而 `XFetchName`
+    为什么不只按名字：应用可以不设标题（`--st-title` 未给时用默认值），而 `XFetchName`
     返回的是 Latin-1——中文标题会解出乱码。`_NET_WM_PID` 是**我们自己在建窗时写的**
     （`set_net_wm_pid`），进程唯一、无编码问题。
     """
@@ -323,7 +323,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="X11 真窗口验证")
     parser.add_argument("--exe", default=str(DEFAULT_EXE))
     parser.add_argument("--display", default="")
-    parser.add_argument("--scale", type=float, default=1.0)
+    parser.add_argument("--st-scale", type=float, default=1.0)
     parser.add_argument("--spawn-xwayland", action="store_true",
                         help="自己起一个无 WM 的私有 Xwayland 显示")
     args = parser.parse_args()
@@ -368,9 +368,9 @@ def main() -> int:
     logical_w = min(1000, max(320, screen_w - 40))
     logical_h = min(700, max(240, screen_h - 40))
     proc = subprocess.Popen(
-        [args.exe, "--backend=x11", "--control-port", "0", "--control-file", control_file,
-         "--scale", str(args.scale), "--width", str(logical_w), "--height", str(logical_h),
-         "--ms", "12000"],
+        [args.exe, "--st-backend=x11", "--st-control-port", "0", "--st-control-file", control_file,
+         "--st-scale", str(args.scale), "--st-width", str(logical_w), "--st-height", str(logical_h),
+         "--st-ms", "12000"],
         stdout=log, stderr=log, env=env, start_new_session=True)
     try:
         info = {}

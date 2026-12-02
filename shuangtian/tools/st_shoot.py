@@ -46,8 +46,8 @@ def main():
     ctl = f"/tmp/st_shoot_{port}.json"
     if os.path.exists(ctl):
         os.remove(ctl)
-    args = [binary, "--headless", "--control-port", str(port), "--control-file", ctl,
-            "--ms", "20000"] + extra
+    args = [binary, "--st-headless", "--st-control-port", str(port), "--st-control-file", ctl,
+            "--st-ms", "20000"] + extra
     proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         for _ in range(150):

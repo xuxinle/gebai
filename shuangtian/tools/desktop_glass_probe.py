@@ -30,7 +30,7 @@
 
 ## 用法
 
-先用霜天子Agent 工具截几档图（或应用自带 `--shots`），再：
+先用霜天子Agent 工具截几档图（或应用自带 `--st-shots`），再：
 
     python tools/desktop_glass_probe.py shots/glass-blur6.png shots/glass-final.png
 

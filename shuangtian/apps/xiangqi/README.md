@@ -99,9 +99,9 @@ st build xiangqi --profile quick
 |---|---|
 | `--agent <url>` | 控制器地址。**缺省自动探测本地歌白**（先看 `GEBAI_PORT`，否则按 3000/3001/3100 逐个探测）；也可用 `ST_XIANGQI_AGENT` |
 | `--home <dir>` | 数据根（默认 `<cwd>/xiangqi`，内含 `inbox/` `outbox/` `seen.txt`）—— 目录名用 ASCII 而非中文，因为它是命令行参数且会进日志/降级文件路径 |
-| `--headless` | 无头运行（e2e/CI 用） |
-| `--control-port` / `--control-file` | 控制通道（自动化验证用） |
-| `--theme` / `--shots` / `--ui` | 主题 / 截图目录 / 资源目录。**主题除 light/dark 外还接受内置主题库的名字**（nebula/cny/cyberpunk/ink/matrix/qinhan/synthwave/tokyo-night）——卡片全部用语义色与语义表面，切主题整套观感自动跟随 |
+| `--st-headless` | 无头运行（e2e/CI 用） |
+| `--st-control-port` / `--st-control-file` | 控制通道（自动化验证用） |
+| `--st-theme` / `--st-shots` / `--ui` | 主题 / 截图目录 / 资源目录。**主题除 light/dark 外还接受内置主题库的名字**（nebula/cny/cyberpunk/ink/matrix/qinhan/synthwave/tokyo-night）——卡片全部用语义色与语义表面，切主题整套观感自动跟随 |
 
 为何缺省不再写死 `ws://127.0.0.1:7717/xiangqi`：7717 是“控制器自己 listen 一个独立端口”
 时代的地址（方案 B 之前）。之后窗口改成连**主服务同一个端口**的 `/xiangqi`，7717 已经没人在听——
@@ -124,11 +124,11 @@ st build xiangqi --profile quick
 标题栏右上角自带**主题按钮**（半圆对比图标，与窗口控制按钮同组同规格，框架默认开启）：
 点击弹**模态色卡墙**——遮罩铺满、居中卡片，10 套主题各一张三段拼色样品卡（主题底色 +
 主色粗带 + 主色洗色），中文名在卡下，点卡即切整套观感并自动持久化到 `<home>/theme.txt`
-（重启后仍是上次选的主题）。优先级：`--theme`（显式指定）> `theme.txt`（页面选过）> light。
+（重启后仍是上次选的主题）。优先级：`--st-theme`（显式指定）> `theme.txt`（页面选过）> light。
 
 ```bash
 # 显式指定优先（不受上次页面选择影响）
-./build/quick/bin/xiangqi.exe --theme nebula
+./build/quick/bin/xiangqi.exe --st-theme nebula
 ```
 
 ## 验证
@@ -301,6 +301,6 @@ $('#btn').on('click', () => { list.clear(); 重建...; });  // 见下方说明
 
 ### 3. 无头模式下窗口尺寸不变
 
-`--headless` 时没有真窗口，`set_size` 不改变截图尺寸，截图尺寸由 `capture` 的 region 决定。
+`--st-headless` 时没有真窗口，`set_size` 不改变截图尺寸，截图尺寸由 `capture` 的 region 决定。
 所以 e2e 能验证**内容与交互**，但验证不了**真窗口的像素尺寸**——后者需要在有头模式
 手动确认（或查控制通道 `metrics` 的 `physical_width/height`）。

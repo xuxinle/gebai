@@ -114,8 +114,8 @@ def main():
     server = MiniWsServer()
     server.start()
     proc = subprocess.Popen(
-        [str(BIN), "--headless", "--control-port", "0", "--control-file", str(ctl),
-         "--shots", str(SHOTS), "--home", str(home),
+        [str(BIN), "--st-headless", "--st-control-port", "0", "--st-control-file", str(ctl),
+         "--st-shots", str(SHOTS), "--home", str(home),
          "--ui", str(ROOT / "apps" / "xiangqi" / "ui"),
          "--agent", f"ws://127.0.0.1:{server.port}/xiangqi"],
         stdout=logf, stderr=subprocess.STDOUT)

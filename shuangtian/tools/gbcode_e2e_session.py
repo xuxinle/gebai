@@ -96,8 +96,8 @@ def start(binary, workdir, home, shots, extra_args=()):
     log = open(os.path.join(shots, "app.log"), "wb")
     env = dict(os.environ)
     env["ST_HOME"] = home   # default_session_path 的重定向口
-    args = [binary, "--headless", "--control-port", "0", "--control-file", ctl,
-            "--shots", shots, "--tool-root", ROOT, *extra_args]
+    args = [binary, "--st-headless", "--st-control-port", "0", "--st-control-file", ctl,
+            "--st-shots", shots, "--tool-root", ROOT, *extra_args]
     process = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, env=env,
                                cwd=workdir)
     for _ in range(120):

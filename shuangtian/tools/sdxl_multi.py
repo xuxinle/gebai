@@ -154,8 +154,8 @@ def main() -> int:
     parser.add_argument("--candidates", type=int, default=3, help="每个动作出几张")
     parser.add_argument("--steps", type=int, default=28)
     parser.add_argument("--cfg", type=float, default=5.5)
-    parser.add_argument("--width", type=int, default=832)
-    parser.add_argument("--height", type=int, default=1216)
+    parser.add_argument("--st-width", type=int, default=832)
+    parser.add_argument("--st-height", type=int, default=1216)
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args()
 

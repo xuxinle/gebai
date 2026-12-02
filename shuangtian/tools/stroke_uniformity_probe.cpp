@@ -161,7 +161,7 @@ auto main(int argc, char** argv) -> int {
                            : (value == "light" ? GridFitMode::Light : GridFitMode::Normal);
     } else if (arg.starts_with("--gamma=")) {
       gamma = std::stof(std::string(arg.substr(8)));
-    } else if (arg == "--scale" && index + 1 < argc) {
+    } else if (arg == "--st-scale" && index + 1 < argc) {
       device_scale = std::stof(argv[++index]);
     } else if (arg == "--size" && index + 1 < argc) {
       pixel_size = std::stof(argv[++index]);

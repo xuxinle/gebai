@@ -61,7 +61,7 @@ def main() -> int:
     control.parent.mkdir(parents=True, exist_ok=True)
     if control.exists():
         control.unlink()
-    proc = subprocess.Popen([args.exe, "--control-file", str(control)], cwd=str(ROOT))
+    proc = subprocess.Popen([args.exe, "--st-control-file", str(control)], cwd=str(ROOT))
     failures: list[str] = []
     try:
         info = {}

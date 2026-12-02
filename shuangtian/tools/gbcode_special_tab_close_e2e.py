@@ -94,8 +94,8 @@ def start(workspace):
     ctl.unlink(missing_ok=True)
     log_file = open(SHOTS / "gbcode-special-tab.log", "wb")
     proc = subprocess.Popen(
-        [str(BIN), "--headless", "--control-port", "0", "--control-file", str(ctl),
-         "--shots", str(SHOTS), "--tool-root", str(ROOT), "--workspace", str(workspace)],
+        [str(BIN), "--st-headless", "--st-control-port", "0", "--st-control-file", str(ctl),
+         "--st-shots", str(SHOTS), "--tool-root", str(ROOT), "--workspace", str(workspace)],
         stdout=log_file, stderr=subprocess.STDOUT)
     for _ in range(200):
         if ctl.exists():

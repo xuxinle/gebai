@@ -133,7 +133,7 @@ scene;
       "tests/xml_ui_* 全套；未知标签会进 XmlBuildReport::unknown_tags（不静默）",
       Table::CellTone::Accent);
   add("脚本宿主（QuickJS）", "按需",
-      "默认关闭：应用要 --enable-script；hello 的 capabilities 里有 script 才是开着的",
+      "默认关闭：应用要 --st-enable-script；hello 的 capabilities 里有 script 才是开着的",
       Table::CellTone::Muted);
   add("热重载（HotReload）", "按需",
       "磁盘优先、内嵌兜底；开发期改 XML/JS 即生效，见 docs/hot-reload.md",

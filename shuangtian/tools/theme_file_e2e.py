@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""校验自定义主题文件的装载路径（`--theme-file` 与 `ST_THEME_FILE` 两条）。
+"""校验自定义主题文件的装载路径（`--st-theme-file` 与 `ST_THEME_FILE` 两条）。
 
 为什么单写一条：主题文件的解析有单测，但「命令行/环境变量→`Application`→`UiRoot`」
 这一段接线**只有起真进程才能验**——`app.cpp` 里漏个赋值不会让任何单测变红，
@@ -49,11 +49,11 @@ def launch(theme_path: str, env: bool) -> dict:
     if os.path.exists(ctl):
         os.remove(ctl)
     child_env = dict(os.environ)
-    argv = [GALLERY, "--headless", "--control-file", ctl, "--frames", "6000"]
+    argv = [GALLERY, "--st-headless", "--st-control-file", ctl, "--st-frames", "6000"]
     if env:
         child_env["ST_THEME_FILE"] = theme_path
     else:
-        argv += ["--theme-file", theme_path]
+        argv += ["--st-theme-file", theme_path]
     proc = subprocess.Popen(argv, env=child_env, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL)
     try:
@@ -135,7 +135,7 @@ def main() -> int:
     for key, value in (spec.get("metrics") or {}).items():
         expectations[key] = value
     ok = True
-    ok = check("--theme-file", theme_path, env=False, expectations=expectations) and ok
+    ok = check("--st-theme-file", theme_path, env=False, expectations=expectations) and ok
     ok = check("ST_THEME_FILE", theme_path, env=True, expectations=expectations) and ok
     print("\n" + ("两条装载路径都生效。" if ok else "存在未生效的 token。"))
     return 0 if ok else 1

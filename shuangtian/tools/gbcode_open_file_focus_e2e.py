@@ -93,7 +93,7 @@ def focus_window(pid: int) -> bool:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", default="build/dev/bin/gbcode.exe")
-    ap.add_argument("--control-file", default=None)
+    ap.add_argument("--st-control-file", default=None)
     args = ap.parse_args()
 
     root = Path(__file__).resolve().parent.parent
@@ -109,7 +109,7 @@ def main() -> int:
     # ST_HOME 指到产物目录：本用例会打开文件并关窗，会话写回不该落到真实用户目录。
     os.environ["ST_HOME"] = str(root / "build" / "artifacts" / "gbcode-open-focus-home")
     proc = subprocess.Popen(
-        [str(root / args.bin), "--control-port", "0", "--control-file", ctl,
+        [str(root / args.bin), "--st-control-port", "0", "--st-control-file", ctl,
          "--workspace", str(root)], cwd=str(root)
     )
     port = token = ""

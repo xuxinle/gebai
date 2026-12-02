@@ -34,7 +34,7 @@ def main() -> int:
     control = WORK / f"control-{app}.json"
     control.unlink(missing_ok=True)
     process = subprocess.Popen(
-        [str(exe), "--headless", "--control-port", "0", "--control-file", str(control)],
+        [str(exe), "--st-headless", "--st-control-port", "0", "--st-control-file", str(control)],
         cwd=str(exe.parent),
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,

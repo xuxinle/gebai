@@ -106,8 +106,8 @@ def start(binary, shots, extra=None):
     except FileNotFoundError:
         pass
     log = open(os.path.join(shots, "caiyun-e2e.log"), "wb")
-    argv = [binary, "--headless", "--control-port", "0", "--control-file", ctl,
-            "--shots", shots] + list(extra or [])
+    argv = [binary, "--st-headless", "--st-control-port", "0", "--st-control-file", ctl,
+            "--st-shots", shots] + list(extra or [])
     process = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT)
     for _ in range(200):
         if os.path.exists(ctl):
@@ -140,7 +140,7 @@ def verify_export(binary, shots, fps=30.0, duration=10.0):
 
     # 导出进程：跑完即退（主循环靠 `--bench 1` 一秒后自己结束）
     log = open(os.path.join(shots, "caiyun-export.log"), "wb")
-    proc = subprocess.Popen([binary, "--headless", "--export-dir", export_dir, "--bench", "1"],
+    proc = subprocess.Popen([binary, "--st-headless", "--export-dir", export_dir, "--bench", "1"],
                             stdout=log, stderr=subprocess.STDOUT)
     proc.wait(timeout=180)
 

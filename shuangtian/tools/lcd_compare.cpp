@@ -17,7 +17,7 @@
 /// ```
 ///
 /// 无头/窗口一致：字形位图同源，只有边缘合成方式不同（这正是要看的东西）。
-/// Windows 机器上另有更省事的路径：`<app> --headless --text-lcd on` + 控制通道 `capture`。
+/// Windows 机器上另有更省事的路径：`<app> --st-headless --st-text-lcd on` + 控制通道 `capture`。
 #include <algorithm>
 #include <cstdio>
 #include <string>

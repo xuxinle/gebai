@@ -77,13 +77,13 @@
 - `color_picker.cpp` 去掉重复声明 `"color"`：`property_names()` 曾出现两次，
   会让"属性清单"类遍历（如 `list_components` 消费方）出错。
 
-### ⚠️ 笔 15 `ef214a9` —— 滚轮方向与 `--renderer auto`
+### ⚠️ 笔 15 `ef214a9` —— 滚轮方向与 `--st-renderer auto`
 
 两处都是**用户报告的缺陷**，且都不是孤例：
 
 - 滚轮方向：**同类三处**（`file_dialog` / `completion_popup` / `table`）。根因是
   `wheel_delta` 的符号约定只在注释里，而这两处**连读取口都没有** ⇒ 测不出。
-- `--renderer auto`：根因是 `AppOptions::renderer` 缺省就是 `"auto"`
+- `--st-renderer auto`：根因是 `AppOptions::renderer` 缺省就是 `"auto"`
   ⇒「没传」与「显式传 auto」**字符串上不可区分**，`backend.cpp` 的判据无法兑现注释承诺。
 
 **复核发现的一处附带问题**：`ui_table_test.cpp` 的 `ui_table_horizontal_scroll`

@@ -243,24 +243,24 @@ def main() -> int:
     if control_file.exists():
         control_file.unlink()
     log_path = OUT_DIR / "gallery-x11-dbuf.log"
-    # ⚠ `--control-port 0` 必须显式给：没有它应用不会写控制文件，
+    # ⚠ `--st-control-port 0` 必须显式给：没有它应用不会写控制文件，
     # 下面“等控制通道就绪”永远超时（旧版本靠默认值碰巧能跑）。
     #
     # ⚠ 尺寸：gallery 是 `fill_work_area = true` 的主窗口应用，会**铺开到工作区 92%**——
     # 于是“900×640”只是初始值，最终窗口是整屏大小，而后面“hover 的送显面积
     # 应小于半屏”那个判据就永远不成立（实测 2704×1532 下每个按钮都算“大面积”）。
     # 本脚本验的是**局部上屏机制**，需要一个尺寸由自己说了算的窗口，
-    # 所以改用 `--fill-work-area=false` 类语义：这里通过控制通道不现实（尺寸已定），
+    # 所以改用 `--st-fill-work-area=false` 类语义：这里通过控制通道不现实（尺寸已定），
     # 因此直接用一个固定尺寸的应用语义——保留 gallery 但显式关掉铺开。
     #
     # 关掉的开关是 `fill_work_area`：它没有命令行入口，由各应用自己设；
-    # 所以这里靠**显式尺寸 + 不触发自适应**的路径：见下方 `--width/--height`
-    # 与 `--no-splash`（启动卡会引入第二次尺寸重建，让“送显面积”判据混入噪声）。
+    # 所以这里靠**显式尺寸 + 不触发自适应**的路径：见下方 `--st-width/--st-height`
+    # 与 `--st-no-splash`（启动卡会引入第二次尺寸重建，让“送显面积”判据混入噪声）。
     with open(log_path, "w", encoding="utf-8") as log:
         proc = subprocess.Popen(
-            [str(exe), "--backend", "x11", "--scale", "1", "--no-splash",
-             "--width", "900", "--height", "640", "--fill-work-area", "off",
-             "--control-port", "0", "--control-file", str(control_file)],
+            [str(exe), "--st-backend", "x11", "--st-scale", "1", "--st-no-splash",
+             "--st-width", "900", "--st-height", "640", "--st-fill-work-area", "off",
+             "--st-control-port", "0", "--st-control-file", str(control_file)],
             stdout=log, stderr=subprocess.STDOUT, env=env, cwd=str(ROOT))
     try:
         info = {}

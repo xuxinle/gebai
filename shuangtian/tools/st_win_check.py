@@ -32,7 +32,7 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEFAULT_EXE = ROOT / "build/dev-mingw/bin/gallery.exe"
 SHOT_DIR = ROOT / "build/win-check"
-CONTROL_FILE = SHOT_DIR / "control.json"  # 应用把 token 写这里（--control-file，相对其 cwd）
+CONTROL_FILE = SHOT_DIR / "control.json"  # 应用把 token 写这里（--st-control-file，相对其 cwd）
 TOKEN = ""  # hello 鉴权用（启动后从控制文件读出）
 
 
@@ -143,9 +143,9 @@ def main() -> int:
 
     log(f"启动 {pathlib.Path(args.exe).name}（wine + Xvfb）")
     process = subprocess.Popen(
-        # --control-file 用相对路径 + cwd=SHOT_DIR：wine 下 Windows 程序写到其 cwd，
+        # --st-control-file 用相对路径 + cwd=SHOT_DIR：wine 下 Windows 程序写到其 cwd，
         # 即 SHOT_DIR/control.json——token 从这里读回（鉴权后 hello 必须携带）。
-        [wine, args.exe, "--control-port", str(args.port), "--control-file", "control.json"],
+        [wine, args.exe, "--st-control-port", str(args.port), "--st-control-file", "control.json"],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,

@@ -52,13 +52,13 @@ void startup_configure_console() {
   //
   // 链接成 `-mwindows` 后进程**没有自己的控制台**，`stdout`/`stderr` 句柄无效——
   // `st::print` 与日志全部静默丢弃。双击启动时这正确（本来就不该有黑框），
-  // 但用户从 cmd/PowerShell 里跑 `gbcode --help` 时会看到**什么也没打印**，
+  // 但用户从 cmd/PowerShell 里跑 `gbcode --st-help` 时会看到**什么也没打印**，
   // 那比“有个黑框”更让人困惑。
   //
   // `AttachConsole(ATTACH_PARENT_PROCESS)` 把本进程挂到**父进程的控制台上**，
   // 于是输出回到用户眼前。失败（没有父控制台 = 双击启动）就保持无控制台。
   //
-  // ⚠ **重定向优先于接管**（否则会弄坏 `gbcode --help > out.txt`）：
+  // ⚠ **重定向优先于接管**（否则会弄坏 `gbcode --st-help > out.txt`）：
   // 若父进程已经给了有效的 `stdout`（重定向到文件/管道），那些句柄是**有效的**，
   // 不能再 `freopen("CONOUT$")` 把它们抢回控制台——那会让重定向静默失效。
   // 只要句柄有效（不管是控制台还是文件），就不该插手。
@@ -120,7 +120,7 @@ auto startup_arguments() -> std::vector<std::string> {
 
 namespace {
 
-/// 从 `name=value` 形态的命令行项里取值（`--log-file X` 与 `--log-file=X` 两种都认）。
+/// 从 `name=value` 形态的命令行项里取值（`--st-log-file X` 与 `--st-log-file=X` 两种都认）。
 ///
 /// 为何在这里粗解析一遍而不是等 `parse_common_options`：诊断必须在**尽可能早**的
 /// 时刻就绪（越早开，早期日志越不容易丢），而通用选项解析要等应用把 `AppOptions`
@@ -165,8 +165,8 @@ void startup_configure_diagnostics(int argc, char** argv) {
   //   比“先加参数重启一次”值钱得多，而且用户不需要知道有这个开关。
   // - **release**：默认**关**。发布版是常驻进程，默认落盘等于无止境地写文件（磁盘/隐私），
   //   且发布版出事靠**崩溃报告**（它不依赖落盘，见 `st::log::tail`）。
-  //   要开就显式给 `--log-file` / `ST_LOG_FILE`——开关继续存在，只是不默认开。
-  std::string log_path = scan_option(argc, argv, "--log-file");
+  //   要开就显式给 `--st-log-file` / `ST_LOG_FILE`——开关继续存在，只是不默认开。
+  std::string log_path = scan_option(argc, argv, "--st-log-file");
   const bool explicit_log = !log_path.empty();
   if (log_path.empty()) log_path = env_or("ST_LOG_FILE", {});
   if (log_path.empty() && default_log_to_file()) {
@@ -188,7 +188,7 @@ void startup_configure_diagnostics(int argc, char** argv) {
   if (!log_path.empty()) {
     FileOptions options{};
     options.path = log_path;
-    if (const std::string from_argv = scan_option(argc, argv, "--log-level"); !from_argv.empty()) {
+    if (const std::string from_argv = scan_option(argc, argv, "--st-log-level"); !from_argv.empty()) {
       set_level(level_from_name(from_argv));
     } else if (const std::string from_env = env_or("ST_LOG_LEVEL", {}); !from_env.empty()) {
       set_level(level_from_name(from_env));
@@ -202,7 +202,7 @@ void startup_configure_diagnostics(int argc, char** argv) {
   // 崩溃报告：目录 + 时间戳 + pid 组文件名。
   // 为何带 pid 与时间戳：同一台机器可能同时跑多个实例（智能体并行驱动），
   // 固定文件名会互相覆盖，而崩溃报告是“不能丢”的东西。
-  std::string crash_dir = scan_option(argc, argv, "--crash-dir");
+  std::string crash_dir = scan_option(argc, argv, "--st-crash-dir");
   if (crash_dir.empty()) crash_dir = env_or("ST_CRASH_DIR", {});
   if (!crash_dir.empty()) {
     // 文件名交给 `crash_report_file_name`——那里有一条只能靠回归测试钉住的契约

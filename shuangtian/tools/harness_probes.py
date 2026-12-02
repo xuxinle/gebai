@@ -5,7 +5,7 @@
 
 改（机械、可逐条核对）：
 1. 入口签名 → `auto main(int argc, char** argv) -> int` + `options::from`
-2. `--help` / `--json` 由外壳接管（取代手写用法段落）
+2. `--st-help` / `--json` 由外壳接管（取代手写用法段落）
 3. 「条件不具备」的早退（字体缺失等）→ `st::probe::skip(原因)`，退出码 77
    **不是** `return 1`：没测成与测过不合格是两件事，混同会让 CI 把「本机没字体」
    当成「有问题」，久了就没人看红灯
@@ -106,7 +106,7 @@ def transform(name: str, text: str) -> tuple[str, list[str]]:
         '  if (st::probe::help_requested("' + name + '", spec, opts)) return st::probe::exit_ok;\n'
     )
 
-    # ② 入口签名统一为带 argc/argv（外壳需要它解析 --help/--json）
+    # ② 入口签名统一为带 argc/argv（外壳需要它解析 --st-help/--json）
     if MAIN_ARGV_RE.search(out):
         m = MAIN_ARGV_RE.search(out)
         assert m is not None

@@ -124,7 +124,7 @@
 
 | 开关 | 作用 |
 |---|---|
-| `AppOptions::splash`（默认 true）/ `--no-splash` | 开关启动卡（截图/基准要确定性首帧时关掉） |
+| `AppOptions::splash`（默认 true）/ `--st-no-splash` | 开关启动卡（截图/基准要确定性首帧时关掉） |
 | `AppOptions::splash_backdrop_blur`（默认 true） | 磨砂档；关掉或无合成器时退化为"主题底 + 近不透明卡" |
 | `AppOptions::splash_style`（`SplashStyle`） | 卡片宽/半径/不透明度/光晕/环半径/周期/帧率 |
 | `ST_SPLASH_MS=N` | **演示/录屏用**：把启动卡变成跑 N 毫秒的动画（默认只画一帧）。⚠ 会净增启动耗时 |

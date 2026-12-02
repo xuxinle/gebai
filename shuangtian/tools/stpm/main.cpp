@@ -214,7 +214,7 @@ void print_usage() {
                         --debounce=ms 静默期（默认 250，防“保存到一半”）；
                         --initial-build 起手先编一次
                         不清“秒出”的边界：编译本身的时间不会变，省的是**等待**
-  run <target> [args]   构建并运行目标（无头演示：run gallery -- --headless --frames 3）
+  run <target> [args]   构建并运行目标（无头演示：run gallery -- --st-headless --st-frames 3）
                         ⚠ 壳层源码未改的目标**跳过构建**（XML/JS 是运行期读的，改它们不用编）：
                         判据是目标第一条 sources 比产物新不新；要强制重建加 `--force`
                         XML/JS 应用的改文件即生效（热重载）见 docs/hot-reload.md
@@ -715,7 +715,7 @@ auto command_watch(const Arguments& arguments) -> int {
 
 auto command_run(const Arguments& arguments) -> int {
   if (arguments.positional.empty()) {
-    std::fprintf(stderr, "错误: run 需要目标名（如 st run gallery --headless）\n");
+    std::fprintf(stderr, "错误: run 需要目标名（如 st run gallery --st-headless）\n");
     return 1;
   }
   const std::string target = arguments.positional.front();
@@ -1468,7 +1468,7 @@ auto command_init(const Arguments& arguments) -> int {
 #include "greeting.hpp"
 
 auto run_app(int argc, char** argv) -> int {
-  // 通用命令行（`--headless` / `--control-port` / `--control-file` / `--theme` / …）：
+  // 通用命令行（`--st-headless` / `--st-control-port` / `--st-control-file` / `--st-theme` / …）：
   // **必须解析**——控制通道的端口与控制文件就是从这里来的，不解析的话
   // 外部工具（包括歌白）就找不到这个应用，也就谈不上"可被驱动"。
   st::app::CommonOptions common;
@@ -1484,7 +1484,7 @@ auto run_app(int argc, char** argv) -> int {
   common.app.max_frames = common.max_frames;
   // 后端交给框架自动判断：有显示服务就开窗口，没有就落 headless
   // （**不要**在这里强制 headless——那会让 Windows/Linux 桌面上的应用永远不出窗口；
-  //   自动化流程自己传 `--headless` 即可）
+  //   自动化流程自己传 `--st-headless` 即可）
 
   st::app::Application app("@NAME@", "0.1.0", common.app);
   auto page = std::make_unique<st::ui::Panel>(st::ui::FlexDirection::Column);

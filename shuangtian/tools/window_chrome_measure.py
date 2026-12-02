@@ -176,7 +176,7 @@ def main() -> int:
     ctl = out / "control.json"
     if ctl.exists():
         ctl.unlink()
-    proc = subprocess.Popen([str(exe), "--control-file", str(ctl), "--frames", "0"], cwd=str(ROOT))
+    proc = subprocess.Popen([str(exe), "--st-control-file", str(ctl), "--st-frames", "0"], cwd=str(ROOT))
     try:
         handle = load_control(ctl)
         deadline = time.time() + 30

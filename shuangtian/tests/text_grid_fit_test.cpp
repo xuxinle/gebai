@@ -890,9 +890,27 @@ ST_TEST(app_default_sets_all_three_class_gammas) {
     ST_CHECK_NEAR(probe.class_gamma(GlyphClass::Default), 0.0f, 1e-6f);
   }
 
+  // **显式全局 γ 必须能压过类 γ**（渲染器优先级是“类 > 曲线 > 字号二档 > 全局”，
+  // 而类 γ 默认就有值，所以 `--st-text-gamma` 曾被完全遮蔽）。
+  //
+  // 判据取**应用的真实行为**：默认时类 γ 有值；显式给全局 γ 后类覆盖必须归零，
+  // 否则全局值永远不生效（症状：传 1.2/1.4/1.6 得到三张**完全相同**的图）。
+  {
+    TextRenderer probe(*fixture.stack, 1.5f);
+    apply_class_gammas(probe, defaults);
+    ST_CHECK_NEAR(probe.class_gamma(GlyphClass::Han), kHanGamma, 1e-5f);
+    // 模拟 app.cpp 在“显式全局 γ”分支上的动作：把三档清成 0（= 落回全局）。
+    apply_class_gammas(probe, st::app::ClassGammas{0.0f, 0.0f, 0.0f});
+    ST_CHECK_NEAR(probe.class_gamma(GlyphClass::Digit), 0.0f, 1e-6f);
+    ST_CHECK_NEAR(probe.class_gamma(GlyphClass::Letter), 0.0f, 1e-6f);
+    ST_CHECK_NEAR(probe.class_gamma(GlyphClass::Han), 0.0f, 1e-6f);
+    // 全局 γ 本身仍保得住（类覆盖归零 ≠ 把全局也清了）
+    probe.set_coverage_gamma(1.4f);
+    ST_CHECK_NEAR(probe.coverage_gamma(), 1.4f, 1e-5f);
+  }
+
   // 码点 → 类：三条边界各自钉一个代表
-  ST_CHECK(GlyphClass::Digit == st::text::glyph_class_of(U'7'));
-  ST_CHECK(GlyphClass::Letter == st::text::glyph_class_of(U'a'));
+  ST_CHECK(GlyphClass::Digit == st::text::glyph_class_of(U'7'));  ST_CHECK(GlyphClass::Letter == st::text::glyph_class_of(U'a'));
   ST_CHECK(GlyphClass::Han == st::text::glyph_class_of(U'测'));
   ST_CHECK(GlyphClass::Han == st::text::glyph_class_of(U'龘'));       // 基本区
   ST_CHECK(GlyphClass::Han == st::text::glyph_class_of(U'\u3400'));   // 扩展 A 起点

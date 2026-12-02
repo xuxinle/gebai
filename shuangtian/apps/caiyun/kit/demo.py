@@ -120,7 +120,7 @@ def main() -> int:
 
         # ④ 渲
         mp4 = os.path.join(BUILD, f"{name}.mp4")
-        code, out = sh([caiyun, "--headless", "--script", scene_json, "--render", mp4],
+        code, out = sh([caiyun, "--st-headless", "--script", scene_json, "--render", mp4],
                        cwd=ROOT, timeout=1800)
         q = next((l.strip() for l in out.splitlines() if "画面质量" in l), "")
         print("  渲染:", q[:120] if q else ("OK" if code == 0 else "失败"))

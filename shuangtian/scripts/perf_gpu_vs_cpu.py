@@ -23,7 +23,7 @@ def run(workers, blur, tag, gpu):
     t0 = time.time()
     status = "OK"
     try:
-        r = subprocess.run([EXE, "--headless", "--script", SCRIPT, "--render", out,
+        r = subprocess.run([EXE, "--st-headless", "--script", SCRIPT, "--render", out,
                             "--motion-blur", str(blur)],
                            env=env, capture_output=True, timeout=600)
         if r.returncode != 0:

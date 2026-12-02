@@ -6,7 +6,7 @@
 ///    `parse_common_options` 新加的开关它不认识 → 静默丢弃。gbcode 的注释里记着
 ///    那次代价：三档渲染出来的图几乎一样（实测只差 20 像素），差点被当成
 ///    「三档观感接近」的结论；
-/// 2. **反向缺口让诊断能力只在一个应用里存在**：`--perf-report` / `--log-file`
+/// 2. **反向缺口让诊断能力只在一个应用里存在**：`--st-perf-report` / `--st-log-file`
 ///    在未声明它们的应用里直接报「未知参数」，于是「只有一个应用能产出性能报告」。
 ///
 /// 本文件钉四件事（比“能解析就行”更重要）：
@@ -34,7 +34,7 @@ using st::app::flag;
 using st::app::takes_value;
 using st::app::takes_values;
 
-/// 把 `{"--headless", "--width", "800"}` 拼成 `argc/argv` 并走统一入口。
+/// 把 `{"--st-headless", "--st-width", "800"}` 拼成 `argc/argv` 并走统一入口。
 ///
 /// 底层存储由 `std::vector<std::string>` 持有（`argv` 指向的缓冲必须活着），
 /// 指针数组单独维护——不能拿临时 `c_str()` 去拼数组。
@@ -70,8 +70,8 @@ using st::app::takes_values;
 ST_TEST(cli_unified_parses_interleaved_app_and_common) {
   CommonOptions common;
   AppOptionValues values;
-  const auto status = parse({"--headless", "--workspace", "/tmp/ws", "--width", "800", "--paused",
-                             "--theme", "dark"},
+  const auto status = parse({"--st-headless", "--workspace", "/tmp/ws", "--st-width", "800", "--paused",
+                             "--st-theme", "dark"},
                             sample_table(), common, values);
   ST_CHECK(status.has_value());
   // 通用侧
@@ -101,7 +101,7 @@ ST_TEST(cli_unified_rejects_unknown_flag) {
 
 /// ③ 声明了白名单的参数，取值越界要报错（不静默回落）。
 ///
-/// 若静默回落，“我明明指定了 fast”就变成谜案——本仓在 `--renderer` / `--text-lcd`
+/// 若静默回落，“我明明指定了 fast”就变成谜案——本仓在 `--st-renderer` / `--st-text-lcd`
 /// 上已经按这个口径写过注释，这里把同一条规矩钉进统一入口。
 ST_TEST(cli_unified_rejects_value_outside_allowlist) {
   CommonOptions common;
@@ -132,8 +132,8 @@ ST_TEST(cli_unified_allows_free_form_value_when_no_allowlist) {
 
 /// ⑤ 应用参数缺取值 → 报错（而不是把下一个开关吃掉当值）。
 ///
-/// `--workspace --headless` 若把 `--headless` 当成目录名，应用会带着一个名为
-/// `--headless` 的工作区启动，而 headless 态静默失效。
+/// `--workspace --st-headless` 若把 `--st-headless` 当成目录名，应用会带着一个名为
+/// `--st-headless` 的工作区启动，而 headless 态静默失效。
 ST_TEST(cli_unified_rejects_app_option_without_value) {
   CommonOptions common;
   AppOptionValues values;
@@ -148,7 +148,7 @@ ST_TEST(cli_unified_rejects_app_option_without_value) {
 ST_TEST(cli_unified_rejects_common_option_without_value) {
   CommonOptions common;
   AppOptionValues values;
-  const auto status = parse({"--width"}, sample_table(), common, values);
+  const auto status = parse({"--st-width"}, sample_table(), common, values);
   ST_CHECK(!status.has_value());
   ST_CHECK(status.error().code == st::ErrorCode::Invalid);
 }
@@ -156,21 +156,21 @@ ST_TEST(cli_unified_rejects_common_option_without_value) {
 /// ⑦ `common_option_takes_value` 必须与 `parse_common_options` **不分家**。
 ///
 /// 这是本设计里唯一的“两份知识”风险点：那张表若漏登一个带值的开关，
-/// `--width 800` 就会被拆开解析（`800` 成了未知参数），症状极其隐蔽。
+/// `--st-width 800` 就会被拆开解析（`800` 成了未知参数），症状极其隐蔽。
 ///
 /// 判据：对表里每个开关，`parse_common_options` 单独喂它必须报「缺值」；
 /// 对它**不在**表里的通用布尔开关，单独喂它必须成功。任一条不成立即变红。
 ST_TEST(cli_value_flag_table_matches_parser) {
   const std::vector<std::string_view> value_flags{
-      "--backend",           "--width",             "--height",
-      "--scale",             "--renderer",          "--text-lcd",
-      "--text-fit",          "--text-fit-max-size", "--text-digit-gamma",
-      "--text-letter-gamma", "--text-han-gamma",    "--text-gamma",
-      "--ui-font-scale",     "--title",             "--theme",
-      "--theme-file",        "--control-port",      "--control-file",
-      "--shots",             "--frames",            "--ms",
-      "--perf-frames",       "--perf-report",       "--log-file",
-      "--log-level",         "--crash-dir",
+      "--st-backend",           "--st-width",             "--st-height",
+      "--st-scale",             "--st-renderer",          "--st-text-lcd",
+      "--st-text-fit",          "--st-text-fit-max-size", "--st-text-digit-gamma",
+      "--st-text-letter-gamma", "--st-text-han-gamma",    "--st-text-gamma",
+      "--st-ui-font-scale",     "--st-title",             "--st-theme",
+      "--st-theme-file",        "--st-control-port",      "--st-control-file",
+      "--st-shots",             "--st-frames",            "--st-ms",
+      "--st-perf-frames",       "--st-perf-report",       "--st-log-file",
+      "--st-log-level",         "--st-crash-dir",
   };
   for (const std::string_view flag : value_flags) {
     // 表说吃值 → 实现也必须说缺值（否则表多登了）
@@ -183,7 +183,7 @@ ST_TEST(cli_value_flag_table_matches_parser) {
     ST_CHECK(status.error().message.find("缺少取值") != std::string::npos);
   }
   // 布尔开关：表说 false，实现也必须成功
-  for (const std::string_view flag : {"--headless", "--enable-script", "--perf-exit", "--help"}) {
+  for (const std::string_view flag : {"--st-headless", "--st-enable-script", "--st-perf-exit", "--st-help"}) {
     ST_CHECK(!st::app::common_option_takes_value(flag));
     CommonOptions alone;
     std::string text(flag);
@@ -204,7 +204,7 @@ ST_TEST(cli_unified_validates_option_table) {
       parse({}, {AppOption{.name = "workspace", .value_count = 1, .help = "x"}}, common, values);
   ST_CHECK(!no_prefix.has_value());
   ST_CHECK(no_prefix.error().message.find("--") != std::string::npos);
-  // 缺说明 → `--help` 列不出来
+  // 缺说明 → `--st-help` 列不出来
   const auto no_help =
       parse({}, {AppOption{.name = "--x", .value_count = 0, .help = {}}}, common, values);
   ST_CHECK(!no_help.has_value());
@@ -215,9 +215,20 @@ ST_TEST(cli_unified_validates_option_table) {
                                 common, values);
   ST_CHECK(!duplicated.has_value());
   ST_CHECK(duplicated.error().message.find("--dup") != std::string::npos);
+  // **命名空间守卫**：`--st-` 是框架通用参数的前缀（`--st-headless` /
+  // `--st-text-lcd` …）。业务参数占用它，会与未来的框架参数撞名，
+  // 而撞名的症状是“应用自己的开关静默变成框架的”（或反之），极难定位。
+  const auto reserved = parse(
+      {}, {AppOption{.name = "--st-workspace", .value_count = 1, .help = "x"}}, common, values);
+  ST_CHECK(!reserved.has_value());
+  ST_CHECK(reserved.error().message.find("--st-") != std::string::npos);
+  // 只是“以 st 开头”不算占用前缀：`--stack` 必须仍能登记。
+  const auto fine = parse({}, {AppOption{.name = "--stack", .value_count = 0, .help = "x"}},
+                          common, values);
+  ST_CHECK(fine.has_value());
 }
 
-/// ⑨ `--help` 要列出应用自己的参数，且与通用段分开。
+/// ⑨ `--st-help` 要列出应用自己的参数，且与通用段分开。
 ///
 /// 用户要能一眼分清“哪些是所有霜天应用都有的、哪些是这一个特有的”。
 /// 分开列也是“参数的归属与谁在用一致”这条设计在文档上的体现。
@@ -225,8 +236,8 @@ ST_TEST(cli_usage_separates_app_options_from_common) {
   const std::string usage = st::app::options_usage("myapp", sample_table());
   ST_CHECK(usage.find("myapp") != std::string::npos);
   // 通用段
-  ST_CHECK(usage.find("--headless") != std::string::npos);
-  ST_CHECK(usage.find("--control-port") != std::string::npos);
+  ST_CHECK(usage.find("--st-headless") != std::string::npos);
+  ST_CHECK(usage.find("--st-control-port") != std::string::npos);
   // 应用段（含说明文字）
   ST_CHECK(usage.find("--workspace") != std::string::npos);
   ST_CHECK(usage.find("工作区目录") != std::string::npos);
@@ -234,7 +245,14 @@ ST_TEST(cli_usage_separates_app_options_from_common) {
   // 通用开关不该被当成应用参数重复列一遍（两份事实必分家）
   const std::size_t app_section = usage.find("本应用特有");
   ST_CHECK(app_section != std::string::npos);
-  ST_CHECK(usage.find("--headless", app_section) == std::string::npos);
+  ST_CHECK(usage.find("--st-headless", app_section) == std::string::npos);
+  // 通用段与业务段必须**分开标注**（否则“哪些属于框架”仍得靠猜）。
+  const std::size_t common_section = usage.find("框架通用参数");
+  ST_CHECK(common_section != std::string::npos);
+  ST_CHECK(common_section < app_section);
+  // 通用参数一律带 `--st-` 前缀：裸 `--headless` 不应出现在用法里。
+  ST_CHECK(usage.find("--headless") == std::string::npos ||
+           usage.find("--st-headless") != std::string::npos);
 }
 
 /// ⑫ 多值参数（`--pack A B`）必须按声明吃掉恰好 N 个值。
@@ -305,10 +323,10 @@ ST_TEST(cli_declarative_helpers_match_fields) {
 ST_TEST(cli_unified_with_no_app_options_matches_common_parser) {
   CommonOptions through_unified;
   AppOptionValues values;
-  ST_CHECK(parse({"--headless", "--width", "1024", "--ms", "500"}, {}, through_unified, values)
+  ST_CHECK(parse({"--st-headless", "--st-width", "1024", "--st-ms", "500"}, {}, through_unified, values)
                .has_value());
   CommonOptions direct;
-  std::vector<std::string> storage{"--headless", "--width", "1024", "--ms", "500"};
+  std::vector<std::string> storage{"--st-headless", "--st-width", "1024", "--st-ms", "500"};
   std::vector<const char*> pointers{"app"};
   for (const auto& text : storage) pointers.push_back(text.c_str());
   ST_CHECK(st::app::parse_common_options(static_cast<int>(pointers.size()),
@@ -324,7 +342,7 @@ ST_TEST(cli_unified_with_no_app_options_matches_common_parser) {
   ST_CHECK(!parse({"--nope"}, {}, loose, loose_values).has_value());
 }
 
-/// ⑪ `--control-port` 越界必须报错，**不得静默截断**。
+/// ⑪ `--st-control-port` 越界必须报错，**不得静默截断**。
 ///
 /// 反例（真实回归）：旧实现裸 `static_cast<std::uint16_t>(99999)` → 截成 34463，
 /// 应用监听在一个用户完全没要求的端口上；而外部驱动方按控制文件去连，
@@ -337,7 +355,7 @@ ST_TEST(cli_rejects_control_port_out_of_range) {
     CommonOptions common;
     AppOptionValues values;
     std::string text(bad);
-    const auto status = parse({"--control-port", text}, {}, common, values);
+    const auto status = parse({"--st-control-port", text}, {}, common, values);
     ST_CHECK(!status.has_value());
     ST_CHECK(status.error().code == st::ErrorCode::Invalid);
     ST_CHECK(status.error().message.find("control-port") != std::string::npos);
@@ -347,6 +365,6 @@ ST_TEST(cli_rejects_control_port_out_of_range) {
     CommonOptions common;
     AppOptionValues values;
     std::string text(good);
-    ST_CHECK(parse({"--control-port", text}, {}, common, values).has_value());
+    ST_CHECK(parse({"--st-control-port", text}, {}, common, values).has_value());
   }
 }

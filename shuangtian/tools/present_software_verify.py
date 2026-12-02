@@ -11,7 +11,7 @@
   早退让 `blit()`（它自己第一步就是 `ensure_dib()`，重建责任本在它身上）永不执行，
   于是 DIB 永不重建，窗口从此一片空白。
 
-为何**必须**在真实窗口上测、且**必须**强制 `--renderer software`：
+为何**必须**在真实窗口上测、且**必须**强制 `--st-renderer software`：
   - 无头后端不“上屏”，这条路径根本不存在（单元测试碰不到）；
   - GPU 路径走 `presenter_->present()` 直接 `return`，**到不了**那段代码。
   也就是说：**渲染器 autu 选型的机器差异决定了缺陷是否发作**——本机 GPU 是
@@ -151,13 +151,13 @@ def main() -> int:
     control_file = WORK_DIR / "control.json"
     control_file.unlink(missing_ok=True)
 
-    # `--renderer software`：**必须显式指定**，否则 `auto` 在 GPU 更快的机器上会走
+    # `--st-renderer software`：**必须显式指定**，否则 `auto` 在 GPU 更快的机器上会走
     # swapchain 路径、绕过被测代码 —— 探针会恒绿（见文件头说明）。
     command = [
         str(exe),
-        "--renderer", "software",
-        "--control-port", "0",
-        "--control-file", str(control_file),
+        "--st-renderer", "software",
+        "--st-control-port", "0",
+        "--st-control-file", str(control_file),
     ]
     log("启动：" + " ".join(command))
     process = subprocess.Popen(
@@ -194,7 +194,7 @@ def main() -> int:
         time.sleep(2.5)
 
         sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-        import st_client_lib  # noqa: PLC0415  （同目录工具库，延迟导入避免影响 --help）
+        import st_client_lib  # noqa: PLC0415  （同目录工具库，延迟导入避免影响 --st-help）
 
         metrics_reply = st_client_lib.call_with_token(
             int(info["port"]), "metrics", {}, info.get("token", ""), timeout=20

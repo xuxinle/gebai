@@ -171,8 +171,8 @@ def main() -> int:
     parser.add_argument("--outdir", default="build/char-gen/actions")
     parser.add_argument("--steps", type=int, default=26)
     parser.add_argument("--cfg", type=float, default=5.0)
-    parser.add_argument("--width", type=int, default=832)
-    parser.add_argument("--height", type=int, default=1216)
+    parser.add_argument("--st-width", type=int, default=832)
+    parser.add_argument("--st-height", type=int, default=1216)
     parser.add_argument("--only", default="", help="只生成指定动作（逗号分隔）")
     args = parser.parse_args()
 

@@ -221,7 +221,7 @@ logo 解码加地址键缓存（原先每帧重新 PNG 解码，实测 3.5ms/帧
 | 缺陷 | 症状 | 修法 |
 |---|---|---|
 | **DWM 不知道是暗色窗口** | 暗色主题下 Acrylic 是白板 `(243,253,253)` | 先设 `DWMWA_USE_IMMERSIVE_DARK_MODE` 再开磨砂 |
-| **`--theme dark` 静默失效** | `xiangqi --theme dark` 实际应用 light，**无任何告警** | `cli.cpp` 里 `--theme` 同时设 `theme_name`（判据用的是 `theme_name.empty()`） |
+| **`--st-theme dark` 静默失效** | `xiangqi --st-theme dark` 实际应用 light，**无任何告警** | `cli.cpp` 里 `--st-theme` 同时设 `theme_name`（判据用的是 `theme_name.empty()`） |
 | **启动底色硬编码** | `0xF7F7FA` 写死，暗色主题启动白闪 | `Backend::set_window_background` 跟随主题 |
 | **启动卡窗口没置顶** | 被前台终端/编辑器压住，环像被"裁掉一半"（用户截图） | `show_early` 用 `HWND_TOPMOST`；`show_when_ready` 里撤销 |
 | **首帧后无条件 `render_frame()`** | 启动卡刚贴上就被完整界面盖掉（GDI 不认 alpha → 不透明） | 小窗档跳过，恢复尺寸后再画 |
@@ -261,7 +261,7 @@ logo 解码加地址键缓存（原先每帧重新 PNG 解码，实测 3.5ms/帧
 
 | 开关 | 作用 |
 |---|---|
-| `AppOptions::splash`（默认 true）/ `--no-splash` | 开关启动卡（截图/基准要确定性首帧时关掉） |
+| `AppOptions::splash`（默认 true）/ `--st-no-splash` | 开关启动卡（截图/基准要确定性首帧时关掉） |
 | `AppOptions::splash_backdrop_blur`（**默认 false**） | 磨砂；开了会让窗口显形成方块（§2） |
 | `AppOptions::splash_card_window`（默认 true） | 启动期缩成卡大小 |
 | `AppOptions::fill_work_area_on_create` | 建窗即铺到工作区 |

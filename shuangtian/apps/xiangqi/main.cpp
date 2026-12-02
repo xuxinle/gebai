@@ -89,7 +89,7 @@
 #include "st/core/json.hpp"
 #include "st/core/log.hpp"
 #include "st/net/ws.hpp"
-#include "st/ui/builtin_themes.hpp"   // --theme 支持内置主题库的名字
+#include "st/ui/builtin_themes.hpp"   // --st-theme 支持内置主题库的名字
 #include "st/ui/components/basic.hpp"
 #include "st/ui/components/scroll.hpp"
 #include "st/ui/components/title_bar.hpp"
@@ -942,17 +942,17 @@ auto resolve_agent_url(const std::string& explicit_url) -> std::string {
 }
 
 struct Options {
-  /// 框架的通用解析结果（`--headless`/`--theme`/`--control-*`/`--shots`/
-  /// `--renderer`/`--frames`/`--ms`…全在这里）。
+  /// 框架的通用解析结果（`--st-headless`/`--st-theme`/`--control-*`/`--st-shots`/
+  /// `--st-renderer`/`--st-frames`/`--st-ms`…全在这里）。
   ///
   /// 为何整包带进来：这些开关的语义由框架定义，抄一遍就多一份口径。本文件原来的
-  /// 自写循环里连 `--control-port` 的溢出都不校验（`std::stoi` 直接截断成 uint16），
+  /// 自写循环里连 `--st-control-port` 的溢出都不校验（`std::stoi` 直接截断成 uint16），
   /// 而框架侧刚补上范围校验——这就是"一处修、所有应用受益"的具体收益。
   st::app::CommonOptions common{};
 
   /// 改 XML/JS 即重载（常驻应用默认关：不每帧扫文件）。
   bool watch{false};
-  /// `--theme` 是否显式给过：显式值优先于页面切过并持久化的主题（`home/theme.txt`）
+  /// `--st-theme` 是否显式给过：显式值优先于页面切过并持久化的主题（`home/theme.txt`）
   /// ——命令行是运维意图，不该被上次页面操作覆盖。
   bool theme_explicit{false};
   /// 界面 XML/JS 目录（`--ui`）。
@@ -1480,7 +1480,7 @@ auto run_app(int argc, char** argv) -> int {
 
   // 框架的解析结果**直接**成为启动参数；下面只补本应用的默认值。
   st::app::AppOptions app_options = std::move(parsed->second);
-  // 主题优先级：`--theme`（显式）> 页面切过并持久化的 `home/theme.txt` > light。
+  // 主题优先级：`--st-theme`（显式）> 页面切过并持久化的 `home/theme.txt` > light。
   // 读文件失败/名字不在库里部静默落回 light——持久化是偏好，不是契约。
   std::string theme_choice = options.common.app.theme_name.empty()
                                 ? std::string("light")
@@ -1522,8 +1522,8 @@ auto run_app(int argc, char** argv) -> int {
   app_options.fill_work_area = false;
   app_options.title = "相期";
   if (app_options.backend.empty() && app_options.headless) app_options.backend = "headless";
-  // 主题：内置主题库的名字（nebula/qinhan/…）也能用 `--theme` 指定。
-  // 之前只认 dark，其余名字全部落回 light——用户逃了 `--theme qinhan` 得到的
+  // 主题：内置主题库的名字（nebula/qinhan/…）也能用 `--st-theme` 指定。
+  // 之前只认 dark，其余名字全部落回 light——用户逃了 `--st-theme qinhan` 得到的
   // 却是亮色默认观感，而没有任何告警（“我逃的没生效”是最难排查的那类）。
   // 名字不在内置库里时如实告警并回退亮色，而不是静默。
   if (const auto builtin = st::ui::builtin_theme(theme_choice)) {
@@ -1537,7 +1537,7 @@ auto run_app(int argc, char** argv) -> int {
     app_options.theme = theme_choice == "dark" ? st::ui::ThemeMode::Dark
                                                 : st::ui::ThemeMode::Light;
   }
-  // --control-port / --control-file / --shots 已由框架直接写进 app_options，不再抄。
+  // --st-control-port / --st-control-file / --st-shots 已由框架直接写进 app_options，不再抄。
   app_options.enable_script = true;
   // 托盘（常驻形态）：无头模式不启（没有通知区，且 e2e 不需要它）。
   //
@@ -1629,7 +1629,7 @@ auto run_app(int argc, char** argv) -> int {
     // 主题切换：标题栏自带的主题按钮（与窗口控制按钮同组，点开模态色卡墙）。
     // 框架默认已创建——这里只做两件事：同步当前主题名、接持久化回调
     //（切换本身由宿主契约走 Application::set_theme_name，不再手接 overlay）。
-    // 重启后仍是上次选的主题（`--theme` 显式指定时优先于持久化）。
+    // 重启后仍是上次选的主题（`--st-theme` 显式指定时优先于持久化）。
     if (auto* picker = frame->title_bar()->theme_picker()) {
       picker->set_current(app_options.theme_name.empty() ? "light" : app_options.theme_name);
       picker->on_change = [&app, home](std::string_view name) {
@@ -1760,7 +1760,7 @@ auto run_app(int argc, char** argv) -> int {
   // 非阻塞 try_read 的开销远小于引入线程+锁的复杂度。
   std::uint64_t frames = 0;
   std::uint64_t handled = 0;
-  // --ms 退出判据的基准时刻（框架通用开关，见循环内注释）。
+  // --st-ms 退出判据的基准时刻（框架通用开关，见循环内注释）。
   const std::int64_t started_ms = st::time::now_ms();
   while (!app.quit_requested()) {
     const std::int64_t frame_start_ms = st::time::now_ms();
@@ -1889,7 +1889,7 @@ auto run_app(int argc, char** argv) -> int {
     if (app.root().tick_declarative_hosts() > 0U) app.request_repaint();
     app.tick();
     ++frames;
-    // `--frames` / `--ms` 是**框架通用开关**：统一入口之后它们对本应用也生效，
+    // `--st-frames` / `--st-ms` 是**框架通用开关**：统一入口之后它们对本应用也生效，
     // 主循环必须真遵守——否则“传了但不停”就是谎报退出语义。
     if (options.common.max_frames > 0 && frames >= options.common.max_frames) break;
     if (options.common.max_ms > 0 &&

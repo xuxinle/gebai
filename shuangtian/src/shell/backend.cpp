@@ -39,7 +39,7 @@ class HeadlessBackend final : public Backend {
     work_area_h_ = options.work_area_height;
     // 未显式指定 `scale` 时**跟随系统显示缩放**：内置通道（无头）与桌面窗口默认
     // 同一像素密度——这是“内置截图与实际运行效果一致”在 DPI 维度上的前提。
-    // 显式值（`--scale`/`ST_SCALE`）完全接管，用于回归与复现。
+    // 显式值（`--st-scale`/`ST_SCALE`）完全接管，用于回归与复现。
     scale_ = options.scale > 0.0f ? options.scale : system_display_scale();
     title_ = options.title;
     // 把**解析后的** scale 传下去：`create_surface` 里的物理尺寸要从它算，
@@ -56,10 +56,10 @@ class HeadlessBackend final : public Backend {
     // 显式 `gpu` / `auto` 照旧探测（机器无 GPU 时 `auto` 会如实回退软件并说明原因）。
     //
     // ⚠ **判据必须是“空串”而不是“空串或 auto”**（2026-10-14 修）：
-    // `AppOptions::renderer` 的声明缺省本就是 `auto`，于是“没传 --renderer”与
-    // “显式传 --renderer auto”在字符串上**完全不可区分**——旧条件把两者一起改写为
+    // `AppOptions::renderer` 的声明缺省本就是 `auto`，于是“没传 --st-renderer”与
+    // “显式传 --st-renderer auto”在字符串上**完全不可区分**——旧条件把两者一起改写为
     // `software`，直接违背了本段注释与下面 note 文案的承诺（“显式 auto 照旧探测”）。
-    // 后果不是“少了点功能”而是**量错了机器**：`--renderer auto` 的无头 GPU 基准
+    // 后果不是“少了点功能”而是**量错了机器**：`--st-renderer auto` 的无头 GPU 基准
     // 会静默跑在软件路径上（实测 1.44 ms → 11.49 ms），差点被当成 8.8 倍性能回归。
     // 修法：`AppOptions::renderer` 的缺省改为**空串**（= 未指定），于是三态可区分：
     // 空 = 无头缺省软件；`auto` = 照旧探测；`gpu`/`software` = 按名。
@@ -71,7 +71,7 @@ class HeadlessBackend final : public Backend {
     if (defaulted_to_software) {
       // 理由要**如实**说：这是无头缺省，不是实测选出来的（与 `auto` 的实测理由
       // 混为一谈会让"为什么无头没探测 GPU"变成谜案——排查的人会去翻微基准）。
-      choice.note = std::format("无头缺省软件光栅器（不探测 GPU；显式 --renderer gpu/auto 才探测）：{}",
+      choice.note = std::format("无头缺省软件光栅器（不探测 GPU；显式 --st-renderer gpu/auto 才探测）：{}",
                                 choice.note);
     }
     surface_ = std::move(choice.surface);
@@ -217,7 +217,7 @@ class HeadlessBackend final : public Backend {
     // **无头不存自适应这件事**：没有真显示器，就没有“工作区”这个概念。
     //
     // 旧实现拿 `work_area_logical()`（未设覆盖时 = 窗口自身的逻辑尺寸）去算
-    // “自身的 92%”——那是一次**自指的无意义运算**：任何显式 `--width 900 --height 600`
+    // “自身的 92%”——那是一次**自指的无意义运算**：任何显式 `--st-width 900 --st-height 600`
     // 都会被悄声缩成 828×552。危害不在真窗口（真后端会读真实工作区，口径正确），
     // 而在**所有无头验证**：截图尺寸永远不等于请求尺寸，于是
     // “无头与真窗口逐像素一致”这条核心承诺在尺寸上先就断了，
@@ -380,7 +380,7 @@ namespace detail {
 
 auto has_display() noexcept -> bool {
 #if defined(_WIN32)
-  // Windows 有窗口系统是常态（无 DISPLAY 概念）；真正的"无头"由 `--headless` 显式指定。
+  // Windows 有窗口系统是常态（无 DISPLAY 概念）；真正的"无头"由 `--st-headless` 显式指定。
   return true;
 #else
   const auto check = [](const char* name) {
@@ -421,7 +421,7 @@ auto probe_backend() -> std::string {
   //
   // 旧实现只问“libX11 在不在库”——那在 Wayland 桌面上**永远为真**（一般装了
   // Xwayland 兼容层），于是默认总是选中 x11，Wayland 后端永远走不到。
-  // 这正是为什么“所有测试都指定了 `--backend wayland`”掩盖了这个缺陷。
+  // 这正是为什么“所有测试都指定了 `--st-backend wayland`”掩盖了这个缺陷。
   if (is_xwayland_session() &&
       !detail::library_available("libwayland-client.so.0").empty()) {
     return "wayland";

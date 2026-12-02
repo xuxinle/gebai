@@ -31,7 +31,7 @@
 /// - **命令面板**：Ctrl+Shift+P（全部命令）/ Ctrl+P（快速打开文件）
 /// - **问题检查**：行尾空白 / Tab 缩进 / TODO·FIXME / 超长行（真检查，点了跳行）
 /// - **LSP / Git / 终端**：clangd 诊断与补全、git 状态与 blame、真 PTY shell
-/// - **进程内脚本**：`--enable-script` 开放控制通道 `script` 方法（AI 可读写界面）；
+/// - **进程内脚本**：`--st-enable-script` 开放控制通道 `script` 方法（AI 可读写界面）；
 ///   不再自动载入任何内置脚本
 ///
 /// 控制通道兼容钩子（`tools/*.py` 与子代理依赖，**不可改名**）：
@@ -110,12 +110,12 @@ using namespace gbcode_ui;
 // ════════════════════════════════════════════════════════════════════════════
 
 struct Options {
-  /// 框架的通用解析结果（`--headless`/`--scale`/`--renderer`/`--text-*`/
-  /// `--control-*`/`--frames`/`--ms`/`--perf-*`/诊断开关…全在这里）。
+  /// 框架的通用解析结果（`--st-headless`/`--st-scale`/`--st-renderer`/`--text-*`/
+  /// `--control-*`/`--st-frames`/`--st-ms`/`--perf-*`/诊断开关…全在这里）。
   ///
   /// 为何整个带进来而不抄成一个个字段：这些开关的语义由框架定义，抄一遍就多一份
   /// 口径。本文件曾为此吃过两次代价——漏接的开关**被静默忽略**（实测“三档渲染
-  /// 出来的图几乎一样”、以及加了 `--log-file` 后整个命令行被拒），而注释里那句
+  /// 出来的图几乎一样”、以及加了 `--st-log-file` 后整个命令行被拒），而注释里那句
   /// “框架侧的解析到不了这里”正是病根。现在只有一个解析器。
   st::app::CommonOptions common{};
 
@@ -134,13 +134,10 @@ struct Options {
   float work_area_w{0.0f};
   float work_area_h{0.0f};
   /// 编辑器字号档位（`--editor-font-scale`）：相对正文的倍数，auto = 内置默认。
-  /// 与 `--ui-font-scale`（整体缩放、影响所有文字）可叠加。
+  /// 与 `--st-ui-font-scale`（整体缩放、影响所有文字）可叠加。
   std::string editor_font_scale{"auto"};
   /// 编辑器行距倍数（`--editor-line-spacing`）：auto = 组件默认。
   std::string editor_line_spacing{"auto"};
-  /// 小字号的覆盖率 gamma（`--text-gamma-small`）：通用表里没有它——
-  /// 只对“正文 + 小字并存”的编辑器界面有意义。
-  std::string text_gamma_small{"auto"};
 };
 
 /// 本应用特有参数表（框架通用开关**不在这里**，别重复声明）。
@@ -156,10 +153,8 @@ struct Options {
        .help = "模拟工作区尺寸 WxH（逻辑像素，如 960x540）"},
       {.name = "--editor-font-scale", .value_count = 1,
        .help = "编辑器字号档位（相对正文倍数，auto = 默认）"},
-      {.name = "--editor-line-spacing", .value_count = 1,
-       .help = "编辑器行距倍数（auto = 默认）"},
-      {.name = "--text-gamma-small", .value_count = 1,
-       .help = "小字号的覆盖率 gamma（auto / off / 数值）"},
+        {.name = "--editor-line-spacing", .value_count = 1,
+        .help = "编辑器行距倍数（auto = 默认）"},
   };
 }
 
@@ -189,7 +184,6 @@ struct Options {
   }
   options.editor_font_scale = values.get("--editor-font-scale", "auto");
   options.editor_line_spacing = values.get("--editor-line-spacing", "auto");
-  options.text_gamma_small = values.get("--text-gamma-small", "auto");
 
   // `--work-area WxH`：故意宽松（非数字按 0 = 不模拟），与迁移前一致——
   // 它是**复现工具**，写错的代价只是“没生效”，不该让整个应用起不来。
@@ -202,7 +196,7 @@ struct Options {
     }
   }
 
-  // `--scale` 夹到 [0.1, 10]：0 会让一切尺寸归零（窗口/字号/命中区全灭），
+  // `--st-scale` 夹到 [0.1, 10]：0 会让一切尺寸归零（窗口/字号/命中区全灭），
   // 负数在多数后端是非法 DPI。**夹取而非报错**——意图明确（想大想小），
   // 只是数值过头；框架那边只保证“是正数”。
   if (common.app.scale > 0.0f) {
@@ -232,14 +226,13 @@ auto run_app(int argc, char** argv) -> int {
   // 1280×800 会**超出屏幕**，窗口被系统裁切/挤压，界面于是"错乱且不可用"。
   // 期望值只表达"在大屏上我希望能多宽敞"，能不能给到由屏幕决定。
   //
-  // 这里用 `if` 覆盖而不是无条件赋值：`--width/--height` 是**通用开关**，
+  // 这里用 `if` 覆盖而不是无条件赋值：`--st-width/--st-height` 是**通用开关**，
   // 用户显式给了就该听用户的（迁移前 gbcode 不收这两个参数，接入框架后自然支持）。
   if (app_options.width <= 0) app_options.width = 1440;
   if (app_options.height <= 0) app_options.height = 900;
   app_options.work_area_override = st::math::Size{options.work_area_w, options.work_area_h};
   app_options.title = "歌白代码 · 霜天";
   app_options.enable_script = options.common.app.enable_script;
-  app_options.text_gamma_small = options.text_gamma_small;
   // **界面字号整体小一号**（用户定位：gbcode 的文字比 IDE 习惯偏大）。
   //
   // 用框架的 `ui_font_scale`（整条字号阶梯同乘，间距/控件高不动）：
@@ -248,9 +241,9 @@ auto run_app(int argc, char** argv) -> int {
   //
   // 0.93：15px → 14px、17px → 16px、12px → 11px（取整后都是“小一号”，
   // 而不是 14.7 这种半档），同时不会小到影响小字号可读性。
-  // 显式给了 `--ui-font-scale` 的仍然听用户的（`auto` 才取这个默认）。
+  // 显式给了 `--st-ui-font-scale` 的仍然听用户的（`auto` 才取这个默认）。
   if (app_options.ui_font_scale == "auto") app_options.ui_font_scale = "0.93";
-  // `--theme` 既接受明暗两档，也接受内置主题名（与 gallery 同口径）。
+  // `--st-theme` 既接受明暗两档，也接受内置主题名（与 gallery 同口径）。
   app_options.theme = options.common.app.theme_name == "dark" ? ThemeMode::Dark
                                                              : ThemeMode::Light;
 
@@ -314,7 +307,7 @@ auto run_app(int argc, char** argv) -> int {
       return consumed == text.size();
     }();
     if (!valid) {
-      st::log::err("参数 {} 需要一个数值，得到：{}（用 --help 看可用项）\n", flag, text);
+      st::log::err("参数 {} 需要一个数值，得到：{}（用 --st-help 看可用项）\n", flag, text);
       std::exit(2);
     }
     return number;
@@ -770,12 +763,12 @@ auto run_app(int argc, char** argv) -> int {
               app.backend_name());
   }
 
-  // 进程内脚本能力（`--enable-script`）：**能力保留，演示脚本已删除**。
+  // 进程内脚本能力（`--st-enable-script`）：**能力保留，演示脚本已删除**。
   //
   // 旧实现启动时自动载入 `assets/logic.js`——那份脚本的作用是“证明脚本能跑”
   //（状态栏回显行数、每 2 秒刷心跳）。正式形态下这属于演示噪声：
   // 用户没要求的心跳会不断改写状态栏。
-  // 能力本身（控制通道 `script` 方法 / AI 读写界面）与 `--enable-script` 开关
+  // 能力本身（控制通道 `script` 方法 / AI 读写界面）与 `--st-enable-script` 开关
   // 都原样保留——只是不再有内置脚本自动运行。
 
   const std::int64_t started_ms = st::time::now_ms();

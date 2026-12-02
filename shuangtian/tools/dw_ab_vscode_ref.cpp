@@ -9,7 +9,7 @@
 // 做法：用 DWrite + D2D 渲染同一段代码文本，扫「抗锯齿模式 × gamma × 对比度」，
 // 找出与 VS Code 实际像素最接近的组合。
 //
-// 用法：dw_ab_vscode_ref.exe <rows.tsv> <outdir> [--scale 1.5]
+// 用法：dw_ab_vscode_ref.exe <rows.tsv> <outdir> [--st-scale 1.5]
 //   （输出一组候选 PNG，配合 Python 侧与 VS Code 截图比 RMS）
 #define INITGUID
 #include <d2d1.h>
@@ -95,7 +95,7 @@ bool write_ppm(const char* path, const unsigned char* rgb, int w, int h) {
 
 int main(int argc, char** argv) {
   if (argc < 3) {
-    std::printf("usage: dw_ab_vscode_ref <rows.tsv> <outdir> [--scale 1.5]\n");
+    std::printf("usage: dw_ab_vscode_ref <rows.tsv> <outdir> [--st-scale 1.5]\n");
     return 1;
   }
   const char* rows_path = argv[1];
@@ -103,7 +103,7 @@ int main(int argc, char** argv) {
   float scale = 1.5f;
   for (int i = 3; i < argc; ++i) {
     const std::string a = argv[i];
-    if (a == "--scale" && i + 1 < argc) scale = (float)::atof(argv[++i]);
+    if (a == "--st-scale" && i + 1 < argc) scale = (float)::atof(argv[++i]);
   }
   std::vector<Row> rows;
   if (!parse_tsv(rows_path, &rows)) return 1;

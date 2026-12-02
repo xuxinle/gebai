@@ -37,7 +37,7 @@
 /// 逐帧差值为 0。要验收细微观感（呼吸、微颤），必须调细网格（`--cols/--rows`）
 /// 或走元素追踪，而不是靠这个量。
 ///
-/// 用法见 `--help`。
+/// 用法见 `--st-help`。
 
 #include <algorithm>
 #include <array>
@@ -421,7 +421,7 @@ auto main(int argc, char** argv) -> int {
     } else if (arg == "--change-floor") {
       change_floor = static_cast<float>(std::atof(next().c_str()));
     } else if (arg == "--csv") dump_csv = next();
-    else if (arg == "--help" || arg == "-h") {
+    else if (arg == "--st-help" || arg == "-h") {
       st::log::out("动效验收（motion QA）\n\n");
       st::log::out("用法:\n");
       st::log::out("  motion_qa --dir <帧目录> [--ref <参考帧目录>] [选项]\n\n");
@@ -437,7 +437,7 @@ auto main(int argc, char** argv) -> int {
       st::log::out("⚠ 均值会被尖峰支配，请同时看中位数与峰值。\n");
       return 0;
     } else {
-      st::log::err("未知参数：{}（用 --help 看用法）\n", arg);
+      st::log::err("未知参数：{}（用 --st-help 看用法）\n", arg);
       return 2;
     }
   }

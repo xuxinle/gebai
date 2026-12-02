@@ -29,7 +29,7 @@
 用法：
     py -3 tools/startup_ux_probe.py                                  # gallery，5 轮
     py -3 tools/startup_ux_probe.py --exe build/dev/bin/xiangqi.exe --runs 3
-    py -3 tools/startup_ux_probe.py --theme dark                     # 顺带验证底色是否跟随主题
+    py -3 tools/startup_ux_probe.py --st-theme dark                     # 顺带验证底色是否跟随主题
 """
 
 from __future__ import annotations
@@ -189,9 +189,9 @@ def main() -> int:
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--sample", type=int, default=160, help="中心采样边长（物理像素）")
     parser.add_argument("--timeout", type=float, default=30.0)
-    parser.add_argument("--theme", default="", help="透传给应用的 --theme（验证底色是否跟随主题）")
+    parser.add_argument("--st-theme", default="", help="透传给应用的 --st-theme（验证底色是否跟随主题）")
     parser.add_argument("--arg", action="append", default=[], help="其他透传参数（可重复）")
-    parser.add_argument("--frames", default="60",
+    parser.add_argument("--st-frames", default="60",
                         help="应用跑多少帧后退出（只用于让进程活着，不影响测量）")
     args = parser.parse_args()
 
@@ -199,9 +199,9 @@ def main() -> int:
     if not exe.exists():
         print(f"找不到 {exe}")
         return 2
-    extra = ["--frames", args.frames, *args.arg]
+    extra = ["--st-frames", args.frames, *args.arg]
     if args.theme:
-        extra += ["--theme", args.theme]
+        extra += ["--st-theme", args.theme]
 
     runs = []
     for index in range(args.runs):

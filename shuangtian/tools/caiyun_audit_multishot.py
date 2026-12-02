@@ -101,7 +101,7 @@ def main() -> int:
         scenes_arg = ",".join(f"{d:g}" for d in durations)
 
         proc = subprocess.run(
-            [EXE, "--headless", "--strict", "--script", script,
+            [EXE, "--st-headless", "--strict", "--script", script,
              "--render", os.path.join(outdir, "f.mp4"), "--track-elements"],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900,
         )

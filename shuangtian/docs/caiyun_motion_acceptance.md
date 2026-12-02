@@ -227,7 +227,7 @@ motion_qa --dir out/film/frames --fps 30 --csv out/motion.csv
 
 ```bash
 # 1) 渲染并导出元素轨迹
-caiyun --headless --script film.json --render out/film.mp4 --track-elements
+caiyun --st-headless --script film.json --render out/film.mp4 --track-elements
 
 # 2) 三层判据一次跑完（推荐与参考片同口径对照）
 motion_qa --dir out/film/frames --traj out/film/trajectory.tsv --fps 30 \\

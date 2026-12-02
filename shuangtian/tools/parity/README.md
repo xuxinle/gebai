@@ -13,7 +13,7 @@ cd <repo>
 bun tools/parity/browser_truth.mjs \
     --scene tools/parity/quad_parity.js \
     --out   out/quad-browser.png \
-    --width 1100 --height 800 --tone NoToneMapping
+    --st-width 1100 --st-height 800 --tone NoToneMapping
 
 # ② 霜天侧（同一份脚本；脚本里已声明 compat:'three'）
 st build align_render

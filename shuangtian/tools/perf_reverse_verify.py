@@ -86,7 +86,7 @@ CASES = [
 def build() -> bool:
     """构建 `st` 并**同步测试二进制**。
 
-    `st build <target>` 默认会“只构建不运行”地同步一次 `st_tests`（见 `st build --help`），
+    `st build <target>` 默认会“只构建不运行”地同步一次 `st_tests`（见 `st build --st-help`），
     所以这里只建 `st` 就够——而直接建 `st_tests` 会报“目标不存在”（它是拦在
     `tests` 键下的产物，不是 targets 里的一项）。
 

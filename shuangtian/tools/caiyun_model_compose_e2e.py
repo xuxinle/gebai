@@ -144,7 +144,7 @@ def run_layer(label, layer):
         json.dump(spec, handle, ensure_ascii=False)
 
     result = subprocess.run(
-        [CAIYUN, "--headless", "--strict", "--script", spec_path,
+        [CAIYUN, "--st-headless", "--strict", "--script", spec_path,
          "--export-dir", frames_dir, "--no-stats"],
         capture_output=True, text=True, timeout=300,
         encoding="utf-8", errors="replace")

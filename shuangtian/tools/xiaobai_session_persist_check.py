@@ -28,7 +28,7 @@ def start_app():
     env['XIAOBAI_MODEL'] = 'replay-mock'
     if os.path.exists(CF):
         os.remove(CF)
-    p = subprocess.Popen([EXE, '--headless', '--control-port', '0'], env=env,
+    p = subprocess.Popen([EXE, '--st-headless', '--st-control-port', '0'], env=env,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for _ in range(60):
         time.sleep(0.5)

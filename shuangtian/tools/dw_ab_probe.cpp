@@ -9,7 +9,7 @@
 //   深底：coverage_gamma=0.60（kDefaultCoverageGammaOnDark）
 //   类 gamma：亮 0.84/0.84/0.88（digit/letter/han）；暗 0.64/0.62/0.75
 //
-// 用法：tmp_dwab_probe <outdir> [--scale 1.5] [--dark] [--gamma X] [--nogray]
+// 用法：tmp_dwab_probe <outdir> [--st-scale 1.5] [--dark] [--gamma X] [--nogray]
 //                       [--fit light|normal|off] [--no-darken] [--no-class-gamma]
 //                       [--gray]
 #include "text_ab_common.hpp"
@@ -90,7 +90,7 @@ auto main(int argc, char** argv) -> int {
     else if (a.rfind("--digit-gamma=", 0) == 0) digit_g = std::stof(a.substr(14));
     else if (a.rfind("--letter-gamma=", 0) == 0) letter_g = std::stof(a.substr(15));
     else if (a.rfind("--han-gamma=", 0) == 0) han_g = std::stof(a.substr(12));
-    else if (a.rfind("--scale=", 0) == 0) scale = std::stof(a.substr(8));
+    else if (a.rfind("--st-scale=", 0) == 0) scale = std::stof(a.substr(8));
   }
 
   auto stack = st::text::FontStack::system_default();

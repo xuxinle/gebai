@@ -5,7 +5,7 @@
 
 用法：
     py tools/compare_frames.py --before a.png --after b.png --out cmp.png
-        [--label-before 改前] [--label-after 改后] [--scale 0.5]
+        [--label-before 改前] [--label-after 改后] [--st-scale 0.5]
 """
 import argparse
 import os
@@ -30,7 +30,7 @@ def main():
     ap.add_argument("--before", required=True)
     ap.add_argument("--after", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--scale", type=float, default=0.5, help="每张的缩放比")
+    ap.add_argument("--st-scale", type=float, default=0.5, help="每张的缩放比")
     ap.add_argument("--crop", default="", help="裁剪区域 x:y:w:h（原图坐标），两图共用")
     args = ap.parse_args()
 

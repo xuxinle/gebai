@@ -134,7 +134,7 @@
 # 1) 行表（改内容/字号时）
 python tools/gen_dw_ab.py
 # 2) DWrite 参照（三模式）
-tools/dwrite_ref.exe build/dwab/rows-light.tsv build/dwab --theme light --mode all
+tools/dwrite_ref.exe build/dwab/rows-light.tsv build/dwab --st-theme light --mode all
 # 3) 霜天侧（应用默认档）
 build/probe/dw_ab_probe.exe tools/dwab
 # 4) 浏览器真窗口参照（CDP，不被遮挡）
@@ -274,7 +274,7 @@ if (coverage_gamma_ != 1.0f || use_skia_lut) {          // ← 只看全局 γ
 
 ## 落地：默认改灰度
 
-`resolve_text_lcd` 默认 `true → false`（`src/app/app.cpp`），`--text-lcd=on` / `ST_TEXT_LCD=1` 可取回亚像素。
+`resolve_text_lcd` 默认 `true → false`（`src/app/app.cpp`），`--st-text-lcd=on` / `ST_TEXT_LCD=1` 可取回亚像素。
 
 **效果**（同内容同字号）：
 

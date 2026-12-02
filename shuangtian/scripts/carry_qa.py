@@ -29,7 +29,7 @@
 ## 用法
 
     # 先出片并导出轨迹
-    caiyun --headless --script film.json --render out/film.mp4 --track-elements
+    caiyun --st-headless --script film.json --render out/film.mp4 --track-elements
     # 再验收
     python scripts/carry_qa.py out/trajectory.tsv --duration 15
 
@@ -176,8 +176,8 @@ def main() -> int:
                         help="各幕时长，逗号分隔（秒）；工具据此算边界")
     parser.add_argument("--duration", type=float, default=None, help="全片时长（秒）")
     parser.add_argument("--fps", type=float, default=30.0)
-    parser.add_argument("--width", type=float, default=1920.0)
-    parser.add_argument("--height", type=float, default=1080.0)
+    parser.add_argument("--st-width", type=float, default=1920.0)
+    parser.add_argument("--st-height", type=float, default=1080.0)
     parser.add_argument("--strict", action="store_true", help="用 onetake 的红线判（<0.5 FAIL）")
     parser.add_argument("--quiet", action="store_true", help="只打印结论")
     args = parser.parse_args()

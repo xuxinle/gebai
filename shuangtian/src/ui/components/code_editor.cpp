@@ -250,7 +250,7 @@ void CodeEditor::apply_theme(const Theme& theme) {
   if (applied_theme_.has_value() && *applied_theme_ == snapshot) return;
   applied_theme_ = snapshot;
   // 语法配色在绘制时按 `theme.syntax()` 取（无需缓存到样式），但**基准字号必须在这里落**：
-  // 主题是字号缩放（`--ui-font-scale` → `Metrics::scale_fonts`）的唯一真值源，
+  // 主题是字号缩放（`--st-ui-font-scale` → `Metrics::scale_fonts`）的唯一真值源，
   // 不读它就会与普通文字脱钩（edit 前：本组件硬写绝对像素，缩放全局生效惟它不动）。
   theme_base_font_ = theme.metrics().font_base;
   const float size = font_size();

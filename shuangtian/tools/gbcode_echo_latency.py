@@ -48,7 +48,7 @@ def wait_port(control_file, timeout=30.0):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", required=True, help="gbcode 可执行文件")
-    ap.add_argument("--control-file", required=True)
+    ap.add_argument("--st-control-file", required=True)
     ap.add_argument("--keystrokes", type=int, default=30)
     ap.add_argument("--tag", default="?")
     args = ap.parse_args()

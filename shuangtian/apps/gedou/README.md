@@ -11,7 +11,7 @@ st build gedou                 # 构建
 ./build/dev/bin/gedou          # 有桌面就直接玩
 
 # 无头驱动（截图 / 自动化）
-./build/dev/bin/gedou --headless --control-port 0 --control-file ctl.json --shots shots/
+./build/dev/bin/gedou --st-headless --st-control-port 0 --st-control-file ctl.json --st-shots shots/
 py -3 tools/gedou_e2e.py       # 端到端回归（7 组断言）
 py -3 tools/gedou_reverse_verify.py   # 逆向验证：逐条回退，确认断言真能变红
 st test gedou                  # 单测（31 条：姿态几何 + 战斗不变量 + 六个技能机制）

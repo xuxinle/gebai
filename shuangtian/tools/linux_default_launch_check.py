@@ -4,7 +4,7 @@
 ## 为什么必须单独有这么一个工具（真实事故，2026-11-29）
 
 用户报告“1.25x 怎么比系统字体小那么多”，接着补一句“**不只是字体**”。
-继续查才发现：**所有测试都显式传了 `--backend wayland` 与固定小窗口**，
+继续查才发现：**所有测试都显式传了 `--st-backend wayland` 与固定小窗口**，
 而用户是**直接 `./gallery`**——那条路径走的是 `probe_backend()`，
 它在 Wayland 桌面上选中了 **x11**（因为 `libX11.so.6` 永远装得到）。
 而 Xwayland `-rootless` 报的屏幕是 **3072×1728**（真实 1920×1080@1.25，膨胀 1.6 倍），
@@ -116,9 +116,9 @@ def main() -> int:
     checks: list[str] = []
     failures: list[str] = []
     with open(log_path, "wb") as log:
-        # ★ 关键：**不加任何 --backend / --width / --height**。就是要测那条真实路径。
+        # ★ 关键：**不加任何 --st-backend / --st-width / --st-height**。就是要测那条真实路径。
         proc = subprocess.Popen(
-            [str(exe), "--control-port", "0", "--control-file", str(control), "--ms", "60000"],
+            [str(exe), "--st-control-port", "0", "--st-control-file", str(control), "--st-ms", "60000"],
             stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         try:
             info: dict = {}

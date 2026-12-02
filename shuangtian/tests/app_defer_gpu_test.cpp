@@ -18,7 +18,7 @@
 /// - `auto` = 显式写出来的 auto → 也算显式（用户的写法意图明确）；
 /// - `gpu` / `software` = 绝对明确 → 绝不能被升级逻辑改动。
 ///
-/// 后两条都必须把延迟升级**关掉**，否则 `--renderer software` 的基准会
+/// 后两条都必须把延迟升级**关掉**，否则 `--st-renderer software` 的基准会
 /// 在 390 ms 后偷偷变成 GPU，数据不可比。
 ///
 /// ## 这组用例为什么在无头下也能跑
@@ -49,7 +49,7 @@ ST_TEST(defer_gpu_is_on_by_default) {
             options.renderer, options.defer_gpu_effective());
 }
 
-/// 显式 `--renderer gpu`：延迟升级必须**关掉**（用户要的就是一开始就用 GPU）。
+/// 显式 `--st-renderer gpu`：延迟升级必须**关掉**（用户要的就是一开始就用 GPU）。
 ST_TEST(defer_gpu_is_off_when_renderer_is_explicitly_gpu) {
   AppOptions options;
   options.renderer = "gpu";
@@ -59,7 +59,7 @@ ST_TEST(defer_gpu_is_off_when_renderer_is_explicitly_gpu) {
             options.defer_gpu_effective());
 }
 
-/// 显式 `--renderer software`：同理必须关掉。
+/// 显式 `--st-renderer software`：同理必须关掉。
 ///
 /// 这条尤其重要：若它生效，`software` 基准跑 390 ms 后会被偷偷升级成 GPU，
 /// 于是“软件渲染的启动耗时/帧耗时”全是假的。

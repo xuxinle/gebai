@@ -203,7 +203,7 @@ breatheLayer(shapes, W, H, lt, '#FFFFFF', 0.004, 0.018, 0.36);  // 呼吸
 
 ```powershell
 $env:CAIYUN_SHAPES_DEBUG="1"   # 先确认代码真的执行了
-caiyun.exe --headless --script x.json --render out.mp4
+caiyun.exe --st-headless --script x.json --render out.mp4
 py scripts/probe_scene.py --script x.json --scene 0   # 单段秒级量化
 ```
 

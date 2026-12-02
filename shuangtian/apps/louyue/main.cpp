@@ -61,8 +61,8 @@ namespace dsl = st::ui::dsl;
 
 /// 命令行选项（承 gallery/gbcode 的形态：只解析本示例关心的几个）。
 struct Options {
-  /// 框架的通用解析结果（`--headless`/`--backend`/`--theme`/`--control-*`/
-  /// `--shots`/`--frames`/`--ms`…全在这里）。
+  /// 框架的通用解析结果（`--st-headless`/`--st-backend`/`--st-theme`/`--control-*`/
+  /// `--st-shots`/`--st-frames`/`--st-ms`…全在这里）。
   ///
   /// 为何整包带进来：这些开关的语义由框架定义，抄一遍就多一份口径。本文件原来自写
   /// 一个 `argv` 循环，注释里还留着"承 gbcode 的同条纪律，逐字对齐"——那正是同一条
@@ -1103,7 +1103,7 @@ page->set_text_port(app.root().text_port());
   // （`tick_declarative_hosts`）——`DeclarativeHost` 登记的帧回调里已经内建
   // “先 pump_async 再判 dirty”的顺序，调用方不再重写（见 gallery 同段注释）。
   std::uint64_t frames = 0;
-  // `--frames` / `--ms` 是**框架通用开关**：统一入口之后它们对本应用也生效，
+  // `--st-frames` / `--st-ms` 是**框架通用开关**：统一入口之后它们对本应用也生效，
   // 所以主循环必须真遵守——否则“传了但不停”就是谎报退出语义。
   // （迁统一入口前本应用根本没有这两个开关，自然没这段判据。）
   const std::int64_t started_ms = st::time::now_ms();

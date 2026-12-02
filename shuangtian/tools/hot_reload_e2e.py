@@ -54,8 +54,8 @@ def main():
     # 不重定向就会把当前用例的偏好泄到开发者的真家目录（也会反向污染下一轮）。
     # `--agent` 指向一个必然拒绝的端口：本用例只验热重载，不猜真实控制器。
     proc = subprocess.Popen(
-        [str(BIN), "--headless", "--watch", "--control-port", "0", "--control-file", str(ctl),
-         "--shots", str(shots), "--ui", str(ui), "--home", str(shots / "home"),
+        [str(BIN), "--st-headless", "--watch", "--st-control-port", "0", "--st-control-file", str(ctl),
+         "--st-shots", str(shots), "--ui", str(ui), "--home", str(shots / "home"),
          "--agent", "ws://127.0.0.1:1/xiangqi"],
         stdout=handle, stderr=subprocess.STDOUT)
     failures = []

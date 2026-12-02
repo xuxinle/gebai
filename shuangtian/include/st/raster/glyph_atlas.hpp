@@ -6,7 +6,7 @@
 ///
 /// GPU 路径上每个字形一次 `submit`，每帧 305 个字形 → **610 次 draw**
 /// （LCD 亚像素要两遍混合）。实测 GPU 侧 `text` 占整帧的 **84%**
-/// （0.67 / 1.40 ms，`gallery --renderer gpu`）。
+/// （0.67 / 1.40 ms，`gallery --st-renderer gpu`）。
 ///
 /// 而 `submit` 的成本几乎全在**状态设置**（渲染目标/视口/scissor/混合状态/
 /// 常量缓冲 Map+memcpy/资源与采样器绑定），不在真正的光栅化——所以

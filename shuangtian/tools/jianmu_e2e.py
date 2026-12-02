@@ -137,8 +137,8 @@ def start(binary):
         pass
     log_path = os.path.join(SHOTS, "jianmu.log")
     log = open(log_path, "wb")
-    argv = [binary, "--headless", "--control-port", "0", "--control-file", ctl,
-            "--width", "960", "--height", "640"]
+    argv = [binary, "--st-headless", "--st-control-port", "0", "--st-control-file", ctl,
+            "--st-width", "960", "--st-height", "640"]
     process = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT, cwd=ROOT)
     for _ in range(300):
         if os.path.exists(ctl):

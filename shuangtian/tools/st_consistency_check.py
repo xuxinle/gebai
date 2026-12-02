@@ -11,7 +11,7 @@
    而不是「一种灰度一种彩边」这种整体形态差异。
 
 用法：
-    python tools/st_consistency_check.py [--exe PATH] [--app gallery] [--scale 1.5]
+    python tools/st_consistency_check.py [--exe PATH] [--app gallery] [--st-scale 1.5]
 退出码 0 = 全部通过。
 
 依赖：Windows + Pillow（`pip install pillow`）。非 Windows 直接跳过（退出 0）。
@@ -98,7 +98,7 @@ class Client:
 def launch(exe: Path, extra: list[str], ctl: Path, log: Path) -> tuple[subprocess.Popen, Client]:
     ctl.unlink(missing_ok=True)
     handle = open(log, "wb")
-    process = subprocess.Popen([str(exe), "--control-port", "0", "--control-file", str(ctl)] + extra,
+    process = subprocess.Popen([str(exe), "--st-control-port", "0", "--st-control-file", str(ctl)] + extra,
                                stdout=handle, stderr=handle, stdin=subprocess.DEVNULL)
     for _ in range(160):
         if ctl.exists():
@@ -206,10 +206,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="内置通道与桌面一致性检查（Windows）")
     parser.add_argument("--exe", default=str(ROOT / "build/dev/bin/gallery.exe"))
     parser.add_argument("--app", default="gallery")
-    parser.add_argument("--title", default="霜天")
-    parser.add_argument("--scale", type=float, default=0.0,
+    parser.add_argument("--st-title", default="霜天")
+    parser.add_argument("--st-scale", type=float, default=0.0,
                         help="显式 scale（默认 0 = 跟随系统，验证默认口径）")
-    parser.add_argument("--shots", default=str(ROOT / "build/consistency"))
+    parser.add_argument("--st-shots", default=str(ROOT / "build/consistency"))
     args = parser.parse_args()
 
     exe = Path(args.exe)
@@ -229,8 +229,8 @@ def main() -> int:
         if not condition:
             failures.append(message)
 
-    scale_args = ["--scale", str(args.scale)] if args.scale > 0 else []
-    common = scale_args + ["--renderer", "software"]
+    scale_args = ["--st-scale", str(args.scale)] if args.scale > 0 else []
+    common = scale_args + ["--st-renderer", "software"]
 
     # ① 窗口：帧缓冲 vs 客户区实际像素（默认文本形态）
     print("[①] 窗口呈现无损（帧缓冲 vs 客户区实际像素）")
@@ -262,7 +262,7 @@ def main() -> int:
 
     # ② 两通道同源：无头 vs 窗口（同参数）
     print("[②] 两通道同源（同参数：无头 vs 窗口）")
-    process_h, client_h = launch(exe, common + ["--headless"], shots / "headless-ctl.json",
+    process_h, client_h = launch(exe, common + ["--st-headless"], shots / "headless-ctl.json",
                                  shots / "headless.log")
     try:
         time.sleep(1.0)

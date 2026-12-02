@@ -96,5 +96,5 @@ cd /workspace/gebai/shuangtian
 ./build/bin/st test                  # 期望：717 passed / 0 failed
 ./build/bin/st test --san            # ASan/UBSan 档
 ./build/bin/st build gallery --toolchain=mingw --profile dev   # Windows 交叉编译
-./build/bin/st build gallery --profile dev && ./build/dev/bin/gallery --headless --frames 3 --control-port 0
+./build/bin/st build gallery --profile dev && ./build/dev/bin/gallery --st-headless --st-frames 3 --st-control-port 0
 ```

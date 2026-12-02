@@ -53,8 +53,8 @@ def main():
     ctl = f"/tmp/pal_{port}.json"
     if os.path.exists(ctl):
         os.remove(ctl)
-    proc = subprocess.Popen([binary, "--headless", "--control-port", str(port),
-                             "--control-file", ctl, "--ms", "25000"],
+    proc = subprocess.Popen([binary, "--st-headless", "--st-control-port", str(port),
+                             "--st-control-file", ctl, "--st-ms", "25000"],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         for _ in range(150):

@@ -9,7 +9,7 @@
 标定目标 = **DWrite 直调**（用户指定"按 DWrite 调"）。
 三个量同时贴近才叫对：实心比、过渡比、每墨像素墨量。
 
-用法：python tools/dw_ab_calib.py [--scale 1.5] [--ref natural|gdi]
+用法：python tools/dw_ab_calib.py [--st-scale 1.5] [--ref natural|gdi]
 """
 import argparse
 import itertools
@@ -97,7 +97,7 @@ def score(recs):
 def run_probe(scale, extra, env_extra):
     env = {k: v for k, v in os.environ.items() if k != "ST_TEXT_LCD_TAPS"}
     env.update(env_extra)
-    subprocess.run([str(PROBE), str(D), f"--scale={scale}"] + extra,
+    subprocess.run([str(PROBE), str(D), f"--st-scale={scale}"] + extra,
                    check=True, capture_output=True, env=env)
     out = D / "calib-tmp.png"
     if out.exists():
@@ -108,7 +108,7 @@ def run_probe(scale, extra, env_extra):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--scale", type=float, default=1.5)
+    ap.add_argument("--st-scale", type=float, default=1.5)
     ap.add_argument("--ref", default="natural")
     ap.add_argument("--no-dw", action="store_true", help="跳过重生成 DWrite 参照")
     a = ap.parse_args()
@@ -118,8 +118,8 @@ def main():
     lw, lh = meta["width"], meta["height"]
     ref_path = D / f"dw-{a.ref}-light.ppm"
     if not a.no_dw:
-        subprocess.run([str(DWREF), str(D / "rows-light.tsv"), str(D), "--theme", "light",
-                        "--mode", a.ref, "--scale", str(a.scale), "--h", str(lh)],
+        subprocess.run([str(DWREF), str(D / "rows-light.tsv"), str(D), "--st-theme", "light",
+                        "--mode", a.ref, "--st-scale", str(a.scale), "--h", str(lh)],
                        check=True, capture_output=True)
     trf = cov(ref_path)
     n_expect = len(bands(trf))

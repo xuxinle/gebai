@@ -38,7 +38,7 @@ HEAD_RADIUS = 15.0      # body::kHeadRadius
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--poses", default="build/char-gen/poses/poses.json")
-    parser.add_argument("--scale", type=float, default=K_BODY_SCALE)
+    parser.add_argument("--st-scale", type=float, default=K_BODY_SCALE)
     parser.add_argument("--head-radius", type=float, default=HEAD_RADIUS)
     args = parser.parse_args()
 

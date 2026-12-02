@@ -70,7 +70,7 @@ def run_render(binary, work, tag, extra=None):
     with open(script, "w", encoding="utf-8") as f:
         json.dump(mini_script(), f, ensure_ascii=False)
     out = os.path.join(work, tag + ".mp4")
-    args = [binary, "--headless", "--script", script, "--render", out]
+    args = [binary, "--st-headless", "--script", script, "--render", out]
     if extra:
         args += list(extra)
     started = time.time()

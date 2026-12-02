@@ -92,6 +92,7 @@
 | 用嵌入浏览器（WebView2）做界面 / 把整个前端打进 exe | `../DESIGN.md` §4.6.2；组件页 `agent-docs/components/layout/WebView.md`；坑位 `PITFALLS.md` 场景 28 续；交付状态 `WEBVIEW2_DELIVERY_20261113.md` | 速查 |
 | 知道字体渲染的像素级对齐怎么做的 | `DWRITE_PIXEL_BENCHMARK.md`（Windows 原生链路像素对照） | 详读 |
 | 知道字重曲线怎么映射（跨字号连续） | `WEIGHT_CURVE.md` | 速查 |
+| **调文字观感：有哪些旋钮、默认值多少、哪些会互相抵消** | **`TEXT_PARAMETERS.md`**（启动/环境变量/默认值总表 + 三对成对关系 + 低 DPI 优先） | 速查 |
 
 ### 我要验收 / 自查
 

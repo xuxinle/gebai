@@ -34,8 +34,8 @@ def start_app(workdir):
     if os.path.exists(ctl):
         os.remove(ctl)
     log = open(log_path, "wb")
-    process = subprocess.Popen([exe, "--headless", "--control-port", "0",
-                                "--control-file", ctl],
+    process = subprocess.Popen([exe, "--st-headless", "--st-control-port", "0",
+                                "--st-control-file", ctl],
                                stdout=log, stderr=log, stdin=subprocess.DEVNULL,
                                start_new_session=True)
     for _ in range(160):

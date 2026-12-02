@@ -12,7 +12,7 @@ Windows 的 `GPU Engine` 计数器（按进程 / 引擎类型细分）。
 `engtype_3D` 是 3D 渲染引擎，`engtype_Copy` 是 DMA 拷贝，
 `engtype_Compute` 是计算着色器。三维光栅化应该压倒性地吃 `3D`。
 
-用法：py tools/gpu_utilization.py <脚本> [--size 1920x1080] [--frames N]
+用法：py tools/gpu_utilization.py <脚本> [--size 1920x1080] [--st-frames N]
 """
 import argparse
 import os
@@ -90,7 +90,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("script")
     ap.add_argument("--size", default="1920x1080")
-    ap.add_argument("--frames", default="60")
+    ap.add_argument("--st-frames", default="60")
     ap.add_argument("--gpu", default="1", help="CAIYUN_GPU（1=强制开，0=关）")
     args = ap.parse_args()
 
@@ -99,7 +99,7 @@ def main():
     env["CAIYUN_WORKERS"] = env.get("CAIYUN_WORKERS", "1")
 
     proc = subprocess.Popen(
-        [CAIYUN, "--headless", "--script", args.script,
+        [CAIYUN, "--st-headless", "--script", args.script,
          "--render", os.path.join(ROOT, "tmp", "gpu_probe.mp4"),
          "--render-size", args.size, "--render-frames", args.frames],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,

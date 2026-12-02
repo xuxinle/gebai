@@ -1,7 +1,7 @@
 """gbcode 对比能力 E2E（无头 + 控制通道）：比较视图 → 文件清单 → 并列差异 → 导航。
 
 跑法：py -3 tools/gbcode_compare_e2e.py
-自带一个真 git 仓库（临时目录，用完即删），启动 gbcode --headless 后走控制通道驱动界面。
+自带一个真 git 仓库（临时目录，用完即删），启动 gbcode --st-headless 后走控制通道驱动界面。
 
 与 `gbcode_e2e.py` 的关系：那份是全量走查（29 组，含终端/菜单/主题），本脚本只覆盖
 **对比能力这一条链路**——它能独立跑、失败时定位清楚，也避免改一处就要跑整套。
@@ -152,8 +152,8 @@ def start(workspace):
     ctl.unlink(missing_ok=True)
     log_file = open(shots / "gbcode-compare.log", "wb")
     proc = subprocess.Popen(
-        [str(BIN), "--headless", "--control-port", "0", "--control-file", str(ctl),
-         "--shots", str(shots), "--tool-root", str(ROOT), "--workspace", str(workspace)],
+        [str(BIN), "--st-headless", "--st-control-port", "0", "--st-control-file", str(ctl),
+         "--st-shots", str(shots), "--tool-root", str(ROOT), "--workspace", str(workspace)],
         stdout=log_file, stderr=subprocess.STDOUT)
     for _ in range(160):
         if ctl.exists():

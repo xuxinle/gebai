@@ -187,9 +187,9 @@ auto run_app(int argc, char** argv) -> int {
   app_options.fill_work_area = false;
   app_options.title = "格斗 · 霜天应用";
   // 深色是格斗场景的默认观感（浅底会让打击特效失去对比）。
-  // 用户显式传 `--theme light` 时已由通用解析置成 Light，这里只在**默认 Light**
+  // 用户显式传 `--st-theme light` 时已由通用解析置成 Light，这里只在**默认 Light**
   // 且没指定主题文件时改成 Dark——两者无法从 API 区分，所以改用环境变量开关：
-  // 想要浅色就跑 `--theme-file <浅色主题>`（主题文件的优先级高于这里的默认）。
+  // 想要浅色就跑 `--st-theme-file <浅色主题>`（主题文件的优先级高于这里的默认）。
   app_options.theme = st::ui::ThemeMode::Dark;
 
   // Linux 桌面的"图标身份"：反向域名，**必须与 `.desktop` 文件名、hicolor 图标名

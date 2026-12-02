@@ -109,7 +109,7 @@ def render_style(style: str, out_dir: str, profile: str, exe: str) -> dict:
             scene["layout"] = rel
     json.dump(data, open(work_json, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 
-    rc = subprocess.run([exe, "--headless", "--script", work_json, "--render", mp4],
+    rc = subprocess.run([exe, "--st-headless", "--script", work_json, "--render", mp4],
                         cwd=style_dir, capture_output=True, text=True,
                         encoding="utf-8", errors="replace")
     if rc.returncode != 0:

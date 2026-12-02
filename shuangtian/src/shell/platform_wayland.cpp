@@ -1189,7 +1189,7 @@ auto WaylandBackend::create_window(const WindowOptions& options) -> Status {
   logical_height_ = options.height > 0 ? options.height : 720;
   renderer_ = options.renderer.empty() ? "auto" : options.renderer;
   // Wayland 的缩放是**整数倍**（`wl_output.scale`）：先按 1 起，拿到输出后按真实值校正。
-  // 显式 `--scale`/`ST_SCALE` 完全接管——与 win32/x11 同一语义（0 = 未指定）。
+  // 显式 `--st-scale`/`ST_SCALE` 完全接管——与 win32/x11 同一语义（0 = 未指定）。
   explicit_scale_ = options.scale > 0.0f;
   scale_ = explicit_scale_ ? options.scale : 1.0f;
   // surface-local 初始值 = 请求的逻辑尺寸（拿到 configure 后才换成真值）。
@@ -1383,7 +1383,7 @@ auto WaylandBackend::create_xdg_window(const WindowOptions& options) -> Status {
   //
   // 而实测证明：**先锁小、事后想扩大，GNOME 一律拒绝**（试过直接改 min/max、
   // commit_frame 后改、先解除再设，三种写法回的 configure 都还是请求值）。
-  // 反之，**建窗时就锁对尺寸，它接受**（同参数用 `--width 1351 --height 765`
+  // 反之，**建窗时就锁对尺寸，它接受**（同参数用 `--st-width 1351 --st-height 765`
   // 启动时 configure 就是 1351×765）。所以一切要在“锁”之前把 bounds 拿到。
   //
   // 代价：多一次 roundtrip（~1ms 量级）。启动卡机制本来就在等首帧，无观感损失。
@@ -2576,7 +2576,7 @@ void WaylandBackend::on_toplevel_configure(std::int32_t width, std::int32_t heig
   //
   // 1. `configure_bounds` 在**首个 `xdg_surface.configure` 之后**才到
   //    （建窗那一刻 `bounds=0x0`，3ms 后才有值）；
-  // 2. 但**建窗时锁对尺寸，GNOME 接受**（`--width 1469 --height 832` 实测 configure 就是它）；
+  // 2. 但**建窗时锁对尺寸，GNOME 接受**（`--st-width 1469 --st-height 832` 实测 configure 就是它）；
   // 3. 而**一旦 lock 过（min==max=请求值），之后再改一律被忽略**
   //    （试过直接改 min/max、只改 min、先解除再设，回的全是原值）。
   //
@@ -2726,7 +2726,7 @@ void WaylandBackend::on_frame_callback_done(WlProxy* proxy) {
 
 void WaylandBackend::on_preferred_buffer_scale(std::int32_t factor) {
   // 优先级高于 `wl_output.scale`：它表达的是“这块 surface 该用几倍渲染”。
-  // 显式 `--scale` 仍完全接管。
+  // 显式 `--st-scale` 仍完全接管。
   if (explicit_scale_ || factor <= 0) return;
   server_scale_ = static_cast<float>(factor);
   if (scale_ == server_scale_) return;
@@ -2747,7 +2747,7 @@ void WaylandBackend::on_fractional_preferred_scale(std::uint32_t scale_120) {
   // 所以 GNOME 把用户设的 1.25/1.5 发在这里（上一版完全没 bind 这条协议，
   // 于是“运行中改缩放界面不跟随”只能重启才好）。
   if (scale_120 == 0) return;
-  if (explicit_scale_) return;  // 显式 --scale 接管（与其它两条信号同一条规则）
+  if (explicit_scale_) return;  // 显式 --st-scale 接管（与其它两条信号同一条规则）
   // ## 为什么不靠“谁先到”判（前几版的错误方向，留档免得再走回去）
   //
   // 曾经花了几轮去比对 `wl_output.scale` 与 `preferred_scale` 的到达先后
@@ -3032,7 +3032,7 @@ void WaylandBackend::on_output_scale(std::int32_t factor) {
   // 启动时那条路径（`create_window` 里 `scale_ = server_scale_`）本来就是对的，
   // 缺的正是运行中这一条——两者必须同一口径。
   server_scale_ = static_cast<float>(factor);
-  if (explicit_scale_) return;  // 显式 `--scale` 完全接管（与启动期同一条规则）
+  if (explicit_scale_) return;  // 显式 `--st-scale` 完全接管（与启动期同一条规则）
   // ## 分数缩放接管后，整数信号不再覆盖（2026-11-29 实测定论）
   //
   // `wl_output.scale` 是**整数上限**（系统 1.5 时它报 2），而 `preferred_scale`

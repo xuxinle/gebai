@@ -15,7 +15,7 @@
 ///   `band`    过渡带占比（0.5~0.9 覆盖率），越小越锐；
 ///   `edge/ink` 过渡像素 / 墨像素——边缘“软”的程度（糊的直接量）。
 ///
-/// 用法：`build/probe/ui_text_probe.exe [--size N] [--scale N] [--fit off|light|normal]`
+/// 用法：`build/probe/ui_text_probe.exe [--size N] [--st-scale N] [--fit off|light|normal]`
 
 #include <algorithm>
 #include <cmath>
@@ -145,7 +145,7 @@ auto main(int argc, char** argv) -> int {
   for (int index = 1; index < argc; ++index) {
     const std::string_view arg = argv[index];
     if (arg == "--size" && index + 1 < argc) size = std::stof(argv[++index]);
-    else if (arg == "--scale" && index + 1 < argc) scale = std::stof(argv[++index]);
+    else if (arg == "--st-scale" && index + 1 < argc) scale = std::stof(argv[++index]);
     else if (arg == "--bold" && index + 1 < argc) bold_override = std::stof(argv[++index]);
     else if (arg == "--realbold") real_bold = true;
     else if (arg == "--mono") mono = true;

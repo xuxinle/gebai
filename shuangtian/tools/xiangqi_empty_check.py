@@ -81,8 +81,8 @@ def main():
     server.start()
     logf = open(SHOTS / "log.txt", "wb")
     proc = subprocess.Popen(
-        [str(BIN), "--headless", "--control-port", "0", "--control-file", str(ctl),
-         "--shots", str(SHOTS), "--home", str(SHOTS / "home"),
+        [str(BIN), "--st-headless", "--st-control-port", "0", "--st-control-file", str(ctl),
+         "--st-shots", str(SHOTS), "--home", str(SHOTS / "home"),
          "--ui", str(ROOT / "apps" / "xiangqi" / "ui"),
          "--agent", f"ws://127.0.0.1:{server.port}/xiangqi"],
         stdout=logf, stderr=subprocess.STDOUT)

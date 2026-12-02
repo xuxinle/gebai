@@ -34,7 +34,7 @@ def start(binary):
     if os.path.exists(control_file):
         os.remove(control_file)
     process = subprocess.Popen(
-        [binary, "--headless", "--control-file", control_file, "--scale", "1.0"],
+        [binary, "--st-headless", "--st-control-file", control_file, "--st-scale", "1.0"],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     for _ in range(200):

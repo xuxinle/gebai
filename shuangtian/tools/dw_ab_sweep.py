@@ -136,7 +136,7 @@ def main():
             out = DWAB / f"dwsweep-nat-light.ppm"
             # 用 tag 后缀写文件（避免覆盖基线）
             cmd = [str(PROBE_DW), str(DWAB / "rows-light.tsv"), str(DWAB),
-                   "--theme", "light", "--mode", "natural",
+                   "--st-theme", "light", "--mode", "natural",
                    "--gamma", str(gamma), "--contrast", str(contrast)]
             subprocess.run(cmd, check=True, capture_output=True)
             produced = DWAB / "dw-natural-light.ppm"

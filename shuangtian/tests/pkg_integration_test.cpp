@@ -11,7 +11,7 @@
 ///    `SQLITE_ENABLE_COLUMN_METADATA` 未定义 ⇒ `sqlite3_column_table_name` 在**链接期**
 ///    undefined reference（`src/ext/database.cpp` 老老实实调了它）。
 ///    关键：**框架自己构建时两者恰好相等**（同一个清单），所以只有独立工程能暴露。
-/// 2. **CLI 不认 `--shots`**：驱动方启动应用的固定契约含 `--shots <dir>`，
+/// 2. **CLI 不认 `--st-shots`**：驱动方启动应用的固定契约含 `--st-shots <dir>`，
 ///    共享 CLI 不认 → `Invalid` 退出 → 应用根本起不来
 ///    （`tests/app_cli_test.cpp` 钉解析那一半，本用例钉「模板工程真能跑」这一半）。
 ///
@@ -66,7 +66,7 @@ constexpr std::string_view kManifestTemplate = R"JSON({
 
 /// 最小应用：只做两件"必须能过"的事——
 /// ① 声明 `st::ext::Database` 并用到它的元信息接口（**链接** sqlite3.c 的那条路径）；
-/// ② 解析通用命令行（触到 `--shots` 那条路径）；成功打印标记并以 0 退出。
+/// ② 解析通用命令行（触到 `--st-shots` 那条路径）；成功打印标记并以 0 退出。
 constexpr std::string_view kMainSource = R"CPP(// 由 tests/pkg_integration_test.cpp 生成的最小独立工程。
 #include <cstdio>
 
@@ -211,12 +211,12 @@ ST_TEST_WITH_TIMEOUT_SLOW(independent_project_builds_links_and_runs, 60'000) {
 
   // ① 产物真能跑（链接期缺陷到这里才显形）
   ST_CHECK_EQ(run_artifact(stats->artifact, {}), 0);
-  // ② 驱动方的完整契约参数也能跑（`--shots` 是其中最容易漏的一个）。
-  //    注意分工：「`--shots` 被吸收且落到了 `screenshot_dir`」由 `app_cli_test.cpp` 钉
+  // ② 驱动方的完整契约参数也能跑（`--st-shots` 是其中最容易漏的一个）。
+  //    注意分工：「`--st-shots` 被吸收且落到了 `screenshot_dir`」由 `app_cli_test.cpp` 钉
   //    （那需要读到 `CommonOptions`）；这里钉的是「带上它整条启动链路不报错退出」。
   ST_CHECK_EQ(
       run_artifact(stats->artifact,
-                   {"--headless", "--control-port", "0", "--shots", root + "/shots"}),
+                   {"--st-headless", "--st-control-port", "0", "--st-shots", root + "/shots"}),
       0);
 }
 

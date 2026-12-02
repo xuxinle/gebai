@@ -112,8 +112,8 @@
 2. **软件路径的单帧 18ms 只在启动那 408ms 内有意义**（之后走 GPU 的 2.48ms）；交互静止时已零空转。
 
 ## 验证环境要点（复测时需要）
-- 控制通道协议：**大端 4 字节长度前缀 + JSON**（`struct.pack('>I')`），hello 需 token（`--control-file` 落盘）。
-- `--perf-frames N` 只开剖析**不设帧限**；帧限是 `--frames N`。bench 跑完不退出（等 shutdown）。
+- 控制通道协议：**大端 4 字节长度前缀 + JSON**（`struct.pack('>I')`），hello 需 token（`--st-control-file` 落盘）。
+- `--st-perf-frames N` 只开剖析**不设帧限**；帧限是 `--st-frames N`。bench 跑完不退出（等 shutdown）。
 - 控制通道测试模板已验证（py + socket + drain_by_id）。
 - PowerShell 无 `&&`；gallery.exe 被占用时先 `Stop-Process`。
 

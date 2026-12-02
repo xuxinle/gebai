@@ -11,7 +11,7 @@
   - **模态浮层铺满视口**：`OverlayLayout::FillViewport` 之前，应用只能每帧注入视口
     尺寸（workaround）；本脚本断的是"应用没注入也能铺满"。
 
-用法: python3 tools/st_editor_smoke.py [gbcode|gallery|all] [--shots DIR]
+用法: python3 tools/st_editor_smoke.py [gbcode|gallery|all] [--st-shots DIR]
 退出码 0 = 全部通过。
 """
 
@@ -102,8 +102,8 @@ def start(app: str, shots: pathlib.Path,
         raise RuntimeError(f"未找到 {executable}（先 st build {app}）")
     log = open(shots / f"editor-smoke-{app}.log", "wb")
     process = subprocess.Popen(
-        [str(executable), "--headless", "--control-port", "0", "--control-file", str(control),
-         "--shots", str(shots), *(extra_args or [])],
+        [str(executable), "--st-headless", "--st-control-port", "0", "--st-control-file", str(control),
+         "--st-shots", str(shots), *(extra_args or [])],
         stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True,
     )
     for _ in range(120):
@@ -253,7 +253,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="编辑器形态冒烟（控制通道，无头）")
     parser.add_argument("target", nargs="?", default="all",
                         choices=["gbcode", "gallery", "all"])
-    parser.add_argument("--shots", default=None, help="截图与日志目录（默认 build/editor-smoke）")
+    parser.add_argument("--st-shots", default=None, help="截图与日志目录（默认 build/editor-smoke）")
     args = parser.parse_args()
     shots = pathlib.Path(args.shots) if args.shots else ROOT / "build" / "editor-smoke"
     shots.mkdir(parents=True, exist_ok=True)

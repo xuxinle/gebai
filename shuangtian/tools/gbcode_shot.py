@@ -2,16 +2,16 @@
 # -*- coding: utf-8 -*-
 """启动 gbcode（无头）并通过控制通道截图。
 
-为什么要走控制通道：`--shots` 只是**设置截图输出目录**，不会自动截图；
+为什么要走控制通道：`--st-shots` 只是**设置截图输出目录**，不会自动截图；
 截图必须由控制通道的 `capture` 方法触发（见 src/app/app.cpp 的
 `capture_to_file` 只在 RPC 调用时执行）。
 
-协议：4 字节大端长度 + JSON 体；控制信息由 `--control-file` 落盘
+协议：4 字节大端长度 + JSON 体；控制信息由 `--st-control-file` 落盘
 （含 port 与 token）。
 
 用法：
     python tools/gbcode_shot.py --out build/gbcode-shots/app.png \
-        --scale 1.5 --theme dark [--frames 90] [--open <文件>]
+        --st-scale 1.5 --st-theme dark [--st-frames 90] [--open <文件>]
 """
 import argparse
 import json
@@ -96,9 +96,9 @@ class Client:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
-    ap.add_argument("--scale", default="1.5")
-    ap.add_argument("--theme", default="dark")
-    ap.add_argument("--frames", type=int, default=120)
+    ap.add_argument("--st-scale", default="1.5")
+    ap.add_argument("--st-theme", default="dark")
+    ap.add_argument("--st-frames", type=int, default=120)
     ap.add_argument("--region", default="", help="x,y,w,h（物理像素），留空=全窗口")
     ap.add_argument("--boot-wait", type=float, default=1.2)
     a = ap.parse_args()
@@ -115,10 +115,10 @@ def main():
     if ctl.exists():
         ctl.unlink()
 
-    # 参数用**空格分隔**（`--x=v` 形式在部分参数上不被接受，实测 --control-port=0
+    # 参数用**空格分隔**（`--x=v` 形式在部分参数上不被接受，实测 --st-control-port=0
     # 会让进程直接退出，什么都不打印）。
-    args = [str(GBCODE), "--headless", "--scale", str(a.scale), "--theme", a.theme,
-            "--control-file", str(ctl), "--frames", str(a.frames)]
+    args = [str(GBCODE), "--st-headless", "--st-scale", str(a.scale), "--st-theme", a.theme,
+            "--st-control-file", str(ctl), "--st-frames", str(a.frames)]
     print("启动:", " ".join(args))
     # 编码必须显式 utf-8：应用日志含中文，Windows 默认 GBK 会 UnicodeDecodeError。
     proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

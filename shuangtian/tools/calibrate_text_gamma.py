@@ -16,9 +16,9 @@
 
 用法：
   # 第一步：生成对照页、渲染霜天侧、打印待办
-  python tools/calibrate_text_gamma.py prepare --theme light
+  python tools/calibrate_text_gamma.py prepare --st-theme light
   # 第二步：按打印的提示起浏览器并截图，然后
-  python tools/calibrate_text_gamma.py measure --theme light --ref <截图.png>
+  python tools/calibrate_text_gamma.py measure --st-theme light --ref <截图.png>
 """
 
 import argparse
@@ -86,7 +86,7 @@ def prepare(theme: str) -> int:
     print("\nB. 让窗口完整可见（6 个框要全在屏内），然后截图。")
     print("   可用桌面工具截图，或直接按 Win+Shift+S。把 PNG 存到任意路径。")
     print("\nC. 回来跑量尺：\n")
-    print(f"   python tools/calibrate_text_gamma.py measure --theme {theme} --ref <截图.png>")
+    print(f"   python tools/calibrate_text_gamma.py measure --st-theme {theme} --ref <截图.png>")
     return 0
 
 
@@ -111,7 +111,7 @@ def measure(theme: str, ref: str) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description="覆盖率 gamma 标定（浅底/深底）")
     ap.add_argument("action", choices=["prepare", "measure"])
-    ap.add_argument("--theme", choices=["light", "dark"], required=True)
+    ap.add_argument("--st-theme", choices=["light", "dark"], required=True)
     ap.add_argument("--ref", help="measure 用：真窗口浏览器截图路径")
     args = ap.parse_args()
     if args.action == "prepare":

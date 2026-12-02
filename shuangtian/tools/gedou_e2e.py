@@ -199,7 +199,7 @@ def start(binary, shots, extra=()):
     except FileNotFoundError:
         pass
     log = open(os.path.join(shots, "gedou-e2e.log"), "wb")
-    cmd = [binary, "--headless", "--control-port", "0", "--control-file", ctl, "--shots", shots,
+    cmd = [binary, "--st-headless", "--st-control-port", "0", "--st-control-file", ctl, "--st-shots", shots,
            "--paused", "--dummy", *extra]
     process = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
     for _ in range(120):

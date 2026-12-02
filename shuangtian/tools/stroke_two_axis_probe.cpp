@@ -229,7 +229,7 @@ auto main(int argc, char** argv) -> int {
       lcd = false;
     } else if (arg == "--lcd=on") {
       lcd = true;
-    } else if (arg == "--scale" && index + 1 < argc) {
+    } else if (arg == "--st-scale" && index + 1 < argc) {
       scale = std::stof(argv[++index]);
     } else if (arg == "--size" && index + 1 < argc) {
       size = std::stof(argv[++index]);

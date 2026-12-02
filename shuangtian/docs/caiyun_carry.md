@@ -52,10 +52,10 @@
 
 ```bash
 # 出片时导出轨迹
-caiyun --headless --script film.json --render out/film.mp4 --track-elements
+caiyun --st-headless --script film.json --render out/film.mp4 --track-elements
 # 验收（场景时长给出已知的边界）
 python scripts/carry_qa.py out/trajectory.tsv --scenes 2.4,2.6,3.0,2.8,3.0,2.2 \
-       --fps 30 --width 1920 --height 1080
+       --fps 30 --st-width 1920 --st-height 1080
 ```
 
 判据（与 onetake 同口径，便于横向比较）：

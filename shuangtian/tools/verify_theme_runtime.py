@@ -55,8 +55,8 @@ def start_app():
     # 必须持有进程句柄并在结束时 kill：不回收会占着 exe，
     # 下一次 `st build` 链接报 “failed to write output ... permission denied”。
     process = subprocess.Popen(
-        [os.path.join(ROOT, "build", PROFILE, "bin", APP), "--headless",
-         "--control-port", "0", "--control-file", CTL],
+        [os.path.join(ROOT, "build", PROFILE, "bin", APP), "--st-headless",
+         "--st-control-port", "0", "--st-control-file", CTL],
         stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True)
     for _ in range(120):
         if os.path.exists(CTL):

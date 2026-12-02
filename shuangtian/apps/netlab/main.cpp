@@ -21,7 +21,7 @@
 /// ## 运行
 ///
 /// ```sh
-/// netlab --headless --steps 600 --frames 60      # 先训好再看
+/// netlab --st-headless --steps 600 --st-frames 60      # 先训好再看
 /// netlab --task parity --paused                   # 看静态结构（含环）
 /// netlab --task parity --unroll 12 --lr 0.03      # 展开更深（记忆更长）
 /// ```

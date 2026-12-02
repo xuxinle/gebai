@@ -84,7 +84,7 @@ def start(binary, workdir, home, shots):
     log = open(os.path.join(shots, "app.log"), "wb")
     env = dict(os.environ)
     env["ST_HOME"] = home
-    args = [binary, "--headless", "--control-port", "0", "--control-file", ctl,
+    args = [binary, "--st-headless", "--st-control-port", "0", "--st-control-file", ctl,
             "--tool-root", ROOT, "--workspace", workdir]
     process = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, env=env, cwd=workdir)
     for _ in range(120):

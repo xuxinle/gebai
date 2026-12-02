@@ -95,7 +95,7 @@ def focus_window(pid: int) -> bool:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", required=True)
-    ap.add_argument("--control-file", required=True)
+    ap.add_argument("--st-control-file", required=True)
     ap.add_argument("--keystrokes", type=int, default=10)
     ap.add_argument("--tag", default="?")
     args = ap.parse_args()
@@ -106,7 +106,7 @@ def main() -> int:
         pass
 
     proc = subprocess.Popen(
-        [args.bin, "--control-port", "0", "--control-file", args.control_file],
+        [args.bin, "--st-control-port", "0", "--st-control-file", args.control_file],
         cwd=str(__import__("pathlib").Path(__file__).resolve().parent.parent),
     )
     port = token = None

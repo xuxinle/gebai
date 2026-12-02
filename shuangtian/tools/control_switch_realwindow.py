@@ -5,7 +5,7 @@
 这个脚本用真 `mouse_event` 点那个开关，再用控制通道回读状态。
 
 用法：
-    caiyun.exe --control-file tmp/caiyun-real.json      (真窗口，不带 --headless)
+    caiyun.exe --st-control-file tmp/caiyun-real.json      (真窗口，不带 --st-headless)
     python tools/control_switch_realwindow.py caiyun tmp/caiyun-real.json
     python tools/control_switch_realwindow.py louyue tmp/louyue-real.json
 """
@@ -92,7 +92,7 @@ def find_window(image_name):
 
     USER32.EnumWindows(ctypes.WINFUNCTYPE(ctypes.c_bool, w.HWND, w.LPARAM)(cb), 0)
     if not found:
-        raise SystemExit(f"找不到 {image_name} 的可见窗口（是否以 --headless 启动？）")
+        raise SystemExit(f"找不到 {image_name} 的可见窗口（是否以 --st-headless 启动？）")
     hwnd, title = found[0]
 
     # ⚠ 必须用**客户区**原点，不能用 `GetWindowRect`：后者含标题栏/边框，

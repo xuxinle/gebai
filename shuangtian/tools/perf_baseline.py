@@ -27,7 +27,7 @@ def run_render(script, size, frames=None, repeat=3, env_extra=None):
     """渲染若干次，返回每帧毫秒的中位数。"""
     samples = []
     for _ in range(repeat):
-        cmd = [CAIYUN, "--headless", "--script", script, "--render",
+        cmd = [CAIYUN, "--st-headless", "--script", script, "--render",
                os.path.join(tempfile.gettempdir(), "perf.mp4"), "--render-size", size]
         if frames:
             cmd += ["--render-frames", str(frames)]

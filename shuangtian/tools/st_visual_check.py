@@ -35,15 +35,15 @@ def launch(profile: str, app: str) -> tuple[int, subprocess.Popen]:
     if os.path.exists(ctl):
         os.remove(ctl)
     log = open(log_path, "wb")
-    command = [f"{ROOT}/build/{profile}/bin/{app}", "--headless", "--control-port", "0",
-               "--control-file", ctl, "--shots", SHOTS]
+    command = [f"{ROOT}/build/{profile}/bin/{app}", "--st-headless", "--st-control-port", "0",
+               "--st-control-file", ctl, "--st-shots", SHOTS]
     # 渲染器可用环境变量钉住（默认 auto）：验证软件腿的**增量重绘**路径时传 software。
     renderer = os.environ.get("ST_VISUAL_RENDERER", "")
     if renderer:
-        command.extend(["--renderer", renderer])
+        command.extend(["--st-renderer", renderer])
     if app == "gbcode":
-        # 脚本能力默认关闭；gbcode 支持 `--enable-script`，这里显式开启以便覆盖该路径
-        command.append("--enable-script")
+        # 脚本能力默认关闭；gbcode 支持 `--st-enable-script`，这里显式开启以便覆盖该路径
+        command.append("--st-enable-script")
     process = subprocess.Popen(command, stdout=log, stderr=log, stdin=subprocess.DEVNULL,
                                start_new_session=True)
     for _ in range(160):

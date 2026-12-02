@@ -22,7 +22,7 @@
     python tools/dw_ab_sizecurve.py                 # 只测量并报告
     python tools/dw_ab_sizecurve.py --solve         # 额外给出建议的 gamma
     python tools/dw_ab_sizecurve.py --apply         # 直接把建议写回曲线文件
-    python tools/dw_ab_sizecurve.py --theme light   # 亮色主题
+    python tools/dw_ab_sizecurve.py --st-theme light   # 亮色主题
     python tools/dw_ab_sizecurve.py --curve <path>  # 指定别的曲线文件
 
 需要先构建探针（`build/probe/dw_ab_probe.exe`）。
@@ -67,10 +67,10 @@ def measure(px, curve_path, theme, disable_curve=False):
     """渲染一个字号，返回 (过渡带均值, 平均覆盖率, 满黑占比)。"""
     if not PROBE.exists():
         raise SystemExit(f"探针不存在：{PROBE}\n先构建：st build --profile=dev")
-    args = [str(PROBE), str(D), f"--scale={px / BASE_PX:.5f}",
+    args = [str(PROBE), str(D), f"--st-scale={px / BASE_PX:.5f}",
             "--dark" if theme == "dark" else "--gray-off"]
     if theme != "dark":
-        args = [str(PROBE), str(D), f"--scale={px / BASE_PX:.5f}"]
+        args = [str(PROBE), str(D), f"--st-scale={px / BASE_PX:.5f}"]
     if disable_curve:
         args.append("--no-curve")
     e = env_for(None if disable_curve else curve_path, theme)
@@ -158,7 +158,7 @@ def write_curve(path, rows, notes=None):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--theme", choices=["dark", "light"], default="dark")
+    ap.add_argument("--st-theme", choices=["dark", "light"], default="dark")
     ap.add_argument("--curve", default=str(DEFAULT_CURVE))
     ap.add_argument("--solve", action="store_true", help="给出建议 gamma")
     ap.add_argument("--apply", action="store_true", help="把建议写回曲线文件")

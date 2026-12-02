@@ -29,7 +29,7 @@
 ## 用法
 
     python3 tools/linux_dpi_popup_check.py                # wayland + x11
-    python3 tools/linux_dpi_popup_check.py --backend x11
+    python3 tools/linux_dpi_popup_check.py --st-backend x11
 
 退出码：0 通过 / 1 失败 / 2 环境不满足。
 """
@@ -68,9 +68,9 @@ class App:
         self.log_path = OUT_DIR / f"popup-{backend}.log"
         self._log = open(self.log_path, "wb")  # noqa: SIM115
         self.proc = subprocess.Popen(
-            [str(exe), "--backend", backend, "--no-splash", "--width", "900",
-             "--height", "600", "--fill-work-area", "off", "--control-port", "0",
-             "--control-file", str(self.control), "--ms", "240000"],
+            [str(exe), "--st-backend", backend, "--st-no-splash", "--st-width", "900",
+             "--st-height", "600", "--st-fill-work-area", "off", "--st-control-port", "0",
+             "--st-control-file", str(self.control), "--st-ms", "240000"],
             stdout=self._log, stderr=subprocess.STDOUT, start_new_session=True)
         info: dict = {}
         for _ in range(400):
@@ -374,7 +374,7 @@ def check_backend(backend: str, exe: pathlib.Path) -> tuple[list[str], list[str]
 def main() -> int:
     parser = argparse.ArgumentParser(description="主题弹窗内 DPI 缩放区验证")
     parser.add_argument("--exe", default=str(DEFAULT_EXE))
-    parser.add_argument("--backend", choices=["x11", "wayland", "both"], default="both")
+    parser.add_argument("--st-backend", choices=["x11", "wayland", "both"], default="both")
     args = parser.parse_args()
     exe = pathlib.Path(args.exe)
     if not exe.exists():

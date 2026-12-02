@@ -97,7 +97,7 @@ auto main(int argc, char** argv) -> int {
       if (i + 1 >= argc) return {};
       return argv[++i];
     };
-    if (arg == "--help" || arg == "-h") {
+    if (arg == "--st-help" || arg == "-h") {
       usage();
       return 0;
     }

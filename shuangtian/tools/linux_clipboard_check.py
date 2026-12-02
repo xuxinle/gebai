@@ -299,7 +299,7 @@ def main() -> int:
         ctl.unlink()
     log = pathlib.Path("/tmp/st_clipboard_check.log")
     proc = subprocess.Popen(
-        [str(exe), "--ms", "60000", "--control-port", "0", "--control-file", str(ctl)],
+        [str(exe), "--st-ms", "60000", "--st-control-port", "0", "--st-control-file", str(ctl)],
         stdout=log.open("wb"), stderr=subprocess.STDOUT, cwd=str(ROOT))
     failures: list[str] = []
     try:

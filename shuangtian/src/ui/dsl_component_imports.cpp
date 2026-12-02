@@ -31,7 +31,7 @@
 // ## 判据（可复算）
 //
 // - 不用 XML / 脚本 / 协议的应用：`nm -C <产物>.debug | grep 'component_importer<st::ui::Table>::run'` 应为 0；
-// - 用 XML 的应用：`<Scroll>` 之类标签必须能建成（起一次 `--headless` 看有没有“认不出的标签”）。
+// - 用 XML 的应用：`<Scroll>` 之类标签必须能建成（起一次 `--st-headless` 看有没有“认不出的标签”）。
 
 #include "st/ui/components/all.hpp"
 #include "st/ui/dsl.hpp"

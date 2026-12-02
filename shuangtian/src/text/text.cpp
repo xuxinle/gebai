@@ -413,7 +413,7 @@ template <typename Asset>
 /// 顺序：`ST_FONT_MONO`（环境变量显式指定）→ 内置 Fira Code → 平台候选链。
 ///
 /// 为何 `ST_FONT_MONO` 仍排在内置之前：它是**用户显式指定**的字体，
-/// “我就要这个”应当赢过产品默认（与 `--ui-font-scale` 听用户的口径一致）。
+/// “我就要这个”应当赢过产品默认（与 `--st-ui-font-scale` 听用户的口径一致）。
 /// 它原本也排在内置之前，保留原有优先级，不让新功能静默推翻已有用法。
 ///
 /// 为何内置排在系统候选之前：内置字体才是“全平台统一”的那个——
@@ -450,81 +450,10 @@ inline constexpr int kSubpixelColumns = 3;
 /// 位图的 `format` 字段会随之写成 Grayscale，所以混合端不会按 3 通道去读）。
 inline constexpr int kMaxSubpixelWidth = 4096;
 
-/// **可选的亚像素轴低通滤波权重**（5 抽头，和应为 256）。
-///
-/// 存在理由：滤波强度是**锐度与彩边的取舍**，而且**代码编辑器的等宽路径对亮度最敏感**
-/// （细笔画在小字号下本来就只有一个过渡像素宽）。同一构建实测（等宽 Cascadia Mono
-/// @物理 20.25px）：
-///
-/// | 滤波 | 过渡带占比 | 彩边强度 |
-/// |---|---|---|
-/// | 默认 `{8,77,86,77,8}` | 0.224 | 0.776 |
-/// | 关闭 | **0.160**（锐 29%） | 1.458（+88%） |
-///
-/// 即只关滤波是“顾此失彼”；这条口子让**中间强度**可测（`ST_TEXT_LCD_TAPS`，
-/// 形如 `8,77,86,77,8`），据此挑一个彩边可接受而又明显更锐的点。
-///
-/// **默认值已从 FreeType 的 `{8,77,86,77,8}` 收窄到 `{0,51,205,51,0}`**（2026-10-21，
-/// 以 **DWrite 直调** 为参照逐像素标定，`docs/DWRITE_PIXEL_BENCHMARK.md` §四）。
-/// 理由是个可量化的机制：FreeType 那组把子像素覆盖率摊到 5 个子像素宽（旁瓣 8/256），
-/// 在 15 物理 px 的正文上会把笔画芯**摊平到不满黑**——实测满黑像素占比只有 DWrite 的一半；
-/// 收窄到 3 子像素宽后满黑占比 12.2% → 20.7%，而**彩边反而更接近参照**（64.3 vs 63.6，
-/// 即“变锐”不是靠牺牲彩边换的）。无滤波 `{0,0,256,0,0}` 更锐但彩边 69.2 已超出参照。
-[[nodiscard]] inline auto resolve_lcd_taps() -> const std::array<float, 5>& {
-  static const std::array<float, 5> taps = [] {
-    // **默认值 = FreeType 的 `FT_LCD_FILTER_DEFAULT`**（`{8,77,86,77,8}`）。
-    //
-    // 曾一度改成 `{0,64,128,64,0}`（想要“更锐的笔画芯”），但以 **VS Code / DWrite ClearType**
-    // 为参照逐像素实测后**方向是错的**（浅底 15px，彩边 = 通道极差）：
-    //   `{0,64,128,64,0}` 77.8 / P90 168      ← 改坏了
-    //   `{8,77,86,77,8}`  70.6 / P90 145      ← 与 DWrite ClearType 75.0 / 139 最接近
-    // 即：**滤波越窄，彩边越重**（窄滤波把子像素差异原样保留）。想减彩边该往**宽**调，
-    // 但那会换来笔画变糊——真正的解法是把彩边降到 VS Code 那种程度（见下）。
-    //
-    // 参照点：VS Code（Electron/Chromium）实测彩边均值 43.7 / P90 80，
-    // 比系统 ClearType（75.0/139）**还弱一半**——它走的是更温和的亚像素变体。那是下一个目标。
-    std::array<float, 5> result{8.0f, 77.0f, 86.0f, 77.0f, 8.0f};
-    const auto value = fs::read_env("ST_TEXT_LCD_TAPS");
-    if (!value.has_value() || value->empty()) {
-      // 默认也走同一道归一化（无论和是不是 256），不然后果见上一段注释。
-      float dsum = 0.0f;
-      for (const float tap : result) dsum += tap;
-      if (dsum > 0.0f) {
-        for (float& tap : result) tap = tap / dsum * 256.0f;
-      }
-      return result;
-    }
-    std::array<float, 5> parsed{};
-    int count = 0;
-    std::string_view text = *value;
-    while (!text.empty() && count < 5) {
-      const std::size_t comma = text.find(',');
-      const std::string_view piece = text.substr(0, comma);
-      try {
-        parsed[static_cast<std::size_t>(count)] = std::stof(std::string(piece));
-        ++count;
-      } catch (...) {
-        return result;   // 解析失败就用默认（不静默变成别的滤波器）
-      }
-      if (comma == std::string_view::npos) break;
-      text.remove_prefix(comma + 1U);
-    }
-    if (count != 5) return result;
-    float sum = 0.0f;
-    for (const float tap : parsed) sum += tap;
-    if (sum <= 0.0f) return result;
-    for (float& tap : parsed) tap = tap / sum * 256.0f;   // 归一化到 256
-    return parsed;
-  }();
-  return taps;
-}
-
-/// 子像素轴低通滤波（默认权重同 FreeType `FT_LCD_FILTER_DEFAULT`：`{8,77,86,77,8}/256`，
-/// 可用 `ST_TEXT_LCD_TAPS` 覆盖强度——取舍见 `resolve_lcd_taps`）。
+/// 子像素轴低通滤波（权重默认见 `TextRenderer::lcd_taps_default()`）。
 /// 输入/输出都是**子像素序列**（三值交错、长度 = 3 × 像素数），就地修改；
 /// 边缘按夹取处理（FreeType 同样复制边界，否则笔画端部会凭空变暗）。
-void apply_lcd_filter(std::span<float> subpixels) {
-  const auto& kWeights = resolve_lcd_taps();
+void apply_lcd_filter(std::span<float> subpixels, const std::array<float, 5>& kWeights) {
   const std::size_t count = subpixels.size();
   if (count == 0) return;
   const std::vector<float> source(subpixels.begin(), subpixels.end());
@@ -534,7 +463,8 @@ void apply_lcd_filter(std::span<float> subpixels) {
     for (int tap = -2; tap <= 2; ++tap) {
       const std::ptrdiff_t position = static_cast<std::ptrdiff_t>(index) + tap;
       const std::ptrdiff_t clamped = std::clamp(position, std::ptrdiff_t{0}, last);
-      sum += source[static_cast<std::size_t>(clamped)] * kWeights[static_cast<std::size_t>(tap + 2)];
+      sum += source[static_cast<std::size_t>(clamped)] *
+             kWeights[static_cast<std::size_t>(tap + 2)];
     }
     subpixels[index] = sum / 256.0f;
   }
@@ -800,6 +730,26 @@ void TextRenderer::set_subpixel_strength(float strength) noexcept {
   if (clamped == subpixel_strength_) return;
   subpixel_strength_ = clamped;
   // 与 gamma 同理：强度改的是**位图内容**，旧位图留着只会白占预算。
+  const std::scoped_lock lock(cache_->mutex);
+  cache_->glyphs.clear();
+  cache_->lru_order.clear();
+  cache_->glyph_bytes = 0;
+}
+
+void TextRenderer::set_lcd_taps(std::span<const float, 5> taps) noexcept {
+  std::array<float, 5> normalized{};
+  float sum = 0.0f;
+  for (float tap : taps) {
+    if (!(tap >= 0.0f)) return;   // 负数/NaN 一律拒绝（保持当前权重）
+    sum += tap;
+  }
+  if (!(sum > 0.0f)) return;      // 全零没有方向，同样拒绝
+  for (std::size_t i = 0; i < normalized.size(); ++i) {
+    normalized[i] = taps[i] / sum * 256.0f;   // 归一化到 256，与历史默认核同一量级
+  }
+  if (normalized == lcd_taps_) return;
+  lcd_taps_ = normalized;
+  // 权重改的是**位图内容**（子像素值被重新分配），旧位图必须作废。
   const std::scoped_lock lock(cache_->mutex);
   cache_->glyphs.clear();
   cache_->lru_order.clear();
@@ -1361,7 +1311,7 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
   // **亚像素滤波强度也进键**：它直接改位图的子像素值（锐度与彩边的取舍），
   // 漏掉就会“改了 ST_TEXT_LCD_TAPS 看不出变化”（与 gamma/墨量补偿同一类疏漏）。
   std::uint64_t taps_bucket = 0;
-  for (const float tap : resolve_lcd_taps()) {
+  for (const float tap : lcd_taps_) {
     taps_bucket = taps_bucket * 31ULL + static_cast<std::uint64_t>(std::lround(tap * 16.0f));
   }
   // **亚像素强度同样进键**：它改的是三通道 α 的相对差（彩边强度），与滤波同一类
@@ -1856,7 +1806,7 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
           // 顺序：先 gamma 后滤波（不是相反）——滤波是“把墨在相邻子像素间摊开”的物理过程，
           // 发生在我们已经决定每个子像素该多黑的**之后**；反过来做会先把彩边摊平再映射，
           // 得到的不是任何一个真实混合空间的结果。
-          if (subpixel_filter_) apply_lcd_filter(row_subpixels);
+          if (subpixel_filter_) apply_lcd_filter(row_subpixels, lcd_taps_);
           // —— 亚像素强度（向灰度收缩）——
           //
           // 为什么需要这一步：三通道 α 直接用**几何覆盖率原样**时，彩边强度完全由字形

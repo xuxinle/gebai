@@ -10,7 +10,7 @@
 ./build/dev/bin/st run xiangqi --profile dev -- --watch
 
 # 无头 + 控制通道（自动化/像素断言同样吃热重载）
-./build/dev/bin/xiangqi --headless --watch --control-port 0 --control-file /tmp/ctl.json
+./build/dev/bin/xiangqi --st-headless --watch --st-control-port 0 --st-control-file /tmp/ctl.json
 ```
 
 `st run` 现在对**壳层源码没改**的应用**跳过构建**：XML/JS 是运行期读的文件，

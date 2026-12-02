@@ -57,8 +57,8 @@ def main():
     os.makedirs(shots, exist_ok=True)
     if os.path.exists(control_file):
         os.remove(control_file)
-    proc = subprocess.Popen([binary, "--headless", "--control-port", str(port),
-                             "--control-file", control_file, "--ms", "40000"],
+    proc = subprocess.Popen([binary, "--st-headless", "--st-control-port", str(port),
+                             "--st-control-file", control_file, "--st-ms", "40000"],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     rid = [0]
 

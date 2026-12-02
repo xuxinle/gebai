@@ -240,7 +240,7 @@ def draw_pose_png(pose: dict[str, tuple[float, float]], path: str, line_width: i
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--outdir", default="build/char-gen/poses")
-    parser.add_argument("--width", type=int, default=22)
+    parser.add_argument("--st-width", type=int, default=22)
     args = parser.parse_args()
 
     os.makedirs(args.outdir, exist_ok=True)

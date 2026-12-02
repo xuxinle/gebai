@@ -109,7 +109,7 @@ auto main(int argc, char** argv) -> int {
   std::vector<std::string> texts;
   for (int index = 1; index < argc; ++index) {
     const std::string_view arg = argv[index];
-    if (arg == "--scale" && index + 1 < argc) scale = std::stof(argv[++index]);
+    if (arg == "--st-scale" && index + 1 < argc) scale = std::stof(argv[++index]);
     else if (arg == "--size" && index + 1 < argc) size = std::stof(argv[++index]);
     else texts.emplace_back(arg);
   }

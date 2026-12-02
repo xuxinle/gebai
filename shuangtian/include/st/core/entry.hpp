@@ -48,10 +48,10 @@ void startup_configure_console();
 ///
 /// 与 `ST_LOG_DISABLED` 的关系：后者决定“**编不编**”（用户显式要求），
 /// 前者决定“本档**默认行不行**”（产品决策）；**两者独立**——
-/// release 里日志仍编着（所以 `--log-file` 随时可用），只是不默认写。
+/// release 里日志仍编着（所以 `--st-log-file` 随时可用），只是不默认写。
 [[nodiscard]] constexpr auto default_log_to_file() noexcept -> bool {
 #if defined(NDEBUG)
-  return false;   // release：避免常驻进程无止境写文件；要开显式给 --log-file
+  return false;   // release：避免常驻进程无止境写文件；要开显式给 --st-log-file
 #else
   return true;    // 开发档：出事时日志已经在那里了
 #endif

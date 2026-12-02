@@ -725,7 +725,7 @@ auto run_app(int argc, char** argv) -> int {
     }
     app.tick();
     ++frames;
-    // `--frames` / `--ms` 是框架通用开关：无头冒烟/e2e 靠它们自停。
+    // `--st-frames` / `--st-ms` 是框架通用开关：无头冒烟/e2e 靠它们自停。
     // 统一入口之后它们对本应用也生效——主循环必须真遵守，否则“传了但不停”
     // 就是谎报退出语义（无头冒烟会永远挂着）。
     if (common.max_frames > 0 && frames >= common.max_frames) break;
@@ -740,7 +740,7 @@ auto run_app(int argc, char** argv) -> int {
   // 再回收退出码。顺序不能反：先 `finish()` 会一直等一个常驻进程。
   //
   // 两条路都会走到这里：用户关窗（`Application::tick` 把 `close_requested` 转成 `quit`）与
-  // `--frames/--ms` 自停。一行日志把“帧数与是否导航过”落盘——出问题时它是分辩
+  // `--st-frames/--st-ms` 自停。一行日志把“帧数与是否导航过”落盘——出问题时它是分辩
   // “卡在启动”还是“卡在退出”的唯一线索（窗口已消失但进程还在时尤其重要）。
   st::log::out("歌白桌面端：主循环结束（帧 {}，导航 {}）\n", frames, navigated ? "已" : "未");
   if (spawned) {

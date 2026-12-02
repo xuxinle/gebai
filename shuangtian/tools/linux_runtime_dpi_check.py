@@ -7,7 +7,7 @@
 
 | | 启动时 | 运行中 |
 |---|---|---|
-| 触发 | `--scale` / 首次读系统 DPI | 合成器重发 `scale` 事件 / 根窗口属性变化 |
+| 触发 | `--st-scale` / 首次读系统 DPI | 合成器重发 `scale` 事件 / 根窗口属性变化 |
 | 代码 | `create_window` 里读一次 | 事件回调里**重新应用** |
 
 实测（2026-11-29）四条独立缺陷都藏在这条“运行中”的路径上，而且**每一条单独看
@@ -40,8 +40,8 @@
 ## 用法
 
     python3 tools/linux_runtime_dpi_check.py            # 两个后端都验
-    python3 tools/linux_runtime_dpi_check.py --backend x11
-    python3 tools/linux_runtime_dpi_check.py --scale 1.5   # 显式指定启动缩放
+    python3 tools/linux_runtime_dpi_check.py --st-backend x11
+    python3 tools/linux_runtime_dpi_check.py --st-scale 1.5   # 显式指定启动缩放
 
 退出码 0 = 全部通过。非 Linux 直接跳过（退出 0）。
 
@@ -167,12 +167,12 @@ def check_backend(backend: str, exe: pathlib.Path, start_scale: float,
 
     # 逻辑尺寸固定且**不铺满工作区**：判据要能直接算出期望物理尺寸。
     logical_w, logical_h = 800, 500
-    args = [str(exe), "--backend", backend, "--no-splash",
-            "--width", str(logical_w), "--height", str(logical_h),
-            "--fill-work-area", "off",
-            "--control-port", "0", "--control-file", str(control), "--ms", "120000"]
+    args = [str(exe), "--st-backend", backend, "--st-no-splash",
+            "--st-width", str(logical_w), "--st-height", str(logical_h),
+            "--st-fill-work-area", "off",
+            "--st-control-port", "0", "--st-control-file", str(control), "--st-ms", "120000"]
     if start_scale > 0:
-        args[2:2] = ["--scale", str(start_scale)]
+        args[2:2] = ["--st-scale", str(start_scale)]
     proc = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT,
                             start_new_session=True)
     try:
@@ -264,8 +264,8 @@ def check_backend(backend: str, exe: pathlib.Path, start_scale: float,
 def main() -> int:
     parser = argparse.ArgumentParser(description="运行时 DPI 切换验证")
     parser.add_argument("--exe", default=str(DEFAULT_EXE))
-    parser.add_argument("--backend", choices=["x11", "wayland", "both"], default="both")
-    parser.add_argument("--scale", type=float, default=0.0,
+    parser.add_argument("--st-backend", choices=["x11", "wayland", "both"], default="both")
+    parser.add_argument("--st-scale", type=float, default=0.0,
                         help="启动时显式缩放（0 = 跟随系统）")
     args = parser.parse_args()
 

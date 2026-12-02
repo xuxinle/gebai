@@ -22,7 +22,7 @@ X11 是**服务端绘制**：窗口在服务端有实体，脚本可以从服务
 
 用法：
     python3 tools/wayland_win_check.py                       # 用当前会话的 WAYLAND_DISPLAY
-    python3 tools/wayland_win_check.py --exe PATH --scale 2.0
+    python3 tools/wayland_win_check.py --exe PATH --st-scale 2.0
 
 退出码 0 = 全部通过。非 Linux / 非 Wayland 会话直接跳过（退出 0）。
 """
@@ -68,9 +68,9 @@ def call(port: int, method: str, params: dict | None, token: str, timeout: float
 def main() -> int:
     parser = argparse.ArgumentParser(description="Wayland 真窗口验证")
     parser.add_argument("--exe", default=str(DEFAULT_EXE))
-    parser.add_argument("--scale", type=float, default=0.0,
+    parser.add_argument("--st-scale", type=float, default=0.0,
                         help="显式缩放（0 = 跟随合成器，用于验证 wl_output.scale 是否被采纳）")
-    parser.add_argument("--ms", type=int, default=15000)
+    parser.add_argument("--st-ms", type=int, default=15000)
     args = parser.parse_args()
 
     available, detail = wayland_session_available()
@@ -91,10 +91,10 @@ def main() -> int:
         os.unlink(control_file)
     log_path = OUT_DIR / "gallery-wayland.log"
     log = open(log_path, "wb")  # noqa: SIM115
-    command = [args.exe, "--backend", "wayland", "--control-port", "0",
-               "--control-file", control_file, "--ms", str(args.ms)]
+    command = [args.exe, "--st-backend", "wayland", "--st-control-port", "0",
+               "--st-control-file", control_file, "--st-ms", str(args.ms)]
     if args.scale > 0:
-        command += ["--scale", str(args.scale)]
+        command += ["--st-scale", str(args.scale)]
     proc = subprocess.Popen(command, stdout=log, stderr=log,
                             env=dict(os.environ), start_new_session=True)
     try:
@@ -130,7 +130,7 @@ def main() -> int:
         scale = float(first.get("device_scale") or 0.0)
         if args.scale > 0:
             if abs(scale - args.scale) > 0.01:
-                failures.append(f"显式 --scale {args.scale} 未生效（device_scale={scale}）")
+                failures.append(f"显式 --st-scale {args.scale} 未生效（device_scale={scale}）")
             else:
                 checks.append(f"显式缩放被采纳：device_scale={scale}")
         else:

@@ -153,7 +153,7 @@ def main() -> int:
     ctl = out / "control.json"
     if ctl.exists():
         ctl.unlink()
-    proc = subprocess.Popen([str(exe), "--control-file", str(ctl), "--frames", "0"], cwd=str(ROOT))
+    proc = subprocess.Popen([str(exe), "--st-control-file", str(ctl), "--st-frames", "0"], cwd=str(ROOT))
     thief = None
     try:
         handle = load_control(ctl)
@@ -212,7 +212,7 @@ def main() -> int:
         # ——即使窗口处于激活态，也能看到整行渐变条颜色差 18、某列整块是上帧内容。
         # 它靠得住的只有“合成层面”的东西（圆角遮罩、系统描边），像素内容不可信。
         # 所以本脚本只用它验**窗缘 16px**（那里是平坦背景，实测 0 处不一致）。
-        # 真要做整窗逐像素断言：用 `--renderer software` 起应用（软件画布 → window DC 即画布）。
+        # 真要做整窗逐像素断言：用 `--st-renderer software` 起应用（软件画布 → window DC 即画布）。
         #
         # 圆角改用系统回答（`GetWindowRgn` 是非题）：3 = SIMPLEREGION = 圆角在。
         gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)

@@ -120,7 +120,7 @@ def main():
     if os.path.exists(control_path):
         os.remove(control_path)
     desktop = subprocess.Popen(
-        [args.exe, "--control-port", "0", "--control-file", control_path],
+        [args.exe, "--st-control-port", "0", "--st-control-file", control_path],
         cwd=os.path.dirname(args.exe) or None)
     for _ in range(40):
         if os.path.exists(control_path):

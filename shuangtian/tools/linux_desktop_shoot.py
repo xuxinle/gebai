@@ -10,7 +10,7 @@
 
 ## 与无头截图的区别
 
-| | 无头 `--shots` | 本脚本 |
+| | 无头 `--st-shots` | 本脚本 |
 |---|---|---|
 | 渲染路径 | 软件光栅离屏 | 与用户看到的**同一条** |
 | 窗口管理器 | 无 | 真实（去装饰/最大化/Z 序全生效）|
@@ -185,9 +185,9 @@ def run_one(
         return {"app": app, "ok": False, "error": "可执行文件不存在（先 st build all）"}
     cmd = [str(exe)]
     if backend:
-        cmd += ["--backend", backend]
+        cmd += ["--st-backend", backend]
     # 给足寿命：截完图我们再主动收掉，应用自己不需要知道时长。
-    cmd += ["--ms", str(int((settle + 4.0) * 1000))]
+    cmd += ["--st-ms", str(int((settle + 4.0) * 1000))]
 
     log_path = OUT / f"{app}{'-' + backend if backend else ''}.log"
     with log_path.open("wb") as log:
@@ -253,7 +253,7 @@ def sidecar_ok(log_path: pathlib.Path) -> bool:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Linux 真实桌面截图取证")
     parser.add_argument("apps", nargs="*", help="要跑的应用（默认全部）")
-    parser.add_argument("--backend", default=None, help="显式后端（x11 / wayland）；缺省由应用自己探测")
+    parser.add_argument("--st-backend", default=None, help="显式后端（x11 / wayland）；缺省由应用自己探测")
     parser.add_argument("--settle", type=float, default=None, help="覆盖每应用的等待秒数")
     parser.add_argument("--list", action="store_true", help="只列应用清单")
     args = parser.parse_args()
@@ -265,7 +265,7 @@ def main() -> int:
 
     if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
         print("失败：没有 DISPLAY / WAYLAND_DISPLAY——本脚本要求真实桌面会话。")
-        print("（无头验证请用应用自己的 --shots，那是另一条通路。）")
+        print("（无头验证请用应用自己的 --st-shots，那是另一条通路。）")
         return 2
     tool = find_screenshot_tool()
     if tool is None:

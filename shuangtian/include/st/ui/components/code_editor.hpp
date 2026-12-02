@@ -156,8 +156,8 @@ class CodeEditor : public Element {
   /// 字号**档位倍数**：实际字号 = `theme.metrics().font_size`（基准） × 本值。
   ///
   /// 为什么不是绝对像素：绝对字号（曾经硬写 13.0）会**与主题脱钩**——
-  /// 用户把 `--ui-font-scale` 调大后，普通文字跟着缩放、编辑器纹丝不动
-  /// （实测：`--ui-font-scale 1.5` 时 UI 文字 15→22.5，而编辑器恒为 13.5）。
+  /// 用户把 `--st-ui-font-scale` 调大后，普通文字跟着缩放、编辑器纹丝不动
+  /// （实测：`--st-ui-font-scale 1.5` 时 UI 文字 15→22.5，而编辑器恒为 13.5）。
   /// 档位表达还能让「编辑器字体大小」设置面板直接列出 0.85/1.0/1.15…。
   ///
   /// **行距倍数**（相对字体度量给出的自然行高）。默认 `1.05`——代码行比正文稍需一点
@@ -713,7 +713,7 @@ class CodeEditor : public Element {
   ///
   /// ⚠ 不能存指针做身份比较：`UiRoot::set_theme` 是 `theme_ = std::move(theme)`
   /// ——**同一地址、内容变了**。指针相等在这里恒成立，于是切主题后
-  /// `theme_base_font_` 永远停在第一次套用的值上（实测：`--ui-font-scale`
+  /// `theme_base_font_` 永远停在第一次套用的值上（实测：`--st-ui-font-scale`
   /// 与亮/暗切换对编辑器全部无效）。
   std::optional<ThemeSnapshot> applied_theme_{};
   int tab_width_{4};

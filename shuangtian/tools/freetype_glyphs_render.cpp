@@ -199,9 +199,9 @@ auto main(int argc, char** argv) -> int {
     if (a == "--font") font = argv[++i];
     else if (a == "--face") face_index = std::atoi(argv[++i]);
     else if (a == "--rows") rows_path = argv[++i];
-    else if (a == "--width") width = std::atoi(argv[++i]);
-    else if (a == "--height") height = std::atoi(argv[++i]);
-    else if (a == "--scale") scale = std::strtof(argv[++i], nullptr);
+    else if (a == "--st-width") width = std::atoi(argv[++i]);
+    else if (a == "--st-height") height = std::atoi(argv[++i]);
+    else if (a == "--st-scale") scale = std::strtof(argv[++i], nullptr);
     else out_dir = a;
   }
   const auto rows = parse_rows(rows_path);

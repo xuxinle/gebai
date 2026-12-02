@@ -15,7 +15,7 @@
 | **用户真正空等的是"一块纯底色 380~470ms"**，不是窗口创建 | 墙钟：窗口可见 52~65ms → 内容出现 440~530ms（§1.1） |
 | 窗口创建本身只有 **25~35ms**（含首次画布分配），不是瓶颈 | 同上；`window.create` 进程内 5.5~13ms（§1.2） |
 | 首帧冷启动 **390ms**，而稳态同帧只要 **2.2ms** ⇒ 是**一次性建表**，不是每帧成本 | `paint` 冷 `cold_total 389ms` vs `--bench p50 2.2ms`（§1.3） |
-| 首帧这 390ms 里，**约 230ms 是软件光栅路径专有**（GPU 显式路径同场景只有 134~168ms） | 显式 `--renderer gpu` 的 `first_frame 134~168ms`（§1.3） |
+| 首帧这 390ms 里，**约 230ms 是软件光栅路径专有**（GPU 显式路径同场景只有 134~168ms） | 显式 `--st-renderer gpu` 的 `first_frame 134~168ms`（§1.3） |
 | 已落地的 `defer_gpu`（先软件后 GPU）**买到的不是"更快看见内容"，而是"65ms 就有底色"**——方向对，但底色之后完全是静止的 | 显式 gpu：`window.create 390~458ms` ⇒ 窗口要到 ~457ms wall 才出现（§1.4） |
 | **发现一个真缺陷：启动底色硬编码亮色 `0xF7F7FA`**，暗色主题启动会白闪一下 | `chrome_edge_rgb_{0xF7F7FAU}`（`platform_win32.cpp:2733`），实测 dark 主题下采样到 `F7F7FA`（§2.1） |
 | **发现一处白干：启动期画布分配 3 次**（1920×1080 → 3533×1921 → 3533×1921，合计 ~62MB 内存写） | 日志 `缓冲区原地换` 出现两次 + `窗口已创建 物理 1920×1080`（§2.2） |
@@ -56,7 +56,7 @@
 | win32 · scale 1.0 | 5.5~6.5ms | 22~24ms | **267~270ms** | 303ms |
 | win32 · scale 1.25 | 6.2~7.1ms | — | **321~324ms** | — |
 | win32 · scale 1.5（默认） | 7.0~8.6ms | 22~23ms | **390~402ms** | 420~425ms |
-| win32 · scale 1.5 · `--renderer gpu`（不 defer） | **388~458ms** | 15~17ms | **134~168ms** | 541ms |
+| win32 · scale 1.5 · `--st-renderer gpu`（不 defer） | **388~458ms** | 15~17ms | **134~168ms** | 541ms |
 | headless · scale 1.5 | 2.6ms | 11ms | 148ms | 148ms |
 
 三条读法：
@@ -70,7 +70,7 @@
 
 ### 1.3 首帧内部：`paint` 冷 389ms / 热 2.2ms
 
-`--perf-frames 4` 的报告（`sections.phases[].cold_total_ms`）：
+`--st-perf-frames 4` 的报告（`sections.phases[].cold_total_ms`）：
 
 | 阶段 | 冷启动那一帧 | 稳态 |
 |---|---|---|
@@ -97,7 +97,7 @@
 | 策略 | 窗口可见（wall） | 内容出现（wall） | 进程内总 |
 |---|---|---|---|
 | `defer_gpu=true`（默认） | **52~65ms** | 440~530ms | 424ms |
-| 显式 `--renderer gpu` | ~457ms（`window.create` 388~458ms） | *未直接采样*（进程内 388+15+134~458+17+168 ⇒ 推算 540~640ms） | 541ms |
+| 显式 `--st-renderer gpu` | ~457ms（`window.create` 388~458ms） | *未直接采样*（进程内 388+15+134~458+17+168 ⇒ 推算 540~640ms） | 541ms |
 
 **结论**：`defer_gpu` 是对的（先给反馈），但它优化的是"**看见窗口**"，不是"**看见内容**"；
 首帧仍然被钉在慢的软件路径上（390ms vs GPU 160ms），而 GPU 恰好在这段时间里就绪
@@ -115,7 +115,7 @@ std::uint32_t chrome_edge_rgb_{0xF7F7FAU};   // 硬编码，从未被主题改�
 ```
 
 `show_early()`（`platform_win32.cpp:860`）与 `blit()` 的空画布分支（`:1897`）都用它填底色。
-**实测 `--theme dark` 与 `--theme light` 的采样结果都是 `F7F7FA`**（浅色）。即：暗色主题用户
+**实测 `--st-theme dark` 与 `--st-theme light` 的采样结果都是 `F7F7FA`**（浅色）。即：暗色主题用户
 启动时会看到一块浅色底，~380ms 后突然变成深色界面。
 
 - **修法**：给 `Backend` 加一个"窗口底色"入口（`set_window_background(Color)`），由 `app.cpp`
@@ -193,15 +193,15 @@ pump_events() → show_early() → pump_events() → render_frame() → show_whe
 
 | 想要的东西 | 现在能不能拿到 | 缺什么 |
 |---|---|---|
-| 进程内各阶段 | ✅ `ST_PERF_STARTUP=1` + `perf::startup_mark` | `gallery` 打了 `log_startup_summary`（`main.cpp:314`）；**相期/gbcode 等应用没有打**（实测 `--frames 2` 无输出）⇒ 小窗口应用的启动成本目前是黑箱 |
-| 首帧三阶段（layout/paint/present） | ✅ `--perf-frames N` 的 `cold_total_ms` | 只有三段，答不了"389ms 花在哪个原语" |
+| 进程内各阶段 | ✅ `ST_PERF_STARTUP=1` + `perf::startup_mark` | `gallery` 打了 `log_startup_summary`（`main.cpp:314`）；**相期/gbcode 等应用没有打**（实测 `--st-frames 2` 无输出）⇒ 小窗口应用的启动成本目前是黑箱 |
+| 首帧三阶段（layout/paint/present） | ✅ `--st-perf-frames N` 的 `cold_total_ms` | 只有三段，答不了"389ms 花在哪个原语" |
 | **首帧的原语分解**（阴影/字形/clear/圆角…） | ❌ | `ST_PAINT_PROFILE` 只在 `--bench` 分支打印末帧（`main.cpp:373`）；`FrameProfiler::record_element` 明确把冷启动帧排除（`frame.cpp:177`） |
 | 墙钟"看见底色/看见内容" | ❌（本文临时写的探针，未入仓） | 建议把本次的父进程采样脚本固化成 `tools/startup_ux_probe.py`（§1.1 的量法） |
 | 主线程最长无响应 | ✅ `tools/startup_responsiveness_probe.py` | 默认 exe 指向 `build/debug/bin/gbcode.exe`，需传参 |
 
 **建议补的第一件量具**：`Application` 侧对**第 1 帧**也挂 `raster::PaintProfiler`，把首帧的
 按原语分解暴露到 `metrics`（或一个新的控制通道项 `metrics.first_frame_paint`），
-`gallery --frames 1` 直接打印。有了它，"阴影占多少 / 字形占多少 / clear 占多少"就是读数，而不是换算。
+`gallery --st-frames 1` 直接打印。有了它，"阴影占多少 / 字形占多少 / clear 占多少"就是读数，而不是换算。
 
 ---
 
@@ -256,7 +256,7 @@ pump_events() → show_early() → pump_events() → render_frame() → show_whe
 
 ## 5. 建议的下一步（可直接开工的顺序）
 
-1. **补量具**：首帧也挂 `PaintProfiler` + `gallery --frames 1` 打印（半天）；把 §1.1 的父进程采样固化为
+1. **补量具**：首帧也挂 `PaintProfiler` + `gallery --st-frames 1` 打印（半天）；把 §1.1 的父进程采样固化为
    `tools/startup_ux_probe.py`（`--exe/--runs` 参数化，输出"可见/内容/纯底色停顿"三个数）。
 2. **A + B 两件低风险修正**（各半天），跑 `startup_responsiveness_probe` + 一次真窗口截图对照。
 3. **用新量具重测 §1.3**，给出首帧的原语分解（阴影 / 字形 / clear / 圆角 / 路径），**再决定 D 做不做、怎么做**。
@@ -271,13 +271,13 @@ pump_events() → show_early() → pump_events() → render_frame() → show_whe
 ```powershell
 # 进程内分段（gallery 会打 log_startup_summary）
 $env:ST_PERF_STARTUP="1"
-.\build\dev\bin\gallery.exe --frames 2                       # scale 1.5（默认，跟随系统 DPI）
-.\build\dev\bin\gallery.exe --scale 1.0 --frames 2           # 对照：字形超采样差异
-.\build\dev\bin\gallery.exe --renderer gpu --frames 2        # 对照：GPU 首帧（但建窗 +390ms）
-.\build\dev\bin\gallery.exe --headless --frames 2            # 对照：无窗口基线
+.\build\dev\bin\gallery.exe --st-frames 2                       # scale 1.5（默认，跟随系统 DPI）
+.\build\dev\bin\gallery.exe --st-scale 1.0 --st-frames 2           # 对照：字形超采样差异
+.\build\dev\bin\gallery.exe --st-renderer gpu --st-frames 2        # 对照：GPU 首帧（但建窗 +390ms）
+.\build\dev\bin\gallery.exe --st-headless --st-frames 2            # 对照：无窗口基线
 
 # 首帧三阶段（cold_total_ms）
-.\build\dev\bin\gallery.exe --frames 6 --perf-frames 4 --perf-report perf-cold.json
+.\build\dev\bin\gallery.exe --st-frames 6 --st-perf-frames 4 --st-perf-report perf-cold.json
 
 # 稳态绘制分解（注意：不是首帧）
 $env:ST_PAINT_PROFILE="1"; .\build\dev\bin\gallery.exe --bench 20

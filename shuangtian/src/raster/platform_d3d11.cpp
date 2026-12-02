@@ -1908,7 +1908,7 @@ class GpuCanvas final : public Surface {
   /// GPU 画布的呈现走 `DXGI_SWAP_EFFECT_DISCARD` 的 swapchain，`Present` 之后
   /// 后备缓冲内容**未定义**（驱动可随意丢弃），只拷损坏区会让其余像素变成黑块。
   ///
-  /// 实测（Windows + NVIDIA L20-6Q，`--renderer gpu`）：把这里改成 `true` 后
+  /// 实测（Windows + NVIDIA L20-6Q，`--st-renderer gpu`）：把这里改成 `true` 后
   /// 界面频繁出现大片黑区；同一份代码在纯 CPU 机器上正常，因为那里走软件画布
   /// （`Canvas::supports_partial_repaint()` 才是真的可用）。
   [[nodiscard]] auto supports_partial_repaint() const noexcept -> bool override { return false; }
@@ -3825,7 +3825,7 @@ class D3dPresenter final : public Presenter {
   ///（见 `resize()`）——它的 `Present` 之后后备缓冲内容**未定义**，驱动可以
   /// 随意丢弃/覆写。于是“只拷损坏区”会让未拷贝的绝大部分区域变成**黑块**。
   ///
-  /// 实测（Windows + NVIDIA L20-6Q，`--renderer gpu`）：启用 `CopySubresourceRegion`
+  /// 实测（Windows + NVIDIA L20-6Q，`--st-renderer gpu`）：启用 `CopySubresourceRegion`
   /// 局部拷贝后界面频繁出现大片黑区；同一份代码在纯 CPU 机器上正常——那里走
   /// 软件画布（`Canvas::supports_partial_repaint()` 才是真的可用）。
   ///

@@ -141,7 +141,7 @@ ST_TEST(diag_default_log_follows_build_mode) {
 ST_TEST(log_crash_report_filename_has_no_colon) {
   // 回归：崩溃报告文件名曾直接用 `iso8601_now()`（形如 `2026-10-10T14:18:33.362Z`），
   // 其中的 `:` 在 Windows 文件名里不合法 ⇒ `open` 失败 ⇒ **崩溃报告永不生成**
-  //（实测：`--crash-dir` 指了，目录里却一个 `crash-*.log` 都没有，且毫无提示）。
+  //（实测：`--st-crash-dir` 指了，目录里却一个 `crash-*.log` 都没有，且毫无提示）。
   //
   // ⚠ 这条**必须调生产函数**：早先写成“测试内自己做一遍替换再验证”，回退实现后
   // 依然全绿（测的是测试自己）——`CONVENTIONS` §7.2 那个“桩把差异抹平”的翻版。

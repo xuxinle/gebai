@@ -88,7 +88,7 @@ st build xiaobai --profile release \
 ```bash
 st build xiaobai --profile dev
 ./build/dev/bin/xiaobai.exe           # 有窗口
-./build/dev/bin/xiaobai.exe --headless --control-port 0   # 无头（自动化）
+./build/dev/bin/xiaobai.exe --st-headless --st-control-port 0   # 无头（自动化）
 ```
 
 ## 验证
@@ -98,7 +98,7 @@ st build xiaobai --profile dev
 py -3 tools/xiaobai_mock.py 8765
 
 # 2) 无头启动应用，配置指向 mock
-./build/dev/bin/xiaobai.exe --headless --control-port 0
+./build/dev/bin/xiaobai.exe --st-headless --st-control-port 0
 #    配置窗里填 base_url=http://127.0.0.1:8765/v1，api_key 任意、模型 mock
 ```
 

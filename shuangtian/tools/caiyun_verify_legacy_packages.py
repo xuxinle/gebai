@@ -30,7 +30,7 @@ EXE = os.path.join(ROOT, "build/dev/bin/caiyun.exe")
 def run(args: list[str]) -> subprocess.CompletedProcess:
     """跑一次裁云（无界面模式），统一 捕获输出 + UTF-8 解码。"""
     return subprocess.run(
-        [EXE, "--headless", *args],
+        [EXE, "--st-headless", *args],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
     )
 
@@ -76,7 +76,7 @@ def main() -> int:
         pkg = os.path.join(tmp_root, f"p{idx}.cypkg")
         # ① 用包转换（--pack）建包
         r = subprocess.run(
-            [EXE, "--headless", "--pack", script, pkg],
+            [EXE, "--st-headless", "--pack", script, pkg],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
         )
         if r.returncode != 0:
@@ -107,7 +107,7 @@ def main() -> int:
         if not has_layout:
             # 无 layout：拍平应与规范化原脚本逐字节相同
             r3 = subprocess.run(
-                [EXE, "--headless", "--normalize", script],
+                [EXE, "--st-headless", "--normalize", script],
                 capture_output=True, text=True, encoding="utf-8", errors="replace",
             )
             if r3.returncode != 0:

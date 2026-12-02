@@ -117,7 +117,7 @@ def main() -> int:
         control_file = work / "control.json"
         if binary.exists():
             process = subprocess.Popen(
-                [str(binary), "--headless", "--control-port", "0", "--control-file", str(control_file)],
+                [str(binary), "--st-headless", "--st-control-port", "0", "--st-control-file", str(control_file)],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,

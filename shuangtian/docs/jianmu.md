@@ -253,7 +253,7 @@ Mesh 的**名字**里，C++ 侧从 `ThreeObject::name` 读回：
 
 ```bash
 # 启动并拿到端口
-./build/dev/bin/jianmu --headless --control-port 0 --control-file /tmp/ctl.json
+./build/dev/bin/jianmu --st-headless --st-control-port 0 --st-control-file /tmp/ctl.json
 
 # 常用方法
 get    {"id":"viewport"}                           # 全部属性（含 objects/picked/error）

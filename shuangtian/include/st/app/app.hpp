@@ -25,7 +25,7 @@
 
 namespace st::app {
 
-/// 解析文字抗锯齿形态（命令行 `--text-lcd` 取值；`auto` 时再看 `ST_TEXT_LCD`）。
+/// 解析文字抗锯齿形态（命令行 `--st-text-lcd` 取值；`auto` 时再看 `ST_TEXT_LCD`）。
 ///
 /// **默认 `true`（亚像素）**——以**用户机器上 VS Code 的实测**为准（2026-10-21）。
 ///
@@ -46,7 +46,7 @@ namespace st::app {
 /// （通道极差 P99 208 vs 173）。要修的是实现，不是关掉这个模式。
 [[nodiscard]] auto resolve_text_lcd(std::string_view mode) -> bool;
 
-/// 解析字形网格拟合模式（命令行 `--text-fit` 取值；`auto` 时再看 `ST_TEXT_FIT`）。
+/// 解析字形网格拟合模式（命令行 `--st-text-fit` 取值；`auto` 时再看 `ST_TEXT_FIT`）。
 ///
 /// **默认档位由 `resolve_text_fit("auto")` 给出**（当前是 `Off`，以真窗口浏览器
 /// 为基准逐轴标定后的结论）。下面那句“默认 `Normal`”是**单指标、无参照**时的推理，
@@ -89,7 +89,7 @@ inline constexpr float kLightContrastStrength = 1.0f;
 struct ClassGammas {
   /// ASCII 数字。**亮色 1.60**（2026-10-22 重标）。
   ///
-  /// 三类统一到 1.60 是量尺的结论：以 `--theme light` 的 DWrite natural 为参照，
+  /// 三类统一到 1.60 是量尺的结论：以 `--st-theme light` 的 DWrite natural 为参照，
   /// 按**字形类分带统计平均覆盖率**，三类的最优 γ 都落在 1.60 附近。
   /// 旧值（0.84/0.70/0.62）是错位标定——它们让亮色整体偏黑（han +0.092、latin +0.048）。
   float digit{1.60f};
@@ -142,7 +142,7 @@ inline void apply_class_gammas(st::text::TextRenderer& renderer, const ClassGamm
   renderer.set_class_gamma(st::text::GlyphClass::Han, gammas.han);
 }
 
-/// 解析覆盖率 gamma 预校正指数（命令行 `--text-gamma` 取值）。
+/// 解析覆盖率 gamma 预校正指数（命令行 `--st-text-gamma` 取值）。
 ///
 /// 取值：`auto`（→ `ST_TEXT_GAMMA` → 默认 `0.6`）/ `off`（= 1.0）/ 数值字面量（`[0.3, 4]`）。
 /// **γ < 1 加墨（压黑），γ > 1 提亮/减墨**。
@@ -153,7 +153,7 @@ inline void apply_class_gammas(st::text::TextRenderer& renderer, const ClassGamm
 /// `st::text::TextRenderer::set_coverage_gamma` 的事故记录与验收口径。
 [[nodiscard]] auto resolve_text_gamma(std::string_view mode, float fallback) -> float;
 
-/// 解析界面字号缩放（命令行 `--ui-font-scale` 取值；`auto` 时再看 `ST_UI_FONT_SCALE`）。
+/// 解析界面字号缩放（命令行 `--st-ui-font-scale` 取值；`auto` 时再看 `ST_UI_FONT_SCALE`）。
 ///
 /// 取值：`auto`（→ `ST_UI_FONT_SCALE` → 1.0）/ 数值字面量（限定在 `[0.5, 3]`——
 /// 超出范围会让界面无法使用，属于拼写错误而非意图）。
@@ -211,7 +211,7 @@ struct AppOptions {
   ///
   /// 为何缺省是**空串而不是 `auto`**（2026-10-14 修）：两者在字符串上**不可区分**，
   /// 于是无头后端无法兑现“显式 `auto` 照旧探测”这个承诺——实测后果是
-  /// `--renderer auto` 的无头 GPU 基准**静默跑在软件路径上**（1.44 ms → 11.49 ms），
+  /// `--st-renderer auto` 的无头 GPU 基准**静默跑在软件路径上**（1.44 ms → 11.49 ms），
   /// 被当成 8.8 倍性能回归。改成空串后三态可区分：
   /// 空 = 各后端自己的缺省；`auto` = 真的探测；`gpu`/`software` = 按名。
   ///
@@ -244,7 +244,7 @@ struct AppOptions {
   /// - `renderer` 被显式指定为 `gpu` / `software`；
   /// - 无头后端（没有窗口，也不存在“秒开”之说）。
   ///
-  /// 于是 `--renderer gpu` 仍是“一开始就用 GPU”的严格语义，
+  /// 于是 `--st-renderer gpu` 仍是“一开始就用 GPU”的严格语义，
   /// 测试/基准拿到的仍然是一条确定的路径。
   bool defer_gpu{true};
   /// **启动卡**（首帧画完前那张「磨砂 + 品牌 + 脉冲」的画面，见 `st/app/splash.hpp`）。
@@ -308,7 +308,7 @@ struct AppOptions {
   ///
   /// 默认**亚像素（LCD）**，且**内置通道（无头）与桌面窗口同一默认**——
   /// 截图里的文字与实际运行看到的是同一种合成方式，开发闭环的视觉判断才成立。
-  /// 需要可逐像素断言的灰度基准（跨版本回归对比等）时显式传 `--text-lcd=off`。
+  /// 需要可逐像素断言的灰度基准（跨版本回归对比等）时显式传 `--st-text-lcd=off`。
   std::string text_lcd{"auto"};
   /// 字形网格拟合（hinting）：`auto` / `off` / `light` / `normal`。
   ///
@@ -316,7 +316,7 @@ struct AppOptions {
   /// 拟合在"覆盖墨量 / 覆盖离散 / 边缘柔度"三个正交轴上**都偏离参照**——
   /// 它在单指标（边缘落网格比例）下看着更"锐"，而参照本身的锐度就在不拟合那一档
   /// （详见 `docs/BACKLOG.md` P1）。
-  /// 需要它带来的锐度时显式传 `--text-fit=light|normal`。
+  /// 需要它带来的锐度时显式传 `--st-text-fit=light|normal`。
   std::string text_fit{"auto"};
   /// 拟合的**适用字号上限**（物理 px；`auto` = 不限）。
   ///
@@ -336,19 +336,54 @@ struct AppOptions {
   /// 该默认值由**真机非无头浏览器**参照 + 朴素像素口径定出；曾被设成 2.2（提亮）
   /// 并引发回归——依据与教训见 `st::text::TextRenderer::set_coverage_gamma`。
   std::string text_gamma{"auto"};
+  /// **亚像素低通滤波权重**（`--st-text-lcd-taps`）：`auto` / 5 个逗号分隔的数（如 `8,77,86,77,8`）。
+  ///
+  /// 锐度与彩边的取舍旋钮：越窄笔画芯越实而彩边越重。`auto` = 按主题取默认档。
+  std::string text_lcd_taps{"auto"};
+  /// **亚像素强度**（`--st-text-subpixel-strength`）：`auto` / `[0,1]` 数值。
+  ///
+  /// 三通道 α 向像素均值收缩的比例，只改彩边、不改墨量与笔画粗细。`auto` = 按主题取默认档。
+  std::string text_subpixel_strength{"auto"};
+  /// **覆盖率对比度 S 曲线强度**（`--st-text-contrast`）：`auto` / `[0,3]` 数值。
+  ///
+  /// 它补的是 γ 补不了的那一段（幂函数抬不满黑像素）。`auto` = 按主题取默认档。
+  std::string text_contrast{"auto"};
+  /// **笔画加墨**（`--st-text-darken`）：`auto`（= 开）/ `on` / `off`。
+  std::string text_darken{"auto"};
+  /// **亚像素低通滤波开关**（`--st-text-lcd-filter`）：`auto`（= 开）/ `on` / `off`。
+  ///
+  /// 关掉后彩边更浓、单像素对比更硬；与 `--st-text-lcd-taps` 是**两个旋钮**——
+  /// 后者调权重，前者整个关（历史上只有 `ST_TEXT_LCD_FILTER` 环境变量，故补上）。
+  std::string text_lcd_filter{"auto"};
+  /// **覆盖率校正模式**（`--st-text-correct`）：`auto`（= Gamma）/ `gamma` / `skia`。
+  ///
+  /// `skia` 是逐颜色 LUT（参照浏览器的对比度增强环节），留作对照。
+  std::string text_correct{"auto"};
+  /// **Skia 路径的对比度系数**（`--st-text-skia-contrast`）：`auto` / `[0,3]` 数值。
+  std::string text_skia_contrast{"auto"};
+  /// **拟合的斜率上限**（`--st-text-fit-slant`，物理 px）：`auto` / 数值。
+  std::string text_fit_slant{"auto"};
+  /// **笔画最低覆盖率**（`--st-text-min-stem`）：`auto` / `[0,1]` 数值。
+  std::string text_min_stem{"auto"};
+  /// **拟合墨量补偿**（`--st-text-ink-compensation`）：`auto`（= 跟着拟合开关）/ `on` / `off`。
+  std::string text_ink_compensation{"auto"};
+  /// **彩色 emoji（COLR 分层）**（`--st-text-color-emoji`）：`auto`（= 开）/ `on` / `off`。
+  std::string text_color_emoji{"auto"};
+  /// **字重曲线表文件**（`--st-text-weight-curve`）：`auto` = 按主题选内置文件名；空 = 不加载。
+  std::string text_weight_curve{"auto"};
   /// **界面字号缩放**：`auto` / 数值字面量（见 `resolve_ui_font_scale`）。
   ///
   /// 作用在整条字号阶梯上（xs/sm/base/lg/xl/2xl/3xl 同乘），间距与控件高度不动——
   /// 理由见 `Metrics::scale_fonts`。默认 1.0（不改基准），可用命令行或 `ST_UI_FONT_SCALE`
   /// 在不重编的前提下调档。
   std::string ui_font_scale{"auto"};
-  /// **小字号覆盖率 gamma 分档**：`--text-gamma-small` / `ST_TEXT_GAMMA_SMALL`。
+  /// **小字号覆盖率 gamma 分档**：`--st-text-gamma-small` / `ST_TEXT_GAMMA_SMALL`。
   ///
   /// 为什么需要分档（实测）：单档 gamma 是把整条曲线同比例平移，**消不掉“小字比正文
   /// 偏重”**——γ 从 0.6 到 1.0，小字/正文字重落差只从 12.5% 收到 7.5%。
   /// 所以小字号单独压一档、正文维持原档。空 = 不分档（行为与以前完全一致）。
   std::string text_gamma_small{};
-  /// 分档适用的**物理**字号上限（`--text-gamma-small-max`）。默认 21 ≈ 14 逻辑 px × 1.5。
+  /// 分档适用的**物理**字号上限（`--st-text-gamma-small-max`）。默认 21 ≈ 14 逻辑 px × 1.5。
   float text_gamma_small_max{21.0f};
   std::string control_bind{"127.0.0.1"};
   std::uint16_t control_port{0};      ///< 0=自动分配
@@ -375,7 +410,7 @@ struct AppOptions {
   std::string theme_name{};
   /// **自定义主题文件**（JSON，稀疏覆盖，见 `st/ui/theme_io.hpp`）。
   ///
-  /// 命令行 `--theme-file PATH` > 环境变量 `ST_THEME_FILE`。空 = 用内置主题。
+  /// 命令行 `--st-theme-file PATH` > 环境变量 `ST_THEME_FILE`。空 = 用内置主题。
   /// 加载失败（文件不在 / 语法错 / 未知 token）**不阻止启动**，也不静默——
   /// 退回内置主题并写一条告警日志：主题是外观配置，不是运行前提
   ///（与“配置写错不该让进程崩”的失败安全姿态一致）。
@@ -408,7 +443,7 @@ struct AppOptions {
   ///
   /// ## 默认**开**（2026-11-29 改为开；旧值关）
   ///
-  /// 旧默认为关、还要手传 `--install-desktop-entry`，理由是“写用户目录需要知情”。
+  /// 旧默认为关、还要手传 `--st-install-desktop-entry`，理由是“写用户目录需要知情”。
   /// 但实际后果是：**默认跑起来的应用根本没图标**——dock 里是占位方块、
   /// 应用列表里没有它、文件管理器里是齿轮。用户报的“不像 win32 那样有全套图标”
   /// 根因就在这里：能力写了，却默认不启用。
@@ -417,7 +452,7 @@ struct AppOptions {
   /// 它出现在应用列表里（安装器（.deb/RPM/Flatpak）**全都会**装一份 `.desktop`）。
   /// 霜天应用是单文件交付，没有安装器这个环节，所以只能在首次运行时自己补。
   ///
-  /// 退出机制留了：`--no-desktop-entry`（不想被写用户目录时显式关掉）。
+  /// 退出机制留了：`--st-no-desktop-entry`（不想被写用户目录时显式关掉）。
   /// 仅 Linux 有意义（其他平台不需要，后端默认 `Unsupported`，静默忽略）。
   bool install_desktop_entry{true};
   /// 启用系统托盘（常驻类应用的形态）。
@@ -444,7 +479,7 @@ struct AppOptions {
   /// （后台线程等激活信号 → 主循环每帧取走 → `window_restore()`）。
   ///
   /// 未拿到锁时：`start()` 返回 `Busy`，并已投递激活信号。应用应据此**以 0 退出**
-  /// （而不是报错退出）；`--headless` / `--max-frames` 等自检形态**不参与**单实例
+  /// （而不是报错退出）；`--st-headless` / `--max-frames` 等自检形态**不参与**单实例
   /// （它们是“临时跑一下”，不该把用户的窗口叫出来）。
   bool single_instance{false};
   /// 单实例的锁名（缺省用应用名）。
@@ -471,7 +506,7 @@ struct AppOptions {
   /// 回归测试也用它。本仓有前车之鉴（`resolve_ink_compensation` 的注释）：
   /// 实现与测试各写一份默认值时，它们会静静地跑在不同判据上。
   ///
-  /// 为何显式渲染器要排除：`--renderer gpu` / `software` 是“我要一条确定的路径”，
+  /// 为何显式渲染器要排除：`--st-renderer gpu` / `software` 是“我要一条确定的路径”，
   /// 测试与基准靠它可复现。尤其 `software` 必须真的全程软件，
   /// 不能被延迟升级偷偷换成 GPU（否则基准数据就不可比了）。
   [[nodiscard]] auto defer_gpu_effective() const noexcept -> bool {
@@ -622,7 +657,7 @@ class Application final : public control::Host, public ui::WindowControl {
   void set_theme_mode(ui::ThemeMode mode) override;
   /// 按名字切主题（内置主题库：light/dark/nebula/qinhan/…）。
   /// 与 `set_theme_mode` 同一管线（`compose_theme_with` 重合成），
-  /// `--theme-file` 与运行期 `theme.set` 的覆盖不丢。未知名字返回失败、不切换。
+  /// `--st-theme-file` 与运行期 `theme.set` 的覆盖不丢。未知名字返回失败、不切换。
   ///
   /// ⚠ **必须写 `override`**：基类 `Host` 里有同名虚函数（控制通道 `theme`
   /// 的 `name` 分支调它）。不写 `override` 时编译器不会报错——
@@ -835,7 +870,7 @@ class Application final : public control::Host, public ui::WindowControl {
   void paint_splash_once();
   /// 启动动画泵（仅在显式 `ST_SPLASH_MS` 时跑，用于演示/录屏）。
   void run_splash_animation(shell::BackdropSupport backdrop);
-  /// 装载 `--theme-file` / `ST_THEME_FILE` 指定的自定义主题（构造函数末尾调用）。
+  /// 装载 `--st-theme-file` / `ST_THEME_FILE` 指定的自定义主题（构造函数末尾调用）。
   void apply_theme_file();
   /// 重新构造生效主题（内置基准 + 文件覆盖 + 运行期覆盖）。
   [[nodiscard]] auto compose_theme(ui::ThemeMode mode) const -> Result<ui::Theme>;

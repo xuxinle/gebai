@@ -31,8 +31,8 @@ apps/caiyun/assets/ 下有两个文件是**长期资产**：
 而“球没自转”与“写对了但转速是 0”在画面上完全一样。现在默认会拦住：
 
 ```bash
-caiyun --headless --script x.json --render out.mp4     # 写错 → 退出码 1
-caiyun --headless --no-strict --script x.json ...       # 逐字段试效果时关掉
+caiyun --st-headless --script x.json --render out.mp4     # 写错 → 退出码 1
+caiyun --st-headless --no-strict --script x.json ...       # 逐字段试效果时关掉
 ```
 
 报错会直接给路径与建议字段名（`scenes[0].layers[0]` / `model_rot` → `model_spin`）。
@@ -126,7 +126,7 @@ ffmpeg -ss 3.0 -i out/film.mp4 -frames:v 1 -y check/f3.png            # 抽帧�
 ```powershell
 # ① 先确认代码真的执行了（洋红探针，或看诊断输出）
 $env:CAIYUN_SHAPES_DEBUG="1"
-caiyun.exe --headless --script x.json --render /tmp/diag.mp4
+caiyun.exe --st-headless --script x.json --render /tmp/diag.mp4
 # 输出：count / bbox / in_view / kind 分布 / 前 3 个图元
 # in_view=0 时会直接打 "⚠ 没有任何图元落在画布内"
 
@@ -197,7 +197,7 @@ apps\caiyun\assets\x.json       # 要改的片子（下面的 x.json 换成它�
 
 # ── ① 改完先确认**代码真的执行了**（不看过数字先看这一条）
 $env:CAIYUN_SHAPES_DEBUG="1"
-.\build\dev\bin\caiyun.exe --headless --script x.json --render %TEMP%\diag.mp4
+.\build\dev\bin\caiyun.exe --st-headless --script x.json --render %TEMP%\diag.mp4
 # 看输出：loaded=true ? count 够不够 ? in_view 占多少 ?
 #   loaded=false        → 脚本没装上（看 st 日志「装载失败，已降级为纯 JSON」）
 #   in_view 远小于 count → 坐标不在画布内（忘了用屏幕像素）
@@ -214,7 +214,7 @@ ffmpeg -y -ss 3 -i %TEMP%\diag.mp4 -frames:v 1 %TEMP%\f.png
 # 肉眼看：主体挡没挡字、颜色脏不脏、边缘硬不硬
 
 # ── ④ 都过了才渲全片
-.\build\dev\bin\caiyun.exe --headless --script x.json --render out\films\x.mp4
+.\build\dev\bin\caiyun.exe --st-headless --script x.json --render out\films\x.mp4
 ```
 
 **为何是这个顺序**：反过来（先渲全片）的话，一次试错就是 70 秒；
@@ -225,7 +225,7 @@ ffmpeg -y -ss 3 -i %TEMP%\diag.mp4 -frames:v 1 %TEMP%\f.png
 ```powershell
 # 渲染（16 路并行最快；GPU 腿反而更慢，见 render.hpp 的实测表）
 $env:CAIYUN_WORKERS="16"
-caiyun.exe --headless --script x.json --render out.mp4
+caiyun.exe --st-headless --script x.json --render out.mp4
 
 # 验片：先用可复算的指标，再抽帧看构图
 py scripts/ot_bench.py --script x.json --out out/otbench/x

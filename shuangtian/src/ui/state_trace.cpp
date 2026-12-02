@@ -15,7 +15,7 @@
 /// ## 用法
 ///
 /// ```
-/// ST_TRACE_STATE=1 ./build/dev/bin/gbcode --headless ...
+/// ST_TRACE_STATE=1 ./build/dev/bin/gbcode --st-headless ...
 /// # 崩溃时自动附带最近 64 次写入；也可在日志里看到每次写入的序号与宿主
 /// ```
 ///

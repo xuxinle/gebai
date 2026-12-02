@@ -9,7 +9,7 @@ summary: 协议 st-control/1（TCP + uint32 长度前缀 JSON 帧）；握手 he
 
 - **TCP**；帧 = `uint32` 大端长度 + UTF-8 JSON 体（单帧默认上限 64 MiB，截图可调）。
 - **先 `hello` 携带 token**，之后才能调方法（`ping` 例外）。token 来自控制文件
-  （`--control-file` 写出的 `*.json`，含 `port`/`pid`/`token`/`notice`）。
+  （`--st-control-file` 写出的 `*.json`，含 `port`/`pid`/`token`/`notice`）。
 - 服务端可随时推送**事件帧**（无 `id`，带 `event`/`seq`/`data`）。
 
 ```jsonc
@@ -152,7 +152,7 @@ shrink-btn-3 [Button] 12.0,86.0 200.0x34.0 "S3" {focused}
 ## 安全姿态
 
 - token 是唯一凭据；`hello.params.agent` 只做身份可观测（缺失也允许握手）。
-- `script` 方法**默认禁用**（需 `--enable-script`），受内存/栈/时长/转换深度四重配额。
+- `script` 方法**默认禁用**（需 `--st-enable-script`），受内存/栈/时长/转换深度四重配额。
 - 一个应用**只允许一个实例**：旧实例还在应答时新实例会拒绝启动（避免操作落到另一个界面上）。
 
 ## 更细

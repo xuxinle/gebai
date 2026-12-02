@@ -81,7 +81,7 @@ struct ServerOptions {
   ///
   /// **默认关闭**且不随其它开关联动：脚本 = 在应用进程内执行任意代码，
   /// 而控制通道原本的设计前提是"没有任意代码执行入口"。开启它是一次**显式的姿态变更**，
-  /// 必须由宿主应用主动决定（`--enable-script`），而不是"监听端口就顺带有了"。
+  /// 必须由宿主应用主动决定（`--st-enable-script`），而不是"监听端口就顺带有了"。
   bool enable_script{false};
   /// 脚本配额（仅 `enable_script` 时生效）。
   ext::ScriptLimits script_limits{};
@@ -293,7 +293,7 @@ class Host {
   ///
   /// 为什么放在 `Host` 而不是让 Server 直接改 `root().theme()`：
   /// 主题有**多个持有者**（`UiRoot` 持一份、`Application` 还要记住自定义主题与
-  /// `--ui-font-scale`），直接改 `UiRoot` 那份会让下次切主题把改动抹掉。
+  /// `--st-ui-font-scale`），直接改 `UiRoot` 那份会让下次切主题把改动抹掉。
   /// 返回失败时**不修改任何状态**（先校验后落地）。
   [[nodiscard]] virtual auto apply_theme_overrides(const st::Json& overrides) -> Status {
     (void)overrides;

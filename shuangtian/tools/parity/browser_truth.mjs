@@ -174,7 +174,7 @@ const port = server.port;
 
 const profileDir = resolve('profile');
 const child = spawn(CHROME, [
-  '--headless=new',
+  '--st-headless=new',
   '--disable-gpu', // 强制 SwiftShader（deterministic CPU 光栅）
   `--user-data-dir=${profileDir}`,
   '--no-first-run',

@@ -32,7 +32,7 @@
 1. **跨平台**：Windows / Linux / macOS 单一代码库；平台差异集中在 `shell/platform_*` 与 `core/platform_*`。
 2. **全自绘**：不依赖任何系统控件（无 GTK/Qt/Win32 控件），所有像素由霜天自己的光栅器产生——外观在任何平台完全一致。
 3. **软硬件渲染兼容**：软件光栅器是**唯一真相源**（保证无 GPU、无桌面也 100% 可用），硬件后端（Vulkan/GL）在可用时作为**合成加速**接入；后端缺失自动降级，行为与像素结果一致。
-4. **无头模式**：`--headless` 下不创建窗口、不依赖任何显示服务，离屏渲染 → 可截图、可控制、可测试。Linux 服务器无桌面即可开发与验证 UI。
+4. **无头模式**：`--st-headless` 下不创建窗口、不依赖任何显示服务，离屏渲染 → 可截图、可控制、可测试。Linux 服务器无桌面即可开发与验证 UI。
 5. **TCP 控制通道**：组件获取与控制（tree/find/get/set/invoke）、视觉元素获取（visual/capture）、键鼠事件触发（input.\*）、条件等待与事件订阅。
 6. **美观**：内置一套现代设计系统（设计 token + 组件库 + 自绘矢量图标），默认主题可直接用于产品。
 7. **原生 Markdown 渲染**：面向大模型应用（流式增量渲染、GFM、自研代码高亮）。
@@ -372,7 +372,7 @@ struct Error { ErrorCode code; std::string message; };
     日志文件默认落在**可执行文件旁的 `logs/<名>.log`**（不写 cwd：应用可能被从任意工作目录启动）。
   - **`st.pkg` 的 `log` 开关**（工程级 + 目标级）：`"log": false` 时构建侧加
     `ST_LOG_DISABLED`，**编译期**把日志（连同参数字符串）一起裁掉——实测 gbcode −71 KB。
-    它与上面的“默认落盘”是**两件事**：release 里日志仍编着（`--log-file` 随时可用），只是不默认写。
+    它与上面的“默认落盘”是**两件事**：release 里日志仍编着（`--st-log-file` 随时可用），只是不默认写。
   - `st::log::open_file`：文件 sink（级别过滤、按大小滚动 `app.log`→`app.1.log`、退出 flush）。
     与 sink 是**旁路关系**：stderr 照常写，文件同时写。写盘失败只 warn 一次并降级，不让日志系统自己成为故障源。
   - `st::log::tail`：**进程内环形缓冲**（默认 512 行）。它属于日志系统本身而**不依赖是否开落盘**——
@@ -380,7 +380,7 @@ struct Error { ErrorCode code; std::string message; };
   - `st::set_crash_report_path` + `crash_report_file_name`：崩溃报告文件（**启动时预先打开**，
     因为信号处理器只能调异步信号安全的函数，`fopen` 不在其中）。内容 = 信号/异常码 + 调用栈 +
     崩溃前日志尾部 + State 写入追踪；正常退出时自动删除（否则事后会误以为“曾经崩过”）。
-  - 接入：`ST_MAIN` → `startup_configure_diagnostics`（命令行 `--log-file/--log-level/--crash-dir`
+  - 接入：`ST_MAIN` → `startup_configure_diagnostics`（命令行 `--st-log-file/--st-log-level/--st-crash-dir`
     与环境变量 `ST_LOG_FILE/ST_LOG_LEVEL/ST_CRASH_DIR`）；`parse_common_options` 认得这三个开关。
 - `st::fs`：`read_file`/`write_file`/`list_dir`/`temp_dir`/`path_join` 等（`std::filesystem` 之上的薄封装）。
   **`read_text` 读到 EOF，不用 `seekg/tellg` 定长读**：`/proc`、`/sys`、cgroup 的虚拟文件报出的
@@ -443,7 +443,7 @@ class Canvas {                      // 像素缓冲（RGBA8888 预乘 alpha）
 9. **两通道同一默认密度**：未显式指定 `scale` 时，窗口后端取**窗口实际 DPI**（多显示器下即所在屏），
    无头后端取**系统显示缩放**（`shell::system_display_scale()`，Windows 查主显示器 DPI/96；其它平台 1.0）——
    内置通道的截图与桌面窗口默认同一像素密度，“截图里看着对不对”与“实机跑起来”不会因 DPI 分家。
-   `--scale` / `ST_SCALE` 显式指定时两侧都完全接管（回归与复现）。
+   `--st-scale` / `ST_SCALE` 显式指定时两侧都完全接管（回归与复现）。
 
 **验证**：`tests/raster_dpi_test.cpp` 覆盖逻辑/物理换算、整数与非整数 DPI、对齐边缘无灰边、发丝线物理宽度、字形墨水面积随 DPR² 增长、逻辑布局与 DPI 无关、运行时切换。
 
@@ -638,7 +638,7 @@ CJK 多轮廓字形不糊块、Latin/CJK 带孔字形墨迹占比上限）。
 #### 内置主题库（移植自歌白）
 
 `include/st/ui/builtin_themes.hpp` + `src/ui/themes/*.json`（编译期嵌入）。
-8 套主题随二进制分发，`--theme <名字>` 即可切换；`light`/`dark` 也能走同一入口。
+8 套主题随二进制分发，`--st-theme <名字>` 即可切换；`light`/`dark` 也能走同一入口。
 
 > **默认两档（`light`/`dark`）本身就是亚克力质感**：色相取歌白
 > `themes/acrylic.css`，明度按霜天的最小可辨拉开（见 §8）。
@@ -671,7 +671,7 @@ CJK 多轮廓字形不糊块、Latin/CJK 带孔字形墨迹占比上限）。
    并按明暗取 0.88 / 0.82（弹层能否浮起的关键，见 §8 的主题取值说明）。
 
 主题的**稀疏覆盖**格式（`theme_io.hpp`）使这些偏离可以逐项表达，
-也让用户可以“选一套主题再用 `--theme-file` 微调”。
+也让用户可以“选一套主题再用 `--st-theme-file` 微调”。
 
 **两个名字枚举口径，各管一件事**（`builtin_themes.hpp`）：
 
@@ -1232,7 +1232,7 @@ ANSI 色是**协议固定语义**（`31` 永远是红、`93` 永远是亮黄，�
   只有基线扫内容，是三者里唯一会漂的那个。
 
   为何是“跟随”而不是一个常量：主题是字号缩放的**唯一真值源**
-  （`--ui-font-scale` → `Metrics::scale_fonts`）。曾经硬写绝对像素，后果是用户
+  （`--st-ui-font-scale` → `Metrics::scale_fonts`）。曾经硬写绝对像素，后果是用户
   调大 UI 缩放后普通文字跟着放大、**编辑器纹丝不动**（实测 1.5 倍时 UI 15→22.5、
   编辑器恒 13.5）。与 `Text`（`font_size_override > 0 ? 覆盖 : theme.font_base`）同构。
 
@@ -3171,7 +3171,7 @@ class TextRenderer {                               // 字形 → 位图缓存（
 
 主题的唯一真值源是 `UiRoot::theme()`（由 `Application` 持有）。页面要切主题，
 必须经 `Application::set_theme_mode`——它附带处理两件容易漏的事：把
-`--ui-font-scale` 调好的字号缩放一起带过去（直接 `Theme::by_mode` 会把字号
+`--st-ui-font-scale` 调好的字号缩放一起带过去（直接 `Theme::by_mode` 会把字号
 静默还原），以及让文本 gamma 跟着主题走。
 
 页面自存一个 `bool dark_` 会与真值源**静默分岔**：按钮文案、状态栏都跟着影子走，
@@ -3220,8 +3220,8 @@ Chrome 边缘：  背景(24,24,29) → 蓝(24,24,133) → 亮(172,205,211)   ←
 | 场景 | 形态 | 理由 |
 |---|---|---|
 | 所有场景（默认） | **LCD 亚像素 + 网格拟合 normal** | **内置通道（无头）与桌面窗口同源**：截图所见与实际运行一致是开发闭环的验收前提 |
-| 可断言基准 | `--text-lcd=off --text-fit=off`（灰度 + 无拟合） | 像素对像素回归对比（跨版本基线）用显式关闭取得 |
-| 显式指定 | `--text-lcd auto\|on\|off`、`ST_TEXT_LCD=1\|0`；`--text-fit auto\|off\|light\|normal`、`ST_TEXT_FIT` | 对照实验与降级路径 |
+| 可断言基准 | `--st-text-lcd=off --st-text-fit=off`（灰度 + 无拟合） | 像素对像素回归对比（跨版本基线）用显式关闭取得 |
+| 显式指定 | `--st-text-lcd auto\|on\|off`、`ST_TEXT_LCD=1\|0`；`--st-text-fit auto\|off\|light\|normal`、`ST_TEXT_FIT` | 对照实验与降级路径 |
 
 运行期可查：启动日志一行「文字渲染：…」、控制协议 `metrics.text_renderer`（`lcd`/`grayscale`）
 与 `metrics.text_fit`。
@@ -3306,10 +3306,10 @@ Chrome 边缘：  背景(24,24,29) → 蓝(24,24,133) → 亮(172,205,211)   ←
 （边缘柔度 3.22~8.74，与拟合关的 3.27~6.66 同量级，拟合开的 2.81~4.86 反而**过锐**）。
 这套量尺口径的教训见 `docs/perceptual_changes.md`。
 
-**机制保留**：拟合仍可通过 `--text-fit=light|normal` / `ST_TEXT_FIT` 开启，
-拟合仍可用 `--text-fit=light|normal` 开启（对照用）；逐字形类的覆盖率 gamma 有
-`--text-digit-gamma` / `--text-letter-gamma` / `--text-han-gamma` 三个独立入口，
-拟合的适用字号上限有 `--text-fit-max-size`。**不做"打包档位名"**（A/B/C 这类）：
+**机制保留**：拟合仍可通过 `--st-text-fit=light|normal` / `ST_TEXT_FIT` 开启，
+拟合仍可用 `--st-text-fit=light|normal` 开启（对照用）；逐字形类的覆盖率 gamma 有
+`--st-text-digit-gamma` / `--st-text-letter-gamma` / `--st-text-han-gamma` 三个独立入口，
+拟合的适用字号上限有 `--st-text-fit-max-size`。**不做"打包档位名"**（A/B/C 这类）：
 它们是我做对照实验时的内部代号，对使用者无意义，且把可独立调的旋钮捆成一个——
 想只改其中一个就不得不整体换档。实测依据见 `docs/BACKLOG.md` P1。
 相关取舍的完整数据与"未闭合项"见 `docs/BACKLOG.md` P1。
@@ -3401,7 +3401,7 @@ Chrome 边缘：  背景(24,24,29) → 蓝(24,24,133) → 亮(172,205,211)   ←
 3. **吸附格点必须是物理像素，不是采样单位**（详见上方表格）：`grid` 参数就是为此存在。
 4. **护栏量的是平移，不是形变**（详见上方引用块）：逐点 |位移| 均值会把 CJK 整体拒掉。
 
-**开关**：`--text-fit auto|off|light|normal`（三个示例 + 通用命令行）、`ST_TEXT_FIT`；
+**开关**：`--st-text-fit auto|off|light|normal`（三个示例 + 通用命令行）、`ST_TEXT_FIT`；
 默认 **`normal`（所有场景，与亚像素同一口径：内置通道与桌面同源；需要不改字形边沿的
 可断言基准时显式传 `off`）**。启动日志与协议 `metrics.text_fit` 可查。
 
@@ -3563,7 +3563,7 @@ Chrome 边缘：  背景(24,24,29) → 蓝(24,24,133) → 亮(172,205,211)   ←
 
 用户反馈「字体还是不够清晰」。§4.3.1~§4.3.5 已把“糊”拆成**几何**与**抗锯齿形态**并各自修完，
 数值上霜天已“比浏览器更锐”，观感仍有差。于是与**无头 Edge** 逐像素比
-（当时的 `text_ab` 探针 + 无头 Edge `--headless --screenshot`；两者都已被 §4.3.7.20 取代——**无头浏览器正是它被推翻的原因之一**），并把覆盖率换算到**线性光口径**。
+（当时的 `text_ab` 探针 + 无头 Edge `--st-headless --screenshot`；两者都已被 §4.3.7.20 取代——**无头浏览器正是它被推翻的原因之一**），并把覆盖率换算到**线性光口径**。
 四条行带给出“同向偏重”（墨量 +3.9%~+24.9%、实心像素 +2.7%~+23.1%），据此**提亮**字形：
 
 ```
@@ -3587,11 +3587,11 @@ Chrome 边缘：  背景(24,24,29) → 蓝(24,24,133) → 亮(172,205,211)   ←
 1. **拿带口径假设的量当基准**。覆盖率那个投影隐含“屏幕是线性的”，与“sRGB 空间混合”
    这个前提**自相矛盾**——用一个自相矛盾的量去“发现”别的量偏了，得到的只是它自己的假设。
    朴素亮度口径没有假设，给出相反且更接近眼睛的答案。**两个口径冲突时先信假设少的那个**。
-2. **参照选错了**。无头 `msedge --headless --screenshot` 不带桌面浏览器的 GPU 合成与
+2. **参照选错了**。无头 `msedge --st-headless --screenshot` 不带桌面浏览器的 GPU 合成与
    字体渲染链路，同一台机器同一 DPI 下它渲染出的字**比用户实际看到的浏览器字更浅**。
 
 **当前状态**：`kDefaultCoverageGamma = 1.0`（**不做校正**，即回到用户认可的旧观感，
-像素统计与修复前逐位一致）。设施全部保留——映射、`--text-gamma`/`ST_TEXT_GAMMA` 开关、
+像素统计与修复前逐位一致）。设施全部保留——映射、`--st-text-gamma`/`ST_TEXT_GAMMA` 开关、
 缓存键、`metrics.text_gamma`、5 条回归用例（含 **默认值必须为 1.0** 的护栏，
 谁再往提亮方向改默认值就当场变红）。
 
@@ -3615,7 +3615,7 @@ Chrome 边缘：  背景(24,24,29) → 蓝(24,24,133) → 亮(172,205,211)   ←
 
 **量尺**（`tools/`）：`text_raw_lum_compare.py`（**朴素像素口径**，做任何结论前的第一把尺子）、
 `text_linear_report.py`、`text_linear_sim.py`、`text_premix_fit.py`、`text_gamma_scan.py`、
-`text_ab_probe.cpp`（支持 `--text-gamma` 对照）。
+`text_ab_probe.cpp`（支持 `--st-text-gamma` 对照）。
 
 ### 4.3.7 「中文字体线条粗细不均匀」的定位（进行中，**尚未修完**）
 
@@ -3746,7 +3746,7 @@ Chrome 边缘：  背景(24,24,29) → 蓝(24,24,133) → 亮(172,205,211)   ←
 
 **同一字号、同一字重、同一背景，墨量差 34%** ——即「运行」才是对的状态，其余字都是没渲染好的。
 
-**在真实菜单栏上的 A/B**（`--text-fit` 开/关，同一构建）：
+**在真实菜单栏上的 A/B**（`--st-text-fit` 开/关，同一构建）：
 
 | | 文件 | 编辑 | 选择 | 查看 | 运行 | 帮助 | 极差 |
 |---|---|---|---|---|---|---|---|
@@ -3992,7 +3992,7 @@ Pareto 改进点；而“全关”并不是最锐的那个（滤波同时也在�
 其余交给后端）。超采样是 `max(1, lround(scale))` ⇒ **真窗口 1.5x 下超采样塌成 1**：
 每轴只有 2 级覆盖率，边缘出现可见阶梯——这正是「不够光滑」。
 
-同时它解释了「感觉没差别」：**测试与截图都显式传 `--scale 1.5`** ⇒ 超采样 2 ⇒
+同时它解释了「感觉没差别」：**测试与截图都显式传 `--st-scale 1.5`** ⇒ 超采样 2 ⇒
 **我量的比用户实际看到的更光滑**（量与用不是同一条链路，又一次）。
 
 实测（等宽代码串）：
@@ -4000,12 +4000,12 @@ Pareto 改进点；而“全关”并不是最锐的那个（滤波同时也在�
 | 超采样 | 过渡/墨像素 | 左右端覆盖率 |
 |---|---|---|
 | 1（真窗口现状，scale=0） | **0.673** | 0.880 / 0.901 |
-| 2（显式 `--scale 1.5`） | **0.545** | 0.910 / 0.906 |
+| 2（显式 `--st-scale 1.5`） | **0.545** | 0.910 / 0.906 |
 
 **修法**：渲染器改读 `backend->device_scale()`（`create_window` 之后后端已解析出真实 DPI；
 显式指定时它同样返回该值，不改变既有语义）。
 
-**验证**：修后「无 `--scale`」（自动模式）与「`--scale 1.5`」的整屏截图**逐像素完全一致**
+**验证**：修后「无 `--st-scale`」（自动模式）与「`--st-scale 1.5`」的整屏截图**逐像素完全一致**
 （此前差异是超采样 1 vs 2）。
 
 > 教训（与「参照取用户实际那条链路」同源，但更隐蔽）：**“用户跑的是真窗口”与
@@ -4013,7 +4013,7 @@ Pareto 改进点；而“全关”并不是最锐的那个（滤波同时也在�
 > 后者 `scale=1.5`（超采样 2）。凡涉及**由运行环境推导的参数**，
 > 验证必须覆盖“环境自动推导”这条分支，不能只测显式传参那条。
 
-#### 4.3.7.14 界面字号阶梯整体 +1，并提供 `--ui-font-scale`（不重编即可调档）
+#### 4.3.7.14 界面字号阶梯整体 +1，并提供 `--st-ui-font-scale`（不重编即可调档）
 
 用户要求「默认字体再大一号」，选择「整条阶梯统一放大 + 做成可调档」。
 
@@ -4032,18 +4032,18 @@ Pareto 改进点；而“全关”并不是最锐的那个（滤波同时也在�
 会让 `font_sm` 与它变成同一个数、层次拉平。`Metrics::scale_fonts(factor)` 因此同乘全部档位，
 **间距与控件高度不动**——它们有自己的视觉基准，跟着放大只会让界面变松散。
 
-**可调档**（`--ui-font-scale` / `ST_UI_FONT_SCALE`，限定 `[0.5, 3]`）：
+**可调档**（`--st-ui-font-scale` / `ST_UI_FONT_SCALE`，限定 `[0.5, 3]`）：
 
 ```sh
-build/release/bin/gbcode.exe --ui-font-scale 1.1
+build/release/bin/gbcode.exe --st-ui-font-scale 1.1
 ST_UI_FONT_SCALE=1.2 build/release/bin/gbcode.exe
 ```
 
-解析在 `resolve_ui_font_scale`（`app.cpp`），与 `--text-gamma` 同姿态：连续量没有白名单，
+解析在 `resolve_ui_font_scale`（`app.cpp`），与 `--st-text-gamma` 同姿态：连续量没有白名单，
 只查"能否整串解析成一个数"，拼错就报错（静默回落会让"我明明设了 1.2"变成谜案）。
 
 **⚠ 应用层必须自己透传**：`apps/gallery` 与 `apps/gbcode` **各有自己的参数解析**
-（`st::app::parse_cli` 到不了它们）。实测踩到——框架侧接好了 `--ui-font-scale`，
+（`st::app::parse_cli` 到不了它们）。实测踩到——框架侧接好了 `--st-ui-font-scale`，
 但两个应用都没接，于是**参数被静默忽略**（gallery 全屏只有 329 像素变化、gbcode 是 0）。
 两个应用都已补上透传；`ST_UI_FONT_SCALE` 环境变量路径不受影响（所以它是排查此类
 "参数没接上"的好对照）。
@@ -4211,10 +4211,10 @@ Windows 上只有 `seguisym.ttf`（Segoe UI Symbol）覆盖——而它不在字
 散着做必然漏步或口径漂移。入口：
 
 ```sh
-python tools/calibrate_text_gamma.py prepare --theme light   # 或 dark
+python tools/calibrate_text_gamma.py prepare --st-theme light   # 或 dark
 #   → 生成对照页、编译探针、渲染霜天侧 5γ×5 字号，并打印**浏览器启动命令**
 #   → 照打印的命令起真窗口浏览器、指向对照页、摆好窗口、截图
-python tools/calibrate_text_gamma.py measure --theme light --ref <截图.png>
+python tools/calibrate_text_gamma.py measure --st-theme light --ref <截图.png>
 #   → 出行表：逐字号在 5 档 γ 下的墨量比与**理想 γ**（插值求根）
 ```
 
@@ -4421,8 +4421,8 @@ std::vector<HighlightSpan> highlight(std::string_view code, std::string_view lan
 ### 4.4.1 app：通用命令行与启动契约
 
 `st/app/app.hpp` 提供 `Application`，`st/app/cli.hpp` 提供**所有应用共用的命令行解析**
-（`--headless` / `--backend` / `--width/--height` / `--scale` / `--title` / `--theme` /
-`--control-port` / `--control-file` / `--enable-script` / `--frames` / `--ms`）。
+（`--st-headless` / `--st-backend` / `--st-width/--st-height` / `--st-scale` / `--st-title` / `--st-theme` /
+`--st-control-port` / `--st-control-file` / `--st-enable-script` / `--st-frames` / `--st-ms`）。
 
 #### 4.4.1.1 注册式统一入口：应用只声明自己的参数
 
@@ -4466,7 +4466,7 @@ auto parse_options(int argc, char** argv)
 | 缺陷 | 具体表现（都是真踩到的） |
 |---|---|
 | **漏接开关 = 静默忽略** | gbcode 曾自带解析器不认新加的开关，表现是“三档渲染出来的图几乎一样”（实测 B vs C 只差 20 像素），差点被当成“三档观感接近”的结论 |
-| **口径分家** | 同一个 `--control-port`：gbcode 越界报错，裁云 `clamp` 夹取，相期 `stoi` 直接截断成 uint16——三处三个说法 |
+| **口径分家** | 同一个 `--st-control-port`：gbcode 越界报错，裁云 `clamp` 夹取，相期 `stoi` 直接截断成 uint16——三处三个说法 |
 | **成对缺陷难对齐** | 同一句话（“非法值必须与未知参数同一条路径”）被复制到每个应用，改进只能逐个追 |
 
 ## 三条口径（框架强制，应用不能改）
@@ -4475,7 +4475,7 @@ auto parse_options(int argc, char** argv)
 2. **非法值 = 未知参数同一条路径**（可读报错 + 稳定退出码）。裸调 `std::stod/stoi`
    抛 `std::invalid_argument` → `terminate`（实测退出码 `0xC0000409`，屏幕上一行
    `what(): stod`），而同一命令行的 `--bogus-flag` 却是“报错 + exit 2”——一快一崩。
-3. **越界不静默截断**：`--control-port 99999` 曾被截成 `34463`，应用监听在用户完全
+3. **越界不静默截断**：`--st-control-port 99999` 曾被截成 `34463`，应用监听在用户完全
    没要求的端口上；外部驱动方按控制文件去连，得到的是“连上了、但连的是意料之外的
    一个端口”——比直接报错危险得多。
 
@@ -4487,17 +4487,17 @@ auto parse_options(int argc, char** argv)
 
 ## 迁移时必须一并做的两件事
 
-1. **主循环要真遵守 `--frames` / `--ms`**。这两个是通用开关，统一入口之后它们对本应用
+1. **主循环要真遵守 `--st-frames` / `--st-ms`**。这两个是通用开关，统一入口之后它们对本应用
    “也存在了”。自驱主循环（`start()` + `tick()`）不会替你数帧，不自己判就是
    “传了但不停”——症状是**无头跑不停**（不是报错），CI 里直接挂到超时。
    `louyue` / `xiangqi` / `caiyun` 迁移时都补了这段判据。
-2. **诊断开关的时序不能破**。`--log-file/--log-level/--crash-dir` 由
+2. **诊断开关的时序不能破**。`--st-log-file/--st-log-level/--st-crash-dir` 由
    `startup_configure_diagnostics` 在**更早处**扫描（才能盖住启动早期日志）；
    统一入口只负责“认识它、别当未知参数报错”。
 
 放进框架而不是让每个应用自己写，是因为**控制通道是"应用可被驱动"的入口，而它的端口与控制文件
 是命令行给的**：应用漏解析这两个参数，外部工具就只能去猜端口、等不到控制通道就绪
-（生成的工程模板踩过这个坑，`--control-port 0 --control-file X` 被静默忽略）。
+（生成的工程模板踩过这个坑，`--st-control-port 0 --st-control-file X` 被静默忽略）。
 
 启动契约（推荐写法）：
 
@@ -4572,7 +4572,7 @@ return *app.run();                       // ③ 无参 run()：用已设的根�
 `single_instance` 时返回 `0`。用户双击图标的意图是"把那个窗口叫出来"，而框架已经投递了
 激活信号——回错误码会让启动器/脚本把"双击第二次"记成失败。
 
-**自检形态不参与**：`--headless` / `--frames` 时不抢锁（否则"跑个回归把用户窗口叫到前台"）。
+**自检形态不参与**：`--st-headless` / `--st-frames` 时不抢锁（否则"跑个回归把用户窗口叫到前台"）。
 
 ##### 托盘
 
@@ -6140,7 +6140,7 @@ virtual Status set_system_taskbar_visible(bool show);      // Shell_TrayWnd
   系统版本、「小任务栏按钮」设置而变。
 - **隐藏任务栏不会改 `rcWork`**（实测：隐藏前后都是 1392）——所以“桌面壳遮蔽系统任务栏”
   与“与它等高”可以同时成立，不必二选一。
-- **几何要在 `start()` 之后算**：`start()` 之前 `viewport()` 报的是 `--width/--height`
+- **几何要在 `start()` 之后算**：`start()` 之前 `viewport()` 报的是 `--st-width/--st-height`
   初值（实测 720），真实尺寸直到 `start()` 末尾才同步（实测 754）。算早了就会
   拿到一个“数字碰巧对、来源却错”的值。
 - **直角贴底**：`Style::radius` 是四角统一的，没有“只圆上方”的字段。给非零值会在
@@ -6780,7 +6780,7 @@ class Compositor {                                  // UI 图层 → GPU 合成
 本期定位：**可选合成加速**。软件路径永远是语义基准；`metrics.backend` 如实上报 `software` / `vulkan` / `gl`。
 
 ### 4.8 control（TCP 控制通道）
-见 §6 协议规范。服务端在 `App` 启动时按 `--control-port`（0 = 自动分配并写入 `--control-file`）监听；只监听回环地址（`127.0.0.1`）由默认策略保证安全（`--control-bind` 可改，需显式）。
+见 §6 协议规范。服务端在 `App` 启动时按 `--st-control-port`（0 = 自动分配并写入 `--st-control-file`）监听；只监听回环地址（`127.0.0.1`）由默认策略保证安全（`--control-bind` 可改，需显式）。
 
 #### 4.8.1 响应延迟：控制通道不能被帧节拍量化
 
@@ -7365,7 +7365,7 @@ raster 层的缺省是 `butt/miter`（与 SVG/CSS 默认一致），但图标不
 | 层 | 来源 | 典型用途 |
 |---|---|---|
 | 基准 | `base` 选定的内置主题（`light`/`dark`） | 决定 `mode()`（影响文本 gamma、卡片描边强度） |
-| 文件 | `--theme-file PATH` / `ST_THEME_FILE` | 产品皮肤、用户偏好的持久配置 |
+| 文件 | `--st-theme-file PATH` / `ST_THEME_FILE` | 产品皮肤、用户偏好的持久配置 |
 | 运行期 | 控制通道 `theme` 的 `set`（**累加**） | 智能体/设置面板边调边看 |
 
 关键约定（每条都对应一个实测缺陷）：
@@ -7412,7 +7412,7 @@ raster 层的缺省是 `butt/miter`（与 SVG/CSS 默认一致），但图标不
 | 未握手就调方法（非 hello/ping） | `error.message` 尾部 | 拒绝文案 = `必须先 hello（携带 token）——<固定句>` |
 | `hello` 的 token 校验失败 | `error.message` 尾部 | 拒绝文案 = `token 校验失败：…——<固定句>` |
 | `hello` 成功回执 | `result.notice` | 客户端可对着它自检 |
-| 控制文件（`--control-file`） | `notice` | 还没建连就能读到 |
+| 控制文件（`--st-control-file`） | `notice` | 还没建连就能读到 |
 
 ### 6.0.1 `hello.params.agent`：连接身份的可观测性
 
@@ -7483,7 +7483,7 @@ raster 层的缺省是 `butt/miter`（与 SVG/CSS 默认一致），但图标不
 | `events` | `{enable, kinds?}` | `{enabled, kinds}` | 订阅：`ui.changed` `frame` `input` `log` `theme`。`ui.changed` 事件 data = `{version, changed?:[id…]}`——变更元素 id 清单（去重、单帧上限 64；只报状态/内容变更，不含悬浮过渡/光标闪烁这类逐帧噪声） |
 | `theme` | `{mode?, set?, tokens?}` | `{mode, name, tokens?}` | 读/切主题（`light`/`dark`/`toggle`）；`set` 运行时稀疏覆盖 token；`tokens:true` 回传完整快照（默认省略） |
 | `app` | `{action, args?}` | 按动作而异 | 动作：`quit`/`close`（退出）、`reload`/`repaint`（重绘）、`set_scale`/`scale`（需 `scale` 参数，改 DPI）、`log`（需 `limit` 参数）、`focus`（需 `id` 参数，聚焦元素） |
-| `script` | `{code?, function?, args?, filename?}` | `{result, ops?, memory?}` | **默认禁用**（需 `--enable-script`）。`code` 直接执行；或 `function`+`args` 调用已定义函数；受内存/栈/时长/转换深度四重配额 |
+| `script` | `{code?, function?, args?, filename?}` | `{result, ops?, memory?}` | **默认禁用**（需 `--st-enable-script`）。`code` 直接执行；或 `function`+`args` 调用已定义函数；受内存/栈/时长/转换深度四重配额 |
 | `shutdown` | `{graceful?}` | `{ok}` | 关闭服务（应用退出） |
 
 #### 区域参数（`capture` / `capture.hash` / `visual.diff` 共用）
@@ -7539,7 +7539,7 @@ state      := visible | hidden | focused | enabled | disabled | checked | select
 
 ### 6.5 安全
 - 默认只绑 `127.0.0.1`；`--control-bind` 显式才会监听其他地址。
-- **默认无任意代码执行入口**：`script` 方法默认不存在，需宿主应用以 `--enable-script`
+- **默认无任意代码执行入口**：`script` 方法默认不存在，需宿主应用以 `--st-enable-script`
   （`AppOptions::enable_script`）显式开启；开启后仍受四重配额（内存/栈/时长/转换深度）约束，
   且脚本只能看到**显式注册**的宿主函数（本框架只注册界面操作与日志，无文件/网络/进程）。
   开启与未开启时 `hello` 的 `capabilities` 如实反映差异。
@@ -7647,7 +7647,7 @@ nlohmann/json（25,526 行单头）已删除（`third_party/nlohmann/` 不再存
   `NaN`/`Infinity` 与函数值**明确报错**而不是静默变 `null`；超出 `int64` 的 `BigInt` 退回字符串保真
   （不能用 `JS_ToBigInt64` 判溢出——它超范围时照样返回“成功”并给出截断值）。
 
-接入界面：`gbcode --enable-script`（默认关闭）。脚本 API 与性能模型见下节。
+接入界面：`gbcode --st-enable-script`（默认关闭）。脚本 API 与性能模型见下节。
 
 ### 6.7 脚本控制组件（`ui::ScriptHost`）
 
@@ -7719,7 +7719,7 @@ state.count = (state.count ?? 0) + 1     // 脚本侧状态（跨执行保留，
 
 > 2026-10-18：示例侧那份 `assets/logic.js` 已删除。它是“证明脚本能跑”的演示脚本
 >（每 2 秒刷心跳、改写状态栏），而 gbcode 转入正式使用后，用户没要求的心跳
-> 会持续污染状态栏。**能力本身保留**（`--enable-script` + 控制通道 `script` 方法），
+> 会持续污染状态栏。**能力本身保留**（`--st-enable-script` + 控制通道 `script` 方法），
 > 只是不再有内置脚本自动运行。
 
 ## 7. 包管理（stpm）
@@ -8488,7 +8488,7 @@ stamp 必然相等，一份 `.gch` 被全部复用。
 
 ```
 ① st build                          # 编译框架与应用
-② st run gallery --headless --control-port 0 --control-file .st/ctl.json
+② st run gallery --st-headless --st-control-port 0 --st-control-file .st/ctl.json
                                     # 无窗口启动；端口自动分配并写入文件
 ③ 歌白 shuangtian 子代理（或任意 TCP 客户端）：
    tree / find / get / visual       # 看清结构
@@ -8697,7 +8697,7 @@ stamp 必然相等，一份 `.gch` 被全部复用。
 | M3b | 投影（遮罩 RT + 可分离盒式模糊 ×3 + 缓存） | 已落地：与软件 **Δ≤1** |
 | M4 | 任意路径填充/描边/路径裁剪（CPU 覆盖率 → GPU 合成 + 缓存） | 已落地（**混合路径**，见下） |
 | M5 | win32 换 DXGI swapchain 呈现 | **已落地**：送显 6.55ms → 0.03ms |
-| M6 | `--renderer=auto\|gpu\|software` + 基准对比 | **已落地**：`auto` 实测选优（**缩尺**负载：软件 6.31ms vs GPU 2.93ms → 选 GPU） |
+| M6 | `--st-renderer=auto\|gpu\|software` + 基准对比 | **已落地**：`auto` 实测选优（**缩尺**负载：软件 6.31ms vs GPU 2.93ms → 选 GPU） |
 | M8 | **启动不让用户看到中间态（无黑框/白底）** | **已落地**：建窗不显 → 首帧画完才 `show_when_ready`（见下）；启动到可见 680ms→440ms |
 | M7 | 亚像素文字合成（`CoverageMaskLcd`：`R8G8B8A8` 覆盖率纹理 + **两遍混合**） | 已落地：与软件**同式**（`out_c = S_c·α_c + D_c·(1-a_s·α_c)`）。本机为 Linux（无 D3D11）→ 只能交叉编译 + 由 `tests/gpu_parity_test.cpp::gpu_subpixel_text_matches_software` 在 Windows 侧真跑；为此把「管线建不起来」变成**显式失败**：`capabilities()`/`create_canvas()` 会挡住着色器编译失败，避免「画不出来却看起来很快」 |
 
@@ -9357,7 +9357,7 @@ objects[0].raduis：未知字段（objects[] 这一层不认识 "raduis"）；�
 > 最终定位靠的是"让程序自己报告卡在哪"，而不是继续读代码猜。
 > 这段留下完整过程：错误的思路比正确的结论更值得记。
 
-**现象**：裁云 `--headless --render` 多路并行导出（`CAIYUN_WORKERS >= 4`）时，
+**现象**：裁云 `--st-headless --render` 多路并行导出（`CAIYUN_WORKERS >= 4`）时，
 概率性进程挂死（约 1/8）。走管道模式（直接喂 ffmpeg stdin）时尤其容易触发。
 
 **判定为死锁而非"慢"**：卡住时 10 秒内进程 CPU 只增长 0.1s（纯等）。

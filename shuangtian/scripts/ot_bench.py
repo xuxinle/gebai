@@ -422,7 +422,7 @@ def main() -> int:
         print(f"旧成片 mtime {os.path.getmtime(mp4):.0f}"
               f"（{'旧于源码 → 本次会重渲' if os.path.getmtime(mp4) < source_stamp else '新于源码'}）")
 
-    cmd = [CAIYUN, "--headless", "--script", args.script, "--render", mp4]
+    cmd = [CAIYUN, "--st-headless", "--script", args.script, "--render", mp4]
     if args.motion_blur > 1:
         cmd += ["--motion-blur", str(args.motion_blur)]
     # ## 必须显式要帧序列（2026-10-24）
@@ -452,8 +452,8 @@ def main() -> int:
     if args.scenes and os.path.exists(traj):
         carry = run([PY, CARRY_QA, traj, "--scenes", args.scenes,
                      "--fps", str(report["video"].get("fps", 30)),
-                     "--width", str(report["video"].get("width", 1920)),
-                     "--height", str(report["video"].get("height", 1080))], cwd=ROOT)
+                     "--st-width", str(report["video"].get("width", 1920)),
+                     "--st-height", str(report["video"].get("height", 1080))], cwd=ROOT)
         report["carry"] = parse_carry(carry.stdout)
         report["carry_text"] = carry.stdout
 

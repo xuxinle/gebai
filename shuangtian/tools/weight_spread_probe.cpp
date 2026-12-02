@@ -23,7 +23,7 @@
 ///   `band`          过渡带占比（0.5~0.9 覆盖率）——**锐度**，越小越锐；
 ///   `mean_ratio`    平均变化率——**整体墨量**，别为了均匀而整体变轻/变重。
 ///
-/// 用法：`build/probe/weight_spread_probe.exe [--scale N] [--size N] [--gamma N] [--fit off|light|normal] [文本]`
+/// 用法：`build/probe/weight_spread_probe.exe [--st-scale N] [--size N] [--gamma N] [--fit off|light|normal] [文本]`
 
 #include <algorithm>
 #include <cmath>
@@ -79,7 +79,7 @@ auto main(int argc, char** argv) -> int {
   std::vector<std::string> texts;
   for (int index = 1; index < argc; ++index) {
     const std::string_view arg = argv[index];
-    if (arg == "--scale" && index + 1 < argc) scale = std::stof(argv[++index]);
+    if (arg == "--st-scale" && index + 1 < argc) scale = std::stof(argv[++index]);
     else if (arg == "--size" && index + 1 < argc) size = std::stof(argv[++index]);
     else if (arg == "--gamma" && index + 1 < argc) gamma = std::stof(argv[++index]);
     else if (arg.starts_with("--fit=")) {

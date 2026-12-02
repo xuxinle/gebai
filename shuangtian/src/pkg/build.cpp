@@ -2923,7 +2923,7 @@ auto verify_capability_sources(const Manifest& framework_manifest,
 /// - `enable_script`（显式打开开关——`jianmu` / `xiangqi` / `cefu` 都这么写）；
 /// - `ScriptHost` / `script()`（直接用宿主对象或取其指针）。
 ///
-/// 为何不把 `--enable-script` 的透传（`gbcode` 那种）算作“用”：那条路径只是把
+/// 为何不把 `--st-enable-script` 的透传（`gbcode` 那种）算作“用”：那条路径只是把
 /// 命令行参数转发给 `AppOptions`，应用本身**没有内置脚本可跑**——宏定义后
 /// `script()` 恒空、控制协议报“未编入”，而那本来就是它当前的行为。
 ///
@@ -4004,7 +4004,7 @@ auto build(const Manifest& manifest, const BuildOptions& options) -> Result<Buil
   // 判据与 WebView 不同，必须看两件事（缺一个就答错）：
   //   ① 源码里出现 `enable_script = true`（显式要）——`gbcode` 等把
   //      `options.common.app.enable_script` 间接传下去的，宏一律当作不要（
-  //      它们没有内置脚本可跑，`--enable-script` 本来就只是一条无效参数）；
+  //      它们没有内置脚本可跑，`--st-enable-script` 本来就只是一条无效参数）；
   //   ② 源码里出现 `ScriptHost` / `.script()`（直接用宿主）。
   //
   // ⚠ 与 `ST_NO_SCRIPT` 的旧口径**必须一致**：宏的语义是“不创建插件宿主、

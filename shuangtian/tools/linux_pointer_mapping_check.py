@@ -124,7 +124,7 @@ def main() -> int:
     failures: list[str] = []
     with open(log_path, "wb") as log:
         proc = subprocess.Popen(
-            [str(exe), "--control-port", "0", "--control-file", str(control), "--ms", "60000"],
+            [str(exe), "--st-control-port", "0", "--st-control-file", str(control), "--st-ms", "60000"],
             stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         try:
             info: dict = {}

@@ -60,7 +60,7 @@ for exe_name, app_id in APPS.items():
     stamp.unlink(missing_ok=True)
 
     try:
-        subprocess.run([str(exe), "--backend", "wayland", "--no-splash", "--ms", "2500"],
+        subprocess.run([str(exe), "--st-backend", "wayland", "--st-no-splash", "--st-ms", "2500"],
                        capture_output=True, timeout=40)
     except subprocess.TimeoutExpired:
         pass

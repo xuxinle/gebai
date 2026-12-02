@@ -242,7 +242,7 @@ hdr = saturate((hdr*(2.51*hdr+0.03))/(hdr*(2.43*hdr+0.59)+0.14));    // ← 永�
 # 1. 真值（无头 Chrome + SwiftShader + readPixels）
 cd tmp/parity-20261106
 bun harness.mjs --scene scenes/quad-parity.js --out out/quad-browser.png \
-    --width 1100 --height 800 --tone NoToneMapping
+    --st-width 1100 --st-height 800 --tone NoToneMapping
 
 # 2. 霜天侧（同一份脚本；脚本里已声明 compat:'three'）
 ST_SCENE3D_BACKEND=software build/dev/bin/align_render.exe \

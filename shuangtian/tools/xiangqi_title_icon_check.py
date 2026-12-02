@@ -55,8 +55,8 @@ def main():
         ctl.unlink()
     logf = open(SHOTS / "log.txt", "wb")
     proc = subprocess.Popen(
-        [str(BIN), "--headless", "--control-port", "0", "--control-file", str(ctl),
-         "--shots", str(SHOTS), "--home", str(SHOTS / "home"),
+        [str(BIN), "--st-headless", "--st-control-port", "0", "--st-control-file", str(ctl),
+         "--st-shots", str(SHOTS), "--home", str(SHOTS / "home"),
          "--ui", str(ROOT / "apps" / "xiangqi" / "ui")],
         stdout=logf, stderr=subprocess.STDOUT)
     try:

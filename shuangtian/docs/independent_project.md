@@ -14,7 +14,7 @@ $EDITOR myapp/src/main.cpp
 
 # 3. 构建 / 运行
 cd myapp && ./build.sh                 # 等价于 <框架>/build/bin/st build myapp
-./build/debug/bin/myapp --headless --control-port 0 --control-file /tmp/app.json
+./build/debug/bin/myapp --st-headless --st-control-port 0 --st-control-file /tmp/app.json
 
 # 4. 交叉编译出 Windows 可执行（工具链继承自框架，工程无需声明）
 ./build.sh --profile release --toolchain=mingw
@@ -89,8 +89,8 @@ if (auto parsed = st::app::parse_common_options(argc, argv, common); !parsed) { 
 st::app::Application app("myapp", "0.1.0", common.app);
 ```
 
-支持 `--headless`、`--backend`、`--width/--height`、`--scale`、`--title`、`--theme`、
-`--control-port`、`--control-file`、`--enable-script`、`--frames`、`--ms`。
+支持 `--st-headless`、`--st-backend`、`--st-width/--st-height`、`--st-scale`、`--st-title`、`--st-theme`、
+`--st-control-port`、`--st-control-file`、`--st-enable-script`、`--st-frames`、`--st-ms`。
 
 > 入口推荐用 `ST_MAIN(fn)`（`st/core/entry.hpp`）：Windows 的 `argv` 是 ANSI 编码，
 > 中文参数会乱码；该宏在入口处统一转 UTF-8 并设好控制台代码页。
@@ -137,10 +137,10 @@ list->sync_items(rows);        // 同 key 的项沿用同一元素与同一 id�
 | `框架路径下没有 st.pkg` | `framework.path` 不是框架根（应是含 `st.pkg` 的目录） |
 | 链接缺符号 | 清单里没写 `framework`，或 `sources` 与 target 源重复匹配同一批文件 |
 | 链接缺 `sqlite3_column_table_name` / `sqlite3_column_origin_name` | 框架的 C 标志（`-include st_sqlite3_config.h`）没走到框架单元——这是 2026-10-05 修掉的缺陷，**升级框架后自动消失**；若在两版本之间碰到，报因就在 `make_framework_flags` 的 `framework_c_flags` 形参（详见下文“只在这条路径上暴露的缺陷”）。 |
-| 应用启动即退、等不到控制通道就绪 | 开了应用自己的 argv 解析而**漏了共享 CLI**（`st::app::parse_common_options`）；或共享 CLI 不认驱动方传的某个参数（如 `--shots`）——错误在应用日志里是一句“未知参数”。 |
+| 应用启动即退、等不到控制通道就绪 | 开了应用自己的 argv 解析而**漏了共享 CLI**（`st::app::parse_common_options`）；或共享 CLI 不认驱动方传的某个参数（如 `--st-shots`）——错误在应用日志里是一句“未知参数”。 |
 | 交叉编译说"清单未定义工具链" | 框架的 `toolchains` 没被并入 → 确认 `framework.path` 正确（工具链随框架继承） |
 | 中文路径打不开 | 用 `st::fs` 的接口（`fs::read_text`/`to_path`），不要 `ifstream(std::string)` |
-| 控制通道连不上 | 入口没解析 `--control-port`/`--control-file`（见上文"命令行"） |
+| 控制通道连不上 | 入口没解析 `--st-control-port`/`--st-control-file`（见上文"命令行"） |
 
 ## 只在这条路径上暴露的缺陷（为什么框架单测全绿也拦不住）
 
@@ -152,7 +152,7 @@ list->sync_items(rows);        // 同 key 的项沿用同一元素与同一 id�
    （`sqlite3.c`）丢了 `-include st_sqlite3_config.h` ⇒ `SQLITE_ENABLE_COLUMN_METADATA`
    未定义 ⇒ `sqlite3_column_table_name` **链接期** undefined reference。
    **为什么框架自己构建不报**：那时 `manifest` 就是框架清单，两者恰好相等——自建一百次都不复现。
-2. **共享 CLI 不认 `--shots`**：驱动方启动应用的固定契约含它，落进 `else` 分支 ⇒
+2. **共享 CLI 不认 `--st-shots`**：驱动方启动应用的固定契约含它，落进 `else` 分支 ⇒
    `Invalid` ⇒ 模板 `main` 打印错误并 return 1 ⇒ “应用起不来”。
 3. **框架源缺头**（`<cstring>` / `<format>`）：在新编译器/新 SDK 上才报，
    而框架自己构建时碰巧有间接包含。

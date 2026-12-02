@@ -174,8 +174,8 @@ def main() -> int:
     parser.add_argument("--steps", type=int, default=28)
     parser.add_argument("--cfg", type=float, default=5.0)
     parser.add_argument("--control-scale", type=float, default=0.75)
-    parser.add_argument("--width", type=int, default=832)
-    parser.add_argument("--height", type=int, default=1216)
+    parser.add_argument("--st-width", type=int, default=832)
+    parser.add_argument("--st-height", type=int, default=1216)
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args()
 

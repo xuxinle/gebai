@@ -138,8 +138,8 @@ def start(binary, shots, workspace):
     # 会话 e2e（gbcode_e2e_session.py）早有同款注入，这里对齐。
     env = dict(os.environ)
     env["ST_HOME"] = shots
-    process = subprocess.Popen([binary, "--headless", "--control-port", "0",
-                                "--control-file", ctl, "--shots", shots,
+    process = subprocess.Popen([binary, "--st-headless", "--st-control-port", "0",
+                                "--st-control-file", ctl, "--st-shots", shots,
                                 "--tool-root", framework_root,
                                 "--workspace", workspace],
                                stdout=log, stderr=subprocess.STDOUT, env=env)

@@ -126,10 +126,10 @@ using st::ui::Button;
 using st::ui::ScrollView;
 namespace dsl = st::ui::dsl;
 struct Options {
-  /// 框架的通用解析结果（`--headless`/`--theme`/`--backend`/`--control-*`/`--shots`…）。
+  /// 框架的通用解析结果（`--st-headless`/`--st-theme`/`--st-backend`/`--control-*`/`--st-shots`…）。
   ///
   /// 为何整包带进来：这些开关的语义由框架定义，抄一遍就多一份口径。本文件原来的
-  /// 自写循环里，`--control-port` 用 `std::clamp(..., 0, 65535)` 就地夹取——
+  /// 自写循环里，`--st-control-port` 用 `std::clamp(..., 0, 65535)` 就地夹取——
   /// 而框架侧的口径是**越界就报错**（静默夹取会让"我指定了 8080 却监听在别的端口"
   /// 变成谜案）。两处口径不同的开关，必有一处是错的。
   st::app::CommonOptions common{};
@@ -1682,7 +1682,7 @@ auto run_app(int argc, char** argv) -> int {
   const std::int64_t bench_deadline =
       options.bench_seconds > 0 ? st::time::now_ms() + options.bench_seconds * 1000 : 0;
   std::int64_t last_ms = st::time::now_ms();
-  // --ms 退出判据的基准时刻（框架通用开关，见循环内注释）。
+  // --st-ms 退出判据的基准时刻（框架通用开关，见循环内注释）。
   const std::int64_t started_ms = st::time::now_ms();
   while (!app.quit_requested()) {
     const std::int64_t frame_start = st::time::now_ms();
@@ -1702,7 +1702,7 @@ auto run_app(int argc, char** argv) -> int {
     // 并等它写完 mp4（`ffmpeg_pipe->finish()`）。于是主线程会在“已经
     // 认为完成了”而渲染线程还没收尾的那一瞬 `break`，跳出循环 → 局部对象
     // 开
-    // --frames / --ms 是**框架通用开关**：统一入口之后它们对本应用也生效，
+    // --st-frames / --st-ms 是**框架通用开关**：统一入口之后它们对本应用也生效，
     // 主循环必须真遵守——否则“传了但不停”就是谎报退出语义。
     if (options.common.max_frames > 0 && frames >= options.common.max_frames) break;
     if (options.common.max_ms > 0 &&

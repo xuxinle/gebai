@@ -4,14 +4,14 @@
 为什么单独一个脚本（而不是手工敲三条命令）：
   - 每个数据点都要**前后各记一次 uptime** 并记录"测量期间有没有并行构建/测试"——
     负载不可比时数字不算数（`CONVENTIONS` §9.0③：并行构建会伪造读数）；
-  - 两组数字必须**同机同参**：同 DISPLAY、同 `--scale 1`、同 `--bench 200`、
+  - 两组数字必须**同机同参**：同 DISPLAY、同 `--st-scale 1`、同 `--bench 200`、
     同 backend=x11；两组交替跑（A/B/A/B）以抵消机器随时间漂移。
 
 产出：JSON + 一张 markdown 表（贴进 docs/BACKLOG.md 用）。
 
 用法：
     python3 tools/x11_present_bench.py --baseline /home/x/code/gebai-baseline-x11/shuangtian \
-        --current . [--rounds 2] [--frames 200]
+        --current . [--rounds 2] [--st-frames 200]
 """
 
 from __future__ import annotations
@@ -68,8 +68,8 @@ def run_bench(exe: pathlib.Path, width: int, height: int, frames: int) -> dict:
     """跑一次 `--bench`，把四行分位耗时解析成数。"""
     env = dict(os.environ)
     env["DISPLAY"] = env.get("DISPLAY", ":0")
-    proc = subprocess.run([str(exe), "--backend", "x11", "--scale", "1", "--width", str(width),
-                           "--height", str(height), "--bench", str(frames)],
+    proc = subprocess.run([str(exe), "--st-backend", "x11", "--st-scale", "1", "--st-width", str(width),
+                           "--st-height", str(height), "--bench", str(frames)],
                           capture_output=True, text=True, timeout=1800, env=env,
                           cwd=str(exe.parent))
     text = proc.stdout + proc.stderr
@@ -95,7 +95,7 @@ def main() -> int:
     parser.add_argument("--baseline", required=True, help="基线树（单段 + 每帧 XSync）的工程根")
     parser.add_argument("--current", default=".", help="本树（双段 + 完成事件）的工程根")
     parser.add_argument("--rounds", type=int, default=2, help="每档跑几轮（取中位）")
-    parser.add_argument("--frames", type=int, default=200)
+    parser.add_argument("--st-frames", type=int, default=200)
     parser.add_argument("--warmup", type=int, default=60,
                         help="热身帧数：测量前先跑一次并**丢弃**（首跑要付字体/页缓存/驱动\n"
                              "首次触碰的冷代价——实测同一二进制首次跑 总帧 p95 会到 55 ms，\n"

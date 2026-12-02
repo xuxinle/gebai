@@ -38,7 +38,7 @@ def main() -> int:
     env = {**os.environ, "ST_PARTIAL_DEBUG": "1", "ST_DAMAGE_DEBUG": "1"}
     with error_log.open("wb") as err:
         process = subprocess.Popen(
-            [str(exe), "--headless", "--control-port", "0", "--control-file", str(control)],
+            [str(exe), "--st-headless", "--st-control-port", "0", "--st-control-file", str(control)],
             cwd=str(exe.parent),
             stdout=subprocess.DEVNULL,
             stderr=err,

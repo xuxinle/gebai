@@ -183,8 +183,8 @@ def main():
         ctl.unlink(missing_ok=True)
         handle = open(shots / "gbcode-focus.log", "wb")
         proc = subprocess.Popen(
-            [str(BIN), "--headless", "--control-port", "0", "--control-file", str(ctl),
-             "--shots", str(shots), "--tool-root", str(ROOT), "--workspace", str(repo)],
+            [str(BIN), "--st-headless", "--st-control-port", "0", "--st-control-file", str(ctl),
+             "--st-shots", str(shots), "--tool-root", str(ROOT), "--workspace", str(repo)],
             stdout=handle, stderr=subprocess.STDOUT)
         client = None
         for _ in range(160):

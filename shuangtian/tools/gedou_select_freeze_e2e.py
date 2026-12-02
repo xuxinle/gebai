@@ -46,7 +46,7 @@ def start(binary, shots):
     log = open(os.path.join(shots, "select-freeze.log"), "wb")
     # ⚠ 关键：**不带 --paused**（带了就测不出问题），也不带 --ai-vs-ai
     # （要停在选人界面观察）。
-    cmd = [binary, "--headless", "--control-port", "0", "--control-file", ctl, "--shots", shots]
+    cmd = [binary, "--st-headless", "--st-control-port", "0", "--st-control-file", ctl, "--st-shots", shots]
     process = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
     for _ in range(120):
         if os.path.exists(ctl):

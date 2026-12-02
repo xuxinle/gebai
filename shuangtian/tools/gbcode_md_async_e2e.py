@@ -104,7 +104,7 @@ def main() -> int:
     # ST_HOME 仍指到临时目录，避免任何回退路径（如后续改成写回）碰到真实用户数据。
     os.environ["ST_HOME"] = str(Path(tempfile.mkdtemp(prefix="gbcode-md-async-home-")))
     proc = subprocess.Popen(
-        [binary, "--headless", "--control-port", "0", "--control-file", str(ctl), "--open", str(big_md)],
+        [binary, "--st-headless", "--st-control-port", "0", "--st-control-file", str(ctl), "--open", str(big_md)],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     info = {}
     deadline = time.time() + 20

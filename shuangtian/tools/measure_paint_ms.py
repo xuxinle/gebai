@@ -31,7 +31,7 @@ def main():
         os.remove(CTL)
     log = open(LOG, "wb")
     process = subprocess.Popen(
-        [BIN, "--headless", "--control-port", "0", "--control-file", CTL],
+        [BIN, "--st-headless", "--st-control-port", "0", "--st-control-file", CTL],
         stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True)
     port = token = None
     try:

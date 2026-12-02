@@ -43,7 +43,7 @@ STYLES = os.path.join(ROOT, "apps/caiyun/styles")
 
 def run(args: list[str]) -> subprocess.CompletedProcess:
     return subprocess.run(
-        [EXE, "--headless", *args],
+        [EXE, "--st-headless", *args],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
     )
 

@@ -898,7 +898,7 @@ class X11Backend final : public Backend {
     logical_height_ = options.height > 0 ? options.height : 720;
     renderer_ = options.renderer.empty() ? "auto" : options.renderer;
 
-    // DPI：显式 `--scale`/`ST_SCALE` 完全接管；否则读 Xft.dpi。
+    // DPI：显式 `--st-scale`/`ST_SCALE` 完全接管；否则读 Xft.dpi。
     // 语义与 Win32 侧同源（那边是 `options.scale > 0` 才算显式）——**不要在 app 层
     // 预先填 1.0**，否则每个窗口都被当成"显式 1x"（`app.cpp` 有这条教训的注释）。
     const bool explicit_scale = options.scale > 0.0f;
@@ -1844,7 +1844,7 @@ class X11Backend final : public Backend {
   ///
   /// 为何要单独存一份：`scale_` 会被应用内切档改写，而“基准”不能跟着变——
   /// 否则切过一轮之后再取基准，就等于拿当前值当基准，循环永远跑不出去。
-  /// 显式 `--scale` 时基准就是它（那就是用户/脚本给的“应有值”）。
+  /// 显式 `--st-scale` 时基准就是它（那就是用户/脚本给的“应有值”）。
   [[nodiscard]] auto base_scale() const noexcept -> float override {
     return base_scale_ > 0.0f ? base_scale_ : scale_;
   }
@@ -2573,7 +2573,7 @@ class X11Backend final : public Backend {
   /// X resource 变化（字体/光标主题/主题色）被重写——那些不该触发 DPI 重建。
   /// 所以只在“算出来的缩放真变了”时才走。
   void refresh_scale_from_resources() {
-    if (explicit_scale_) return;  // 显式 --scale/ST_SCALE 完全接管
+    if (explicit_scale_) return;  // 显式 --st-scale/ST_SCALE 完全接管
     const float next = query_display_scale();
     if (std::abs(next - scale_) <= 0.01f) return;
     const float previous = scale_;
@@ -3437,7 +3437,7 @@ class X11Backend final : public Backend {
   XId wm_change_state_{0};
   XId net_wm_name_{0};
   XId net_wm_pid_{0};
-  /// 显式 `--scale`/`ST_SCALE` 接管了整个生命周期：系统缩放变化时**不**跟随
+  /// 显式 `--st-scale`/`ST_SCALE` 接管了整个生命周期：系统缩放变化时**不**跟随
   /// （与 Wayland 侧 `explicit_scale_` 同一语义）。
   bool explicit_scale_{false};
   /// 系统基准缩放（启动时的值；应用内切档不改它）——见 `base_scale()`。

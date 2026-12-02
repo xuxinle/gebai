@@ -102,7 +102,7 @@
 >   修：补 `apply_theme`，用“上次是我写的值”判据保住“显式设置优先”。
 >
 > ⚠ **踩到的两个坑（写下来免重犯）**：
-> ● 前几轮复现都没传 `--theme dark`，而 gbcode 默认是 light——测的其实是浅色！
+> ● 前几轮复现都没传 `--st-theme dark`，而 gbcode 默认是 light——测的其实是浅色！
 >   症状就变成“面板是暗的、按钮说亮色”，白查了好几轮。**复现用户场景先对轴环境**。
 > ● 给 `apply_theme` 加 `mark_dirty()` 会让主题传播每帧标脏，把增量重绘整体作废
 >   （`script_write_takes_partial_damage_path` 当场变红）。主题变化的标脏归
@@ -169,7 +169,7 @@
 > ## 保留但改口径的
 > - `register_custom_language()`（stlog 语言）——**保留**：它注册的是真语言规则，
 >   用户打开真实 `.stlog` 文件就能高亮。演示的是“能力”不是“数据”，而能力是产品特性。
-> - `--enable-script` 控制通道——**保留**：AI 读写界面是产品能力；只是不再自动跑内置脚本。
+> - `--st-enable-script` 控制通道——**保留**：AI 读写界面是产品能力；只是不再自动跑内置脚本。
 > - `untitled-N` 内存缓冲——**保留**：VSCode/IDEA 同款（先写后存），不是演示占位。
 >
 > ## 行为变更（用户可感知）
@@ -300,7 +300,7 @@
 > 3. `tools/make_ico.py`：PNG → 多尺寸 ICO（16/24/32/48/64/128 DIB + 256 PNG 内嵌）。
 >    ≤64 用 DIB 而非 PNG 内嵌：Windows 在小组尺寸上对 PNG 内嵌有历史坑。
 > 4. `entry.cpp`：GUI 构建下 `AttachConsole(ATTACH_PARENT_PROCESS)` 把输出接回父控制台，
->    使 `gbcode --help` 在 cmd 里仍可见。
+>    使 `gbcode --st-help` 在 cmd 里仍可见。
 >
 > 结果：`Subsystem = 2 (WINDOWS_GUI)`、`.rsrc` 含 `RT_ICON` + `RT_GROUP_ICON`。
 >
@@ -320,7 +320,7 @@
 >
 > ## 一处我自己的缺陷（写完才发现）
 > 第一版无条件 `freopen("CONOUT$")` 接管控制台——那会**弄坏重定向**：
-> `gbcode --help > out.txt` 失效（输出跑控制台去了）。
+> `gbcode --st-help > out.txt` 失效（输出跑控制台去了）。
 > 改为**重定向优先**：`stdout` 句柄已经有效（文件/管道）就不插手，只在本无控制台时借父控制台。
 > 实测：重定向 1838 字节正常落盘。
 >
@@ -376,7 +376,7 @@
 > 上一轮（f6857e7）实测出的 9 条「确认未修」全部修完（每条见下方 P1 章内的「修复」注记）：
 > 问题计数刷新（指纹收敛 + problems_revision_ 渲染信号）、glob 提示文案、菜单键位/hover
 > 死代码、scm-refresh 撞 id（工具条改名 + **框架层 UiRoot::find 可见优先**）、invoke 补
-> 顶层 error 字段（DESIGN 协议表同步）、run_shards 崩溃分片显式报错、--scale/--frames
+> 顶层 error 字段（DESIGN 协议表同步）、run_shards 崩溃分片显式报错、--st-scale/--st-frames
 > 非法值 exit 2（不再 abort）、clangd 不就绪（真根因：`--workspace` 从未调
 > set_workspace——与条目推测的 ensure_started/which 无关，实测钉死）。
 >
@@ -395,7 +395,7 @@
 >
 > **验证**：`st test` 单进程 324+ 与 16 分片全绿（无「未能启动」）；gbcode 11 个 e2e +
 > events/input_action/visual_assert/partial_patch/gallery 全过；mingw 交叉 gbcode 通过；
-> `--scale abc` exit 2；真 clangd 全链路（打开→诊断→计数）探针通过；lint 无新增。
+> `--st-scale abc` exit 2；真 clangd 全链路（打开→诊断→计数）探针通过；lint 无新增。
 > 另：本轮曾因容器 OOM 重跑 bootstrap.sh（ST_JOBS=8）重建了 build/bin/st。
 
 ## 待做（2026-10-09 起）
@@ -632,8 +632,8 @@ warn  swapchain 呈现失败（present 被跳过了）→ 回退 GDI blit
 | 场景 | 错误次数 |
 |---|---|
 | 默认参数启动，观察 5 s | 0 |
-| `--width 1100 --height 720`，重复 3 次 | 0 |
-| `--scale 1.5` | 0 |
+| `--st-width 1100 --st-height 720`，重复 3 次 | 0 |
+| `--st-scale 1.5` | 0 |
 | 长观察 15 s + 点击 3 个导航页 | 0 |
 | **首次观测到的那一次** | 数十次（连续） |
 
@@ -669,7 +669,7 @@ warn  swapchain 呈现失败（present 被跳过了）→ 回退 GDI blit
 · 在 `submit_deferred_locked` 里给 `FinishCommandList` **失败分支加日志**
   （当前是静默跳过）——这本身就是一个应该补的缺陷
 · 确认 `present()` 调 `submit_deferred_locked` 时是否**确实持锁**（注释要求持锁）
-· 用 `--backend win32` 多进程并行压测复现（首次观测时正是多进程环境）
+· 用 `--st-backend win32` 多进程并行压测复现（首次观测时正是多进程环境）
 
 ### `st buildd` 守护进程：已评估，**不做**（2026-10-26）
 
@@ -1166,7 +1166,8 @@ clawd 同类），都是靠“抽帧发现画面空了”才定位。
 
   **当前绕过**：用 `st lint` 的 L21 规则 + `tools/std_include_audit.py` 做静态检查，
   不依赖编译路径。
-
+
+
 
   **修复（2026-11-29）**：真因不在 `compile_units`（那段一直对），而在
   **`tools/stpm/main.cpp` 的 `command_check` 自己手写了一份选项组装、整段漏掉 `use_pch`**，
@@ -1714,7 +1715,7 @@ overlap 的“双色叠印”是**印刷工艺专用**技法（两半CMYK 网屏
 ### 网格拟合（Normal 档）对部分字形的形变量超出既有阈值（2026-11-28）
 
 **前提**：拟合在生产**默认关**（`resolve_text_fit` → `off`），只有显式
-`--text-fit light|normal` / `ST_TEXT_FIT` 才生效。所以本条影响的是“开了拟合的用户”。
+`--st-text-fit light|normal` / `ST_TEXT_FIT` 才生效。所以本条影响的是“开了拟合的用户”。
 
 **现象**：把默认拉丁换成内置 **Inter**、中文首选换成 **Noto Sans SC** 后，
 `tests/text_grid_fit_test.cpp` 与 `tests/text_fit_guard_test.cpp` 里 3 条阈值断言变成红。
@@ -2661,7 +2662,7 @@ gallery 的阶梯外字号从 49 处降到 0。两点值得继续看：
   那些平台**不会**出现启动卡（不是坏了，是没接）。
 - [ ] **应用侧启动打点缺口**：`log_startup_summary()` 只在 `Application::run_loop()` 里调，
   而 gallery/相期/裁云/gbcode **都自己写主循环**（只有 gallery 补调了）
-  ⇒ 小窗口应用的启动成本目前是黑箱（`ST_PERF_STARTUP=1 xiangqi.exe --frames 2` 无输出）。
+  ⇒ 小窗口应用的启动成本目前是黑箱（`ST_PERF_STARTUP=1 xiangqi.exe --st-frames 2` 无输出）。
 
 ### P2：启动成本已量化——**两段大头均不可动**（2026-10-20 实测，附口径陷阱）
 
@@ -2676,7 +2677,7 @@ gallery 的阶梯外字号从 49 处降到 0。两点值得继续看：
 | 内容出现（首帧 present） | **452~454ms** |
 | **纯底色停顿（静止、无任何像素变化）** | **~395ms** ← 启动动画要填的就是这段 |
 
-进程内 `first_frame` = **390~402ms**（scale 1.5）／267~270ms（scale 1.0）／134~168ms（显式 `--renderer gpu`）；
+进程内 `first_frame` = **390~402ms**（scale 1.5）／267~270ms（scale 1.0）／134~168ms（显式 `--st-renderer gpu`）；
 首帧 `paint` 冷 **389ms** vs 稳态 **2.2ms** ⇒ 是**一次性建表**，不是每帧成本。
 
 ### P2：启动成本已量化——**两段大头均不可动**（2026-10-20 实测，附口径陷阱）
@@ -2691,7 +2692,7 @@ gallery 的阶梯外字号从 49 处降到 0。两点值得继续看：
 | **带真实窗口** | **644 ms** |
 
 差异 373 ms = **窗口创建**（其中 D3D11 建设备 357.8 ms）。
-告警：旧探针**没传 `--headless`**，所以量的本来就是真窗口——它没测错，是**读的人拿它当 headless 数**。
+告警：旧探针**没传 `--st-headless`**，所以量的本来就是真窗口——它没测错，是**读的人拿它当 headless 数**。
 
 另外两个曾被我误判为原因的因素，实测都**不成立**：
 
@@ -2719,7 +2720,7 @@ gallery 的阶梯外字号从 49 处降到 0。两点值得继续看：
 
 > **“选型结论跨进程缓存”曾实现过，后按“保持简单”整体删除**（见上方 P0 条目）。
 > 若将来又要省这 358 ms，方向只有：① 先软件渲染上屏、后台异步建 D3D11 设备就绪后切换；
-> ② `--renderer software` 显式指定（人的一次性判断）。二者都未做。
+> ② `--st-renderer software` 显式指定（人的一次性判断）。二者都未做。
 
 **结论：启动路径已无“低垂果实”**。剩余项要么是 Windows/GPU 固有成本，
 要么需重构“先上屏再切后端”（架构级，风险高于收益）。
@@ -2760,7 +2761,7 @@ gallery 的阶梯外字号从 49 处降到 0。两点值得继续看：
 ```
 
 那 380 ms 是 GPU 的**固有成本**（要建设备），去不掉。
-极端环境若“有 GPU 反而更慢”，用 `--renderer software` 显式指定——
+极端环境若“有 GPU 反而更慢”，用 `--st-renderer software` 显式指定——
 那是人的一次性判断，不该让每次启动都去测。
 
 > 本项曾试过“选型结论跨进程缓存”（写 `renderer-choice.txt`），后来按
@@ -2810,7 +2811,7 @@ upstream/operation/audit），全在主线程同步阻塞。大仓库（如
    若将来要做，方向是**在后台线程预建**（窗口先露骨架、设备好了再切），
    但那会把“首帧用哪个渲染器”变成时序问题——风险大于收益，**不建议轻动**。
 3. **headless 默认不探测 GPU**（`renderer_note`：“无头缺省软件光栅器（不探测 GPU；
-   显式 --renderer gpu/auto 才探测）”），所以本项**不影响测试**。
+   显式 --st-renderer gpu/auto 才探测）”），所以本项**不影响测试**。
 4. **git 异步后的可见延迟**：状态栏 Git 数字会**晚一两秒**才出现（后台在读）。
    这是正常的、也是该有的（界面不再等它）。若将来要做更好的反馈，
    可以在数字空着时先显示“读取中…”，而不是留白。
@@ -3057,7 +3058,7 @@ upstream/operation/audit），全在主线程同步阻塞。大仓库（如
 >
 > ### 干净对照测量（权威；`tools/x11_present_bench.py`，2026-10-17 10:02）
 >
-> 同机同参：backend x11、`--scale 1`、`--bench 200`、同 DISPLAY；A/B/A/B 交替各两轮取中位；
+> 同机同参：backend x11、`--st-scale 1`、`--bench 200`、同 DISPLAY；A/B/A/B 交替各两轮取中位；
 > **测量前先各跑 60 帧热身并丢弃**（不热身时首次跑 总帧 p95 会到 55 ms——那是字体/页缓存
 > 首次触碰的冷代价，不是稳态）。基线 = 真基线树 `/home/x/code/gebai-baseline-x11`
 > （HEAD `5826d1b1`，无 `present_slots.hpp`、`XShmCompletionEvent` 计数 1）。
@@ -3087,7 +3088,7 @@ upstream/operation/audit），全在主线程同步阻塞。大仓库（如
 > gallery 的 `--bench` 是“每帧全量重绘”，帧间隔 ≈ 绘制耗时（11~18 ms），所以它看到的是
 > **真帧间隔工况**（上表）。
 >
-> `metrics.present_note` 实物（本树 900×640，`--scale 1`）：
+> `metrics.present_note` 实物（本树 900×640，`--st-scale 1`）：
 > `MIT-SHM · 2/2 块（MIT-SHM 已启用（0.0）；上帧送显 900x640；完成事件 9 个）`
 > ——路径/块数/后端版本/上帧送显面积/完成事件数五项都能直接查到。
 >
@@ -3192,7 +3193,7 @@ upstream/operation/audit），全在主线程同步阻塞。大仓库（如
 > | gallery release+auto（GPU） | 48.9 MiB | 87.6 MiB | 73 |
 > 对照报告原始数字（176MB / 53MB GPU / 55 线程）：**整改收益在 Windows 上坐实**
 > （RSS 降为 1/5；GPU 路径线程 73 vs 报告 55——驱动栈差异，同量级）。
-> 复测口径：`python3 tools/mem_sample.py --exe <exe> -- --headless --control-port 0 --frames 100000 --renderer software`。
+> 复测口径：`python3 tools/mem_sample.py --exe <exe> -- --st-headless --st-control-port 0 --st-frames 100000 --st-renderer software`。
 >
 > 📋 2026-10-11 **自举修复轮**（Windows 首次自举链接失败）：现象是一串
 > `undefined reference to st::codec::png_read_file / st::raster::Canvas::*`，**报错指向源码**，
@@ -4210,7 +4211,7 @@ PowerShell；口径与 `core_pty_test.cpp` 一致）；两个假 server 用例�
 
 - `tools/st_win_input.py` 本体自测：真窗口上 `type_text('abc')` ⇒ 终端光标列 **+3**；
   `press_key('left', ctrl=True)` ⇒ 位移 **−3**（按词跳）——两条通道均通；
-- CLI `--help` / 探针可跑；`py_compile` 通过；`check_docs.py` 引用全部解析。
+- CLI `--st-help` / 探针可跑；`py_compile` 通过；`check_docs.py` 引用全部解析。
 
 > 本轮沉淀的是"怎么验"；「第一次输入要回车两次」那个缺陷本身仍未定位（另起一轮）。
 
@@ -4585,7 +4586,7 @@ ANSI 前 16 色在 `terminal.cpp` 里**写死一套深底调色板**（xterm 默
 ## 已完成（2026-10-07 菜单“秒退”与点击透传：后端双击多发 Click + 菜单项按下即激活）
 
 用户反馈两句：「菜单按钮点击秒退」「感觉是点击事件透到下方了」。两句都是**真实现象**，
-且各自对应一个独立缺陷——在真窗口（`--control-port`，backend=win32）上逐事件复现后定位。
+且各自对应一个独立缺陷——在真窗口（`--st-control-port`，backend=win32）上逐事件复现后定位。
 
 ### ① 一次物理双击产生 3 个 `Click`（后端账算错）
 
@@ -5451,8 +5452,8 @@ mixed_bar = &row(c, {.id = "mixed"}, [...]);   // ← 第二个会 set_content()
 ### 缺陷：编辑器字号与主题脱钩（框架层）
 
 `CodeEditor::apply_theme` 把字号**硬写成绝对像素**（`style_.font_size = 13.0f`），
-而主题才是缩放的真值源（`--ui-font-scale` → `Metrics::scale_fonts`）。实测：
-`--ui-font-scale 1.5` 时 UI 文字 15→22.5，**编辑器恒为 13.5**（普通 `Text` 走
+而主题才是缩放的真值源（`--st-ui-font-scale` → `Metrics::scale_fonts`）。实测：
+`--st-ui-font-scale 1.5` 时 UI 文字 15→22.5，**编辑器恒为 13.5**（普通 `Text` 走
 `theme.metrics().font_base`，所以只有它不动）。
 
 改法（对齐 `Text` 的既有模式，而不是另立一套）：
@@ -5487,7 +5488,7 @@ mixed_bar = &row(c, {.id = "mixed"}, [...]);   // ← 第二个会 set_content()
   失败信息直指“未跟随主题缩放”；
 - `st test` **762 全绿**（+6）/ `st lint` 0 违规 / mingw 交叉编译通过 /
   gbcode E2E 18 组与 gallery E2E、editor smoke 全通过；
-- 实测：`--ui-font-scale 1.5` 时编辑器 13.5→**25.875**（与 UI 文字同步）；
+- 实测：`--st-ui-font-scale 1.5` 时编辑器 13.5→**25.875**（与 UI 文字同步）；
   控制通道改 `font_scale=1.0` 后实际字号 17.25→15，**重组后仍保持**；
   截图核验字号已明显变大。
 
@@ -5895,6 +5896,69 @@ gbcode + gallery E2E 全通过 / 截图核验已换体（暗色与亮色两侧�
 > **下次再动这个参数前须先问**：能否做成“只影响代码编辑器”的窄口径（按 `FontRole` 分档），
 > 而不是改全局默认值；且验收必须以**真窗口目视**为主、`mid/solid` 只作辅证。
 
+> ⚠ **2026-12-02 又试了一次（只改亮色、暗色不动），**结果是负优化，已回滚**。
+> 这次的关键发现是 **DPI 口径**：
+>
+> | DPI | 窄核相对默认核的像素差异 | 结论 |
+> |---|---|---|
+> | 1.5x | 1.44% | 差异被摊薄到几乎看不见 |
+> | **1x** | 1.99% | 子像素真正生效 |
+>
+> 1x（真实使用场景）下拿卡片副标题整行量，底色/墨色**就地采样**：
+>
+> | 档位 | 彩边均值 | 彩边 P90 | 实心 | 过渡 | mid/solid |
+> |---|---|---|---|---|---|
+> | `{8,77,86,77,8}` | **25.3** | **52** | **1115** | 1547 | **1.387** |
+> | `{0,51,205,51,0}` | 38.2 | 78 | 1044 | 1508 | 1.444 |
+>
+> 即窄核在 1x 下：彩边 **+51%**，而**实心像素反而更少、过渡带更宽（更糊）**。
+> 1.5x 下量出的“改善”在真实 DPI 上是**反的**。
+>
+> **方法教训（所以记在这里而不只是提交说明）**：这两次都栽在同一处——
+> `mid/solid` 在**高 DPI 下几乎不随滤波核变化**（笔画本身已占 4~6 物理像素），
+> 拿那个口径下的小幅改善去动默认值，必然错。**量尺的 DPI 必须与用户实际使用的一致**。
+>
+> **1x 下 contrast 在指标上确实能推高实心，但它不成立**（2026-12-02 用户实测否决）：
+> 实心 1115→1404（+26%）看着是好事，代价却是**字怀（字内空白）被填**——
+> 笔画密集的小字（如“阴影图空间压缩”）聚成一团黑，用户判为“太糊、一大坨墨”。
+> **教训：聚合指标会把形态问题掩盖掉。**“实心像素变多”与“糊成一坨”在同一个数字上
+> 是同一个方向；当次的墨覆盖只从 19.6% 涨到 19.9%，我据此排除了“糊成一片”，
+> 而那个推理是错的——墨覆盖量不出“内部结构是否还在”。
+> 真正该量的是**字怀保留率**，而且必须在 **gbcode 真窗口**上验（gallery 的卡片副标题
+> 是稀疏短句，恰好避开了最脆弱的情况）。
+
+### 产品优先级：**低 DPI 优先**（2026-12-02 用户定调）
+
+用户明确要求：**优先优化低 DPI，高 DPI 天生就更好**（物理像素多，笔画本身占 4~6px，
+子像素分配差异被摊薄）。后果：
+
+- 所有文字观感改动必须**在 1x 下量、在 1x 下验收**。1.5x/2x 下量出的“改善”不可作依据
+  （上文窄核两次翻车都死在这里）。**但仅“在 1x 量”不够**——还要在真实应用的真实字串上验。
+- **低 DPI 的真正短板是“物理字号小时笔画占比低 → 字发虚”**，这是对的；
+  但**已知的两种“修正”手段都试过、都失败**：
+  ① 对比度 S 曲线（`set_coverage_contrast_strength`）——指标好看，实际填死字怀（见上）；
+  ② `WeightCurve` 按物理字号映射（其亮色表演就是①的包装）——同样问题。
+  两条路径的**共同缺陷**：都是在覆盖率空间把中间调往上推，而“推中间调”
+  对“笔画边缘发虚”和“字怀被填”是**同一个动作**。
+
+**如果要做下去，前提有两条（否则必然重蹈覆辙）**：
+
+1. **先建“字怀保留率”度量**：比如对每个字形统计“笔画内部的近满黑封闭区域数”，
+   或在密集字（阴影图压缩）上量“内部空白像素占比”，改动前后对比。
+2. **S 曲线如果要用于亚像素路径，必须保住三通道相对差**（不得在通道独立施加后放大彩边）。
+
+**已验证的 1x 亮色扫描数据**（卡片副标题整行，仅供下次开局参考，不是推荐值）：
+
+| 档位 | Σ墨 | 实心 | 过渡 | mid/solid |
+|---|---|---|---|---|
+| 默认（类γ1.6 + c1.0） | 1995 | 1115 | 1547 | 1.387 |
+| γ1.4 + c1.0 | 1866 | 1139 | 1512 | 1.327 |
+| γ1.4 + c2.0 | 1971 | **1451** | **1216** | **0.838** |← 指标最好，实际最糟
+| γ1.8 + c2.0 | 1873 | 1198 | 1450 | 1.210 |
+| γ2.0 + c2.0 | 1824 | 1134 | 1502 | 1.325 |
+
+**γ 与 contrast 反向作用**：提 γ（减墨）会抵消对比度的实心增长。两者必须成对调。
+
 ### ✅ 已做：字形类**分档**（数字 0.92 / 字母 0.98 / 汉字 0.93）
 
 **用户要求**：「已经对好了的不要动，细化分档」。据此**不改全局 γ、不动字母与汉字**，
@@ -6201,7 +6265,7 @@ hint 参与拟合，多数只有 1 条。排查确认**不是实现问题**：
   代价是**锐度轴会偏软**（拟合关的 4.241 略高于浏览器 4.099，差 3.5%）；
 - **按字号分段**（小字号拟合、大字号关）：**已量化**（见上表）：
   小字号保住墨量收益、大字号不再付离散代价；代价是 11~13px 的离散仍偏高 +0.012~0.022。
-  **机制已实现、默认不启用**（`--text-fit-max-size`，缺省 0 = 不限）。
+  **机制已实现、默认不启用**（`--st-text-fit-max-size`，缺省 0 = 不限）。
 
 **状态**：未改任何默认值；候选配置可由探针参数复现
 （`--nofit --digit-gamma=0.85 --letter-gamma=0.85 --han-gamma=0.88`）。
@@ -6507,7 +6571,7 @@ SVG 图元 17 例 16/17→**17/17**。
 **为何仍未关：本机复现不出来**。上述三档全部 MATCH，说明用户的触发路径与这台机器
 不同（屏幕尺寸/DPI 组合/多显示器/窗口状态）。**下一步必须先拿到**：
 
-- 用户侧的真实输出：`gbcode.exe --log-level debug` 的日志（尤其
+- 用户侧的真实输出：`gbcode.exe --st-log-level debug` 的日志（尤其
   `win32 窗口已创建（逻辑 … 缩放 … 物理 …）` 与 `画布与客户区不一致` 两条）——
   它们会直接告出哪两个尺寸在打架；
 - 或者一张**未压缩**截图（当前附件被压缩到 1280×800，边界测量精度不够）。
@@ -6789,17 +6853,17 @@ clangd 已装环境，对 gbcode 逐功能实测。下面每条都附「现象 �
   **退出码**也打出来（现在只打了一个常为空的 `error().message`），
   并把「分片启动失败/异常退出」计入总失败数（现在只打印，不影响退出码的语义说明）。
 
-- [x] **`--scale` / `--frames` 传非数字时进程直接崩（未捕获异常）**（2026-10-13 修）
+- [x] **`--st-scale` / `--st-frames` 传非数字时进程直接崩（未捕获异常）**（2026-10-13 修）
   **修复**：stod/stoi 全部换带校验解析（含尾部垃圾如 `1.5x`），非法值与未知参数同路径
-  （报错+exit 2）；`--scale` 夹 [0.1,10]；`--control-port` 范围校验；run_app 里两处
-  裸 stod（--editor-font-scale/--editor-line-spacing）同修。实测：`--scale abc` → exit 2。
+  （报错+exit 2）；`--st-scale` 夹 [0.1,10]；`--st-control-port` 范围校验；run_app 里两处
+  裸 stod（--editor-font-scale/--editor-line-spacing）同修。实测：`--st-scale abc` → exit 2。
 
-  **现象**：`gbcode --headless --scale abc --frames 3` →
+  **现象**：`gbcode --st-headless --st-scale abc --st-frames 3` →
   `terminate called after throwing an instance of 'std::invalid_argument' what(): stod`，
-  退出码 `0xC0000409`（`--frames abc` 同理，`what(): stoi`）。
-  而 `--bogus-flag` 走的是**正常路径**（退出 2 + 提示「未知参数…（用 --help 看可用项）」）。
+  退出码 `0xC0000409`（`--st-frames abc` 同理，`what(): stoi`）。
+  而 `--bogus-flag` 走的是**正常路径**（退出 2 + 提示「未知参数…（用 --st-help 看可用项）」）。
   **方向**：common options 解析里把 `stod`/`stoi` 包上校验，非法值走与未知参数
-  同一条路径（报错 + 退出 2）；顺带把 `--scale 0` / `--scale -2` 夹取到一个合法区间。
+  同一条路径（报错 + 退出 2）；顺带把 `--st-scale 0` / `--st-scale -2` 夹取到一个合法区间。
 
 - [ ] **粗体文本按常规面量宽（修 `bold` 缓存键后拓出来的）**
   **现象**：`TextPort::measure_width` 的接口面**没有 `bold`**，所以布局（`Text::measure`）
@@ -6965,7 +7029,7 @@ clangd 已装环境，对 gbcode 逐功能实测。下面每条都附「现象 �
   实测（`tools/stem_phase_probe.cpp`，同一把尺子）：中文糊笔画 90.9% → **21.8%**、
   锐笔画 0% → **54.7%**（auto-hinter 基准的 2.8 倍）；拉丁 87.3% → 44.0%；
   中间调占比 71.1% → 49.5%；聚合墨量变化 −0.3%~+2.5%。
-  **字宽与位图网格逐字段不变**（测试钉死）。开关 `--text-fit auto|off|light|normal`，
+  **字宽与位图网格逐字段不变**（测试钉死）。开关 `--st-text-fit auto|off|light|normal`，
   默认 **`normal`（所有场景；内置通道与桌面同源）**；协议 `metrics.text_fit` 可查。
 - [x] **网格拟合在 DPI 缩放下的三处修正** —— 2026-10-02（用户反馈「字体渲染远不如浏览器」）
   抓手是用户指定的两条：**轮廓连续性**与**宽度一致性**（量尺 = 覆盖率矩阵 + 笔画横截面）。
@@ -7380,7 +7444,7 @@ clangd 已装环境，对 gbcode 逐功能实测。下面每条都附「现象 �
   菜单/对话框改走它（此前五处各拄一份「画阴影 + 填底」）。
 - **主题自定义**：新 `st/ui/theme_io.hpp`（稀疏覆盖 JSON）+ 令牌名表
   （`palette_token_names` / `metric_token_names`，成员指针表保证名与取址不漂移）
-  + `--theme-file` / `ST_THEME_FILE` + 控制通道 `theme` 的 `set` / `tokens` 分支。
+  + `--st-theme-file` / `ST_THEME_FILE` + 控制通道 `theme` 的 `set` / `tokens` 分支。
 
 ### 三层来源与两个**实测踩到的**合成缺陷
 
@@ -7406,7 +7470,7 @@ clangd 已装环境，对 gbcode 逐功能实测。下面每条都附「现象 �
   ② alpha 小数那一条的回退文本**编译不过**（注释掉了唯一使用 `is_fraction` 的语句
   → `-Werror` 报未使用），于是测试跑的是旧二进制、假绿。
   两条都已修（阀值提到 1.08；回退文本改成 `*= 1.0` 仍能编过），现 7/7 全红。
-- `tools/theme_file_e2e.py`：真进程验 `--theme-file` 与 `ST_THEME_FILE` 两条装载路径；
+- `tools/theme_file_e2e.py`：真进程验 `--st-theme-file` 与 `ST_THEME_FILE` 两条装载路径；
 - `st test` 794 继 1 继（唯一红的是**既有环境问题**：`font_default_text_uses_one_family_for_latin_and_han`，
   fontconfig 下拉丁/汉字落到不同 face，与本轮零关联，改动前就红）；
 - `st lint` 0 违反 / `check_docs.py` OK / mingw 交叉编译通过。
@@ -8308,7 +8372,7 @@ A-1/A-2 两条线索**扫完无缺陷**。有价值的部分不是"又找到几�
 
 ### 两类「结构性缺陷」的主动排查：输入方向 + 缺省值即歧义值 —— 2026-10-14
 
-上一轮修的两处（滚轮方向、`--renderer auto`）都是**测试永远抓不到、只能靠人发现**的类型，
+上一轮修的两处（滚轮方向、`--st-renderer auto`）都是**测试永远抓不到、只能靠人发现**的类型，
 所以这一轮按同一思路**主动把两类扫完**。
 
 #### A 类：输入方向/符号语义
@@ -8382,7 +8446,7 @@ impl_->capture_dirs = options.capture_dirs.empty() ? options.default_capture_dir
 | `port` | `0` | ✅ 文档化（`0` = 内核分配，不是可绑定的端口） |
 | `log_level` / `profile` | `"info"` / `"debug"` | ✅ 枚举缺省，不存在“未指定”态 |
 
-### 两个用户报的缺陷：滚轮方向反了 + `--renderer auto` 被静默吞掉 —— 2026-10-14
+### 两个用户报的缺陷：滚轮方向反了 + `--st-renderer auto` 被静默吞掉 —— 2026-10-14
 
 #### ① 文件选择器滚轮方向反了（**同类共三处**）
 
@@ -8418,16 +8482,16 @@ FileDialog 写的是 `+=`，等于把方向整个反过来。**排查后发现�
 `completion_popup_wheel_scrolls_downward_on_negative_delta`。
 已反证：把方向改回 `+`，两条都立刻红。
 
-#### ② 显式 `--renderer auto` 在 headless 下被静默吞掉
+#### ② 显式 `--st-renderer auto` 在 headless 下被静默吞掉
 
 **三方矛盾**：`backend.cpp` 的注释（204 行）与 note 文案（214 行）都承诺
 “显式 `auto` 照旧探测”，而代码（206 行）把空串与 `auto` **一起**改写为 `software`。
 
 根因：`AppOptions::renderer` 的声明缺省**本就是 `auto`**（`app.hpp:116`），
-CLI 只在传了 `--renderer` 时赋值——于是「没传」与「显式传 `auto`」
+CLI 只在传了 `--st-renderer` 时赋值——于是「没传」与「显式传 `auto`」
 **在字符串上完全不可区分**，那个判据根本无法兑现承诺。
 
-后果不是“少了点功能”，而是**量错了机器**：`--renderer auto` 的无头 GPU 基准
+后果不是“少了点功能”，而是**量错了机器**：`--st-renderer auto` 的无头 GPU 基准
 静默跑在软件路径上（实测 1.44 ms → 11.49 ms），差点被当成 8.8 倍性能回归。
 
 修法：`AppOptions::renderer` 的缺省改为**空串**（= 未指定），于是三态可区分：
@@ -8787,7 +8851,7 @@ release 档**，文档还记着它在本容器余量踩线 0.66 倍 < 下限 1.3
 ### 文字渲染：覆盖率 gamma 预校正 —— 2026-10-04（设施保留、**默认已关**，含一次被驳回的过度优化）
 
 - [x] **设施（映射/开关/缓存键/可观测/回归）已建**：`α' = 1 − (1−α)^(1/γ)`、
-  `--text-gamma auto|off|<数>`、`ST_TEXT_GAMMA`、协议 `metrics.text_gamma`、启动日志；
+  `--st-text-gamma auto|off|<数>`、`ST_TEXT_GAMMA`、协议 `metrics.text_gamma`、启动日志；
   亚像素下三通道乘**同一标量**（逐 channel 会破坏“三通道是同一几何覆盖率的三种采样”）；
   先 gamma 后滤波（滤波是“把墨在相邻子像素摊开”的物理过程）。
   `tests/text_coverage_gamma_test.cpp` **5 条**，含**默认值必须为 1.0** 的护栏。
@@ -8823,7 +8887,7 @@ release 档**，文档还记着它在本容器余量踩线 0.66 倍 < 下限 1.3
   + **两遍混合**（`ZERO/INV_SRC_COLOR` 逐通道衰减目标，`ONE/ONE` 加性加回源项）；
   `Capabilities::lcd_text` 如实上报；顺带把「管线建不起来」变成显式失败
   （`capabilities()`/`create_canvas()` 挡住着色器编译失败与混合状态创建失败）。
-- [x] **开关与可观测**：`--text-lcd auto|on|off`（三个示例 + 通用命令行都接）、`ST_TEXT_LCD`、
+- [x] **开关与可观测**：`--st-text-lcd auto|on|off`（三个示例 + 通用命令行都接）、`ST_TEXT_LCD`、
   启动日志一行、协议 `metrics.text_renderer`；默认 **亚像素（所有场景；内置通道与桌面同源）**。
 - [x] **验证**：新增 `tests/text_subpixel_test.cpp`（6 用例：网格重合 / 墨量守恒 / 亮度 profile 守恒 /
   彩边只在边缘 / 滤波取舍 / 缓存不混用）+ `gpu_parity` 的亚像素对比用例（Windows 侧真跑）；
@@ -9161,7 +9225,7 @@ X11 与 Wayland 两个后端已落地（去装饰建窗、送帧、输入、窗�
 
 - [ ] **建木（jianmu）在真窗口下只跑 1 帧就退出**（2026-11-29 发现，Linux 适配轮）。
   X11 与 Wayland 都是「建木退出：1 帧」，无头下是 4 帧——三个后端都远达不到
-  `--ms 12000` 应有的帧数。Wayland 协议层已确认干净（`configure(0,0)` → 尺寸锁定 →
+  `--st-ms 12000` 应有的帧数。Wayland 协议层已确认干净（`configure(0,0)` → 尺寸锁定 →
   `set_size` 到工作区 92% → 释放锁定，全程无 close 事件），所以**不是 Wayland 适配缺陷**；
   落点在建木自己的 `while (!app.quit_requested())` + `app.pace_loop(frame_start)` 循环。
   **为什么本轮不做**：它属于「三维演示台的应用层帧驱动」，与本轮 Linux 适配（协议/尺寸语义/
@@ -9194,7 +9258,7 @@ X11 与 Wayland 两个后端已落地（去装饰建窗、送帧、输入、窗�
   2. 切档改变缓冲尺寸后必须**触发一次重绘**，否则画布被 `clear()` 成透明、
      窗口一片黑（帧计数照常增长，极具迷惑性）；
   3. `logical_width_exact_` 这类成员**不要给“合理默认值”**（原来是 1280×720），
-     它会静默盖掉应用的 `--width/--height`（实测请求 800 得到 1280）。
+     它会静默盖掉应用的 `--st-width/--st-height`（实测请求 800 得到 1280）。
 
   **Wayland 特有的难点**：Win32 用 `SetWindowPos` 直接改客户区像素数；Wayland
   只能通过 `set_min_size`/`set_max_size` 请求合成器给新尺寸，而 GNOME 在窗口

@@ -15,7 +15,7 @@
 /// | 维度 | 统一后 |
 /// |---|---|
 /// | 入口 | `run(spec, args)` 返回结论，由 {@ref st::probe::main_of} 转成退出码 |
-/// | 参数 | {@ref st::probe::options}——具名取值 + 越界安全；自动支持 `--help` / `--json` |
+/// | 参数 | {@ref st::probe::options}——具名取值 + 越界安全；自动支持 `--st-help` / `--json` |
 /// | 结论 | {@ref st::probe::verdict}：`ok` / `fail` / `skip`（含原因） |
 /// | 退出码 | `ok`=0 / `fail`=1 / `skip`=77 / 参数错=2（与 `sysexits` 惯例相容） |
 /// | 输出 | 文本走 `st::print`；`--json` 时由外壳追加一行结构化结论 |
@@ -67,12 +67,12 @@ struct check {
   std::string detail{};   ///< 实测值/偏差的文字说明（人读，也是 `--json` 的载荷）
 };
 
-/// 探针自述：标题、判据一句话、可选参数说明。`--help` 直接由它生成。
+/// 探针自述：标题、判据一句话、可选参数说明。`--st-help` 直接由它生成。
 struct spec {
   std::string_view title{};           ///< 一句话说明这是什么量规
   std::string_view criterion{};       ///< 「合格」的判据（一句话；没有确定判据的基准探针写空）
   std::string_view usage_args{};      ///< 额外位置参数说明，如 `"[font_size]"`
-  std::span<const std::string_view> flags{};  ///< 探针自己认的选项（`--foo`），供 `--help` 列出
+  std::span<const std::string_view> flags{};  ///< 探针自己认的选项（`--foo`），供 `--st-help` 列出
 };
 
 /// 解析后的命令行。
@@ -96,7 +96,7 @@ class options {
     return out;
   }
 
-  /// 是否给了某选项。`--json` / `--help` 由外壳消费，探针一般不必自己判。
+  /// 是否给了某选项。`--json` / `--st-help` 由外壳消费，探针一般不必自己判。
   [[nodiscard]] auto has(std::string_view flag) const -> bool {
     for (const auto& f : flags_) {
       if (f == flag) return true;
@@ -129,7 +129,7 @@ class options {
 
   [[nodiscard]] auto positional_count() const -> std::size_t { return positional_.size(); }
   [[nodiscard]] auto wants_json() const -> bool { return has("--json"); }
-  [[nodiscard]] auto wants_help() const -> bool { return has("--help") || has("-h"); }
+  [[nodiscard]] auto wants_help() const -> bool { return has("--st-help") || has("-h"); }
 
  private:
   std::vector<std::string_view> positional_{};
@@ -230,16 +230,16 @@ inline constexpr int exit_skip = 77;
   return out;
 }
 
-/// 打印 `--help`（由 `spec` 生成，取代 54 份手写用法段落）。
+/// 打印 `--st-help`（由 `spec` 生成，取代 54 份手写用法段落）。
 inline void print_help(std::string_view program, const spec& s) {
   st::log::out("{}\n", s.title);
   if (!s.criterion.empty()) st::log::out("\n判据：{}\n", s.criterion);
-  st::log::out("\n用法：{} {} [--json] [--help]\n", program, s.usage_args);
+  st::log::out("\n用法：{} {} [--json] [--st-help]\n", program, s.usage_args);
   if (!s.flags.empty()) {
     st::log::out("选项：\n");
     for (const auto f : s.flags) st::log::out("  {}\n", f);
   }
-  st::log::out("  通用：--json 追加一行结构化结论；--help 显示本说明\n");
+  st::log::out("  通用：--json 追加一行结构化结论；--st-help 显示本说明\n");
   st::log::out("\n退出码：0 合格 / 1 不合格 / 77 条件不具备（跳过，不冒充通过）/ 2 参数错\n");
 }
 
@@ -262,7 +262,7 @@ inline void print_help(std::string_view program, const spec& s) {
   return exit_code_of(r.state);
 }
 
-/// 处理 `--help` 的便捷入口：给了 `--help` 就打印说明并返回 `true`（调用方随即返回 0）。
+/// 处理 `--st-help` 的便捷入口：给了 `--st-help` 就打印说明并返回 `true`（调用方随即返回 0）。
 [[nodiscard]] inline auto help_requested(std::string_view program, const spec& s, const options& opts) -> bool {
   if (!opts.wants_help()) return false;
   print_help(program, s);

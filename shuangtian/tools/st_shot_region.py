@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """按区域抓高清截图（DPI 2x）供细节核验：预览区 / 工具栏 / 源码视图 / 大纲。
 
-用法: python3 st_shot_region.py <app> '<JSON 区域表>' [--profile dev] [--theme dark] [--language cpp]
+用法: python3 st_shot_region.py <app> '<JSON 区域表>' [--profile dev] [--st-theme dark] [--language cpp]
       python3 st_shot_region.py gbcode '{"full":null,"editor":{"x":0,"y":60,"width":700,"height":500}}'
 """
 import json
@@ -27,7 +27,7 @@ extra_args = sys.argv[3:]
 for index, arg in enumerate(extra_args):
     if arg == "--profile" and index + 1 < len(extra_args):
         profile = extra_args[index + 1]
-    if arg == "--theme" and index + 1 < len(extra_args):
+    if arg == "--st-theme" and index + 1 < len(extra_args):
         theme = extra_args[index + 1]
     if arg == "--language" and index + 1 < len(extra_args):
         language = extra_args[index + 1]
@@ -43,10 +43,10 @@ if os.path.exists(ctl):
     os.remove(ctl)
 log_path = f"{SHOTS}/hi-{tag}.log"
 log = open(log_path, "wb")
-command = [f"{ROOT}/build/{profile}/bin/{app}", "--headless", "--control-port", "0",
-           "--control-file", ctl, "--shots", SHOTS]
+command = [f"{ROOT}/build/{profile}/bin/{app}", "--st-headless", "--st-control-port", "0",
+           "--st-control-file", ctl, "--st-shots", SHOTS]
 if theme:
-    command += ["--theme", theme]
+    command += ["--st-theme", theme]
 if language:
     command += ["--language", language]
 process = subprocess.Popen(command, stdout=log, stderr=log, stdin=subprocess.DEVNULL,

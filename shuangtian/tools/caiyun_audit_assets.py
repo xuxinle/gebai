@@ -30,7 +30,7 @@ def run_one(script: str, outdir: str, frames: int = 0) -> dict:
     """渲一个脚本并返回量化结果。"""
     os.makedirs(outdir, exist_ok=True)
     mp4 = os.path.join(outdir, "film.mp4")
-    cmd = [EXE, "--headless", "--strict", "--script", script,
+    cmd = [EXE, "--st-headless", "--strict", "--script", script,
            "--render", mp4, "--keep-frames", "--render-frames", str(frames)]
     proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
                           errors="replace", timeout=900)
@@ -69,7 +69,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True, help="产物目录（放会话目录，不进仓）")
     ap.add_argument("--only", default="", help="只测名字含该子串的")
-    ap.add_argument("--frames", type=int, default=0, help="只渲前 N 帧（0=全片）")
+    ap.add_argument("--st-frames", type=int, default=0, help="只渲前 N 帧（0=全片）")
     args = ap.parse_args()
 
     if not os.path.exists(EXE):

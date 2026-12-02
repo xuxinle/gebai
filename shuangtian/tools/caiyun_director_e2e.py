@@ -119,7 +119,7 @@ def start(binary, shots):
     except FileNotFoundError:
         pass
     log = open(os.path.join(shots, "caiyun-director.log"), "wb")
-    argv = [binary, "--headless", "--control-port", "0", "--control-file", ctl, "--shots", shots]
+    argv = [binary, "--st-headless", "--st-control-port", "0", "--st-control-file", ctl, "--st-shots", shots]
     process = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT)
     for _ in range(200):
         if os.path.exists(ctl):

@@ -622,7 +622,7 @@ class CeFu {
 };
 
 
-/// 解析参数（--headless / --ui / --db / --seed / --control-port / --shots）。
+/// 解析参数（--st-headless / --ui / --db / --seed / --st-control-port / --st-shots）。
 struct Options {
   bool headless{false};
   std::string ui_dir{"ui"};
@@ -632,7 +632,7 @@ struct Options {
   /// 控制通道把「端口 + 握手 token」写到这个文件（自动化靠它连上来）。
   ///
   /// **漏了它的后果是「自动化永远连不上」**：token 是每进程随机生成的，只印在日志里，
-  /// 调用方拿不到就没法握手（实测踩过：--control-file 没接，e2e 一直报 token 校验失败）。
+  /// 调用方拿不到就没法握手（实测踩过：--st-control-file 没接，e2e 一直报 token 校验失败）。
   std::string control_file{};
   std::string shots{};
   /// 渲染器：auto（按实测帧耗时选）/ gpu / software。空 = 框架默认。
@@ -647,7 +647,7 @@ auto parse_options(int argc, char** argv) -> Options {
   Options o;
   for (int i = 1; i < argc; ++i) {
     const std::string_view flag(argv[i]);
-    if (flag == "--headless") {
+    if (flag == "--st-headless") {
       o.headless = true;
     } else if (flag == "--ui" && i + 1 < argc) {
       o.ui_dir = argv[++i];
@@ -655,13 +655,13 @@ auto parse_options(int argc, char** argv) -> Options {
       o.db_path = argv[++i];
     } else if (flag == "--seed" && i + 1 < argc) {
       o.seed_path = argv[++i];
-    } else if (flag == "--control-port" && i + 1 < argc) {
+    } else if (flag == "--st-control-port" && i + 1 < argc) {
       o.control_port = std::atoi(argv[++i]);
-    } else if (flag == "--control-file" && i + 1 < argc) {
+    } else if (flag == "--st-control-file" && i + 1 < argc) {
       o.control_file = argv[++i];
-    } else if (flag == "--renderer" && i + 1 < argc) {
+    } else if (flag == "--st-renderer" && i + 1 < argc) {
       o.renderer = argv[++i];
-    } else if (flag == "--shots" && i + 1 < argc) {
+    } else if (flag == "--st-shots" && i + 1 < argc) {
       o.shots = argv[++i];
     }
   }

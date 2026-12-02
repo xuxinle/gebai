@@ -135,8 +135,8 @@ def start(workspace):
     ctl.unlink(missing_ok=True)
     handle = open(shots / "gbcode-terminal.log", "wb")
     proc = subprocess.Popen(
-        [str(BIN), "--headless", "--control-port", "0", "--control-file", str(ctl),
-         "--shots", str(shots), "--tool-root", str(ROOT), "--workspace", str(workspace)],
+        [str(BIN), "--st-headless", "--st-control-port", "0", "--st-control-file", str(ctl),
+         "--st-shots", str(shots), "--tool-root", str(ROOT), "--workspace", str(workspace)],
         stdout=handle, stderr=subprocess.STDOUT)
     for _ in range(160):
         if ctl.exists():

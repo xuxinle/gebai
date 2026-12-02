@@ -202,7 +202,7 @@ shuangtian_batch({ actions: [
 - 第二个工程构建会**命中共享对象缓存**（`~/.shuangtian/cache/objects`），框架源不重编：
   别把「4 秒构建完」误判为「没编」。
 - 工程能否被驱动，取决于它是否解析通用命令行——模板已包含 `st::app::parse_common_options`；
-  自己写入口时**务必解析** `--control-port`/`--control-file`，否则控制通道无从连接。
+     自己写入口时**务必解析** `--st-control-port`/`--st-control-file`，否则控制通道无从连接。
 - 写动态数据界面（列表/表格/标签页）时，每项给**业务 key**（`set_key` 或 `List::sync_items`），
   刷新用 sync 而**不是** `clear_items` + 逐个 `add_item`——否则元素 id 随索引漂移，
   「刷新后按 id 操作到别的数据」这类错很难查（id 形如 `tasks/ListItem@task-42`，与位置无关）。
@@ -249,7 +249,23 @@ shuangtian_batch({ actions: [
    （可用环境变量 `SHUANGTIAN_PROJECT` 或工具参数 `framework` 指定）。验证阶梯见 §5。
 6. **视觉核验是硬要求**：任何「改完界面」的结论都必须有 `capture` 截图支撑；截图是物理像素 PNG。
    **内置通道（无头）与桌面窗口默认同源**——文本形态（亚像素 + 网格拟合）与 DPI 默认两侧一致，
-   因此截图所见就是实际运行所见；显式传 `--text-lcd=off --text-fit=off` / `--scale` 才是对照/基准口径。
+   因此截图所见就是实际运行所见；显式传 `--st-text-lcd=off --st-text-fit=off` / `--st-scale 1` 才是对照/基准口径。
+   - **调文字观感前先读 `shuangtian/docs/TEXT_PARAMETERS.md`**（全参数总表）；不读会踩三条反直觉的关系：
+     ① **类 gamma 遮蔽全局 gamma**（优先级“字形类 > 曲线 > 字号二档 > 全局”）——
+        现已修为“显式给全局 γ 就把类 γ 清 0”。
+     ② **γ 与 contrast 反向作用**——提 γ（减墨）会抵消对比度带来的实心增长，必须成对调。
+     ③ **滤波核与 DPI 强相关**——`--st-text-lcd-taps` 在 1.5x 下几乎无影响、在 1x 下窄核反而
+        是负优化（彩边 +51%）。**用户要求：低 DPI 优先，高 DPI 天生更好**，量尺用 `--st-scale 1`。
+     ④ **“把字变实”不能靠推中间调**（沉痛教训）：`--st-text-contrast` 与按字号的
+        `WeightCurve` 都能把实心像素推高（+30%/ +74%），但它们在覆盖率空间推中间调，
+        而“推中间调”对“笔画边缘发虚”与“字怀（字内空白）被填”是同一个动作——
+        笔画密集的中文小字（如“阴影图空间压缩”）会聚成一团黑，用户判“太糊”。
+        亮色曲线表已撤除。要再做，**先建“字怀保留率”度量**，否则指标会告诉你“改善了”。
+   - **怀疑参数没生效就用 `ST_TEXT_DEBUG=1`**：它打印渲染器**实际生效值**（不是配置值），
+     比猜快得多。历史上踩过日志打局部变量而非渲染器值，导致“以为没生效”去改错地方。
+   - **文字观感的验收必须在真实应用的真实文字上做**：测试台的卡片副标题是稀疏短句，
+     恰好避开了最脆弱的情况（笔画密集的中文小字）。这轮用 gallery 对比图“看着还行”，
+     一到 gbcode 的“阴影图空间压缩”就现形。**先拉 gbcode 真窗口让人看**。
    - **像素级断言用 `capture_hash` / `visual_diff`**，不要只靠肉眼：前者判「变了没有」（快），
      后者与基线比对给出差异量（`visual_diff(path=基线, write_baseline=true)` 首次存基线；
      `tolerance` 吸收抗锯齿抖动，如 `tolerance=0.001`）。回归循环：改代码 → build → 重启 →
@@ -540,7 +556,7 @@ phone / computer / camera / car / plane / robot / man / woman（+ `gltf/CesiumMa
 另有 `figure.json`）。
 
 - 每个文件是**完整的独立场景**（自带 camera/lighting/objects），可直接跑、可直接当参照抄；
-- 预览：`caiyun --headless --preview-model <json> --out x.png`（裁云与镂月都认这个入口）；
+- 预览：`caiyun --st-headless --preview-model <json> --out x.png`（裁云与镂月都认这个入口）；
 - 自检：`st_api --check <json>`（**改完必跑**，能查出尺寸/嵌套/字段错）。
 
 ### 8.8 两条渲染腿必须同步（改三维代码时的硬约束）
