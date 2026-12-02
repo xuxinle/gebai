@@ -690,9 +690,18 @@ class TextRenderer {
   /// 而**字宽不变**（advance 不受影响）→ 现象就是“排版完好、字却变了样”。
   /// 返回 `nullptr` 表示该码点在字体栈里没有对应字形。
     /// `bold=true` 时**用真粗体字体面**（见 `FontStack::find_face(…, bold)`）。
-    [[nodiscard]] auto glyph_bitmap_of(char32_t codepoint, float pixel_size,
-                                       FontRole role = FontRole::Proportional,
-                                       int embolden_steps = 0, bool bold = false) const
+      [[nodiscard]] auto glyph_bitmap_of(char32_t codepoint, float pixel_size,
+                                     FontRole role = FontRole::Proportional,
+                                     int embolden_steps = 0, bool bold = false) const
+      -> std::shared_ptr<const GlyphBitmap>;
+
+  /// 同上，但指定**亚像素相位**（0~3，单位为 1/4 物理像素）。
+  /// 相位是同一字形的不同位图（见私有 `glyph_bitmap` 的说明），公开入口留给
+  /// 量尺与回归用例——绘制路径自己按笔位小数部分算相位，不经过这里。
+  [[nodiscard]] auto glyph_bitmap_of_phase(char32_t codepoint, float pixel_size, int subpixel_x,
+                                           int subpixel_y,
+                                           FontRole role = FontRole::Proportional,
+                                           int embolden_steps = 0, bool bold = false) const
       -> std::shared_ptr<const GlyphBitmap>;
 
   /// 彩色字形的一层（`COLR` v0 的层 + `CPAL` 颜色），带**已栅格化的覆盖率位图**。
@@ -717,12 +726,16 @@ class TextRenderer {
       -> std::vector<ColorGlyphLayer>;
 
  private:
-  /// 取字形覆盖率位图（按 face/字形/物理尺寸/超采样 缓存）。
+  /// 取字形覆盖率位图（按 face/字形/物理尺寸/超采样/**亚像素相位** 缓存）。
   /// 返回 `shared_ptr`：即使该条目随后被淘汰，调用方手里的位图依然有效
   /// （曾因缓存「插入后淘汰」并返回裸指针导致 use-after-free，见 text.cpp 注释）。
+  ///
+  /// `subpixel_x` / `subpixel_y` 是**已量化到 2 bit 的亚像素相位**（0~3，单位 1/4 物理像素），
+  /// 按 Skia 的 `SkPackedGlyphID` 语义：同一字形的 4 个相位是**各自独立缓存**的位图。
+  /// 不传时按 0 处理（整像素定位，与历史行为一致）。
   [[nodiscard]] auto glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel_size,
-                                  int embolden_steps,
-                                  GlyphClass glyph_class = GlyphClass::Default) const
+                                  int embolden_steps, GlyphClass glyph_class = GlyphClass::Default,
+                                  int subpixel_x = 0, int subpixel_y = 0) const
       -> std::shared_ptr<const GlyphBitmap>;
   /// 无缓存版整形（`shape_cached` 未命中时的计算体）。
   [[nodiscard]] auto shape_uncached(std::string_view utf8, float size, FontRole role,

@@ -64,24 +64,39 @@ Skia 用解析面积抗锯齿（`src/core/SkScan_AAAPath.cpp`，1579 行）：�
   “字形只能看到左半边”、文字内容错乱（1x 下 supersample=1，两者恰好重合，不暴露）。
 - 纵向的 `supersample` 个采样必须与横向同口径平均，否则垂直边缘会出现条纹。
 
-### 2. 2-bit 亚像素定位（**未做**）
+### 2. 2-bit 亚像素定位（**已做**，2026-12-02）
 
 Skia 的 `SkPackedGlyphID` 带 `kSubPixelPosLen = 2`，横纵各 4 档（0.25px 粒度），
-**同一字形的 4 个相位是分别缓存的位图**。霜天仍按整像素定位。
+**同一字形的 4 个相位是分别缓存的位图**。本实现按同一语义：
+`glyph_bitmap` 新增 `subpixel_x`/`subpixel_y`（0~3，进缓存键），
+相位以**轮廓平移**实现，绘制端按笔位小数部分量化、落点仍取整。
 
 不做的影响面（实测）：拉丁文平均 0.22~0.29px、最大 0.5px 的位置误差；
 整数字号的全角中文字进位恰好整数，**误差为 0**；非整数 DPI 下的中文 0.21~0.24px。
+实测 **95% 的字形落在非整数相位**（平均 0.22~0.34px 误差），收益确定，故已补上。
 
-要补的话是一个独立改动：缓存键加亚像素相位 + 位图横向 4 个相位变体
-（每条字形最多膨胀 4 倍）。
+三个实现上必须避开的坑（都是实测踩到的）：
 
-### 3. >48px 关闭亚像素 / 几何未知降级（**未做**）
+1. **位图网格不能随相位变**。网格取自**未平移**轮廓，平移只作用于栅格化。
+   否则 `floor(bounds)` 在相位 ≥ 3/4 时进位、位图宽高变 1 像素，
+   `dpi_text_rasterizes_at_physical_resolution` 的“逻辑包围盒跨 DPI 一致”
+   会直接变红（差 8 像素）。
+2. **有相位时必须关闭网格拟合**。拟合的职责是“把边缘吸到网格”，
+   相位恰恰是“把边缘放到非网格位置”——两者直接对冲。不互斥的话相位平移
+   会被拟合吸回去，位图逐字节相同（看起来像“相位没生效”，实则被抵消）。
+   与 Skia 的取向也一致：它没有网格拟合这一层。
+3. **Skia 分支要单独施加相位**。它用 `build_path(kSpp)` 重建轮廓、不走
+   `local_unfitted`，漏传就是相位对 skia-full 完全无效——而灰度分支却生效，
+   症状极难定位。相位在采样空间要乘 `kSpp · supersample`。
 
-Skia 在 `SkScalerContext.cpp:1241` 有两条降级：字号超过 `SK_MAX_SIZE_FOR_LCDTEXT`
-（48）时退回 A8，pixelGeometry 未知时也退回 A8 并从 LCD 生成。霜天没有这条闸。
+### 3. >48px 关闭亚像素（**已做**）/ 几何未知降级（**未做**）
 
-属于"策略"而非"算法"；`fir_pixel_to_a8` 已按 Skia 语义实现
-（含 `(r+g+b)/3` 后只查绿表），接上这条闸只是加判断条件。
+按 Skia 的 `SK_MAX_SIZE_FOR_LCDTEXT = 48`（`SkScalerContext.cpp:1156-1176`）
+在**物理字号**上设闸（`kMaxSizeForLcd`）。Skia 注释："Beyond this size, LCD doesn't
+appreciably improve quality, but it always cost more RAM and draws slower"。
+
+未做：pixelGeometry 未知时的 `kGenA8FromLCD` 降级——霜天没有等价的像素几何概念，
+而该降级的目的是应对未知子像素排列，在单一自绘后端下不适用。
 
 ### 4. 子像素强度收缩与墨量补偿（**不应用**）
 

@@ -268,8 +268,7 @@ ST_TEST(skia_full_supersample_does_not_compress) {
   }
 }
 
-/// ⑩ FIR 黄金值：钉住**取整方向**。
-///
+/// ⑩ FIR 黄金值：钉住**取整方向**。///
 /// 这一条是逆向验证逼出来的：上面那些"结构性"断言（通道数、单调性、端点）
 /// 在把 `acc / 0x100`（向下取整）改成四舍五入后**全部仍然通过**——
 /// 因为端点与饱和段恰好不受影响。所以必须直接钉住一个"商带小数"的具体字节。
@@ -311,4 +310,41 @@ ST_TEST(skia_full_lut_golden_values) {
   ST_CHECK(black[64] == 43);
   ST_CHECK(black[128] == 91);
   ST_CHECK(black[192] == 146);
+}
+
+/// ⑪ 亚像素相位必须真的改变位图，且进缓存键。
+///
+/// Skia 的 `SkPackedGlyphID` 把亚像素位置编进字形 ID，于是同一字形的 4 个相位
+/// 是**不同位图**。这条用例钉两件事：
+///   1. 不同相位产出不同覆盖率（否则相位没接进轮廓平移）；
+///   2. 不同相位的 cache_key 不同（否则会取到上一个相位的位图，
+///      症状是“某些字突然变糊/变锐”，且只在缓存淘汰时自愈）。
+ST_TEST(skia_full_subpixel_phase_changes_bitmap) {
+  FontFixture fixture;
+  if (!fixture.ok) return;
+
+  const auto probe = [&](int sx, int sy) {
+    TextRenderer renderer(*fixture.stack, 1.0f);
+    renderer.set_coverage_correct(TextRenderer::CoverageCorrect::SkiaCorrect);
+    // 用宽字形 `W`：平移 1/2 像素后覆盖率变化明显。用 `1` 这种窄字时，
+    // 位移落在一个笔画宽度内，覆盖率差异可能小于阈值而误判为“没生效”。
+    const auto bmp = renderer.glyph_bitmap_of_phase(U'W', 15.0f, sx, sy);
+    if (bmp == nullptr) return std::pair<std::vector<float>, std::uint64_t>{{}, 0};
+    return std::pair<std::vector<float>, std::uint64_t>{
+        std::vector<float>(bmp->coverage.begin(), bmp->coverage.end()), bmp->cache_key};
+  };
+
+  const auto [c0, k0] = probe(0, 0);
+  const auto [c2, k2] = probe(2, 0);
+  if (c0.empty() || c2.empty()) return;
+
+  // 相位不同 ⇒ 缓存键必须不同（否则会取到上一个相位的位图）
+  ST_CHECK(k0 != k2);
+  // 相位不同 ⇒ 位图内容必须不同（横向平移 1/2 像素）
+  ST_CHECK(c0.size() == c2.size());
+  float worst = 0.0f;
+  for (std::size_t i = 0; i < std::min(c0.size(), c2.size()); ++i) {
+    worst = std::max(worst, std::abs(c0[i] - c2[i]));
+  }
+  ST_CHECK(worst > 0.05f);
 }
