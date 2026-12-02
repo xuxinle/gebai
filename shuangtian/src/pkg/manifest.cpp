@@ -19,11 +19,12 @@ namespace st::pkg {
 namespace {
 
 /// 本层已识别的顶层字段（其余进 `extra_fields`，回写时保留）。
-inline constexpr std::array<std::string_view, 23> known_keys{
+inline constexpr std::array<std::string_view, 24> known_keys{
     "name",       "version",     "kind",        "modules",        "include_dirs",
     "sources",    "tests",       "flags",       "defines",        "system_libs",
     "targets",    "dependencies", "dependency_modules", "dependency_system",
-    "third_party_sources", "c_flags", "embed", "optional_embed", "toolchains", "framework",
+    "third_party_sources", "capability_sources", "c_flags", "embed", "optional_embed",
+    "toolchains", "framework",
     "shuangtian_pkg_format", "log", "cxx_standard"};
 
 [[nodiscard]] auto known_key(std::string_view key) -> bool {
@@ -237,6 +238,10 @@ auto Manifest::third_party_files() const -> Result<std::vector<std::string>> {
   return expand_patterns(directory, third_party_sources, "third_party_sources");
 }
 
+auto Manifest::capability_files() const -> Result<std::vector<std::string>> {
+  return expand_patterns(directory, capability_sources, "capability_sources");
+}
+
 auto Manifest::test_files() const -> Result<std::vector<std::string>> {
   return expand_patterns(directory, tests, "tests");
 }
@@ -273,6 +278,7 @@ auto Manifest::parse_json(const st::Json& json, std::string_view directory) -> R
   manifest.include_dirs = json_get_string_array(json, "include_dirs");
   manifest.sources = json_get_string_array(json, "sources");
   manifest.third_party_sources = json_get_string_array(json, "third_party_sources");
+  manifest.capability_sources = json_get_string_array(json, "capability_sources");
   manifest.c_flags = json_get_string_array(json, "c_flags");
   if (manifest.c_flags.empty()) manifest.c_flags = {"-std=gnu11"};
   manifest.tests = json_get_string_array(json, "tests");
@@ -456,6 +462,7 @@ auto Manifest::to_json() const -> st::Json {
   json["include_dirs"] = to_array(include_dirs);
   json["sources"] = to_array(sources);
   if (!third_party_sources.empty()) json["third_party_sources"] = to_array(third_party_sources);
+  if (!capability_sources.empty()) json["capability_sources"] = to_array(capability_sources);
   if (!c_flags.empty()) json["c_flags"] = to_array(c_flags);
   json["tests"] = to_array(tests);
   json["flags"] = to_array(flags);

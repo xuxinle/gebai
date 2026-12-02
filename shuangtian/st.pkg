@@ -82,6 +82,13 @@
     "third_party/sqlite/*.c",
     "third_party/micropython/py/*.c"
   ],
+  "capability_sources": [
+    "src/app/app.cpp",
+    "src/control/server.cpp",
+    "src/raster/three_runtime.cpp",
+    "src/text/text.cpp"
+  ],
+  "//capability_sources": "**能力敏感源**：这些翻译单元里存在 `#ifdef ST_NO_*`，它们的行为随目标的能力宏变化，因此不能进「全应用共享」的框架基库（见 pkg/framework_library.hpp）。\n\n为什么要单独列：ST_NO_WEBVIEW / ST_NO_SCRIPT / ST_NO_THREE / ST_NO_EMBEDDED_MONO / ST_NO_EMBEDDED_UI_FONT 五个宏是**逐目标**的（由构建器从目标源反推）。若把这四个文件也编进共享基库，不用浏览器的应用拿到的 app.cpp 里仍然带着 WebView2 宿主（191 KB 裁不掉）；反过来更糟——用浏览器的应用可能拿到裁掉的那份，功能静默消失。\n\n于是分组：基库（base.a）= 全部其余框架源 + 第三方（与宏无关，所有应用共享一份）；能力库（cap-<组合>.a）= 这几个文件，按宏组合各编一套。典型应用每次付 4 个文件的编译（约 8~12s），而不再是 388 个。\n\n⚠ 漏登记一个带 ST_NO_* 的文件 → 它进了基库 → 该宏在该文件上**静默失效**（功能可能丢失）。因此构建器会扫一遍框架源，发现未登记的 ST_NO_* 用法就告警（见 verify_capability_sources）；探针/测试不在此列。",
   "c_flags": [
     "-std=gnu11",
     "-include",

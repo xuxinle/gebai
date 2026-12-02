@@ -422,6 +422,10 @@ auto command_rebuild(const Arguments& arguments) -> int {
   // 默认会顺带刷新过期的测试二进制（只构建、不运行）；`--no-tests` 关掉它。
   // 理由见 `BuildOptions::no_tests`：拿旧测试二进制做结论是 AI 迭代链上最贵的失误。
   options.no_tests = arguments.has("no-tests");
+  // 框架库预构建默认**开**（`--no-framework-lib` 关）：把霜天框架源编成共享归档，
+  // 独立应用只编自己的源（实测 388 个框架单元不再逐工程重编）。
+  // 详见 `BuildOptions::no_framework_library` 与 `src/pkg/build.cpp` 的 `FrameworkLibrary` 长注释。
+  options.no_framework_library = arguments.has("no-framework-lib");
   return options;
 }
 
@@ -1086,6 +1090,43 @@ auto command_doctor(const Arguments& arguments) -> int {
   for (const auto& font : fonts) st::log::out("      - {}\n", font);
   const std::string cache = st::fs::join(st::fs::home_dir(), ".shuangtian/cache");
   st::log::out("  依赖缓存        : {}{}\n", cache, st::fs::is_directory(cache) ? "" : "（尚未创建）");
+  // ## 框架库状态（`build/<档位>/fwlib/`）
+  //
+  // 为何在 doctor 里看：它是“框架只编一次”的落点，而它一旦不新鲜/缺失，
+  // 构建会**静默退回源码级编译**（正确但慢很多）。把它的位置、体积、新鲜度
+  // 摆在一处，排查“为什么这个工程构建那么慢”时就不用猜了。
+  if (auto manifest = load_manifest(arguments); manifest) {
+    const std::string fw_root = manifest->framework.has_value()
+                                    ? manifest->framework->directory
+                                    : manifest->directory;
+    if (st::fs::is_regular_file(st::fs::join(fw_root, "st.pkg"))) {
+      st::log::out("  框架库          : {}\n", fw_root);
+      for (const auto profile : {"dev", "release"}) {
+        const std::string dir = st::fs::join(fw_root, std::format("build/{}/fwlib", profile));
+        if (!st::fs::is_directory(dir)) {
+          st::log::out("      [{}] 尚未构建\n", profile);
+          continue;
+        }
+        std::uint64_t total = 0;
+        std::size_t archives = 0;
+        if (auto entries = st::fs::list_dir(dir); entries) {
+          for (const auto& entry : *entries) {
+            if (entry.is_dir) continue;
+            if (entry.name.size() > 2 &&
+                entry.name.substr(entry.name.size() - 2) == ".a") {
+              total += entry.size;
+              ++archives;
+            }
+          }
+        }
+        st::log::out("      [{}] {} 个归档 · {:.1f} MiB · {}\n", profile, archives,
+                    static_cast<double>(total) / (1024.0 * 1024.0), dir);
+      }
+      if (st::fs::read_env("ST_NO_FRAMEWORK_LIB").value_or("") == "1") {
+        st::log::out("      ⚠ ST_NO_FRAMEWORK_LIB=1：已禁用（将逐工程重编框架源）\n");
+      }
+    }
+  }
   st::log::out("  控制通道        : 可用（TCP，默认只绑 127.0.0.1）\n");
   st::log::out("  无头开发        : 可用（headless 后端 = 软件光栅器，像素结果与窗口一致）\n");
   return 0;

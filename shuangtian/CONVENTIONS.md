@@ -1171,6 +1171,14 @@ clang 必须保留为**可选门禁**：它拓出过多处 GCC 看不到的自�
 也不能用 `ST_` 前缀去猜：那会误剔 `ST_VERSION` / `ST_ENABLE_LINT` 这类全局宏。
 回归：`tests/pkg_pch_creating_flags_test.cpp`。
 
+**创建口径必须全局唯一**（2026-12-02 补）：PCH 的内容只含标准库与 `st/core/cxx.hpp`，
+与“哪个工程/哪个应用在编”无关。所以创建标志固定取
+`pch_creating_flags(framework_flags->flags)` —— 框架库与应用侧走**同一个表达式**。
+两侧各算一套的后果是 stamp 不相等 → 互相判无效 → 108 MB 的 `.gch` 反复重建。
+同理，`cache/pch/<键>` 的**目录键里不能加** `framework_scope` 这类“替谁编”的信息：
+一加就变成两个目录、两个 `pch_token`（它进编译指纹）⇒ 框架单元下一轮全部重编。
+详见 `docs/PITFALLS.md` 场景 20。
+
 > ⚠ **仍然成立的一条：不要用全量构建的墙钟做这类 A/B**。实测四次全量构建：
 > 10m21s / 11m42s / 12m08s / 15m05s——噪声（±30%）远大于真实差异（~10%），
 > 且混着链接、自举、索引分析。

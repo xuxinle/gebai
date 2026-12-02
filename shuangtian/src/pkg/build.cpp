@@ -294,12 +294,16 @@ namespace {
 [[nodiscard]] auto compile_fingerprint(CompilerKind kind,
                                        const std::vector<std::string>& unit_flags,
                                        const std::vector<std::string>& profile_flags,
-                                       bool third_party, const std::string& pch_token) -> std::string {
+                                       bool third_party, const std::string& pch_token,
+                                       const std::vector<std::string>& extra_include_dirs = {})
+    -> std::string {
   std::string material(compiler_kind_name(kind));
   for (const auto& flag : unit_flags) material.append("\n").append(flag);
   for (const auto& flag : profile_flags) material.append("\n@").append(flag);
   if (third_party) material.append("\n-w");
   if (!pch_token.empty()) material.append("\n").append(pch_token);
+  // 单元专属包含目录（编译期嵌入的 `-I<embed>`）：是编译命令的一部分，必须入指纹。
+  for (const auto& dir : extra_include_dirs) material.append("\n-I").append(dir);
   return std::string(st::hash::fnv1a64_hex(material));
 }
 
@@ -398,8 +402,13 @@ using DepsMeta = std::map<std::string, DepsEntry>;
                                  CompilerKind kind, const std::string& pch_token) -> bool {
   if (!fs::is_regular_file(unit.object)) return true;
   const auto stamp = fs::read_text(flags_stamp_path(unit.object));
+  // `extra_include_dirs` **必须入指纹**：它是编译命令的一部分（`-I<embed>`），
+  // 改了它而对象不重编 = 拿旧包含路径编出的产物继续用。
+  // 实测踩过：框架库单元的嵌入头目录是后来才加上的，旧对象未重编，
+  // 于是“命令行已经正确了、却仍然报 `battery/embed.hpp: No such file`”。
   if (!stamp.has_value() ||
-      *stamp != compile_fingerprint(kind, unit_flags, profile_flags, unit.third_party, pch_token)) {
+      *stamp != compile_fingerprint(kind, unit_flags, profile_flags, unit.third_party, pch_token,
+                                    unit.extra_include_dirs)) {
     return true;
   }
   // 没有出生快照（或快照里没有这条）⇒ 无从校验，保守重编。
@@ -697,6 +706,25 @@ struct PchContext {
 
 /// 构建（或复用）预编译头；失败时返回空（不阻断构建，只是慢一点）。
 ///
+/// ## 创建口径必须**完全确定**（2026-12-02，一次真实回归）
+///
+/// 上面第 2 条只说“标志一致”，而漏了一个前提：**“一致”是跟谁一致**。
+///
+/// 实际踩到的链条（实测现象：PCH 目录只有一个，`.gch` 却在一次构建里被重建**两次**，
+/// 每次 ~5 s / 108 MB）：
+///
+/// 1. 框架库（`ensure_framework_library`）用**框架的标志集**建 PCH → stamp = A；
+/// 2. 应用侧用**应用的标志集**（含 `-I<应用目录>`、应用自己的 `-W*`）算一下 → stamp = B ≠ A
+///    → 判“重建”→ 建出 B；
+/// 3. 下一轮框架库又算出 A ≠ B → 又重建……
+///
+/// 而 PCH 的内容（`include/st/pch.hpp`）**只含标准库与 `st/core/cxx.hpp`**——
+/// 它与“哪个工程在编”毫无关系。所以正确口径是：**永远用框架的口径建**，
+/// 应用侧直接复用（消费端多带几个 `-I` 不影响采纳）。
+///
+/// 这就是 `creating_flags()/creating_includes()` 两个可调用参数的来由：
+/// 调用方（`compile_units`）负责给出**框架口径**而不是“本次构建的口径”。
+///
 /// 关键细节（都踩过坑）：
 /// 1. **代理头**：不直接编译 `pch.hpp`——头文件被当作"主文件"编译时 `#pragma once` 必然告警，
 ///    而为了压掉它需要 `-Wno-error`，这又会让 PCH 与消费者**标志不一致 → 编译器判 PCH 无效**。
@@ -709,8 +737,9 @@ struct PchContext {
 ///    不一致时编译器会**静默忽略** PCH（不报错，只是变慢）——所以它由调用方拼进同一份 flags。
 /// 4. **`directory` 由调用方给**："全局缓存"与"工程内"两种布局共用本函数，
 ///    差别只在传入的目录（见 `build()` 里对 `ensure_pch` 的调用）。
-[[nodiscard]] auto ensure_pch(const std::string& compiler, const std::vector<std::string>& flags,
-                              const std::vector<std::string>& include_dirs,
+[[nodiscard]] auto ensure_pch(const std::string& compiler,
+                              const std::function<std::vector<std::string>()>& creating_flags,
+                              const std::function<std::vector<std::string>()>& creating_includes,
                               const std::string& build_dir, const std::string& header_path)
     -> std::optional<PchContext> {
   if (!fs::is_regular_file(header_path)) return std::nullopt;
@@ -736,11 +765,12 @@ struct PchContext {
   // ⚠ 用 `creating` 而不是 `flags`：身份必须对应"真正用于编译 .gch 的那套标志"，
   // 否则同一个目标每次构建算出的 stamp 不同（消费端带能力宏、创建端不带）→
   // **PCH 每次重建**（108 MB，4.4 秒），比不用 PCH 还贵。
-  const std::vector<std::string> creating = pch_creating_flags(flags);
+  const std::vector<std::string> creating = pch_creating_flags(creating_flags());
+  const std::vector<std::string> pch_includes = creating_includes();
   const auto stamp = [&]() -> std::string {
     std::string material = compiler;
     for (const auto& flag : creating) material.append("\n").append(flag);
-    for (const auto& dir : include_dirs) material.append("\n-I").append(dir);
+    for (const auto& dir : pch_includes) material.append("\n-I").append(dir);
     std::set<std::string> deps{};
     for (const auto& dep : parse_depfile(depfile)) deps.insert(dep);
     for (const auto& dep : deps) {
@@ -762,7 +792,7 @@ struct PchContext {
     std::vector<std::string> args;
     // 用**剔过逐目标宏**的标志创建（理由见 `pch_creating_flags`”。
     for (const auto& flag : creating) args.push_back(flag);
-    for (const auto& dir : include_dirs) args.push_back(std::format("-I{}", dir));
+    for (const auto& dir : pch_includes) args.push_back(std::format("-I{}", dir));
     args.push_back(std::format("-I{}", directory));
     args.push_back("-x");
     args.push_back("c++-header");
@@ -1198,15 +1228,32 @@ struct LanguageFlags {
       std::format("build/{}", profile_directory(options.profile, toolchain)));
   // 预编译头是**框架的**（`include/st/pch.hpp`）：独立工程自己没有这个头，
   // 因此这里按"框架目录优先、其次工程目录"解析；都找不到就跳过 PCH（不是错误）。
+  //
+  // ## `root` 不是清单目录时（框架库作用域）：PCH 只能用**框架自己**的
+  //
+  // 框架库（见 `ensure_framework_library`）把 `options.root` 设成了框架目录，
+  // 且不带任何工程侧的 `-I`。此时若还按清单目录找 `include/st/pch.hpp`，
+  // 建出来的 `.gch` 会带着**参考方工程**的包含路径 → 下一轮换工程又判无效 →
+  // 每次都重做 108 MB 的 `.gch`（实测：同一个 PCH 目录被反复塌写）。
+  // 所以两条输入都用框架自己的：头 = `<root>/include/st/pch.hpp`，
+  // 包含目录 = `include_dirs`（已由 `gather_include_dirs` 从 `root` 派生，不含工程项）。
+  const bool framework_scope = options.framework_scope;
   std::optional<PchContext> pch;
   if (options.use_pch) {
     const std::string pch_header = [&]() {
-      const std::vector<std::string> candidates = {
-          fs::join(manifest.directory, "include/st/pch.hpp"),
-          options.extra_include_dirs.empty() ? std::string{}
-                                             : fs::join(options.extra_include_dirs.front(),
-                                                        "st/pch.hpp"),
-      };
+      std::vector<std::string> candidates;
+      if (framework_scope) {
+        // 框架作用域：**只认框架自己的头**（不要拿应用的 quizzes 首字去充数）
+        candidates.push_back(fs::join(options.root, "include/st/pch.hpp"));
+      } else {
+        candidates.push_back(fs::join(manifest.directory, "include/st/pch.hpp"));
+        // 独立工程：框架的 `pch.hpp` 不在自己的包含路径里（`include_dirs` 是应用自己的），
+        // 所以从前几个 `-I` 里找一遍。找不到就跳过 PCH（不是错误）。
+        for (const auto& dir : include_dirs) {
+          candidates.push_back(fs::join(dir, "pch.hpp"));
+          candidates.push_back(fs::join(dir, "st/pch.hpp"));
+        }
+      }
       for (const auto& candidate : candidates) {
         if (!candidate.empty() && fs::is_regular_file(candidate)) return candidate;
       }
@@ -1237,12 +1284,54 @@ struct LanguageFlags {
       std::string material = options.profile;
       material.append("\n").append(compiler_kind_name(toolchain.kind));
       material.append("\n").append(toolchain.triple);
+      // ## ⚠ 目录键里**绝不能**出现 `framework_scope` 或任何“本次是替谁编”的信息
+      //
+      // 踩过的坑（2026-12-02，真实回归）：曾经为框架作用域加过一条
+      // `<fw:<root>>` 入键，想着“不同框架各一份更安全”。后果是两个目录各一份 PCH，
+      // 于是 `pch_token`（进编译指纹与缓存键）也不同 → **框架单元下一轮全部重编**
+      // （实测 394 单元里重编 237 个，比不用 PCH 还差）。
+      //
+      // PCH 的身份由它自己的 stamp 管（编译器 + 创建标志 + 包含目录 + 依赖头内容），
+      // 那已经是完整的判据；目录键再加一层只会把“本该共用”拆成两份。
       return fs::join(home, std::format("cache/pch/{}", st::hash::fnv1a64_hex(material)));
     }();
     // 检查模式**也建/读 PCH**：`st check` 默认用与 build 相同的编译器（gcc），
     // 此时 `.gch` 可复用——每单元省去重新解析标准库头。
+    //
+    // ## 创建口径：**框架的包含目录**（而不是本工程的）
+    //
+    // 理由见 `BuildOptions::framework_include_dirs` 的长注释：PCH 只含标准库，
+    // 而 stamp 里含包含目录——若拿工程自己的 `-I` 去建，每个工程都算出不同 stamp，
+    // 同一份 `.gch` 被反复重建（实测 108 MB × 每次）。
+    //
+    // 消费端仍用完整 `include_dirs`（PCH 采纳不要求创建/消费的 `-I` 集合相同，
+    // 实测：多带两个 `-I` 仍报 `!` 采纳）。
     if (!pch_header.empty()) {
-      pch = ensure_pch(compiler_path, flags, include_dirs, pch_directory, pch_header);
+      const std::vector<std::string>& pch_includes =
+          options.framework_include_dirs.empty() ? include_dirs : options.framework_include_dirs;
+      // ## 创建口径：**全局只一套**（框架函数/库标志集）
+      //
+      // PCH 的内容（`include/st/pch.hpp`）只含标准库与 `st/core/cxx.hpp`，
+      // 与“哪个工程/哪个应用在编”毫无关系。所以它的身份（stamp）必须也只由框架口径决定，
+      // **否则两边各算一个 stamp、互相判无效，`.gch` 被反复重建**。
+      //
+      // 实测踩过的链条（一次构建里同一份 108 MB 的 `.gch` 重建两次）：
+      //   ① 框架库用框架标志集建 → stamp = A；
+      //   ② 应用侧用应用标志集（含 `-I<应用目录>`、应用自己的 `-W*`）建 → stamp = B ≠ A；
+      //   ③ 下一轮框架库又算出 A ≠ B → 又重建……
+      //
+      // 现在的口径（两侧**完全同源**）：
+      // · 有框架标志集（`framework_flags`）→ 两侧都用 `pch_creating_flags(framework_flags->flags)`；
+      // · 没有（无框架/仓库内自建）→ 都用 `pch_creating_flags(flags)`。
+      // 两侧走的是**同一个表达式**，所以 stamp 必然相等。
+      const auto creating_flags_fn = [&]() -> std::vector<std::string> {
+        return pch_creating_flags(framework_flags != nullptr ? framework_flags->flags : flags);
+      };
+      const auto creating_includes_fn = [&]() -> std::vector<std::string> {
+        return pch_includes;
+      };
+      pch = ensure_pch(compiler_path, creating_flags_fn, creating_includes_fn, pch_directory,
+                       pch_header);
     }
   }
   // ## `pch_used` 必须**如实**反映"真的用上了 PCH"（2026-11-29 修）
@@ -1409,7 +1498,7 @@ const PchContext* pch_ptr = pch.has_value() ? &*pch : nullptr;
       (void)fs::write_text(
           flags_stamp_path(unit.object),
           compile_fingerprint(toolchain.kind, unit_flags_for(unit), profile_flags_list,
-                              unit.third_party, pch_token_for(unit)));
+                              unit.third_party, pch_token_for(unit), unit.extra_include_dirs));
       continue;
     }
     pending.push_back(&unit);
@@ -1607,7 +1696,8 @@ const PchContext* pch_ptr = pch.has_value() ? &*pch : nullptr;
       (void)fs::write_text(
           flags_stamp_path(unit->object),
           compile_fingerprint(toolchain.kind, unit_flags, profile_flags_list,
-                              unit->third_party, pch_token_for(*unit)));
+                              unit->third_party, pch_token_for(*unit),
+                              unit->extra_include_dirs));
       // 依赖快照侧边车（快路径 mtime+size 双校验用）：与共享缓存 `unit.meta` 同一套
       // 序列化。写失败同样不影响本次构建（缺侧边车 → 快路径退回 mtime-only）。
       (void)fs::write_text(deps_meta_path(unit->object),
@@ -1955,7 +2045,343 @@ inline constexpr std::size_t kCommandLineHeadroom = 2048;
   return ok();
 }
 
- /// 链接命令**头部旗标**：声明在 `build.hpp`（导出供 `pkg_link_flag_fingerprint_test`
+/// ## 框架库预构建（fwlib）：框架只编一次，全部应用复用
+///
+/// **解决什么**（实测 2026-12-02，dev-tools）：
+/// 独立工程以源码级依赖引用框架，代价是每个工程**首次都要把框架的 388 个单元编一遍**
+///（实测全量 dev 构建 252.9 s，其中框架占绝大部分），并各自造一份 130 MB 的归档。
+/// 共享对象缓存只能摊掉“同一个工程重编”，摊不掉“新工程首次”——而有二十个应用就是二十次。
+///
+/// **为何对象缓存没有真正跨工程命中**（根因，两处）：
+/// ① PCH 目录只按（档位 + 编译器 + 三元组）哈希，而 PCH 的 stamp 里含**包含目录**
+///    —— 两个应用的 `-I<工程目录>` 不同，于是 A 建成、B 判无效重建、A 又判无效……
+///    每次都要把 108 MB 的 `.gch` 重做一遍（实测同一个 PCH 目录被反复塌写）；
+/// ② `makes_framework_flags` 拿的是**引用方**的清单（`manifest`）而不是框架的
+///    —— 框架单元丢 `-fno-strict-aliasing` 这类框架自己的标志，且键随应用漂移。
+///
+/// **机制**：把框架源编成**两份归档**，放在框架目录下（不可写时回退全局缓存）：
+///
+/// | 归档 | 内容 | 为何这样分 |
+/// |---|---|---|
+/// | `base.a` | 全部框架源 + 框架第三方源 + 框架嵌入，**不带任何 `ST_NO_*`** | 与能力宏无关，所有应用共享同一份 |
+/// | `cap-<flavor>.a` | `st.pkg` 声明的 `capability_sources`（含 `#ifdef ST_NO_*` 的那几个） | 它们的行为随目标变，必须按宏组合各一套 |
+///
+/// 基库必须**排除**能力敏感源（否则两份归档各有一个 `app.o`，链接期谁先被拉取就会
+/// 把另一份的整组符号挡在外面，变成 `undefined` 或 `multiple definition`）。
+/// 于是典型的应用只付 4 个文件的编译（~8 s），而不再是 388 个。
+///
+/// **新鲜度**：归档旁的 `.stamp` = 框架标志集指纹 + 成员清单。任一项变了就只重建它。
+/// 单元级的增量（改了哪个源/哪个头）仍由 `needs_rebuild` 的 `.flags`/`.meta` 负责——
+/// 这里不引入第二套判定逻辑。
+///
+/// **产物位置的取舍**：默认放框架目录下（`<框架>/build/<档位>/fwlib/`）——它就是
+/// “框架自己的构建产物”，与应用无关，也不给用户目录堆 941 MB 的副本；框架目录不可写
+/// （只读安装）时回退 `{ST_HOME:-~/.shuangtian}/cache/fwlib/<哈希>/`。
+struct FrameworkLibrary {
+  bool active{false};          ///< 是否真的用上了框架库（false = 退回源码级编译）
+  std::string directory{};     ///< fwlib 根目录
+  std::string base_archive{};  ///< 基库（全部非能力敏感框架单元）
+  std::string cap_archive{};   ///< 能力库（本次目标的能力宏组合）
+  std::string flavor{};        ///< 能力库的 flavor 标识（日志用）
+  std::size_t units{0};        ///< 框架库里的单元总数
+  std::size_t rebuilt{0};      ///< 本次重编的单元数（0 = 全部复用）
+};
+
+/// 一次框架库构建的输入。
+struct FrameworkLibraryRequest {
+  const Manifest* manifest{nullptr};         ///< **框架自己的**清单（标志/标准/包含目录都从它取）
+  std::vector<std::string> base_sources{};   ///< 基库源（绝对路径，已排除能力敏感源）
+  std::vector<std::string> cap_sources{};    ///< 能力敏感源（绝对路径）
+  std::set<std::string> base_third_party{};  ///< 基库的第三方源（绝对路径，`-w` 不插桩）
+  UnitIncludeMap includes{};                 ///< 源 → 专属包含目录（嵌入生成物的头）
+  std::vector<std::string> capability_defines{};  ///< 本目标的能力宏（空 = 全能力）
+};
+
+/// 能力宏组合 → 稳定标识（同集合 = 同标识，与命令行顺序无关）。
+[[nodiscard]] auto capability_flavor_key(const std::vector<std::string>& defines) -> std::string {
+  std::vector<std::string> sorted = defines;
+  std::ranges::sort(sorted);
+  if (sorted.empty()) return "full";
+  std::string material;
+  for (const auto& item : sorted) material.append("\n").append(item);
+  return std::string(st::hash::fnv1a64_hex(material));
+}
+
+/// 清单一侧的包含目录 → 绝对路径。
+///
+/// 为何必要：清单里写的是 `"include"` 这种**相对框架根**的路径，而 `-I<相对>` 是
+/// 按**进程 cwd** 解析的——独立工程构建时 cwd 是应用目录，于是 `-Iinclude` 会指到
+/// **应用的** include 目录。框架库的编译必须与引用方无关，所以一律归一成绝对。
+[[nodiscard]] auto absolute_include_dirs(const Manifest& manifest) -> std::vector<std::string> {
+  std::vector<std::string> dirs;
+  for (const auto& dir : manifest.include_dirs) {
+    if (dir.empty()) continue;
+    dirs.push_back(fs::is_absolute(dir) ? fs::normalize(dir) : fs::join(manifest.directory, dir));
+  }
+  return dirs;
+}
+
+/// 框架库根目录：优先框架目录下（框架自己的产物），不可写时回退全局缓存。
+[[nodiscard]] auto resolve_framework_library_directory(const Manifest& framework_manifest,
+                                                       std::string_view subdir) -> std::string {
+  const std::string preferred =
+      fs::join(framework_manifest.directory, std::format("build/{}/fwlib", subdir));
+  if (auto status = fs::create_directories(fs::join(preferred, "obj")); status) return preferred;
+  // 只读安装（系统包、容器镜像）：回退到全局缓存。目录名含框架目录哈希——
+  // 同时装着两份框架（不同提交）时不会互相顶掉。
+  std::string home;
+  if (const auto env = fs::read_env("ST_HOME"); env.has_value() && !env->empty()) {
+    home = *env;
+  } else {
+    home = fs::join(fs::home_dir(), ".shuangtian");
+  }
+  if (home.empty()) return preferred;   // 取不到用户目录：仍用框架目录（宁可失败也不静默降级）
+  std::string material = framework_manifest.directory;
+  material.append("\n").append(subdir);
+  const std::string fallback = fs::join(
+      home, std::format("cache/fwlib/{}", st::hash::fnv1a64_hex(material)));
+  (void)fs::create_directories(fs::join(fallback, "obj"));
+  ST_LOG_INFO("框架目录不可写，框架库回退全局缓存：{}", fallback);
+  return fallback;
+}
+
+/// 归档的出生戳：标志集指纹 + 成员清单。
+///
+/// 两个字段各自对应一类“变了但没人重编”的情形：
+/// · **标志集变了**（改了档位、换了编译器、框架加了 `-D`）——单元会因 `.flags` 指纹
+///   重编，但若归档不重打，旧归档里仍是旧对象（`ar rcs` 是追写语义）；
+/// · **成员清单变了**（增删了源）——`ar rcs` 不删旧成员，会留下已移除单元的尸体。
+/// 两者都是“链接器拿到正确命令行、却链进旧代码”的静默错，所以显式比对。
+///
+/// ## ⚠ 必须包含**成员内容的哈希**（2026-12-02 修的真实缺陷）
+///
+/// 旧版只记成员**路径**。于是“改了框架源、某单元重编了”这件事在这里**完全隐形**：
+/// 路径没变、标志集没变 → stamp 不变 → 归档看起来“还是那份”。
+/// 而 `link_fingerprint_of` 又拿这个 stamp 当框架库的身份 → 应用侧报
+/// **“链接已跳过（产物最新）”**，产物里还是旧框架代码。
+/// 实测：改 `geometry.cpp` 后 `base.a` 确实重打（17:58:24 的对象、17:58:27 的归档），
+/// 但应用产物停留在 17:56:42——典型的“改了却没生效”。
+///
+/// 取成员 `.meta`（内容快照）而不是直接哈希 `.o`：`.meta` 是本仓增量的唯一真源
+///（`path<TAB>content-hash`，无 mtime），且它就在对象旁边、读一次就够。
+/// 读不到时记 `missing`（保守：下次重打、重链）。
+[[nodiscard]] auto framework_archive_stamp(const std::vector<std::string>& flags,
+                                           const std::vector<std::string>& members) -> std::string {
+  std::string material = "fwlib/2";   // 版本号：内容口径变了，旧 stamp 必须失效
+  for (const auto& flag : flags) material.append("\n@").append(flag);
+  for (const auto& member : members) {
+    material.append("\n#").append(member);
+    material.append("\n=").append(fs::read_text(deps_meta_path(member)).value_or("missing"));
+  }
+  return std::string(st::hash::fnv1a64_hex(material));
+}
+
+/// 编一组框架单元并打成一个归档；返回本轮重编的单元数。
+///
+/// `sources` 为空 = 这半边没有单元（如无能力敏感源）——归档不产出、不报错。
+[[nodiscard]] auto build_framework_archive(const Manifest& framework_manifest,
+                                          const std::vector<std::string>& sources,
+                                          const std::set<std::string>& third_party,
+                                          const UnitIncludeMap& includes,
+                                          const std::vector<std::string>& capability_defines,
+                                          const std::vector<std::string>& profile_flags_list,
+                                          const ResolvedToolchain& toolchain,
+                                          const BuildOptions& options,
+                                          const std::string& object_dir,
+                                          const std::string& archive_path,
+                                          std::size_t& rebuilt_out, std::size_t& units_out)
+    -> Status {
+  rebuilt_out = 0;
+  units_out = 0;
+  // ## 编译集 = 库源 **∪ 第三方源**
+  //
+  // 跏过的坑（2026-12-02）：只把 `sources` 交给 `make_units`，第三方（QuickJS/sqlite/micropython）
+  // 根本没编——而 `third_party` 那个形参只用来“标记哪些是第三方”（放宽告警），
+  // 不是“枚举哪些要编”。于是 base.a 里没有 JS_FreeValue，链接报一堆 undefined。
+  // 症状很迷惑：`gallery` 只在用到三维/脚本时挂，而 `st` 自身照常构建。
+  std::vector<std::string> all_sources = sources;
+  for (const auto& source : third_party) all_sources.push_back(source);
+  std::ranges::sort(all_sources);
+  all_sources.erase(std::unique(all_sources.begin(), all_sources.end()), all_sources.end());
+  if (all_sources.empty()) return ok();
+
+  // 全部单元都标成“框架单元”：于是 `compile_units` 用 `framework_flags`
+  // （框架自己的严格集，不含引用方的任何 `-D`/`-I`）——这是归档能跨应用复用的前提。
+  std::vector<CompileUnit> units =
+      make_units(framework_manifest, all_sources, object_dir, third_party, includes,
+                 std::set<std::string>(all_sources.begin(), all_sources.end()));
+  if (units.empty()) return ok();
+  units_out = units.size();
+
+  const std::vector<std::string> framework_includes = absolute_include_dirs(framework_manifest);
+  const FrameworkFlags flags = make_framework_flags(
+      framework_manifest, framework_includes, framework_manifest.c_flags, profile_flags_list,
+      capability_defines, toolchain);
+
+  // 框架作用域的构建选项：**抹掉一切引用方相关的东西**（见本节的机制说明）。
+  // 保留的只有档位/并发/强制/verbose——它们语义上是“这次构建怎么跑”，不是“给谁编”。
+  BuildOptions scoped = options;
+  scoped.root = framework_manifest.directory;
+  scoped.target.clear();
+  scoped.extra_defines.clear();
+  scoped.extra_flags.clear();
+  scoped.extra_include_dirs.clear();
+  scoped.check_only = false;
+  scoped.no_tests = true;
+  scoped.output_override.clear();
+  // 显式声明“这一轮就是框架自身的库作用域”：`pch.hpp` 定位靠它。
+  scoped.framework_scope = true;
+  scoped.framework_include_dirs = absolute_include_dirs(framework_manifest);
+  // 关闭按需编译：框架库要**完整**的单元集（它供全部应用共用，
+  // 而按需裁剪是“这个目标用不到”的判断——放在共享库上就等于替别人做了决定）。
+  scoped.auto_prune = false;
+
+  std::size_t rebuilt = 0;
+  auto compiled = compile_units(framework_manifest, scoped, units, profile_flags_list, toolchain,
+                               &flags, rebuilt);
+  if (!compiled) {
+    return unexpected(compiled.error().code,
+                      std::format("框架库编译失败：{}", compiled.error().message));
+  }
+  rebuilt_out = rebuilt;
+
+  // 归档：成员清单或标志集变了就重打。否则直接复用（`ar` 重打包 388 成员实测 >1 s，
+  // 而它在每次构建都跑——内循环不该付这个钱）。
+  std::vector<std::string> members;
+  members.reserve(units.size());
+  for (const auto& unit : units) members.push_back(unit.object);
+  std::ranges::sort(members);
+  std::vector<std::string> stamp_flags = flags.flags;
+  stamp_flags.insert(stamp_flags.end(), flags.c_flags.begin(), flags.c_flags.end());
+  const std::string stamp = framework_archive_stamp(stamp_flags, members);
+  const std::string stamp_path = archive_path + ".stamp";
+  if (fs::is_regular_file(archive_path) && rebuilt == 0) {
+    if (const auto recorded = fs::read_text(stamp_path); recorded.has_value() && *recorded == stamp) {
+      return ok();
+    }
+  }
+  if (auto status = archive_library_units(framework_manifest, units, toolchain, archive_path);
+      !status) {
+    return status;
+  }
+  (void)fs::write_text(stamp_path, stamp);
+  return ok();
+}
+
+/// 确保框架库就绪（`base.a` + 本目标的 `cap-<flavor>.a`）。
+///
+/// 失败不阻断构建：调用方回退源码级编译（把框架源当本工程单元编）——
+/// “编得慢”可以接受，“编不出来”不行。
+auto verify_capability_sources(const Manifest& framework_manifest,
+                                            const std::vector<std::string>& framework_sources,
+                                            const std::set<std::string>& declared) -> void {
+  // ## 漏登记检测：扫一遍框架源，看有没有**未声明的** `#ifdef ST_NO_*`
+  //
+  // 为何要这道门：安全方向是反的。漏登记的文件会进基库，于是宏在它上面**静默失效**
+  //（不用浏览器的应用照样背 191 KB；更糟的情形是删了功能却没人知道）。
+  // 而“哪些文件里有 `#ifdef`”只能读源码才知，所以只能在这里补一道告警。
+  //
+  // 为何是告警而不是错误：可能真有“恰好在 `#ifdef` 里但无关紧要”的写法（如日志文案），
+  // 而把构建搞挂比多几十 KB 代价大得多。但必须**看得见**——静默是这里唯一的敌人。
+  static constexpr std::string_view kMacros[] = {"ST_NO_WEBVIEW", "ST_NO_SCRIPT", "ST_NO_THREE",
+                                                "ST_NO_EMBEDDED_MONO", "ST_NO_EMBEDDED_UI_FONT"};
+  std::vector<std::string> missing;
+  for (const auto& source : framework_sources) {
+    if (declared.contains(fs::normalize(source))) continue;   // 已声明：正常
+    const auto text = fs::read_text(source);
+    if (!text.has_value()) continue;
+    for (const auto macro : kMacros) {
+      // 粗判：出现 `#ifdef <宏>` / `#ifndef <宏>` / `#if !defined(<宏>)` 均算
+      //（宁可多报：这是告警，不是判据）。
+      if (text->find(std::format("#ifdef {}", macro)) != std::string::npos ||
+          text->find(std::format("#ifndef {}", macro)) != std::string::npos ||
+          text->find(std::format("defined({})", macro)) != std::string::npos) {
+        missing.push_back(
+            std::format("{}（{}）", fs::relative_to(source, framework_manifest.directory), macro));
+        break;
+      }
+    }
+  }
+  if (!missing.empty()) {
+    std::string list;
+    for (const auto& item : missing) list.append("\n  ").append(item);
+    ST_LOG_WARN("框架源里有未登记的 `ST_NO_*` 用法（这些文件会进共享基库，宏在它们上面**不生效**）——"
+                "如果确实需要按目标裁剪，请把它们加进 st.pkg 的 capability_sources：{}",
+                list);
+  }
+}
+
+/// 确保框架库就绪（`base.a` + 本目标的 `cap-<flavor>.a`）。
+///
+/// 失败不阻断构建：调用方回退源码级编译（把框架源当本工程单元编）——
+/// “编得慢”可以接受，“编不出来”不行。
+[[nodiscard]] auto ensure_framework_library(const FrameworkLibraryRequest& request,
+                                           const std::vector<std::string>& profile_flags_list,
+                                           const ResolvedToolchain& toolchain,
+                                           const BuildOptions& options) -> Result<FrameworkLibrary> {
+  FrameworkLibrary library;
+  if (request.manifest == nullptr) return library;
+  if (request.base_sources.empty() && request.cap_sources.empty()) return library;
+
+  const std::string subdir = profile_directory(options.profile, toolchain);
+  library.directory = resolve_framework_library_directory(*request.manifest, subdir);
+  if (library.directory.empty()) return library;
+  const std::string object_dir = fs::join(library.directory, "obj");
+  if (auto status = fs::create_directories(object_dir); !status) return forward_error(status.error());
+
+  std::size_t base_rebuilt = 0;
+  std::size_t base_units = 0;
+  std::string base_archive = fs::join(library.directory, "base.a");
+  if (auto status = build_framework_archive(*request.manifest, request.base_sources,
+                                            request.base_third_party, request.includes,
+                                            /*capability_defines=*/{}, profile_flags_list, toolchain,
+                                            options, object_dir, base_archive, base_rebuilt,
+                                            base_units);
+      !status) {
+    return forward_error(status.error());
+  }
+  if (base_units != 0) library.base_archive = base_archive;
+
+  std::size_t cap_rebuilt = 0;
+  std::size_t cap_units = 0;
+  library.flavor = capability_flavor_key(request.capability_defines);
+  if (!request.cap_sources.empty()) {
+    const std::string cap_archive =
+        fs::join(library.directory, std::format("cap-{}.a", library.flavor));
+    if (auto status = build_framework_archive(*request.manifest, request.cap_sources,
+                                              /*third_party=*/{}, request.includes,
+                                              request.capability_defines, profile_flags_list,
+                                              toolchain, options, object_dir, cap_archive,
+                                              cap_rebuilt, cap_units);
+        !status) {
+      return forward_error(status.error());
+    }
+    if (cap_units != 0) library.cap_archive = cap_archive;
+  }
+
+  library.units = base_units + cap_units;
+  library.rebuilt = base_rebuilt + cap_rebuilt;
+  library.active = !library.base_archive.empty() || !library.cap_archive.empty();
+  // ## 一行可读的结论：**必须用 `st::print` 而不是 `ST_LOG_INFO`**
+  //
+  // 内循环最常看的就是这句（“框架部分这轮到底有没有重编”），而 `st` 的默认日志级别是
+  // **Warn**（见 `run_app` 的 `set_level`）—— `ST_LOG_INFO` 会被**静默杏掉**，
+  // 于是“改了框架源、框架库重编了”这件事在控制台与 `.st/logs` 里都看不到。
+  // 实测踩过：改 `geometry.cpp` 后靠比对 `.o` 时间戳才发现真的重编了。
+  //
+  // 与「运行测试 [dev] 16 片并行」同一通道（控制台 + 日志镜像），才合“事后 grep 一条命令”。
+  if (library.rebuilt != 0 || !fs::is_regular_file(library.base_archive)) {
+    st::print("框架库 {}：{} 单元（重编 {}）· base={} cap={}（flavor {}）\n",
+              library.rebuilt == 0 ? "复用" : "更新", library.units, library.rebuilt,
+              fs::file_name(library.base_archive), fs::file_name(library.cap_archive),
+              library.flavor);
+  } else {
+    ST_LOG_INFO("框架库复用：{} 单元 → {}", library.units, library.directory);
+  }
+  return library;
+}
+
+/// 链接命令**头部旗标**：声明在 `build.hpp`（导出供 `pkg_link_flag_fingerprint_test`
  /// 直接断言），这里只写实现要点。
  ///
  /// 与指纹共用同一份产出：两侧任何一侧自己另算一份，就会出现“命令行里有、指纹里没”
@@ -2049,7 +2475,8 @@ inline constexpr std::size_t kCommandLineHeadroom = 2048;
  const std::vector<std::string>& profile_flags_list,
  const ResolvedToolchain& toolchain,
  const std::vector<std::string>& extra_sources,
- const std::vector<CompileUnit>* target_units = nullptr)
+ const std::vector<CompileUnit>* target_units = nullptr,
+ const std::vector<std::string>& framework_archives = {})
  -> Result<std::string> {
   if (toolchain.compiler_path.empty()) {
     return unexpected(ErrorCode::Unsupported, "未解析出链接器（见 resolve_toolchain）");
@@ -2214,10 +2641,27 @@ inline constexpr std::size_t kCommandLineHeadroom = 2048;
     direct_units.insert(direct_units.end(), target_units->begin(), target_units->end());
   }
   if (split_available) {
-    const std::string archive_tag = options.target.empty() ? std::string("library")
-                                                           : options.target;
+    // ## 归档名按**成员集**取，而不是按目标名
+    //
+    // 旧写法是 `_library_units_<目标名>.a`。后果：框架仓 15 个真实应用 + 大批探针
+    // 各自生成一份**内容几乎相同**的大归档——实测 `build/dev/obj` 里 6 个
+    // `_library_units_*.a` 各 128~151 MB（共 818 MB），框架仓自身更到 2486 MB。
+    // 它们 99% 的字节是同一批框架对象，只是 `ar` 把同一批 `.o` 抄了一遍。
+    //
+    // 按成员集哈希命名后：**同一成员集 = 同一份归档**，不同目标直接复用；
+    // 成员集不同（能力裁剪/白名单不同）自然分开，不会串味。
+    //
+    // 为何仍不按“内容哈希”判定是否需要重打：归档本身是 `.o` 的硬链接式打包，
+    // 重打一次 388 成员 <1 s；真正贵的是上面的编译。而成员集哈希已覆盖
+    // “增删了源”这类变化（那才是 `ar rcs` 追写语义会留尸体的情形）。
+    std::string member_material;
+    for (const auto& unit : units) member_material.append("\n").append(unit.object);
+    const std::string archive_tag =
+        std::string(st::hash::fnv1a64_hex(member_material)).substr(0, 16);
     library_archive =
         fs::join(fs::parent(units.front().object), "_library_units_" + archive_tag + ".a");
+    // 共享归档也要防“成员集相同但归档被手删/半截”的边界：`archive_library_units`
+    // 内部先删旧档再重建，所以这里无需额外判新——它每次都重打，而重打很便宜。
     if (auto status = archive_library_units(manifest, units, toolchain, library_archive);
         !status) {
       return forward_error(status.error());
@@ -2234,6 +2678,31 @@ inline constexpr std::size_t kCommandLineHeadroom = 2048;
     // 归档代替了库级 .o 的长列表：命令行从“188 项”缩到“1 项 + 目标 .o”，
     // 响应文件的触发频率也随之下降。
     long_args.push_back(library_archive);
+  }
+  // ## 框架库：`[目标.o] [应用归档] [cap.a base.a]`（后者用 group 包住）
+  //
+  // **为何框架库必须排在应用归档之后**：单趟链接器先看到应用单元里的未定义符号，
+  // 扫到归档时才知道该拉哪些成员。把框架库放前面 = 一个都拉不进，链接报 undefined。
+  //
+  // **为何要用 `--start-group`**：框架库被拆成了两份（基库 = 与能力宏无关的绝大多数，
+  // 能力库 = `st.pkg` 声明的 `capability_sources`）。两份**必然互相引用**：
+  // 能力库的 `app.o` 调基库的组件、基库的组件又要回能力库的 `app.o` 去取那个
+  // 带宏开关的工厂。而单趟归档扫描是单向的——`cap.a base.a` 里若基库反向要 cap 的
+  // 符号，那个成员已经在第一轮扫过时被判定“不需要”。
+  // `--start-group` 让它们反复互相扫描到拉不出新成员为止（ld / lld / ld64 都支持；
+  // 实测用 MinGW ld 与 ld.lld 各验一次）。
+  //
+  // darwin 的 ld64 不认 `--start-group`，用**重复列一遍**达到同样效果
+  // （ld64 对同一归档可以多次扫描；重复列出 2 轮已足够 2↔1 的互引）。
+  if (!framework_archives.empty()) {
+    const bool grouped = toolchain.platform != "darwin";
+    if (grouped) long_args.push_back("-Wl,--start-group");
+    for (const auto& archive : framework_archives) long_args.push_back(archive);
+    if (grouped) {
+      long_args.push_back("-Wl,--end-group");
+    } else {
+      for (const auto& archive : framework_archives) long_args.push_back(archive);
+    }
   }
   // `tail` = `-o 产物` + 库 + 工具链附加旗标（**库必须在对象之后**，链接器单趟解析）。
   tail.push_back("-o");
@@ -2940,13 +3409,28 @@ auto deps_entry_matches(std::string_view path, std::uint64_t recorded_hash) -> b
                                        const std::vector<CompileUnit>& link_units,
                                        const std::vector<std::string>& profile_flags_list,
                                        const ResolvedToolchain& toolchain,
-                                       std::string_view target_name) -> std::string {
+                                       std::string_view target_name,
+                                       const std::vector<std::string>& framework_archives = {})
+    -> std::string {
   std::string material(compiler_kind_name(toolchain.kind));
   material.append("\n#archive");  // 按需链接：链接方式变了必须重链（归档 vs 直铺 .o）
   for (const auto& unit : link_units) {
     material.append("\n").append(unit.object);
     const auto meta = fs::read_text(deps_meta_path(unit.object));
     material.append("\t").append(meta.value_or("missing"));
+  }
+  // ## 框架库入指纹：**必须是它的 stamp，不是 .a 路径**
+  //
+  // 只记路径的话，“改了框架源 → 框架库重建 → 归档内容变了”这一步完全隐形：
+  // 应用自己的单元一个没变 → 指纹未变 → 报“链接已跳过” → 产物里还是旧框架。
+  // 那是典型的“改了却没生效”，而且只在跨仓改框架时才出现（最难归因）。
+  //
+  // 读 `.stamp` 而不是给 `.a` 算哈希：`.a` 是 130+ MB，每次重算就是一秒级开销；
+  // 而 `.stamp` 已含“标志集 + 成员清单”，且成员对象自身的变更由单元 `.meta` 覆盖。
+  // 两边都读不到时记 `missing`（保守：下次重链）。
+  for (const auto& archive : framework_archives) {
+    material.append("\n&lt:").append(archive).append("=");
+    material.append(fs::read_text(archive + ".stamp").value_or(std::string{"missing"}));
   }
   for (const auto& flag : profile_flags_list) material.append("\n@").append(flag);
   for (const auto& define : options.extra_defines) material.append("\n-D").append(define);
@@ -3580,6 +4064,18 @@ auto build(const Manifest& manifest, const BuildOptions& options) -> Result<Buil
 
   auto toolchain = resolve_toolchain(effective, options.toolchain);
   if (!toolchain) return forward_error(toolchain.error());
+  // ## PCH 创建口径：**框架的**包含目录（而不是本工程的）
+  //
+  // 见 `BuildOptions::framework_include_dirs` 的长注释：PCH 只含标准库，而 stamp 里
+  // 含包含目录——拿工程自己的 `-I` 去建，每个工程算出不同 stamp，同一份 `.gch`
+  // 被反复重建（实测 108 MB × 每次）。传框架的后，全部应用与框架自身算出一个 stamp。
+  BuildOptions build_options = options;
+  if (framework.has_value()) {
+    build_options.framework_include_dirs = framework->include_dirs;
+  } else if (!manifest.include_dirs.empty()) {
+    // 仓库内自建（清单本身就是框架）：清单里的相对路径归一到绝对。
+    build_options.framework_include_dirs = absolute_include_dirs(manifest);
+  }
   // 档位标志按**编译器族**收敛（见 `strip_foreign_flags`）：GCC 专有档标给 clang
   // 会在 `-Werror` 下直接变构建失败，而报错位置毫无指向性。
   strip_foreign_flags(*flags, toolchain->kind);
@@ -3737,7 +4233,255 @@ auto build(const Manifest& manifest, const BuildOptions& options) -> Result<Buil
 
   // ② 框架源（绝对路径）并入；框架的第三方 C 源按第三方对待
   std::set<std::string> framework_sources{};
+  // ## 框架库预构建：框架源**不进本工程单元集**，而是一份共享归档
+  //
+  // 这一步就是本次优化的全部所在：把 388 个框架单元从**每个应用各编一遍**改成
+  // **全机器只编一次**（机制与实测见 `ensure_framework_library` 的长注释）。
+  //
+  // 退路（任一成立就走旧路径，把框架源当本工程单元编）：
+  // · 用户显式关掉（`--no-framework-lib` / `ST_NO_FRAMEWORK_LIB=1`）——排障用；
+  // · 框架目录里没有 `st.pkg` 读不出清单；
+  // · 框架库构建失败（编译器/磁盘/权限）——“编得慢”可以接受，“编不出来”不行。
+  std::optional<FrameworkLibrary> framework_library;
+  std::optional<Manifest> framework_manifest;
+  // 框架库的源集（完整清单范围；在下面两个分支里各自填充）。
+  // 提到这里是因为“剔除本工程单元集”那一步（在 if 之外）也要用它。
+  std::vector<std::string> library_framework_sources;
+  std::set<std::string> library_framework_third_party;
+  // ## 两个入口都要走框架库：独立工程（`framework` 字段）与**仓库内自建**
+  //
+  // 仓库内自建的清单**自己就是**框架清单（没有 `framework` 字段），但它同样有
+  // 15 个真实应用 + 大批探针，同样会把同一批框架源各编一遍、各打一份 124 MB 归档
+  //（实测 `build/dev/obj` 5085 文件 / 2523 MB，其中 14 个 `_library_units_*.a` 占 1.6 GB）。
+  //
+  // 所以：`framework` 为空但有框架源（即本仓自身）时，把**本清单**当作框架清单，
+  // 同样走预构建路径。区别只在“框架源来自哪里”：前者来自 `framework->sources`，
+  // 后者来自本清单的 `sources`。
+  const bool framework_library_permitted =
+      !options.no_framework_library &&
+      std::string_view{fs::read_env("ST_NO_FRAMEWORK_LIB").value_or("")} != "1";
+  // ⚠ **不能用 `framework_sources` 判断**：那个集合在**这条之后**才赋值
+  // （它是下面“若走退路才填”的产物）。真正的判据是“本清单自己有库源”——
+  // 那才是“本仓即框架”的含义。踩过一次：先用 `!framework_sources.empty()` 判，
+  // 结果恒为 false，仓库内自建**静默不走框架库**（表现：单元数不变、体积不动）。
+  const bool self_hosted_framework = !framework.has_value() && !library_sources.empty();
+  const bool framework_library_wanted =
+      framework_library_permitted && (framework.has_value() || self_hosted_framework);
+  if (framework_library_wanted) {
+    if (framework.has_value()) {
+      auto loaded = Manifest::load(fs::join(framework->directory, "st.pkg"));
+      if (!loaded) {
+        ST_LOG_WARN("框架库不可用（读不到框架清单：{}），退回源码级编译：{}",
+                    framework->directory, loaded.error().message);
+      } else {
+        framework_manifest = std::move(*loaded);
+      }
+    } else {
+      // 本仓自建：本清单就是框架清单。
+      framework_manifest = effective;
+    }
+  }
+
+  // 框架自己的嵌入：**无论走框架库还是旧路径，都要生成本档。**
+  // 产物目录在 `build/<档位>/embed/lib`（相对**框架根**）——它是归档的输入，
+  // 也是源码级退路里框架单元要吃的头。
+  std::set<std::string> framework_embed_sources{};
   if (framework.has_value()) {
+    // ## 框架嵌入：**只有引用方工程需要这一段**
+    //
+    // 仓库内自建时框架清单就是 `manifest`，上面的 ① 段已经用同一套参数生成了
+    //（`manifest.embed` + `manifest.directory`）——再跑一遍只会产生两组同名生成物。
+    // 所以这里只处理“框架在别的目录”的情形。
+    //
+    // 为何非做不可：生成物里有 `battery/embed.hpp` 的声明，
+    // `cap` 里的 `three_runtime.cpp` / `text.cpp` 全靠它（漏了就 `fatal error`）。
+    for (const auto& source : framework->third_party_sources) {
+      framework_embed_sources.insert(source);
+    }
+    auto request = library_embed_request(framework->name, framework->directory, framework->embed,
+                                         subdir, embed_support, embed_runtime,
+                                         /*with_runtime=*/framework_owns_runtime,
+                                         /*production=*/embed_production);
+    // 嵌入生成源收集到独立容器（框架库路径下它们应当归属基库）。
+    std::vector<std::string> generated;
+    std::set<std::string> embed_third_party = framework_embed_sources;
+    if (auto status = attach_embeds(request, framework->sources, generated, embed_third_party,
+                                    library_includes);
+        !status) {
+      return forward_error(status.error());
+    }
+    for (const auto& source : generated) framework_embed_sources.insert(source);
+  } else if (!library_sources.empty()) {
+    // ## 自建：框架嵌入的生成物已在 ① 段生成了，**但路径在 `library_sources` 里**
+    //
+    // ① 段把它们 push 进了 `library_sources`（那是它的形参），所以这里能把它们识别出来：
+    // 判据是“路径落在 `build/<档位>/embed/` 下”。随后它们随框架源一起被剔出本工程单元集，
+    // 归入基库。
+    const std::string embed_marker = fs::normalize(fs::join(build_dir, "embed"));
+    for (const auto& source : library_sources) {
+      if (fs::normalize(source).starts_with(embed_marker)) {
+        framework_embed_sources.insert(source);
+      }
+    }
+  }
+
+  if (framework_library_wanted && framework_manifest.has_value()) {
+    // 能力敏感源：这些文件的语义随 `ST_NO_*` 变，必须按宏组合单独编一套。
+    // 没声明 `capability_sources` 时集为空 —— 行为退化成“全进基库”（与旧版语义相近，
+    // 只是仍享受跨应用复用）。
+    std::set<std::string> capability_paths;
+    if (auto declared = framework_manifest->capability_files(); declared) {
+      for (const auto& path : *declared) capability_paths.insert(fs::normalize(path));
+    } else {
+      ST_LOG_WARN("框架清单的 capability_sources 展开失败（{}），能力拆链将退化为全进基库",
+                  declared.error().message);
+    }
+
+    FrameworkLibraryRequest request;
+    request.manifest = &*framework_manifest;
+    request.capability_defines = capability_defines;
+    // ## 源集取**清单展开的完整集**，不是“本目标裁剪后的子集”
+    //
+    // 踩过的坑（2026-12-02）：仓库内自建时曾直接拿 `library_sources` 当框架源——
+    // 而那个集合已经过了 `include_sources` 白名单与按需裁剪，只剩**本目标要用的几个文件**
+    //（`st` 目标只剩 4 个）。于是 `base.a` 只有 4 个成员，链接报一堆
+    // `undefined symbol: JS_FreeValue`——因为 QuickJS 根本不在里面。
+    //
+    // 正确口径：框架库供**全部应用**共用，所以它必须是框架清单的全集
+    //（`source_files()` + `third_party_files()`），与“本次建哪个目标”无关。
+    std::vector<std::string> library_framework_sources_local;
+    std::set<std::string> library_framework_third_party_local;
+    if (framework.has_value()) {
+      library_framework_sources_local = framework->sources;
+      for (const auto& source : framework->third_party_sources) {
+        library_framework_third_party_local.insert(source);
+      }
+    } else {
+      // 自建：从**框架清单**展开（不经过目标白名单）。
+      auto all_sources = framework_manifest->source_files();
+      if (!all_sources) return forward_error(all_sources.error());
+      for (const auto& source : *all_sources) {
+        // 归一成**绝对路径**：清单展开给的是相对路径，而 `library_includes`
+        //（① 段填的嵌入头目录）用的键是绝对路径——两边形态不一致会静默查不到
+        // → 单元拿不到 `-I<embed>` → `fatal error: battery/embed.hpp`（实测踩过）。
+        const std::string absolute =
+            fs::is_absolute(source) ? fs::normalize(source) : fs::join(framework_manifest->directory, source);
+        // 排除工具链实现（`src/pkg/*`）：它们是 `st` 自身，应用用不到——
+        // 与 `load_framework` 同一口径（见 `framework.cpp` 的 `is_toolchain_source`）。
+        const std::string relative = fs::relative_to(absolute, framework_manifest->directory);
+        if (relative.starts_with("src/pkg/") || relative.starts_with("src/pkg\\")) continue;
+        library_framework_sources_local.push_back(absolute);
+      }
+      auto all_third = framework_manifest->third_party_files();
+      if (!all_third) return forward_error(all_third.error());
+      for (const auto& source : *all_third) {
+        const std::string absolute =
+            fs::is_absolute(source) ? fs::normalize(source) : fs::join(framework_manifest->directory, source);
+        library_framework_third_party_local.insert(absolute);
+      }
+      std::ranges::sort(library_framework_sources_local);
+      library_framework_sources_local.erase(
+          std::unique(library_framework_sources_local.begin(), library_framework_sources_local.end()),
+          library_framework_sources_local.end());
+    }
+    library_framework_sources = library_framework_sources_local;
+    library_framework_third_party = library_framework_third_party_local;
+    // 漏登记检测（告警）：详见 `verify_capability_sources`。
+    verify_capability_sources(*framework_manifest, library_framework_sources, capability_paths);
+    // 基库：框架源 + 框架第三方源 + 嵌入生成物，**排除**能力敏感源。
+    for (const auto& source : library_framework_sources) {
+      if (capability_paths.contains(fs::normalize(source))) {
+        request.cap_sources.push_back(source);
+      } else {
+        request.base_sources.push_back(source);
+      }
+    }
+    for (const auto& source : library_framework_third_party) {
+      request.base_third_party.insert(source);
+    }
+    for (const auto& source : framework_embed_sources) {
+      // 嵌入生成物的路径不在清单的 `sources` 里（它们是生成物），归基库。
+      if (std::ranges::find(request.base_sources, source) == request.base_sources.end()) {
+        request.base_sources.push_back(source);
+        request.base_third_party.insert(source);
+      }
+    }
+    request.includes = library_includes;
+    // ## 兜底：把嵌入头目录下发给**全部框架单元**
+    //
+    // 为何需要：`library_includes` 的键必须是**绝对路径**，而两条路径给出的源形态
+    // 可能不一致（清单展开 vs 框架对象）；一旦对不上，单元就拿不到 `-I<embed>`
+    // → `fatal error: battery/embed.hpp`（实测踩过两次，两次都是路径形态差异）。
+    //
+    // 下发给全部框架单元是**安全**的：同一个 `battery/embed.hpp` 里的声明集是
+    // 整个库级的（它们本来就共用同一份），而各目标级的嵌入不经过这条路。
+    // ¹ 反方向（该给的没给）会让构建直接报错，比“少给一些”危险得多。
+    if (!framework_embed_sources.empty()) {
+      std::string embed_include_dir;
+      for (const auto& [source, dirs] : library_includes) {
+        if (!dirs.empty() && framework_embed_sources.contains(source)) {
+          embed_include_dir = dirs.front();
+          break;
+        }
+      }
+      // 找不到就按约定路径推导（`build/<档位>/embed/lib/include`，见 embed.cpp）
+      if (embed_include_dir.empty()) {
+        embed_include_dir =
+            fs::join(framework_manifest->directory, std::format("build/{}/embed/lib/include", subdir));
+      }
+      if (fs::is_directory(embed_include_dir)) {
+        for (const auto& source : request.base_sources) {
+          auto& dirs = request.includes[source];
+          if (std::ranges::find(dirs, embed_include_dir) == dirs.end()) {
+            dirs.push_back(embed_include_dir);
+          }
+        }
+        for (const auto& source : request.cap_sources) {
+          auto& dirs = request.includes[source];
+          if (std::ranges::find(dirs, embed_include_dir) == dirs.end()) {
+            dirs.push_back(embed_include_dir);
+          }
+        }
+      } else {
+        ST_LOG_WARN("框架库：嵌入头目录不存在（{}），框架单元可能报 battery/embed.hpp 缺失",
+                    embed_include_dir);
+      }
+    }
+
+    auto library = ensure_framework_library(request, *flags, *toolchain, build_options);
+    if (!library) {
+      ST_LOG_WARN("框架库构建失败（退回源码级编译，本工程会各自编一遍框架源）：{}",
+                  library.error().message);
+    } else if (library->active) {
+      framework_library = std::move(*library);
+    }
+  }
+
+  if (framework_library.has_value()) {
+    // —— 框架库就绪：把框架源**从本工程的单元集里全部剔除** ——
+    //
+    // 这是收益的落点：这些源已经在 `base.a` / `cap-*.a` 里了，再编一遍就是重复劳动。
+    // 剔除依据是**路径属于框架清单的源集**（逐个判），而不是“以 `src/` 开头”这种
+    // 形态推断——后者在框架与应用的目录布局不一时会误删或漏删。
+    std::set<std::string> framework_owned;
+    for (const auto& source : library_framework_sources) framework_owned.insert(fs::normalize(source));
+    for (const auto& source : library_framework_third_party) {
+      framework_owned.insert(fs::normalize(source));
+    }
+    for (const auto& source : framework_embed_sources) framework_owned.insert(fs::normalize(source));
+    // 按集合剔除：**留给本目标的只有“清单里不归框架库的那些”**。
+    //
+    // ⚠ 自建时不能直接 `library_sources.clear()`：这个集合里除了框架源，
+    // 还混着本目标自己的源（`st` 的 `src/pkg/*.cpp`、`tools/stpm/*.cpp`）——
+    // 它们不在框架清单的源集里（`src/pkg` 被显式排除），必须留下来。
+    // 清空会让 `st` 自身**没有任何源可编**（链接报 `undefined symbol: main`）。
+    std::erase_if(library_sources, [&](const std::string& source) {
+      return framework_owned.contains(fs::normalize(source));
+    });
+    std::erase_if(third_party_paths,
+                  [&](const std::string& source) { return framework_owned.contains(source); });
+  } else if (framework.has_value()) {
+    // —— 退路：源码级编译（把框架源当本工程单元） ——
     for (const auto& source : framework->sources) {
       library_sources.push_back(source);
       framework_sources.insert(source);
@@ -3747,18 +4491,15 @@ auto build(const Manifest& manifest, const BuildOptions& options) -> Result<Buil
       third_party_paths.insert(source);
       framework_sources.insert(source);
     }
-    // ③ 框架自己的嵌入：只下发给**框架单元**（否则与工程的同名头在命令行上撞车）
-    auto request = library_embed_request(framework->name, framework->directory, framework->embed,
-                                         subdir, embed_support, embed_runtime,
-                                         /*with_runtime=*/framework_owns_runtime,
-                                         /*production=*/embed_production);
-    if (auto status = attach_embeds(request, framework->sources, library_sources, third_party_paths,
-                                    library_includes);
-        !status) {
-      return forward_error(status.error());
+    // 框架嵌入的生成物也得进编译集（否则 `b::embed<>` 找不到符号）
+    for (const auto& source : framework_embed_sources) {
+      if (third_party_paths.contains(source)) continue;   // 已在上面的第三方集里
+      library_sources.push_back(source);
+      third_party_paths.insert(source);
+      framework_sources.insert(source);
     }
   } else {
-    // **仓库内自建（本清单就是框架）**：库源与第三方源都是框架源，要标成框架单元。
+    // **仓库内自建（本清单就是框架）且框架库不可用**：库源与第三方源都是框架源，要标成框架单元。
     //
     // 为何必须（`--define` 暴露的性能缺陷）：不标的话这些单元走 `unit_flags_for` 的
     // else 分支，吃**目标自己的** flags——于是 `st build xiaobai --define APP_X=…`
@@ -3824,7 +4565,10 @@ auto build(const Manifest& manifest, const BuildOptions& options) -> Result<Buil
     // 清单取谁：独立工程取框架自己的（`framework->` 那套字段）；仓库内自建时
     // `manifest` 本身**就是**框架清单，直接用。
     framework_flags = make_framework_flags(
-        manifest, framework.has_value() ? framework->include_dirs : manifest.include_dirs,
+        framework_manifest.has_value() ? *framework_manifest : manifest,
+        framework_manifest.has_value() ? absolute_include_dirs(*framework_manifest)
+                                      : (framework.has_value() ? framework->include_dirs
+                                                               : manifest.include_dirs),
         framework.has_value() ? framework->c_flags : manifest.c_flags, *flags, capability_defines,
         *toolchain);
   }
@@ -3833,7 +4577,7 @@ auto build(const Manifest& manifest, const BuildOptions& options) -> Result<Buil
   std::vector<std::string> checked_sources;
   const std::int64_t compile_start = time::now_ns();
   bool pch_used_out = false;   // 由 `compile_units` 如实回填（见该函数同名注释）
-  auto compiled = compile_units(effective, options, units, *flags, *toolchain,
+  auto compiled = compile_units(effective, build_options, units, *flags, *toolchain,
                                 framework_flags.has_value() ? &*framework_flags : nullptr, rebuilt,
                                 options.check_only ? &checked_sources : nullptr,
                                 &pch_used_out);
@@ -4162,7 +4906,7 @@ if (target->kind == "group") {
     std::size_t target_rebuilt = 0;
     const std::int64_t target_compile_start = time::now_ns();
     auto target_compiled =
-        compile_units(effective, options, target_units, *flags, *toolchain,
+        compile_units(effective, build_options, target_units, *flags, *toolchain,
                       framework_flags.has_value() ? &*framework_flags : nullptr, target_rebuilt);
     if (!target_compiled) return forward_error(target_compiled.error());
     // 目标单元也是编译：计入编译耗时（否则它会潜进"链接"里，把主时段的账全打乱）
@@ -4211,13 +4955,25 @@ if (target->kind == "group") {
   std::vector<CompileUnit> link_units = units;
   link_units.insert(link_units.end(), target_units.begin(), target_units.end());
 
+  // 框架库归档（按依赖方向：能力库在前、基库在后——配合 `--start-group` 其实顺序无关，
+  // 但按“具体 → 通用”排列能让无 group 的链接器（ld64 退化路径）也拿到正确结果）。
+  std::vector<std::string> framework_archives;
+  if (framework_library.has_value()) {
+    if (!framework_library->cap_archive.empty()) {
+      framework_archives.push_back(framework_library->cap_archive);
+    }
+    if (!framework_library->base_archive.empty()) {
+      framework_archives.push_back(framework_library->base_archive);
+    }
+  }
+
   // 链接跳过：参与链接的东西**一个都没变**就不重链。
   //
   // 指纹口径与 `build_test_binary()` **共用一份实现**（见 `link_fingerprint_of` 的长注释）：
   // 两块各算一份必然在边界条件上给出不同答案，而两边都只会在「改了却没生效」时
   // 被人发现——而那已经太晚了。
-  const auto link_fingerprint =
-      link_fingerprint_of(manifest, options, link_units, *flags, *toolchain, target->name);
+  const auto link_fingerprint = link_fingerprint_of(manifest, options, link_units, *flags,
+                                                    *toolchain, target->name, framework_archives);
   // 产物旁的出生快照：壳层源 → 内容哈希。`st run` 据此判“能不能直接跑现有产物”，
   // 与 `st build` 的增量判定同一套口径（内容而不是时间）。
   const auto write_source_stamp = [&]() {
@@ -4251,8 +5007,8 @@ if (target->kind == "group") {
   const std::int64_t link_start = time::now_ns();
   // 按需链接：库级（units）打归档、目标级（target_units）直传——
   // 机制与实测依据见 `archive_library_units` 的注释。
-  auto linked =
-      link(manifest, options, units, output, *flags, *toolchain, {}, &target_units);
+  auto linked = link(manifest, options, units, output, *flags, *toolchain, {}, &target_units,
+                     framework_archives);
   if (!linked) return forward_error(linked.error());
   if (options.strip_debug && target->kind != "library") {
     // 分离调试信息（默认；`--no-strip` 关）。失败**不算构建失败**——产物已经能跑，
@@ -4705,6 +5461,13 @@ namespace {
 
   auto toolchain = resolve_toolchain(effective, options.toolchain);
   if (!toolchain) return forward_error(toolchain.error());
+  // 测试路径同样把 PCH 创建口径定为**框架的**包含目录（理由见 `build()` 同名段）。
+  BuildOptions build_options = options;
+  if (framework.has_value()) {
+    build_options.framework_include_dirs = framework->include_dirs;
+  } else if (!manifest.include_dirs.empty()) {
+    build_options.framework_include_dirs = absolute_include_dirs(manifest);
+  }
   // 档位标志按**编译器族**收敛（见 `strip_foreign_flags`）：GCC 专有档标给 clang
   // 会在 `-Werror` 下直接变构建失败，而报错位置毫无指向性。
   strip_foreign_flags(*flags, toolchain->kind);
@@ -4759,7 +5522,75 @@ namespace {
   }
   // ② 框架源 + ③ 框架嵌入（只下发框架单元）
   std::set<std::string> framework_sources{};
+  // ## 测试二进制的框架部分：用**全能力**框架库（`cap-full.a`）
+  //
+  // 与 `build()` 同一套机制，但 flavor 固定为空（= 全能力）：
+  // 用例会验 `ui::WebView` / 脚本宿主 / 三维等，裁掉哪一个都会让对应用例变红
+  // （或更糟：静默跑不到）。能力裁剪只是**交付产物**的事，不是测试的事。
+  //
+  // 取不到框架库（或用户关了）就退回源码级编译——测试路径不能因优化而变脆。
+  std::optional<FrameworkLibrary> framework_library;
+  std::set<std::string> framework_embed_sources{};
   if (framework.has_value()) {
+    for (const auto& source : framework->third_party_sources) {
+      framework_embed_sources.insert(source);
+    }
+    auto request = library_embed_request(framework->name, framework->directory, framework->embed,
+                                         subdir, embed_support, embed_runtime,
+                                         /*with_runtime=*/framework_owns_runtime,
+                                         /*production=*/embed_production);
+    std::vector<std::string> generated;
+    std::set<std::string> embed_third_party = framework_embed_sources;
+    if (auto status = attach_embeds(request, framework->sources, generated, embed_third_party,
+                                    test_includes);
+        !status) {
+      return forward_error(status.error());
+    }
+    for (const auto& source : generated) framework_embed_sources.insert(source);
+
+    const bool library_wanted = !options.no_framework_library &&
+                                std::string_view{
+                                    fs::read_env("ST_NO_FRAMEWORK_LIB").value_or("")} != "1";
+    if (library_wanted) {
+      auto framework_manifest = Manifest::load(fs::join(framework->directory, "st.pkg"));
+      if (framework_manifest) {
+        std::set<std::string> capability_paths;
+        if (auto declared = framework_manifest->capability_files(); declared) {
+          for (const auto& path : *declared) capability_paths.insert(fs::normalize(path));
+        }
+        FrameworkLibraryRequest library_request;
+        library_request.manifest = &*framework_manifest;
+        // **空** = 全能力（不定义任何 ST_NO_*）。
+        library_request.capability_defines = {};
+        for (const auto& source : framework->sources) {
+          if (capability_paths.contains(fs::normalize(source))) {
+            library_request.cap_sources.push_back(source);
+          } else {
+            library_request.base_sources.push_back(source);
+          }
+        }
+        for (const auto& source : framework->third_party_sources) {
+          library_request.base_third_party.insert(source);
+        }
+        for (const auto& source : framework_embed_sources) {
+          if (std::ranges::find(library_request.base_sources, source) ==
+              library_request.base_sources.end()) {
+            library_request.base_sources.push_back(source);
+            library_request.base_third_party.insert(source);
+          }
+        }
+        library_request.includes = test_includes;
+        auto library = ensure_framework_library(library_request, *flags, *toolchain, build_options);
+        if (!library) {
+          ST_LOG_WARN("测试二进制：框架库不可用（退回源码级编译）：{}", library.error().message);
+        } else if (library->active) {
+          framework_library = std::move(*library);
+        }
+      }
+    }
+  }
+
+  if (framework.has_value() && !framework_library.has_value()) {
     for (const auto& source : framework->sources) {
       library_sources.push_back(source);
       framework_sources.insert(source);
@@ -4769,14 +5600,11 @@ namespace {
       third_party_paths.insert(source);
       framework_sources.insert(source);
     }
-    auto request = library_embed_request(framework->name, framework->directory, framework->embed,
-                                         subdir, embed_support, embed_runtime,
-                                         /*with_runtime=*/framework_owns_runtime,
-                                         /*production=*/embed_production);
-    if (auto status = attach_embeds(request, framework->sources, library_sources, third_party_paths,
-                                    test_includes);
-        !status) {
-      return forward_error(status.error());
+    for (const auto& source : framework_embed_sources) {
+      if (third_party_paths.contains(source)) continue;
+      library_sources.push_back(source);
+      third_party_paths.insert(source);
+      framework_sources.insert(source);
     }
   }
 
@@ -4803,7 +5631,7 @@ namespace {
         framework.has_value() ? framework->c_flags : manifest.c_flags, *flags, {}, *toolchain);
   }
   std::size_t rebuilt = 0;
-  auto compiled = compile_units(effective, options, units, *flags, *toolchain,
+  auto compiled = compile_units(effective, build_options, units, *flags, *toolchain,
                                 framework_flags.has_value() ? &*framework_flags : nullptr, rebuilt);
   if (!compiled) {
     return unexpected(compiled.error().code,
@@ -4846,9 +5674,19 @@ namespace {
   //
   // 注意这里传的是 `units`（= `test_archived ∪ test_direct`）：它既是 `link()`
   // 实际收到的**全部对象**，也是归档会拉进去的成员集，所以“链接集合变了”必然
-  // 在指纹里体现（删了一个测试源 → 指纹变 → 重链）。
-  const auto run_fingerprint =
-      link_fingerprint_of(effective, options, units, *flags, *toolchain, "st_tests");
+  // 在指纹里体现（删了一个测试源 → 指纹变 → 重链）。框架库归档也要入指纹：
+  // 否则“改了框架源 → 框架库重建”这一步在测试路径上完全隐形（同 `build()` 的理由）。
+  std::vector<std::string> framework_archives;
+  if (framework_library.has_value()) {
+    if (!framework_library->cap_archive.empty()) {
+      framework_archives.push_back(framework_library->cap_archive);
+    }
+    if (!framework_library->base_archive.empty()) {
+      framework_archives.push_back(framework_library->base_archive);
+    }
+  }
+  const auto run_fingerprint = link_fingerprint_of(effective, options, units, *flags, *toolchain,
+                                                   "st_tests", framework_archives);
   if (!options.force && link_is_up_to_date(output, run_fingerprint, rebuilt)) {
     // 产物最新：跳过的**只有**链接与分离，`.srcs` 出生快照仍要重写——它是
     // “测试源改过没有”的真值源，而 `refresh_stale_test_binary` 靠它判是否要重建。
@@ -4856,8 +5694,8 @@ namespace {
     ST_LOG_INFO("测试链接已跳过：对象与链接标志均未变（无需重链）");
     return output;
   }
-  auto linked = link(manifest, options, test_archived, output, *flags, *toolchain, {},
-                     &test_direct);
+  auto linked = link(manifest, options, test_archived, output, *flags, *toolchain, {}, &test_direct,
+                     framework_archives);
   if (!linked) {
     // 链接失败单独报（BACKLOG 3837）：ld.lld「failed to write output … permission denied」
     // 曾被误判为「一堆用例没跑＝测试失败」——产物没出来，用例根本没跑。

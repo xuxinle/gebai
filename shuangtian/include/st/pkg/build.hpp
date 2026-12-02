@@ -106,6 +106,39 @@ struct BuildOptions {
   /// 只看“构建变快了”或“没报错”是不够的：标志不匹配时 GCC **静默忽略**，
   /// 不告警也不失败，现象就是“PCH 开了但一点用没有”。这条已踩过一次（即上文那个错误结论）。
   bool use_pch{true};
+  /// **框架库预构建**（默认开；`--no-framework-lib` / `ST_NO_FRAMEWORK_LIB=1` 关）。
+  ///
+  /// 开：框架源编成共享归档（`<框架>/build/<档位>/fwlib/{base,cap-*}.a`），
+  /// 引用方工程只编自己的源，**不再各自重编 388 个框架单元**。
+  /// 机制与实测见 `src/pkg/build.cpp` 的 `FrameworkLibrary` 长注释。
+  ///
+  /// 关：退回源码级编译（与旧版一致）——排障用（怀疑框架库陈旧/串味时二分）。
+  bool no_framework_library{false};
+  /// **框架的包含目录**（绝对路径；空 = 本工程即框架或无框架）。
+  ///
+  /// ## 只用于一件事：PCH 的创建口径
+  ///
+  /// PCH（`include/st/pch.hpp`）**只含标准库与 `st/core/cxx.hpp`**，不依赖引用方工程的
+  /// 任何头。而 `ensure_pch` 的 stamp 里包含**包含目录**（那是必要的：`-I` 变了，
+  /// PCH 里的 `#include` 可能解析到不同文件）。
+  ///
+  /// 矛盾就在这：独立工程的 `include_dirs` 里含 `<工程>/include`，而 PCH 内容与它无关——
+  /// 于是 A 工程建成、B 工程判无效重建、A 又判无效……实测同一个 `cache/pch/<键>` 的
+  /// `.gch` 被反复塌写（108 MB、~4 s，每次重新解析整套标准库头）。
+  ///
+  /// 修法：**PCH 一律用框架的包含目录创建**——于是全部应用与框架自身算出同一个 stamp，
+  /// 一份 `.gch` 被全部复用。消费端仍带各自的完整 `-I`（额外 `-I` 不影响 PCH 被采纳）。
+  ///
+  /// 这与 `pch_creating_flags` 剔逐目标宏是同一个道理的第二步：都是“把与 PCH 内容无关的
+  /// 东西从创建口径里剔出去”。
+  std::vector<std::string> framework_include_dirs{};
+  /// **本构建是否就是“框架自身的库作用域”**（由 `build_framework_archive` 置真）。
+  ///
+  /// 为何不能从 `root != manifest.directory` 推断：框架库那一轮的 `root` **就是**框架目录
+  /// （与 `framework_manifest.directory` 相等），推断会得出“不是框架作用域”的**反结果**
+  /// ——于是 PCH 创建口径又回到引用方那一套，两边 stamp 不一致、反复重建。
+  /// 这是“用间接信号推断身份”的典型陷阱，所以改为显式声明。
+  bool framework_scope{false};
   /// **按需编译**（基于包级依赖图自动裁剪框架单元）。默认开，`--no-auto-prune` 关。
   ///
   /// 对应 Go 的“没被 import 的包不编译”：从目标自己的源出发算包闭包，

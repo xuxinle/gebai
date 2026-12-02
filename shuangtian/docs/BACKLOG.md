@@ -3538,6 +3538,63 @@ A/B 的必要性：阈值只要还挂在「单点标定」上，无论标在哪�
 **不要做的事**：不要因为“接口已经写好了、不用可惜”就去接调用点——
 本轮实测就是这条路径：接上去只得到 +0.5%（噪声内）和掉进短段陷阱的风险。
 
+## 已完成（2026-12-02：框架库预构建 —— 框架只编一次，全部应用复用）
+
+**背景**：用户提出“霜天的独立应用不该再编译一遍库，库的编译都放到霜天的目录下，所有应用复用”，
+以 `D:\code\dev-tools` 为例。
+
+**实测基线（改造前）**：
+
+| 项 | 数值 |
+|---|---|
+| dev-tools 全量 dev 构建 | **252.9 s** |
+| dev-tools 编译单元 | 414（其中 388 是框架+第三方，只有 18 是应用自己的）|
+| dev-tools `build/dev/obj` | 941.9 MB（6 个 `_library_units_*.a` 各 128~151 MB）|
+| 框架仓 `build/dev/obj` | 2486 MB / 5084 文件（14 个每目标大归档）|
+| 全局对象缓存 | 6.2 GB / 12381 条重复变体 |
+
+**根因（两处，都是“键里带了工程身份”）**：
+
+1. **PCH 身份含应用私有项**——stamp 含“创建标志 + 包含目录”，应用侧那套带 `-I<应用目录>`、
+   与应用自己的 `-W*`。于是 A 建成、B 判无效重建、A 又判无效……实测同一个 `cache/pch/<键>`
+   的 108 MB `.gch` 被反复塌写。
+2. **框架标志集取了引用方清单**——`make_framework_flags` 收的是 `manifest` 而不是框架清单，
+   框架单元丢框架自己的告警集/宏，且随应用漂移。
+
+**改动**：
+
+1. `st.pkg` 新增 `capability_sources`（当前 4 个：`app.cpp` / `server.cpp` / `three_runtime.cpp` / `text.cpp`），
+   `Manifest` 解析 + 回写 + `capability_files()` 展开。
+2. `build.cpp` 新增 `FrameworkLibrary` / `ensure_framework_library` / `build_framework_archive`：
+   框架源编成 `base.a`（全共享）+ `cap-<flavor>.a`（按 `ST_NO_*` 组合）。归档放
+   `<框架>/build/<档位>/fwlib/`，不可写时回退 `~/.shuangtian/cache/fwlib/<哈希>/`。
+3. `link()` 支持额外归档 + `--start-group`（darwin 退化成重复列一遍）。
+4. PCH 创建口径统一为 `pch_creating_flags(framework_flags->flags)`（两侧同一个表达式）；
+   `compile_fingerprint` 纳入 `extra_include_dirs`。
+5. 按需链接的归档改按**成员集哈希**命名（旧的是按目标名 → 15 个应用各一份 124 MB）。
+6. 退路：`--no-framework-lib` / `ST_NO_FRAMEWORK_LIB=1` / 读不到框架清单 / 构建失败 —— 均退回源码级编译。
+7. `st doctor` 报各档框架库的归档数与体积；构建日志每轮一行 `框架库 复用/更新：N 单元（重编 M）`。
+
+**实测结果**：
+
+| 指标 | 改造前 | 改造后 |
+|---|---|---|
+| dev-tools 冷构建（dev） | 252.9 s | **11 s** |
+| dev-tools 增量（无改动） | 3.7 s | **1.5 s** |
+| dev-tools 编译单元 | 414 | **20** |
+| dev-tools `build/dev/obj` | 941.9 MB | **14.3 MB** |
+| 框架仓 `build/dev/obj` | 2486 MB / 5084 文件 | **10 MB / 57 文件** |
+| 框架仓 gallery | 392 单元 | **14 单元** |
+| gbcode / louyue / caiyun | 各 ~390 单元 | **15 / 13 / 30 单元** |
+
+**磨过的四个坑**（都已记入 `docs/PITFALLS.md` 场景 20）：
+① `make_units` 的 `third_party` 形参只用于“标记”不用于“枚举”→ QuickJS 根本没进 `base.a`；
+② PCH 两侧标志集不同 → 反复重建；③ PCH 目录键加了 `framework_scope` → `pch_token` 分叉、框架单元全量重编；
+④ `needs_rebuild` 的指纹漏了 `extra_include_dirs` → 嵌入头目录变了而对象不重编。
+
+**回归**：`tests/pkg_capability_sources_test.cpp`（清单字段：解析/缺省/往返/展开）；
+`st test pkg` 27 例全绿。
+
 ## 已完成（2026-11-27：三处框架级 UI 缺陷 —— 行内分隔线撞爆布局 / 移除子树留残影 / 切页误归因）
 
 **背景**：用霜天重写 `dev-tools`（九页签工具集）时，在**应用层**绕了三道弯：

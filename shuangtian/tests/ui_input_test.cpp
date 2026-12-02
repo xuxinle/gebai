@@ -9,6 +9,7 @@
 #include "st/test/test.hpp"
 
 #include <cmath>
+#include <format>
 #include <string>
 
 #include "st/raster/canvas.hpp"
@@ -491,9 +492,22 @@ ST_TEST(ui_text_area_read_only_blocks_editing_but_keeps_navigation) {
   click.kind = st::ui::EventKind::Click;
   click.position = st::math::Point{20.0F, 10.0F};
   ST_CHECK(area.on_event(context, click));
+  // 滚轮：**先让内容真的超出盒子**，否则 `max_offset == 0` 时 `TextArea` 会
+  // 按 `st/ui/wheel.hpp` 的嵌套滚动约定返回 false（把滚轮让给外层容器）——
+  // 那是**正确行为**，用例不能拿“不超高”的内容去验“能滚”。
+  //（该用例曾因这一条恒红：正文只有 2 行、盒子高 200px。）
+  std::string many_lines;
+  for (int i = 0; i < 40; ++i) {
+    many_lines += std::format("第{}行\n", i);
+  }
+  area.set_text(many_lines);
+  area.measure(context, st::ui::Constraints{.max_width = 320.0F, .max_height = 200.0F});
+  area.arrange(context, Rect{0.0F, 0.0F, 320.0F, 200.0F});
+  // 只读不得阻止文字被程序改写（`set_text` 不是用户编辑）
+  ST_CHECK_EQ(area.value(), many_lines);
   st::ui::Event wheel;
   wheel.kind = st::ui::EventKind::Wheel;
-  wheel.wheel_delta = 10.0F;
+  wheel.wheel_delta = -1.0F;   // 向下滚（偏移增大）
   ST_CHECK(area.on_event(context, wheel));
 
   // ④ 属性面读写同一状态

@@ -248,6 +248,22 @@ struct Manifest {
   /// 第三方源码 glob（`third_party/**`）：这些翻译单元**不套用本工程的严格告警集**（`-w`），也不进 PCH。
   /// 理由：第三方码不是我们的代码，`-Werror` 会让"升级上游"变成"改上游"——违背上游可追溯原则。
   std::vector<std::string> third_party_sources{};
+  /// **能力敏感源**（glob，相对清单目录）：这些翻译单元的行为**随 `ST_NO_*` 能力宏改变**，
+  /// 因此不能进"全应用共享"的框架基库，必须按宏组合单独编一套。
+  ///
+  /// ## 为什么需要这份声明（而不是让构建器去猜）
+  ///
+  /// 框架库预构建（见 `pkg/framework_library.hpp`）把框架源编成**一份**归档供所有应用复用。
+  /// 而 `ST_NO_WEBVIEW` / `ST_NO_SCRIPT` / `ST_NO_THREE` / `ST_NO_EMBEDDED_MONO` /
+  /// `ST_NO_EMBEDDED_UI_FONT` 这五个宏**逐目标不同**（由构建器从目标源推导）——
+  /// 若一个文件里存在 `#ifdef ST_NO_*`，它就必须按宏组合分别编。
+  ///
+  /// "哪些文件里有 `#ifdef`"**无法从命令行推断**（要读源码），也不该由构建器对
+  /// 每个文件做文本扫描来决定编译分组（那会让"新增一个 `#ifdef`"变成"悄悄在共享库
+  /// 里留下错版本"）。所以由框架清单**显式声明**：漏写的代价是产物偏大（安全方向），
+  /// 写错的代价是某个应用拿到错版本——因此构建器仍会扫一遍做**告警**（见
+  /// `verify_capability_sources`），两个方向都不静默。
+  std::vector<std::string> capability_sources{};
   std::vector<std::string> tests{};
   std::vector<std::string> flags{};
   /// 工程级编译期嵌入（随**库**编译，对所有目标可见）。
@@ -294,6 +310,8 @@ struct Manifest {
   [[nodiscard]] auto test_files() const -> Result<std::vector<std::string>>;
   /// 展开 `third_party_sources` 的 glob（第三方源码：放宽告警、不进 PCH）。
   [[nodiscard]] auto third_party_files() const -> Result<std::vector<std::string>>;
+  /// 展开 `capability_sources` 的 glob（能力敏感源：按 `ST_NO_*` 组合单独编）。
+  [[nodiscard]] auto capability_files() const -> Result<std::vector<std::string>>;
   /// 解析清单 JSON；`directory` 为清单所在目录（绝对路径）。错误：`Parse`。
   static auto parse_json(const st::Json& json, std::string_view directory) -> Result<Manifest>;
   /// 读取 `st.pkg` 文件（`path` 为文件路径）。错误：`NotFound`/`Io`/`Parse`。
