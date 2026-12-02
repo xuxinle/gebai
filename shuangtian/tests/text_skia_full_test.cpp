@@ -190,7 +190,85 @@ ST_TEST(skia_full_cache_key_distinguishes_modes) {
   ST_CHECK(gamma->cache_key != skiaFull->cache_key);
 }
 
-/// ⑦ FIR 黄金值：钉住**取整方向**。
+/// ⑨ 超采样 > 1 时字形不得被压缩到左半边（回归：2026-12-02 实测缺陷）。
+///
+/// 缺陷现场：1.5x DPI 下 `set_supersample(1.5)` → 取整 2，画出未字形被水平压缩，
+/// 只能看到左半边、内容错乱。根因是采样聚合时只读了前 `kSpp` 列，
+/// 而画布横向实际有 `kSpp · supersample` 列，于是只采到了字形左半部。
+///
+/// ⚠ **两条分支必须分别测**。这条用例是逆向验证逆出来的：
+///   · v1 用“墨迹质心” + 对称字形 `H` → 压缩后质心仍在正中，注入 bug 仍全绿；
+///   · v2 改用“墨迹右边界比” + 字形 `W`，却只跑了灰度分支——
+///     而注入的 bug 在 `rasterize_skia_lcd` 里，灰度路径根本不经过它。
+/// 教训：**度量要在真正执行的那条分支上取**，不能拿一条分支的结果推断另一条。
+ST_TEST(skia_full_supersample_does_not_compress) {
+  FontFixture fixture;
+  if (!fixture.ok) return;
+
+  /// 墨迹最右非零列占宽度的比例。压缩到左半边时降到 ~0.5，正常接近 1。
+  const auto ink_right_ratio = [](const std::vector<float>& cov, int width, int height)
+      -> double {
+    if (width <= 0 || height <= 0) return 0.0;
+    const std::size_t channels =
+        cov.size() / (static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
+    int rightmost = -1;
+    for (int y = 0; y < height; ++y) {
+      for (int x = 0; x < width; ++x) {
+        float v = 0.0f;
+        for (std::size_t c = 0; c < channels; ++c) {
+          v += cov[(static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
+                    static_cast<std::size_t>(x)) * channels + c];
+        }
+        if (v > 0.02f && x > rightmost) rightmost = x;
+      }
+    }
+    if (rightmost < 0) return 0.0;
+    return static_cast<double>(rightmost + 1) / static_cast<double>(width);
+  };
+
+  // 灰度与亚像素**各跑一遍**：两者的采样聚合是两段独立代码，
+  // 只测一条会让另一条的同型缺陷完全漏网（这正是本条用例前两版的失误）。
+  for (bool subpixel : {false, true}) {
+    const auto probe = [&](float ss) -> std::tuple<double, int, float, st::raster::CoverageFormat> {
+      TextRenderer renderer(*fixture.stack, ss);
+      renderer.set_subpixel(subpixel);
+      renderer.set_coverage_correct(TextRenderer::CoverageCorrect::SkiaCorrect);
+      const auto bmp = renderer.glyph_bitmap_of(U'W', 15.0f);
+      if (bmp == nullptr) return {0.0, 0, 0.0f, st::raster::CoverageFormat::Grayscale};
+      // 总墨量：被压缩到左半边时墨量会显著下降（内容丢失）
+      float ink = 0.0f;
+      for (const float v : bmp->coverage) ink += v;
+      return {ink_right_ratio(bmp->coverage, bmp->width, bmp->height), bmp->width, ink,
+              bmp->format};
+    };
+
+    const auto [r1, w1, ink1, fmt1] = probe(1.0f);
+    const auto [r2, w2, ink2, fmt2] = probe(2.0f);
+    if (w1 <= 0 || w2 <= 0) continue;
+
+    // 先确认真的走到了预期的那条分支（否则后面的断言测的是别的东西）
+    if (subpixel) {
+      ST_CHECK(fmt1 == st::raster::CoverageFormat::Lcd);
+      ST_CHECK(fmt2 == st::raster::CoverageFormat::Lcd);
+    } else {
+      ST_CHECK(fmt1 == st::raster::CoverageFormat::Grayscale);
+      ST_CHECK(fmt2 == st::raster::CoverageFormat::Grayscale);
+    }
+
+    // 超采样只改精度，不改位图尺寸
+    ST_CHECK(w1 == w2);
+    // 正常：墨迹触及位图右侧；被压缩到左半边时降到 0.5 附近
+    ST_CHECK(r1 > 0.85);
+    ST_CHECK(r2 > 0.85);
+    ST_CHECK(std::abs(r1 - r2) < 0.1);
+    // **总墨量守恒**：超采样变密不应丢墨。压缩到左半边时 ss=2 的墨会少一大截
+    // （只采到了字形左半）。这一条不依赖字形几何，对任何“内容被截断”都敏感。
+    ST_CHECK(ink1 > 1.0f);
+    ST_CHECK(std::abs(ink2 - ink1) < ink1 * 0.15f);
+  }
+}
+
+/// ⑩ FIR 黄金值：钉住**取整方向**。
 ///
 /// 这一条是逆向验证逼出来的：上面那些"结构性"断言（通道数、单调性、端点）
 /// 在把 `acc / 0x100`（向下取整）改成四舍五入后**全部仍然通过**——
