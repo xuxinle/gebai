@@ -110,27 +110,36 @@ struct CodeEditorPage : Component {
                  float editor_line_spacing = CodeEditor::kDefaultLineSpacing)
       : editor_font_scale_(editor_font_scale), editor_line_spacing_(editor_line_spacing),
         tool_root_(std::move(tool_root)), workspace_(std::move(workspace)) {
-    // 仓库根在这里就解析：构造期不能起子进程吗？能——它不在渲染期（构造发生在 app 启动）。
-    // 早于“首帧”的好处是视图第一帧就能拿到正确路径（否则第一帧会读到“删除文件”）。
-    if (!workspace_.empty()) {
-      repo_root_ = gbcode::read_repo_root(workspace_);
-      if (repo_root_.empty()) repo_root_ = workspace_;
-    }
+    // 仓库根**不在这里解析**：`read_repo_root` 是一次 `git rev-parse` 子进程
+    //（实测 476ms），而构造发生在启动最关键的那几百毫秒里。改走 `path_root()`
+    // 的惰性路径（那里有完整说明）。
   }
 
   CodeEditorPage(std::string workspace, float editor_font_scale = kEditorFontScale,
                  float editor_line_spacing = CodeEditor::kDefaultLineSpacing)
       : editor_font_scale_(editor_font_scale), editor_line_spacing_(editor_line_spacing),
         workspace_(std::move(workspace)) {
-    if (!workspace_.empty()) {
-      repo_root_ = gbcode::read_repo_root(workspace_);
-      if (repo_root_.empty()) repo_root_ = workspace_;
-    }
+    // 仓库根惰性解析（理由同上一个构造函数）。
   }
 
   /// **git 路径的实际根**：有仓库根就用它，否则退回工作区。
   /// 所有“拼磁盘路径去读 git 报告的相对路径”的地方都必须经它（见 `repo_root_`）。
+  ///
+  /// **惰性解析**（2026-12-03）：`read_repo_root` 是一次 `git rev-parse` 子进程，
+  /// 实测 **476ms**（本仓 2051 文件）。把它放在构造函数里等于给“只跑一帧”也上了
+  /// 0.5 秒的启动税，而它的真实用途全在**用户操作路径**上（看 diff / 解冲突 / 提交历史），
+  /// 启动时一个都用不到——首帧只画编辑器与资源树。
+  ///
+  /// 语义未变：调用方拿到的仍是解析后的根；只是“什么时候付这笔钱”从构造期
+  /// 推到了首次真正需要它的时候（`mutable` 因为这是个逻辑上只算一次的查询）。
   [[nodiscard]] auto path_root() const -> const std::string& {
+    if (!repo_root_resolved_) {
+      repo_root_resolved_ = true;
+      if (!workspace_.empty()) {
+        repo_root_ = gbcode::read_repo_root(workspace_);
+        if (repo_root_.empty()) repo_root_ = workspace_;
+      }
+    }
     return repo_root_.empty() ? workspace_ : repo_root_;
   }
 
@@ -2437,7 +2446,10 @@ auto shutdown() -> void;
   /// 而用户打开的目录可以是仓库里的**子目录**。按路径读盘必须用前者——用后者会拼出
   /// “多套一层”的路径，文件读不到 ⇒ 差异视图判成“删除文件”、右栏全空白
   /// （实测：工作区 `gebai/shuangtian` / 仓库根 `gebai`）。
-  std::string repo_root_{};
+  /// `repo_root_` 是否已解析（惰性原则见 `path_root()`）。
+  /// 两成员都是 `mutable`：`path_root()` 是逻辑只读的查询，但首次调用要完成解析。
+  mutable std::string repo_root_{};
+  mutable bool repo_root_resolved_{false};
   std::vector<Problem> problems_{};
   /// `problems_` 的指纹（`problems_fingerprint`）：变了才真正重建问题列表。
   /// “打开文件后计数刷不出来”的根因正是缺这个——各路径各刷各的、时机不齐，

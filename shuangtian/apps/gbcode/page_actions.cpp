@@ -1559,9 +1559,14 @@ void CodeEditorPage::load_active_text() {
     git_log_loading_ = true;
     const std::string workspace = workspace_;
     st::app::Tasks* tasks = layout_tasks_;
-    tasks->run_async([this, tasks, workspace](std::stop_token) {
+    tasks->run_async([this, tasks, workspace](std::stop_token stop) {
       // 后台只算数据（纯 git 子进程，不碰 UI 树）。
       gbcode::LogSnapshot snapshot = gbcode::read_log_snapshot(workspace);
+      // **先看一次取消**：退出时不该再起 git 子进程。
+      // 抓日志本身已是子进程（~0.2s），但后面的详情预热是 ~0.9s，
+      // 且它建在「一条命令读一批」上（`read_commit_summaries`），
+      // 一旦开跑就不能中途打断——所以必须在**开跑前**检查。
+      if (stop.stop_requested()) return;
       // 预热名单要先拍下来（`snapshot.log` 马上会被移交给主线程）。
       const std::vector<gbcode::LogEntry> prefetch_list = gbcode::recent_detail_targets(
           snapshot.log, gbcode::kDetailPrefetchRows);
@@ -1574,6 +1579,9 @@ void CodeEditorPage::load_active_text() {
       tasks->post_ui([this, snapshot = std::move(snapshot)]() mutable {
         adopt_git_log(std::move(snapshot));
       });
+      // 再查一次取消：`post_ui` 之后到真正起 git 之间还有一点窗口，
+      // 而退出流程（`Tasks::~Tasks` join）就卡在这里。
+      if (stop.stop_requested()) return;
       // 预热详情缓存：用户看的几乎总是最上面那几条，提前读进 LRU，
       // 第一次点击就是命中（零等待）。缓存自身带锁，主线程读是安全的。
       const std::size_t prefetched =
@@ -2184,9 +2192,10 @@ void CodeEditorPage::load_active_text() {
       return;
     }
       workspace_ = path;
-  // 仓库根：git 输出的路径都相对它（不是相对 `workspace_`——后者可以是仓库子目录）。
-  repo_root_ = gbcode::read_repo_root(path);
-  if (repo_root_.empty()) repo_root_ = path;   // 非仓库：退回打开目录
+  // 仓库根：**标脏即可**，真正的 `read_repo_root` 推迟到 `path_root()` 首次调用
+  //（那是一次 git 子进程，实测 476ms；启动时没人需要它）。
+  repo_root_.clear();
+  repo_root_resolved_ = false;
   gbcode::push_recent(recent_folders_, path);   // 最近打开的文件夹（菜单/下次恢复共用）
     dialog_start_dir_.clear();   // 换工作区：文件对话框的"上次目录"跟着重置
     lsp_.set_workspace(path);    // 语言服务的根跟着换（旧索引属于旧项目）

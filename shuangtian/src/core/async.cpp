@@ -44,9 +44,20 @@ Tasks::Tasks(std::size_t pool_threads) {
 
 Tasks::~Tasks() {
   // 收尾顺序（成文契约）：① 停池（队列排空后退出）→ ② join 池 →
-  // ③ 独立线程 join（它们的任务可能还在往 UI 队列投递，投完为止）→ ④ 清 UI 队列。
-  // 不做「强取消」：任务没有义务响应停止请求，强杀线程是 UB；等它们自然结束
-  //（协作取消由持有句柄的一方决定——析构方不知道哪些任务可弃）。
+  // ③ 通知独立线程取消，再 join（她们的活可能还在往 UI 队列投递）→ ④ 清 UI 队列。
+  //
+  // **③ 先 `request_stop` 再 join**（2026-12-03）：旧写法只 join 不取消，
+  // 结果是「析构等一个没人叫停的任务自己跑完」。实测代价：gbcode 退出时
+  // 白等 **2.9 秒**（后台在预热 60 条提交详情，一条 `git log` 子进程 ~0.9s，
+  // 而主窗口早就报告退出了）。
+  //
+  // 为何这不算「强取消」：`request_stop` 只是**协作取消的通知**，任务自己决定
+  // 在哪检查（不响应仍然照旧跑完，不响应者不受任何影响）。强杀线程才是 UB，
+  // 这里没有强杀。
+  //
+  // 为何析构方有权发这个通知：析构意味着**宿主已经不要结果了**（`Tasks` 随
+  // `Application` 析构 = 进程正在退出），而“哪些任务可弃”在此时只有一个答案。
+  // 任务若仍需完成，应当把结果落盘在任务内部、而不是靠阻断析构。
   {
     std::lock_guard<std::mutex> lock(queue_mutex_);
     pool_stopping_ = true;
@@ -57,6 +68,7 @@ Tasks::~Tasks() {
   }
   {
     std::lock_guard<std::mutex> lock(async_mutex_);
+    for (auto& block : asyncs_) block->source.request_stop();
     for (auto& block : asyncs_) {
       if (block->thread.joinable()) block->thread.join();
     }

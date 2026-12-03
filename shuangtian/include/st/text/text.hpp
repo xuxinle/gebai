@@ -459,8 +459,16 @@ class TextRenderer {
   /// Skia 管线的对比度（`SK_GAMMA_CONTRAST`，默认 0.5）。
   float coverage_contrast_{0.5f};
   /// 文字色 / 背景色（用于索引 LUT 的亮度桶；默认黑字白底）。
-  std::uint32_t text_color_{0xFF000000U};
-  std::uint32_t background_color_{0xFFFFFFFFU};
+  ///
+  /// 口径是 **0xRRGGBB（不含 alpha）**——必须与 `MaskGamma::preblend` 的解析
+  /// 一致（它按 `(rgb >> 16) & 0xFF` 取 R 通道）。
+  ///
+  /// ⚠ 这里曾写作 `0xFF000000` / `0xFFFFFFFF`（`0xAARRGGBB` 口径）：
+  /// 于是缺省的“黑字” R 被读成 **0xFF**——落到了桶 7（亮字侧）而不是桶 0。
+  /// 后果是灰度与亚像素两条路径查到了**不同的表**，同一字形两份墨量差 17.34%。
+  /// 回归：`text_subpixel_ink_matches_grayscale`（现为 2.22%）。
+  std::uint32_t text_color_{0x000000U};
+  std::uint32_t background_color_{0xFFFFFFU};
   /// 彩色 emoji（`COLR` 分层）开关，见 `set_color_emoji`。
   bool color_emoji_{true};
   struct Cache;

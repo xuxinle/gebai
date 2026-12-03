@@ -358,6 +358,17 @@ auto run_app(int argc, char** argv) -> int {
   //     脚本调用）：既不恢复也不写回，否则看完关窗就把用户的工程会话覆盖成
   //     “无工作区 + 一个临时文件”。
   page->session_writable_ = explicit_workspace || options.open_path.empty();
+  // ✱ **调度器必须在恢复会话之前就位**（2026-12-03）。
+  //
+  // `restore_session` → `switch_workspace` 会叫 `refresh_git()`，而后者在
+  // `layout_tasks_ == nullptr` 时**退回同步**（那是单测/嵌入式的退路）。
+  // 旧代码把它排在会话恢复后，于是启动时这条退路成了**主路径**：
+  // 实测 `read_repo_root` 476ms + `git status` 508ms = **984ms 主线程冻结**，
+  // 全花在「只跑一帧」也不会跳过的构造期里。
+  //
+  // 提前赋值的语义是安全的：`Tasks` 属于 `app`（在更早处构造），
+  // 这里只是把指针给 page 拿，生命周期上完全早于任何使用点。
+  page->layout_tasks_ = &app.tasks();
   {
     const gbcode::SessionState saved = gbcode::load_session(page->session_path_);
     page->recent_files_ = saved.recent_files;
@@ -387,7 +398,7 @@ auto run_app(int argc, char** argv) -> int {
     return app.root().host_set_clipboard_text(text);
   };
   // 慢内容异步排版的调度器（Markdown 预览大文档不冻结主窗）。
-  page->layout_tasks_ = &app.tasks();
+  // 已在会话恢复前赋值（那里就需要它），此处不重复。
   // 页面缩放 = DPI 缩放（见 `CodeEditorPage::device_scale_setter` 的说明）：
   // `set_device_scale` 会一并处理缓冲尺寸、文本超采样与全树重排/重绘。
   page->device_scale_setter = [&app](float scale) {
