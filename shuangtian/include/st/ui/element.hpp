@@ -22,7 +22,10 @@
 #include "st/ui/styling.hpp"
 #include "st/ui/text_port.hpp"
 #include "st/ui/theme.hpp"
-#include "st/ui/webview_port.hpp"
+// 注：这里**不再**包含 `webview_port.hpp`——本头里 `WebViewPort` 零引用（含注释）。
+// 用到它的是 `ui_root.hpp`（`host_webview_port` / `dispatch_webview_events`），
+// 那里已自己包含。删这条的理由：`element.hpp` 被 **194 个 TU** 包含，
+// 每多拖一个项目头，那 194 份都要多解析一遍（2026-12-04 实测）。
 
 namespace st::ui {
 

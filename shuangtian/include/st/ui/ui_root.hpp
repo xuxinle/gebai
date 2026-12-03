@@ -17,6 +17,10 @@
 #include "st/ui/selector.hpp"
 #include "st/ui/text_port.hpp"
 #include "st/ui/theme.hpp"
+// `WebViewPort` / `WebViewEvent` 必须**自己包含**：本头用它们做成员与参数类型
+//（`host_webview_port` / `dispatch_webview_events`）。
+// 原先靠 `element.hpp` 间接带入——2026-12-04 删掉那边一个多余依赖后当场暴露。
+#include "st/ui/webview_port.hpp"
 
 namespace st::ui {
 
