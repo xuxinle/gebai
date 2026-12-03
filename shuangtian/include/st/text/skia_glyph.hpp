@@ -125,17 +125,72 @@ inline constexpr int kTableWidth = 256;
   return scale255_3(static_cast<std::uint8_t>(c >> (8 - kLumBits)));
 }
 
-/// 一个 (contrast, gamma) 组合对应的 8 张表。
-/// 三个通道共享同一组表，各自按自己的亮度取桶（preBlend 的索引方式）。
+/// 一个 (contrast, gamma) 组合对应的 8 张表，以及**按文字色挑表**的结果。
+///
+/// ⚠ 桶的索引是**文字色的通道值**，不是覆盖率。这在 Skia 里是硬语义：
+/// `preBlend(rec.getLuminanceColor())`（`SkScalerContext.cpp:173`）→
+/// `r_index = SkColorGetR(color) >> lum_shift`（`SkMaskGamma.h:237`）。
+/// 校正的方向性正是靠它成立的：表里用 `dst = 1 − src` 猜背景，
+/// 于是**浅色文字**（桶 7）查到的表给的是“亮字压暗底”的补偿曲线，
+/// 与黑字的表在**同一条覆盖率上取值完全不同**。
+///
+/// ��过的错（2026-12-03 修）：曾经在这里按覆盖率 `channel_value` 取桶
+/// （`tables[value >> 5]`），那等于“边缘越实、猜的背景越暗”，
+/// 结果是同一个字形随覆盖率跨越 8 个桶去查 8 张语义互斥的表——
+/// 表现是边缘**中间调被抽走**（过渡带压成很暗/很亮两档：发糊又发胖）、
+/// 桶边界处 a' 跳 15~19/255（频闪）。详见 `docs/SKIA_TEXT_PORT.md`。
 struct MaskGamma {
   std::array<std::array<std::uint8_t, kTableWidth>, kNumTables> tables{};
   bool linear{true};
 
   [[nodiscard]] auto is_linear() const noexcept -> bool { return linear; }
 
+  /// 按**通道值**取表（`SkTMaskPreBlend` 的索引方式）。
+  ///
+  /// 调用方传的必须是**文字色**的通道值：`preblend()` 就是那个正规入口，
+  /// 直接拿覆盖率来调是把语义用反了（见上面的反例）。
   [[nodiscard]] auto table_for(std::uint8_t channel_value) const noexcept
       -> const std::array<std::uint8_t, kTableWidth>& {
     return tables[static_cast<std::size_t>(channel_value >> (8 - kLumBits))];
+  }
+
+  /// 三通道各一张表（`SkTMaskGamma<3,3,3>` 的 PreBlend 撕裂片）。
+  ///
+  /// `linear` 时三个指针为空，表示“不施加校正”——与 Skia 的
+  /// `SkTMaskPreBlend::isApplicable()` 同义（对比度 0 且 gamma 1 的捷径）。
+  ///
+  /// **为什么按通道分开**：`SkTMaskGamma<R,G,B>` 的桶是按通道独立的，
+  /// 彩色文字（如淡蓝注释）三个通道落在不同桶里，共用一个桶就等于
+  /// 把色相往灰度上拉——这是 Skia 特意做成 3,3,3 而不是 3,3,1 的原因。
+  struct PreBlend {
+    const std::uint8_t* r{nullptr};
+    const std::uint8_t* g{nullptr};
+    const std::uint8_t* b{nullptr};
+
+    [[nodiscard]] auto applicable() const noexcept -> bool { return g != nullptr; }
+
+    /// 三个通道都落在同一桶时（黑/白/灰文字，即绝大多数情况）的等价表。
+    [[nodiscard]] auto gray() const noexcept -> const std::uint8_t* { return g; }
+  };
+
+  /// 按**文字色**挑表（`SkTMaskGamma::preBlend`）。
+  ///
+  /// 逐字节对应 Skia：`r_index = (SkColorGetR(color) >> lum_shift) * kTableWidth`
+  /// （`SkMaskGamma.h:236-239`，`lum_shift = 8 - kMaxLumBits`）。
+  ///
+  /// ⚠ `rgb` 是 **0xRRGGBB（不含 alpha）**，不是 Skia 的 `SkColor`（0xAARRGGBB）。
+  /// 这个口径必须只有一种：曾把缺省值写成 `0x000000FF`（把 alpha 当成了 B），
+  /// 于是“黑色”被解读成三通道 (0,0,255) —— 灰度路径（只查绿表）与
+  /// 亚像素路径（逐通道）就查到了**不同的表**，同一字形的两份墨量差 17%。
+  [[nodiscard]] auto preblend(std::uint32_t rgb) const noexcept -> PreBlend {
+    if (is_linear()) return PreBlend{};
+    constexpr unsigned kShift = 8U - static_cast<unsigned>(kLumBits);
+    const auto bucket = [](std::uint32_t channel) noexcept -> std::size_t {
+      return static_cast<std::size_t>(channel >> kShift) % kNumTables;
+    };
+    return PreBlend{tables[bucket((rgb >> 16U) & 0xFFU)].data(),
+                    tables[bucket((rgb >> 8U) & 0xFFU)].data(),
+                    tables[bucket(rgb & 0xFFU)].data()};
   }
 
   /// contrast 为 0 且 gamma 为 1 时不建表（CachedMaskGamma 的 linear 捷径）。
@@ -167,10 +222,10 @@ inline constexpr std::array<std::array<std::uint32_t, kFirTaps>, kLcdPerPixel>
         {0x00, 0x00, 0x01, 0x05, 0x10, 0x24, 0x39, 0x40, 0x33, 0x1c, 0x0b, 0x03},
     }};
 
-/// 一个输出像素的三个通道值（**恒为 R→G→B 顺序**）。
+/// 一个输出像素的三个通道 FIR 值（**恒为 R→G→B 顺序**，尚未查表）。
 ///
 /// `src` 为横轴 4 采样的覆盖率缓冲（长度 sample_width），像素 px 的窗口起于 4·px。
-/// 每通道用各自的系数，取自己的输出并丢弃其余 3/4 —— 这是三组 FIR 的含义。
+/// 每通道用各自的系数，取自己的输出并丢弃其余 3/4——这就是三组 FIR 的含义。
 /// BGR 排列属于绘制层的字节布局，不在此处交换（否则两处都改会抵消）。
 [[nodiscard]] inline auto fir_pixel(const std::uint8_t* src, int sample_width, int px) noexcept
     -> std::array<std::uint8_t, kLcdPerPixel> {
@@ -203,7 +258,8 @@ inline constexpr std::array<std::array<std::uint32_t, kFirTaps>, kLcdPerPixel>
 /// 灰度（A8）路径：三通道 FIR 后取平均，再只查**绿**表。
 ///
 /// 这是最易复刻错的一处——A8 用的不是三张表各查一次，而是先平均、只查绿表。
-/// 照抄该语义才能保证 kGenA8FromLCD（大字号/几何未知时的降级）与 Skia 一致。
+/// 照抄该语义才能保证 kGenA8FromLCD（大字号/几何未知时的降级）与 Skia 一致
+/// （`SkScalerContext.cpp:430-435`：`a = (r+g+b)/3; a = maskPreBlend.fG[a];`）。
 template <typename GreenLut>
 [[nodiscard]] inline auto fir_pixel_to_a8(const std::uint8_t* src, int sample_width, int px,
                                           GreenLut&& green_lut) noexcept -> std::uint8_t {

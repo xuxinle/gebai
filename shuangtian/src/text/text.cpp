@@ -456,7 +456,7 @@ inline constexpr int kMaxSubpixelWidth = 4096;
 /// quality, but it always cost more RAM and draws slower"。
 inline constexpr float kMaxSizeForLcd = 48.0f;
 
-/// Skia 模式的光栅化：横轴 `skia::kSamplesPerPixel` 采样 → 12 项三组 FIR → 分桶查表。
+/// Skia 模式的光栅化：横轴 `skia::kSamplesPerPixel` 采样 → 12 项三组 FIR → 分通道查表。
 ///
 /// `scratch` 的尺寸是 `width × height`，其中 `width = out_width · supersample`：
 /// 轮廓先在横向放大 `kSpp` 倍再整体乘 `supersample`。因此**每个输出像素横向占有
@@ -469,11 +469,13 @@ inline constexpr float kMaxSizeForLcd = 48.0f;
 /// 与其余模式的三个关键差异（都是 Skia 的语义，不是调参）：
 ///   1. **先滤波后映射**。其余模式先映射后滤波；Skia 把映射做在 FIR 之后的同一循环里
 ///      （`SkScalerContext.cpp:437-441`）。
-///   2. **三通道各自查表**，不是用整像素均值去反推同一个增益。
+///   2. **三通道各自查表**，且表由**文字色**选（`maskPreBlend.fR/fG/fB`）——
+///      不是用整像素均值去反推同一个增益，也不是按覆盖率选桶。
 ///   3. 灰度路径取 `(r+g+b)/3` 再只查**绿**表。
 [[nodiscard]] auto rasterize_skia_lcd(const std::vector<std::uint8_t>& samples,
                                       int sample_width, int out_width, int out_height,
-                                      const skia::MaskGamma& gamma) -> std::vector<float> {
+                                      const skia::MaskGamma::PreBlend& preblend)
+    -> std::vector<float> {
   std::vector<float> coverage(
       static_cast<std::size_t>(out_width) * static_cast<std::size_t>(out_height) * 3, 0.0f);
 
@@ -486,11 +488,13 @@ inline constexpr float kMaxSizeForLcd = 48.0f;
           (static_cast<std::size_t>(y) * static_cast<std::size_t>(out_width) +
            static_cast<std::size_t>(x)) *
           3;
+      // 三通道各查各的表（`SkScalerContext.cpp:437-441`）。
+      // `preblend` 不可用时（linear：对比度 0 且 gamma 1）如实不施加校正。
+      const std::uint8_t* const luts[3] = {preblend.r, preblend.g, preblend.b};
       for (int c = 0; c < 3; ++c) {
         const std::uint8_t raw = rgb[static_cast<std::size_t>(c)];
-        const auto& table = gamma.table_for(static_cast<std::uint8_t>(raw));
-        coverage[base + static_cast<std::size_t>(c)] =
-            static_cast<float>(table[static_cast<std::size_t>(raw)]) / 255.0f;
+        const std::uint8_t mapped = (luts[c] != nullptr) ? luts[c][raw] : raw;
+        coverage[base + static_cast<std::size_t>(c)] = static_cast<float>(mapped) / 255.0f;
       }
     }
   }
@@ -501,7 +505,8 @@ inline constexpr float kMaxSizeForLcd = 48.0f;
 /// 采样口径与 `rasterize_skia_lcd` 完全相同（每像素 `kSpp · supersample` 列 × `supersample` 行）。
 [[nodiscard]] auto rasterize_skia_gray(const std::vector<std::uint8_t>& samples,
                                        int sample_width, int out_width, int out_height,
-                                       const skia::MaskGamma& gamma) -> std::vector<float> {
+                                       const skia::MaskGamma::PreBlend& preblend)
+    -> std::vector<float> {
   constexpr int kSpp = skia::kSamplesPerPixel;
   (void)kSpp;
   std::vector<float> coverage(
@@ -509,13 +514,13 @@ inline constexpr float kMaxSizeForLcd = 48.0f;
   for (int y = 0; y < out_height; ++y) {
     for (int x = 0; x < out_width; ++x) {
       // 灰度路径：平均后只查绿表（Skia `SkScalerContext.cpp:430-435`）。
+      // 绿表同样由**文字色**选（`maskPreBlend.fG`），不是由覆盖率选。
+      const std::uint8_t* const lut = preblend.gray();
       const std::uint8_t a = skia::fir_pixel_to_a8(
           samples.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(sample_width),
-          sample_width, x, [](std::uint8_t v) { return v; });
-      const auto& table = gamma.table_for(a);
+          sample_width, x, [lut](std::uint8_t v) { return lut != nullptr ? lut[v] : v; });
       coverage[static_cast<std::size_t>(y) * static_cast<std::size_t>(out_width) +
-               static_cast<std::size_t>(x)] =
-          static_cast<float>(table[static_cast<std::size_t>(a)]) / 255.0f;
+               static_cast<std::size_t>(x)] = static_cast<float>(a) / 255.0f;
     }
   }
   return coverage;
@@ -1121,21 +1126,22 @@ void TextRenderer::set_coverage_contrast(float contrast) noexcept {
 }
 
 auto TextRenderer::glyph_bitmap_of(char32_t codepoint, float pixel_size, FontRole role,
-                                    int embolden_steps, bool bold) const
+                                    int embolden_steps, bool bold, std::uint32_t text_color) const
     -> std::shared_ptr<const GlyphBitmap> {
-  return glyph_bitmap_of_phase(codepoint, pixel_size, 0, 0, role, embolden_steps, bold);
+  return glyph_bitmap_of_phase(codepoint, pixel_size, 0, 0, role, embolden_steps, bold,
+                               text_color);
 }
 
 auto TextRenderer::glyph_bitmap_of_phase(char32_t codepoint, float pixel_size, int subpixel_x,
                                          int subpixel_y, FontRole role, int embolden_steps,
-                                         bool bold) const
+                                         bool bold, std::uint32_t text_color) const
     -> std::shared_ptr<const GlyphBitmap> {
   const FontFace* face = stack_->find_face(codepoint, role, bold);
   if (face == nullptr) return nullptr;
   const auto id = face->glyph_index(codepoint);
   if (!id.has_value()) return nullptr;
   return glyph_bitmap(*face, *id, pixel_size, embolden_steps, glyph_class_of(codepoint), subpixel_x,
-                      subpixel_y);
+                      subpixel_y, text_color);
 }
 
 /// 合成加粗的步数换算：把物理像素半径换成**当前模式下的采样格步数**。
@@ -1157,9 +1163,9 @@ auto TextRenderer::embolden_steps(float pixel_radius) const noexcept -> int {
 
 auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel_size,
                                 int embolden_steps, GlyphClass glyph_class, int subpixel_x,
-                                int subpixel_y) const
+                                int subpixel_y, std::uint32_t text_color) const
     -> std::shared_ptr<const GlyphBitmap> {
-  // Skia 管线按**文字色**索引 LUT，不按字形类分档，故该参数不再参与位图生成
+  // `glyph_class` 不参与位图生成：Skia 管线按**文字色**选 LUT，不按字形类分档
   // （保留签名是为了调用方不必改动）。
   (void)glyph_class;
   const std::uint32_t size_bucket = size_key(pixel_size);
@@ -1189,6 +1195,21 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
   // 按 Skia 的 `SkPackedGlyphID` 语义：它把亚像素位置直接编进字形 ID。
   const auto subpixel_bucket = static_cast<std::uint64_t>(std::clamp(subpixel_x, 0, 3)) * 4U +
                                static_cast<std::uint64_t>(std::clamp(subpixel_y, 0, 3));
+  // —— 文字色的**亮度桶**必须进键（2026-12-03 修）——
+  //
+  // Skia 的覆盖率校正表是**按文字色挑**的（`SkTMaskGamma::preBlend`：
+  // 桶 = 通道值 >> 5，三通道各一桶）。于是同一字形在深色/浅色文字下
+  // 是**两份不同的位图**（桶 0 与桶 7 的表在 a=128 相差 91 vs 188）。
+  //
+  // 不进键的后果：先画深色文字把位图存进缓存，再画浅色文字**白白拿到深色的那份**
+  // （主题暗亮切换、选中文本反色都会造成同字形双色共存）。
+  //
+  // 粒度取**每通道 3 bit**（与 Skia 的 `SkTMaskGamma<3,3,3>` 同桶），拼成一个 9 bit 字段。
+  // 不用完整 24 bit：桶内两个颜色共用的就是同一套表，分开缓存只是浪费内存。
+  const auto luminance_bucket =
+      static_cast<std::uint64_t>(((text_color >> 16U) & 0xFFU) >> 5U) |
+      (static_cast<std::uint64_t>(((text_color >> 8U) & 0xFFU) >> 5U) << 3U) |
+      (static_cast<std::uint64_t>((text_color & 0xFFU) >> 5U) << 6U);
   // **合成加粗步数必须进键**：它是同一字形的不同笔画宽度版本，
   // 混用等于把 Regular 的位图当成 SemiBold 的（症状："字重一会儿生效一会儿不生效"）。
   std::uint64_t key = st::hash::fnv1a64(face.path());
@@ -1196,7 +1217,7 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
        {static_cast<std::uint64_t>(face.face_index()), static_cast<std::uint64_t>(glyph),
         static_cast<std::uint64_t>(size_bucket), supersample_bucket, contrast_bucket,
         lcd ? std::uint64_t{1} : std::uint64_t{0}, static_cast<std::uint64_t>(steps),
-        subpixel_bucket}) {
+        subpixel_bucket, luminance_bucket}) {
     key = mix(key, field);
   }
   {
@@ -1221,6 +1242,10 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
   const skia::MaskGamma skia_gamma = skia::MaskGamma::build(
       skia::external_contrast(skia::internal_contrast(coverage_contrast_)),
       skia::external_gamma(skia::internal_gamma(skia::kDefaultGamma)));
+  // ⚠ 挑表用**文字色**，不是覆盖率（Skia `SkScalerContext.cpp:173` →
+  // `SkMaskGamma.h:237`）。按覆盖率选桶会把校正的“方向性”彻底弄丢：
+  // 同一字形随边缘浓淡去查 8 张语义互斥的表，边缘中间调被抽走。
+  const skia::MaskGamma::PreBlend preblend = skia_gamma.preblend(text_color);
   const float scale = effective_size * static_cast<float>(supersample) / units;
       auto bitmap = std::make_shared<GlyphBitmap>();
   bitmap->cache_key = key;   // 稳定身份 = 上面那份缓存键（与内存地址无关）
@@ -1400,11 +1425,10 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
       }
       if (lcd) {
         bitmap->format = raster::CoverageFormat::Lcd;
-        bitmap->coverage =
-            rasterize_skia_lcd(samples, sample_width, out_width, out_height, skia_gamma);
+        bitmap->coverage = rasterize_skia_lcd(samples, sample_width, out_width, out_height, preblend);
       } else {
         bitmap->coverage =
-            rasterize_skia_gray(samples, sample_width, out_width, out_height, skia_gamma);
+            rasterize_skia_gray(samples, sample_width, out_width, out_height, preblend);
       }
     }
   }
@@ -1421,7 +1445,7 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
 }
 
 auto TextRenderer::color_layers_of(char32_t codepoint, float pixel_size, FontRole role,
-                                    int embolden_steps, bool bold) const
+                                    int embolden_steps, bool bold, std::uint32_t text_color) const
     -> std::vector<ColorGlyphLayer> {
   std::vector<ColorGlyphLayer> layers{};
   // **必须跟随 `color_emoji` 开关**：这是诊断/量尺入口，它若无视开关，就会出现
@@ -1442,7 +1466,8 @@ auto TextRenderer::color_layers_of(char32_t codepoint, float pixel_size, FontRol
     ColorGlyphLayer layer{};
     layer.color = source.color;
     layer.use_text_color = source.use_text_color;
-    layer.bitmap = glyph_bitmap(*face, source.glyph, pixel_size, embolden_steps, glyph_class);
+    layer.bitmap = glyph_bitmap(*face, source.glyph, pixel_size, embolden_steps, glyph_class, 0, 0,
+                                text_color);
     if (layer.bitmap == nullptr || layer.bitmap->coverage.empty()) continue;
     layers.push_back(std::move(layer));
   }
@@ -1477,6 +1502,13 @@ auto TextRenderer::draw(raster::Surface& surface, std::string_view utf8, math::P
   // 回归见 `tests/text_baseline_test.cpp`）——否则“几何按 A 算居中、绘制按 B 落笔”。
   const float baseline = (origin.y + ascent(size)) * device_scale;
   const raster::Paint paint = raster::Paint::solid(color);
+  // 文字色的 0xRRGGBBAA 形式——**字形位图的输入之一**（Skia 按它挑校正表）。
+  //
+  // 为什么要单独构造：`math::Color` 是字节组，而 Skia 的桶序号直接用通道值算
+  // （`R >> 5`），把两者混用的地方一目了然。
+  const std::uint32_t color_bits = (static_cast<std::uint32_t>(color.r) << 16U) |
+                                   (static_cast<std::uint32_t>(color.g) << 8U) |
+                                   static_cast<std::uint32_t>(color.b);
   const float opacity = static_cast<float>(color.a) / 255.0f;
   // 半径 → **采样格步数**：换算依赖当前渲染模式（亚像素/灰度）与超采样倍率，
   // 而这两种状态都只存在于渲染器内部——调用方无从自算，所以放在这里。
@@ -1500,21 +1532,36 @@ auto TextRenderer::draw(raster::Surface& surface, std::string_view utf8, math::P
     const float pixel_size = size * device_scale;
     // —— 亚像素定位（Skia 的 `SkPackedGlyphID` 语义）——
     //
-    // 笔位是浮点，而字形位图在整数网格上。把**小数部分**量化成 2 bit（1/4 物理像素）
-    // 相位，让字形按该相位栅格化，落点则取整到整像素——于是像素位置不抖，
-    // 而边缘相位仍跟随真实笔位。
+    // 笔位是浮点，而字形位图在整数网格上。Skia 的做法是：
     //
-    // 不做的影响（实测）：95% 的字形落在非整数相位，平均 0.21~0.34px 位置误差，
-    // 表现为“字间疏密不匀、灰度不齐”。彩色字形同样适用，故在分支前统一算。
+    //   ① 先把笔位加上**半个相位格**（`kSubpixelRound = 1/8`，
+    //      `SkGlyph.h:70-71`）——`SkGlyphRunPainter.cpp:132` 的
+    //      `positionMatrixWithRounding.postTranslate(halfSampleFreq)`；
+    //   ② **floor** 得整数落点（同文件 `:147` `SkScalarFloorToScalar`）；
+    //   ③ 相位 = 加法后坐标的小数部分量化到 1/4（非四舍五入）。
+    //
+    // 两条必须**同源**：加法后的小数部分落在 [1/8, 5/8)，量化后就是 [0, 1/2]，
+    // 即“整数落点 + 相位”的合计位移始终在 ±1/8 物理像素以内。
+    //
+    // ⚠ 曾经错过的地方（2026-12-03 修）：落点用 `lround(笔位)`（四舍五入），
+    // 而相位仍算 `lround(frac·4)`——两者不自洽。小数部分在 [0.5, 0.95) 的字形
+    // 落点进位到 N+1、相位却是 0，于是**每个字向右偏 0.5~0.05px**（平均 +0.33px）。
+    // 后果是“字距很怪”：字宽没变，但逐个字在像素网格上来回跳（跳幅 1.2px，
+    // 比不加相位时的 0.95px 还差），并整行系统性右移。
+    // 量尺：`tools/glyph_phase_probe.cpp`（看“字距误差”与“字形被取整挪动的平均量”）。
     const float phys_x = (origin.x + run.x) * device_scale;
-    const float phys_y = baseline * device_scale;
-    const auto phase_of = [](float v) noexcept -> int {
-      float frac = v - std::floor(v);
-      if (frac < 0.0f) frac += 1.0f;
-      return static_cast<int>(std::lround(frac * 4.0f)) & 3;
-    };
-    const int sub_x = phase_of(phys_x);
-    const int sub_y = phase_of(phys_y);
+    // 纵向笔位就是基线（**物理像素**）：`baseline` 在上面已经乘过 `device_scale`，
+    // 这里不能再乘（旧代码写作 `baseline * device_scale`，在 1.5x DPI 上多乘了一次；
+    // 当时落点又用 `lround(baseline)` 未乘，两错相消才没暴露出位置错误）。
+    const float phys_y = baseline;
+    // `kSubpixelRound = 1 / (1 << (kSubPixelPosLen + 1))` = 1/8（2 bit 相位）。
+    // 量化逻辑在头文件里（`place_glyph`）：绘制与用例**共用同一份定义**，
+    // 否则“测试在用例里自己复刻一份”就是测了看不出变化（内置检查的一条逆向验证就此阵亡）。
+    const auto placement = st::text::place_glyph(phys_x, phys_y);
+    const int sub_x = placement.subpixel_x;
+    const int sub_y = placement.subpixel_y;
+    const int place_x = placement.x;
+    const int place_y = placement.y;
     // —— 彩色字形（COLR/CPAL 分层）——
     //
     // 为什么在**这里**分支而不是在 `glyph_bitmap` 里：一个彩色字形不是一个位图，
@@ -1528,14 +1575,15 @@ auto TextRenderer::draw(raster::Surface& surface, std::string_view utf8, math::P
       if (!sources.empty()) {
         const GlyphClass glyph_class = run.glyph_class;
         for (const ColorLayer& source : sources) {
-          const std::shared_ptr<const GlyphBitmap> layer_bitmap = glyph_bitmap(
-              *run.face, source.glyph, pixel_size, embolden_steps, glyph_class, sub_x, sub_y);
+          const std::shared_ptr<const GlyphBitmap> layer_bitmap =
+              glyph_bitmap(*run.face, source.glyph, pixel_size, embolden_steps, glyph_class, sub_x,
+                           sub_y, color_bits);
           if (layer_bitmap == nullptr || layer_bitmap->coverage.empty()) continue;
           profile_pixels += static_cast<std::uint64_t>(layer_bitmap->width) *
                             static_cast<std::uint64_t>(layer_bitmap->height);
-          // 与单色路径同一口径：落点用取整后的物理坐标，相位由位图承担。
-          const auto layer_x = static_cast<int>(std::lround(phys_x)) + layer_bitmap->offset_x;
-          const auto layer_y = static_cast<int>(std::lround(phys_y)) + layer_bitmap->offset_y;
+          // 与单色路径同一口径：落点用 **floor 后的**物理坐标，相位由位图承担。
+          const auto layer_x = place_x + layer_bitmap->offset_x;
+          const auto layer_y = place_y + layer_bitmap->offset_y;
           // `paletteIndex == 0xFFFF`（单色图标层）用**文字色**：那些层本来就是
           // “随主题变色的字形”，固定成白/黑会在浅暗两套主题里各错一半。
           const raster::Paint layer_paint =
@@ -1556,15 +1604,14 @@ auto TextRenderer::draw(raster::Surface& surface, std::string_view utf8, math::P
     // 这是本功能唯一容易漏的接线点，故显式写在这一行而不是靠默认实参。
     // —— 亚像素定位（Skia 的 `SkPackedGlyphID` 语义）——
     const std::shared_ptr<const GlyphBitmap> bitmap = glyph_bitmap(
-        *run.face, run.glyph, pixel_size, embolden_steps, run.glyph_class, sub_x, sub_y);
+        *run.face, run.glyph, pixel_size, embolden_steps, run.glyph_class, sub_x, sub_y, color_bits);
     if (bitmap == nullptr || bitmap->coverage.empty()) continue;
     profile_pixels += static_cast<std::uint64_t>(bitmap->width) *
                       static_cast<std::uint64_t>(bitmap->height);
-    // 落点用**取整后的**物理坐标：相位已由位图自身承担，再叠加就是重复施加
-    // （表现为字形整体偏移半像素）。
-    const auto x_begin =
-        static_cast<int>(std::lround((origin.x + run.x) * device_scale)) + bitmap->offset_x;
-    const auto y_begin = static_cast<int>(std::lround(baseline)) + bitmap->offset_y;
+    // 落点用 **floor 后的**物理坐标（与相位同源，见上面 `quantize` 的说明）：
+    // 相位已由位图自身承担，再叠加就是重复施加（表现为字形整体偏移半像素）。
+    const auto x_begin = place_x + bitmap->offset_x;
+    const auto y_begin = place_y + bitmap->offset_y;
     // 经**接口**提交字形覆盖率位图（而不是直接调软件内部的行混合 API）：
     // 这样同一条文字路径在 CPU 与 GPU 上都能画（GPU 把它当纹理贴一个四边形）。
     // 文字是界面里最常见的原语，若它只能走软件，GPU 渲染就名存实亡。

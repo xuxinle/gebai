@@ -101,54 +101,17 @@ struct Options {
   };
 }
 
-/// 把 `--key=value` 归一化成 `--key` `value` 两个 argv。
-///
-/// 为何要这一层：本应用历来**同时收**分离式与等号式。这不是习惯问题——只认等号式
-/// 时框架 e2e 传的 `--st-control-file PATH` 被无视，控制文件永不落盘，e2e 等到 60 秒
-/// 报"应用未写出控制文件"，看起来像启动失败（真事故）。
-///
-/// 放在入口处做，而不是让框架认识 `=`：**全仓参数口径必须一致**，多一种语法就要
-/// 在每个应用、每个脚本、每份文档里多考虑一次。归一化只服务本应用的历史用法。
-[[nodiscard]] auto expand_equals_forms(int argc, char** argv)
-    -> std::pair<std::vector<std::string>, std::vector<const char*>> {
-  std::vector<std::string> storage;
-  storage.reserve(static_cast<std::size_t>(argc) * 2);
-  storage.emplace_back(argc > 0 ? argv[0] : "jianmu");
-  for (int index = 1; index < argc; ++index) {
-    const std::string argument(argv[index]);
-    // 只拆 `--name=value`：单个 `-` 开头或没有 `=` 的原样保留。
-    const auto equals = argument.find('=');
-    if (equals != std::string::npos && equals > 2 && argument[0] == '-' &&
-        argument[1] == '-') {
-      storage.push_back(argument.substr(0, equals));
-      storage.push_back(argument.substr(equals + 1));
-      continue;
-    }
-    storage.push_back(argument);
-  }
-  std::vector<const char*> pointers;
-  pointers.reserve(storage.size());
-  for (const std::string& item : storage) pointers.push_back(item.c_str());
-  return {std::move(storage), std::move(pointers)};
-}
-
 /// 解析命令行 → `(应用特有选项, 可直接交给 Application 的 AppOptions)`。
 [[nodiscard]] auto parse_options(int argc, char** argv)
     -> st::Result<std::pair<Options, st::app::AppOptions>> {
-  // ⚠ 归一化结果的两个容器要**活到解析结束**：`pointers` 里存的是
-  // `storage` 中每个字符串的 `data()`，提前析构就是悬垂指针。
-  auto expanded = expand_equals_forms(argc, argv);
-  // storage 看着没被读，但它是 pointers 里每个 data() 的**所有者**——
-  // 提前析构就是悬垂指针。用 (void) 明说这是生命周期担保而非无用变量。
-  const std::vector<std::string>& storage = expanded.first;
-  (void)storage;
-  const std::vector<const char*>& pointers = expanded.second;
-
+  // 等号式（`--st-backend=x11`）由框架的 `parse_options` 统一拆分
+  // （`cli.cpp` 的 `split_inline_value`：两种方言走**同一条**解析路径）。
+  // 本文件曾自己写一层 `expand_equals_forms` 再转交——那是框架支持等号式之前的
+  // 历史双保险，在统一入口到位后就成了**第二份参数口径**（拆分规则一旦分化，
+  // 症状是“等号式能用、空格式不能用”这类分家）。删掉它，让口径只剩一份。
   st::app::CommonOptions common;
   st::app::AppOptionValues values;
-  auto parsed = st::app::parse_options(static_cast<int>(pointers.size()),
-                                      const_cast<char**>(pointers.data()),
-                                      jianmu_options(), common, values);
+  auto parsed = st::app::parse_options(argc, argv, jianmu_options(), common, values);
   if (!parsed) return st::forward_error(parsed.error());
   if (common.show_help) {
     st::log::out("{}", st::app::options_usage("jianmu", jianmu_options()));

@@ -61,6 +61,55 @@ inline constexpr std::size_t kGlyphClassCount = 4;
 /// 码点 → 字形类（ASCII 数字单独一类，其余归 `Default`）。
 [[nodiscard]] auto glyph_class_of(char32_t codepoint) noexcept -> GlyphClass;
 
+// ── 字形的整数落点与亚像素相位（Skia 的 `SkPackedGlyphID` 语义）──────────
+
+/// 相位档数（2 bit → 横纵各 4 档，1/4 物理像素），即 Skia 的 `kSubPixelPosLen = 2`。
+inline constexpr int kSubpixelSteps = 4;
+
+/// 笔位加上的**半相位格**（Skia 的 `SkPackedGlyphID::kSubpixelRound`，
+/// `SkGlyph.h:70-71`：`1 / (1 << (kSubPixelPosLen + 1))` = 1/8）。
+inline constexpr float kSubpixelRound = 1.0f / 8.0f;
+
+/// 笔位 → { 整数落点, 亚像素相位(0~3) }。**这是全引擎唯一的定义处**。
+///
+/// 三步与 Skia 逐条对应（`SkGlyphRunPainter.cpp:129-150`）：
+///
+///   ① 笔位**加** `kSubpixelRound`（半个相位格）——源码注释写得很直白：
+///      "Add the rounding constant halfSampleFreq, so we just need to floor"；
+///   ② **floor** 得整数落点（`SkScalarFloorToScalar(mappedPos)`）；
+///   ③ 相位 = 加法后坐标的**小数部分 × 4 截断**（`(int)(x * magicX)`，
+///      `SkGlyph.h:186`）——不是四舍五入。
+///
+/// ① 与 ③ 必须**同源**：加法后的小数部分落在 `[1/8, 5/8)`，量化成相位就是 `[0, 1/2]`，
+/// 于是“整数落点 + 相位偏移”与真实笔位的差始终在 ±1/8 物理像素以内。
+///
+/// ⚠ 两边不自洽的后果（2026-12-03 实测）：落点用 `lround` 而相位用 `lround(frac*4)`，
+/// 小数部分在 `[0.5, 0.95)` 的字形落点进位、相位却是 0，**每个字向右偏 0.05~0.5px**
+/// （平均 +0.33px），字距跳幅 1.2px——比完全不做相位定位（0.95px）还差。
+/// 回归：`tests/text_placement_phase_test.cpp`。
+struct GlyphPlacement {
+  int x{0};  ///< 整数物理像素落点（与位图的 `offset_x` 相加得绘制起点）
+  int y{0};  ///< 同上，纵向
+  int subpixel_x{0};
+  int subpixel_y{0};
+};
+
+/// 单轴量化（横向与纵向用同一口径，但各自独立调用）。
+[[nodiscard]] constexpr auto quantize_axis(float pen, int& placement) noexcept -> int {
+  const float rounded = pen + kSubpixelRound;
+  placement = static_cast<int>(std::floor(rounded));
+  const float frac = rounded - std::floor(rounded);
+  return static_cast<int>(frac * 4.0f) & 3;
+}
+
+/// 笔位 → 落点 + 相位。绘制路径与量尺/用例都调它，**不各自复刻**。
+[[nodiscard]] constexpr auto place_glyph(float pen_x, float pen_y) noexcept -> GlyphPlacement {
+  GlyphPlacement out{};
+  out.subpixel_x = quantize_axis(pen_x, out.x);
+  out.subpixel_y = quantize_axis(pen_y, out.y);
+  return out;
+}
+
 struct TextRun {
   const FontFace* face{nullptr};  ///< 非拥有（指向 FontStack 内的 face）
   GlyphId glyph{0};
@@ -333,14 +382,18 @@ class TextRenderer {
 
   /// 取某个**码点**的字形位图（公开的诊断入口）。
   ///
-  /// 用途：验证“字形没有被裁切”——位图四周必须留白（生成时 padding=1），
-  /// 墨迹一旦贴边就说明包围盒算小了（曲线极值被切掉），
-  /// 而**字宽不变**（advance 不受影响）→ 现象就是“排版完好、字却变了样”。
-  /// 返回 `nullptr` 表示该码点在字体栈里没有对应字形。
-    /// `bold=true` 时**用真粗体字体面**（见 `FontStack::find_face(…, bold)`）。
-      [[nodiscard]] auto glyph_bitmap_of(char32_t codepoint, float pixel_size,
+  /// 用途：验证“字形没有被裁切”——位图四周必须留白，墨迹一旦贴边就说明包围盒
+  /// 算小了（曲线极值被切掉），而**字宽不变**（advance 不受影响）→ 现象就是
+  /// “排版完好、字却变了样”。返回 `nullptr` 表示该码点在字体栈里没有对应字形。
+  /// `bold=true` 时**用真粗体字体面**（见 `FontStack::find_face(…, bold)`）。
+  ///
+  /// ⚠ `text_color` 是**语义必需**项（不是提示）：Skia 的覆盖率校正表按
+  /// **文字色**挑桶（`SkMaskGamma::preBlend`），于是同一字形在深色/浅色文字下是
+  /// **两份不同的位图**。缺省黑色（桶 0）= 深字压亮底的那套曲线，与历史行为一致。
+  [[nodiscard]] auto glyph_bitmap_of(char32_t codepoint, float pixel_size,
                                      FontRole role = FontRole::Proportional,
-                                     int embolden_steps = 0, bool bold = false) const
+                                     int embolden_steps = 0, bool bold = false,
+                                     std::uint32_t text_color = 0x000000U) const
       -> std::shared_ptr<const GlyphBitmap>;
 
   /// 同上，但指定**亚像素相位**（0~3，单位为 1/4 物理像素）。
@@ -349,7 +402,8 @@ class TextRenderer {
   [[nodiscard]] auto glyph_bitmap_of_phase(char32_t codepoint, float pixel_size, int subpixel_x,
                                            int subpixel_y,
                                            FontRole role = FontRole::Proportional,
-                                           int embolden_steps = 0, bool bold = false) const
+                                           int embolden_steps = 0, bool bold = false,
+                                           std::uint32_t text_color = 0x000000U) const
       -> std::shared_ptr<const GlyphBitmap>;
 
   /// 彩色字形的一层（`COLR` v0 的层 + `CPAL` 颜色），带**已栅格化的覆盖率位图**。
@@ -370,20 +424,26 @@ class TextRenderer {
   /// 所以重复取同一字形是常数时间。
   [[nodiscard]] auto color_layers_of(char32_t codepoint, float pixel_size,
                                      FontRole role = FontRole::Proportional,
-                                     int embolden_steps = 0, bool bold = false) const
+                                     int embolden_steps = 0, bool bold = false,
+                                     std::uint32_t text_color = 0x000000U) const
       -> std::vector<ColorGlyphLayer>;
 
  private:
-  /// 取字形覆盖率位图（按 face/字形/物理尺寸/超采样/**亚像素相位** 缓存）。
+  /// 取字形覆盖率位图（按 face/字形/物理尺寸/超采样/**亚像素相位**/**文字亮度桶** 缓存）。
   /// 返回 `shared_ptr`：即使该条目随后被淘汰，调用方手里的位图依然有效
   /// （曾因缓存「插入后淘汰」并返回裸指针导致 use-after-free，见 text.cpp 注释）。
   ///
   /// `subpixel_x` / `subpixel_y` 是**已量化到 2 bit 的亚像素相位**（0~3，单位 1/4 物理像素），
   /// 按 Skia 的 `SkPackedGlyphID` 语义：同一字形的 4 个相位是**各自独立缓存**的位图。
-  /// 不传时按 0 处理（整像素定位，与历史行为一致）。
+  ///
+  /// `text_color`（0xRRGGBB，**不含 alpha**）决定覆盖率查**哪一张校正表**（Skia 的
+  /// `SkTMaskGamma::preBlend`：桶 = 通道值 >> 5，共 8 桶）——因此它必须进缓存键，
+  /// 漏了就是“深色文字的位图被浅色文字拿去用”，表现为字重忽轻忽重。
+  /// `glyph_class` 仅保留签名（Skia 管线不按字形类分档）。
   [[nodiscard]] auto glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel_size,
                                   int embolden_steps, GlyphClass glyph_class = GlyphClass::Default,
-                                  int subpixel_x = 0, int subpixel_y = 0) const
+                                  int subpixel_x = 0, int subpixel_y = 0,
+                                  std::uint32_t text_color = 0x000000U) const
       -> std::shared_ptr<const GlyphBitmap>;
   /// 无缓存版整形（`shape_cached` 未命中时的计算体）。
   [[nodiscard]] auto shape_uncached(std::string_view utf8, float size, FontRole role,
