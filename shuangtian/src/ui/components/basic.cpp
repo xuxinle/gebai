@@ -120,6 +120,9 @@ void Text::set_max_lines(std::size_t lines) {
 }
 
 void Text::set_tone(Tone tone) {
+  // 幂等写入：声明式重组每次都会重新 `set_tone` 一遍，值没变不该标脏
+  //（否则每个静态文字都上报一块损坏区，见 `Button::set_label` 处的实测说明）。
+  if (tone_ == tone) return;
   tone_ = tone;
   mark_dirty();
   // `apply_theme` 用 `tone_color(theme, tone_)` 算正文色（除非有 text_tone 覆盖）。
@@ -747,16 +750,22 @@ auto Heading::property_schema() const -> std::span<const PropertyDesc> {
 IconView::IconView(std::string name, float size) : icon_(std::move(name)), size_(size) {}
 
 void IconView::set_icon(std::string name) {
+  // 幂等写入：声明式重组每次都会重写图标名，值没变不该标脏
+  //（每标一次就上报一块损坏区；几十个图标合并起来就超 55% 阈值 → 整帧，
+  // 见 `Button::set_label` 处的实测说明）。
+  if (icon_ == name) return;
   icon_ = std::move(name);
   mark_dirty();
 }
 
 void IconView::set_size(float size) {
+  if (size_ == size) return;
   size_ = size;
   mark_layout_dirty();
 }
 
 void IconView::set_tone(Tone tone) {
+  if (tone_ == tone) return;
   tone_ = tone;
   mark_dirty();
   request_theme_refresh();   // 图标色由 `apply_theme` 从 `tone_` 解析
@@ -884,17 +893,34 @@ Button::Button(std::string label, Variant variant, Size size)
                                .lift = false, .glow = false, .cursor = true});
 }
 
+// **幂等写入**：值没变就不标脏。
+//
+// 为何这是必须的（2026-12-03 实测驱动）：声明式重组每次都会把同一批属性
+// 重新 `set_*` 一遍（`build()` 无条件重跑），而这些 setter 旧写法无条件
+// `mark_layout_dirty()` / `mark_dirty()`——后者会调 `record_damage()`，
+// 于是**每个静态元素都上报一次损坏区**。实测 gbcode 单字符输入产生 **113 次**
+// damage（96 个 Button + 12 个 Icon + 4 个 Text，全是侧栏/面包屑这些
+// 与输入毫无关系的元素），合并后必然超过视口 55% 的 `damage_too_large` 阈值
+// ⇒ 每次按键都退化成整帧重绘（46~50ms/帧）。
+//
+// 幂等写入本身也是声明式的基本要求：同一份声明重复应用应当零副作用。
 void Button::set_label(std::string label) {
+  if (label_ == label) return;
   label_ = std::move(label);
   mark_layout_dirty();
 }
 
 void Button::set_icon(std::string icon) {
+  if (icon_ == icon) return;
   icon_ = std::move(icon);
   mark_layout_dirty();
 }
 
 void Button::set_variant(Variant variant) {
+  // 幂等早退（2026-12-03）：声明式每次重组都会重写 variant，值没变时
+  // `apply_appearance` + `mark_dirty()` 白干一遍——而 `mark_dirty` 会上报损坏区
+  //（见 `set_label` 处的实测说明）。
+  if (variant_ == variant) return;
   // **写进声明（`Appearance`），不是只改成员**（2026-11-10，词汇表统一）。
   //
   // 为何：`variant` 有两个来源——组件自己（构造参数/`set_variant`）与声明
@@ -914,6 +940,7 @@ void Button::set_variant(Variant variant) {
 }
 
 void Button::set_size(Size size) {
+  if (size_ == size) return;
   size_ = size;
   mark_layout_dirty();
   // 字号/图标盒径/内边距三档全部由 `apply_theme` 按 `size_` 查 `Metrics`。
@@ -921,6 +948,7 @@ void Button::set_size(Size size) {
 }
 
 void Button::set_tone(Tone tone) {
+  if (tone_ == tone) return;
   tone_ = tone;
   mark_dirty();
   request_theme_refresh();

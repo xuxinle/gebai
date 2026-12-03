@@ -1263,6 +1263,16 @@
       ],
       "//note": "`fill_rect` 的**坐标对齐**代价：同一面积、同一调用次数，小数坐标回落完整路径光栅化。由 gbcode 诊断波浪线（24 条×800 次/帧）实测驱动"
     },
+    "diff_edit_cost_probe": {
+      "kind": "executable",
+      "sources": [
+        "tools/diff_edit_cost_probe.cpp"
+      ],
+      "exclude_sources": [
+        "src/pkg/*"
+      ],
+      "//note": "差异视图逐键重算的**分环耗时**：`make_file_diff` vs 逐行重建，用来回答“该改哪一环”。由 gbcode 单字符输入 50ms/帧实测驱动"
+    },
     "editor_frame_anatomy_probe": {
       "kind": "executable",
       "sources": [

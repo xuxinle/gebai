@@ -264,6 +264,74 @@ void CodeEditor::apply_theme(const Theme& theme) {
   mark_dirty();
 }
 
+void CodeEditor::prepare_incremental_after_replace(
+    const std::vector<std::pair<std::size_t, std::size_t>>& old_lines,
+    const std::vector<std::pair<std::size_t, std::size_t>>& new_lines) {
+  // 行宽表从未量过：交给 `max_line_width` 的首次全量（没有可复用的东西）。
+  if (line_widths_.empty()) {
+    token_full_dirty_ = true;
+    return;
+  }
+  // 行数不变：逐行比区间边界（同一份文本的行边界唯一，边界相等 ⇔ 行内容相等），
+  // 第一个不等的行就是重扫/重量的起点——后面的行宽全部复用。
+  if (old_lines.size() == new_lines.size() && line_widths_.size() == new_lines.size()) {
+    std::size_t changed = new_lines.size();
+    for (std::size_t row = 0; row < new_lines.size(); ++row) {
+      if (old_lines[row] != new_lines[row]) {
+        changed = row;
+        break;
+      }
+    }
+    if (changed >= new_lines.size()) {
+      // 行边界全同 ⇒ 文本其实没变（调用方已早退）——保守全量，不冒险。
+      token_full_dirty_ = true;
+      return;
+    }
+    dirty_from_line_ = changed;
+    token_full_dirty_ = false;
+    return;
+  }
+  // 行数变了：用公共前后缀搬行宽表（只让中间段重量），与 `notify_change` 的
+  // “插行/删行按位移平移”同一思路。
+  std::size_t prefix = 0;
+  while (prefix < old_lines.size() && prefix < new_lines.size() &&
+         old_lines[prefix] == new_lines[prefix]) {
+    ++prefix;
+  }
+  std::size_t suffix = 0;
+  while (suffix < old_lines.size() - prefix && suffix < new_lines.size() - prefix &&
+         old_lines[old_lines.size() - 1 - suffix] == new_lines[new_lines.size() - 1 - suffix]) {
+    ++suffix;
+  }
+  std::vector<float> moved(new_lines.size(), -1.0f);
+  for (std::size_t row = 0; row < prefix && row < line_widths_.size(); ++row) {
+    moved[row] = line_widths_[row];
+  }
+  for (std::size_t row = 0; row < suffix; ++row) {
+    const std::size_t from = old_lines.size() - suffix + row;
+    const std::size_t to = new_lines.size() - suffix + row;
+    if (from < line_widths_.size() && to < moved.size()) moved[to] = line_widths_[from];
+  }
+  line_widths_ = std::move(moved);
+  widths_line_count_ = new_lines.size();
+  line_widths_valid_from_ = 0;
+  dirty_from_line_ = prefix;
+  token_full_dirty_ = false;
+}
+
+void CodeEditor::report_line_damage(std::size_t line) const {
+  if (line_height_cache_ <= 0.0f || bounds_.is_empty()) return;
+  const float height = line_height_cache_;
+  // 行 → 屏幕 Y：与绘制同源（`bounds_.y + kTopPadding + line*height - scroll_y_`）。
+  const float row_top =
+      bounds_.y + kTopPadding + static_cast<float>(line) * height - scroll_y_;
+  // 从该行起盖住**一屏多一点**（下面几行的行号与文字可能因重号/重排而变）。
+  const float top = std::max(bounds_.y, row_top);
+  const float bottom = std::min(bounds_.bottom(), row_top + bounds_.height + height);
+  if (bottom <= top) return;
+  record_damage_rect(math::Rect{bounds_.x, top, bounds_.width, bottom - top});
+}
+
 void CodeEditor::mark_highlight_dirty() {
   spans_dirty_ = true;
   tokens_dirty_ = true;
@@ -290,16 +358,18 @@ void CodeEditor::mark_highlight_dirty() {
     line_widths_[dirty_from_line_] = -1.0f;
   }
   ++span_generation_;
-  // **单点编辑不要在这里 `mark_dirty()`**（2026-12-03 实测驱动）。
+  // **单点编辑/局部重排：按行上报损坏区**，不要 `mark_dirty()`（2026-12-03 实测驱动）。
   //
-  // `mark_dirty()` 走基类：按整个 `bounds_` 上报损坏区。而一个 750×600 的编辑器
-  // 占视口 80%+，一报就超过 `damage_too_large` 的 55% 阈值——每次敲键都退化成
-  // 整帧重绘（实测 46~50ms/帧）。
+  // `mark_dirty()` 走基类：按整个 `bounds_` 上报。而一个 750×600 的编辑器占视口 80%+，
+  // 一报就超过 `damage_too_large` 的 55% 阈值——每次敲键都退化成整帧重绘
+  //（实测 gbcode 差异视图 46~50ms/帧）。
   //
-  // 真正的损坏区由 `notify_change` 按**行**上报（它就在本函数返回前调），
-  // 而本函数只负责“缓存失效”这件事。全量入口（换语言/换文件/改字号）
-  // 仍然要整块重绘——那些确实会影响全部可见行。
-  if (full) mark_dirty();
+  // 全量入口（换语言/换文件/改字号）仍要整块重绘：那些确实影响全部可见行。
+  if (full) {
+    mark_dirty();
+  } else {
+    report_line_damage(dirty_from_line_);
+  }
 }
 
 // ————————————————————————————————————————————————————————————————————————————
@@ -433,8 +503,20 @@ void CodeEditor::replace_text_keep_state(std::string text, const std::vector<cha
     find_active_set_ = false;
     find_active_ = kNoFindMatch;
   }
-  hover_line_ = -1;
+    hover_line_ = -1;
   h_dragging_ = false;
+  // —— 按行差异，**不要无脑全量**（2026-12-03 实测驱动）——
+  //
+  // 旧写法直接 `mark_highlight_dirty()`，而那时 `token_full_dirty_` 为真 ⇒
+  // 走全量分支：`line_widths_.assign(全部 -1)`（整表失效）+ `mark_dirty()`
+  //（按整个 `bounds_` 上报）⇒ 一个 750×600 的编辑器占视口 80%+，一报就超
+  // `damage_too_large` 的 55% 阈值——**每次按键都退化成整帧重绘**
+  //（实测 gbcode 差异视图单字符输入 46~50ms/帧）。
+  //
+  // 而差异视图的重算只改**少数行**（改一个字符 ⇒ 一个 hunk）。这里因此先算
+  // 「哪些行真变了」：行数不变时逐行比区间边界（同一份文本的行边界唯一），
+  // 行数变了时用公共前后缀搬行宽表。两者都只让**中间段**重扫/重量。
+  prepare_incremental_after_replace(old_lines, new_lines);
   mark_highlight_dirty();
   // 不触发 `on_change`：调用方就是“重新排版文本”的人，回告它会形成回路。
 }

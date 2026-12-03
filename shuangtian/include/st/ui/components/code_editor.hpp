@@ -595,6 +595,17 @@ class CodeEditor : public Element {
   /// 自动配对落笔：返回 true 表示本次输入已被配对逻辑接管（调用方不再原样插入）。
   auto insert_with_pairs(std::string_view inserted) -> bool;
   void mark_highlight_dirty();
+  /// 按**行**上报损坏区（单点编辑/局部重排用，代替整块 `mark_dirty()`）。
+  ///
+  /// 为何不直接用 `mark_dirty()`：它按整个 `bounds_` 上报，而一个 750×600 的编辑器
+  /// 占视口 80%+，一报就超过 `damage_too_large` 的 55% 阈值——每次敲键退化成整帧。
+  /// 这里从 `line` 起盖住一屏（行高与内边距都是现成的缓存值，不用等几何重算）。
+  void report_line_damage(std::size_t line) const;
+  /// `replace_text_keep_state` 的收尾：根据新旧行边界算出“真正变了哪一段”，
+  /// 供后续增量重扫与行宽复用（避免整表失效）。
+  void prepare_incremental_after_replace(
+      const std::vector<std::pair<std::size_t, std::size_t>>& old_lines,
+      const std::vector<std::pair<std::size_t, std::size_t>>& new_lines);
   /// 重建**纯文本行索引**（一趟扫描，便宜）。
   void rebuild_spans() const;
   /// 重建**高亮 token 缓存**（依赖文本与语言规则，较贵；只在绘制/需要时做）。
