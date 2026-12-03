@@ -65,8 +65,14 @@ void SceneView::paint_content(const RenderContext& context, raster::Surface& can
     return;
   }
 
-  const int width = std::max(1, static_cast<int>(std::lround(box.width * canvas.device_scale())));
-  const int height = std::max(1, static_cast<int>(std::lround(box.height * canvas.device_scale())));
+  // 渲染缓冲尺寸 = 逻辑尺寸 × **渲染缩放** × 设备缩放。
+  //
+  // `render_scale` 低于 1 时先在低分辨率渲、再由 `end_frame(canvas, box)` 放大到目标矩形
+  //（合成目标仍是 `box`，与分辨率无关）。软件光栅下这是最有效的一招——
+  // 成本随物理像素数平方增长，0.5 就是 1/4 的活（实测 690ms → 约 170ms）。
+  const float render_scale = render_scale_ * canvas.device_scale();
+  const int width = std::max(1, static_cast<int>(std::lround(box.width * render_scale)));
+  const int height = std::max(1, static_cast<int>(std::lround(box.height * render_scale)));
 
   // 场景按需创建；尺寸变了就重建（GL 的 FBO 尺寸不可原地改）
   if (scene_ == nullptr || scene_->width() != width || scene_->height() != height) {
@@ -114,6 +120,13 @@ auto SceneView::get_property(std::string_view name) const -> std::optional<std::
   if (name == "spin") return spin_ ? "true" : "false";
   if (name == "spin_speed") return std::format("{:.3f}", static_cast<double>(speed_));
   if (name == "scene_frames") return std::format("{}", frames_);
+  if (name == "render_scale") return std::format("{:.2f}", static_cast<double>(render_scale_));
+  // 实际渲染缓冲尺寸（诊断/回归用）：`render_scale` 是否真的生效，看这里而不是看属性面。
+  // 与 `ThreeView` 的口径一致：这是"这一刻的缓冲有多大"，没渲染过时是 0。
+  if (name == "render_size") {
+    return std::format("{}x{}", scene_ != nullptr ? scene_->width() : 0,
+                       scene_ != nullptr ? scene_->height() : 0);
+  }
   if (name == "mesh_vertices") {
     return std::format("{}", mesh_ != nullptr ? mesh_->vertex_count() : 0U);
   }
@@ -135,6 +148,14 @@ auto SceneView::set_property(std::string_view name, std::string_view value) -> b
     mark_dirty();
     return true;
   }
+  if (name == "render_scale") {
+    try {
+      set_render_scale(std::stof(std::string(value)));
+    } catch (...) {
+      return false;
+    }
+    return true;
+  }
   if (name == "spin_speed") {
     try {
       speed_ = std::stof(std::string(value));
@@ -148,7 +169,8 @@ auto SceneView::set_property(std::string_view name, std::string_view value) -> b
 }
 
 auto SceneView::property_names() const -> std::vector<std::string_view> {
-  return Element::with_universal({"shape", "spin", "spin_speed", "scene_frames", "scene_ready", "mesh_vertices"});
+  return Element::with_universal({"shape", "spin", "spin_speed", "render_scale", "render_size", "scene_frames",
+                           "scene_ready", "mesh_vertices"});
 }
 
 }  // namespace st::ui

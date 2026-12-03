@@ -51,6 +51,24 @@ class SceneView : public Element {
     preferred_height_ = height > 0.0f ? height : 1.0f;
   }
 
+  /// 渲染分辨率缩放（默认 1.0 = 原生像素）。
+  ///
+  /// 为何需要（2026-12-04 实测驱动）：软件光栅下三维是**逐像素**算的，成本随
+  /// 物理像素数平方增长。DPI 1.5 下一个 260×180 的组件就是 390×270 物理像素，
+  /// 单帧实测 **690ms**（画廊能力矩阵页：两个自转 `SceneView` 把整页顶到 736ms）。
+  /// 而它们是“界面里转着的小装饰”——降到 0.5 后像素数只剩 1/4。
+  ///
+  /// 与 `ThreeView::set_render_scale` 同一语义（低于 1 时先低分辨率渲、再放大），
+  /// 取值建议 0.4~0.7；内部夹到 [0.2, 2.0]。
+  void set_render_scale(float scale) noexcept {
+    const float clamped = scale < 0.2F ? 0.2F : (scale > 2.0F ? 2.0F : scale);
+    if (render_scale_ == clamped) return;
+    render_scale_ = clamped;
+    // 尺寸变了 → 下一帧重建缓冲（尺寸比较会自然触发）。
+    mark_dirty();
+  }
+  [[nodiscard]] auto render_scale() const noexcept -> float { return render_scale_; }
+
   void measure(const RenderContext& context, const Constraints& constraints) override;
   void arrange(const RenderContext& context, math::Rect rect) override;
   void paint_content(const RenderContext& context, raster::Surface& canvas) const override;
@@ -79,6 +97,8 @@ class SceneView : public Element {
   mutable float angle_{0.0f};
   mutable double last_time_{-1.0};
   mutable std::uint64_t frames_{0};
+  /// 渲染分辨率缩放（见 `set_render_scale`）。
+  float render_scale_{1.0F};
 };
 
 }  // namespace st::ui

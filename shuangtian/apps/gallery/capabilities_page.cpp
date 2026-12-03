@@ -231,11 +231,16 @@ scene;
     cube->set_id("scene-cube");
     cube->set_preferred_height(180.0f);
     cube->style().width = 260.0f;
+    // 演示用的“转着的小装饰”：软件光栅下三维逐像素算，DPI 1.5 下 260×180
+    // 就是 390×270 物理像素、单帧实测 **690ms**（整页 736ms）。
+    // 降到 0.5 后像素数只剩 1/4，观感差异在 180px 高的演示块上几乎看不出来。
+    cube->set_render_scale(0.5f);
     scene_row->add_child(std::move(cube));
     auto sphere = std::make_unique<st::ui::SceneView>(st::ui::SceneShape::Sphere);
     sphere->set_id("scene-sphere");
     sphere->set_preferred_height(180.0f);
     sphere->style().width = 260.0f;
+    sphere->set_render_scale(0.5f);
     scene_row->add_child(std::move(sphere));
   }
   scene_card->add_child(std::move(scene_row));
