@@ -322,11 +322,16 @@ namespace gbcode_ui {
       // 这就是「打开文件后计数恒为 0」的第二个成因（另一个在 pump_language_service）。
       refresh_problems();
     }
-    // 当前文件内容变了就同步给 server（`sync_document` 内部按"文本是否变化"早退，
-    // 所以每帧调用是安全的——这是**增量同步的唯一入口**）。
-    if (active < buffers.size()) {
+    // 当前文件内容变了就同步给 server。
+    //
+    // ⚠ 这一行每帧都跑，而 `sync_document` 内部用 `found->second == text` 判“没变就退”：
+    // 那是**全文比较**，大文件（4MB）下即使“没变”也要扫一遍。改成只在本帧真的有
+    // 编辑（`text_version_` 变过）时同步——打开/切文件的首次同步已在 `sync_language_document`
+    // 里做过，不会被漏掉。
+    if (active < buffers.size() && text_version_.value() != lsp_synced_text_version_) {
       const auto& buffer = buffers[active];
       if (!buffer.path.empty() && lsp_.active_path() == buffer.path) {
+        lsp_synced_text_version_ = text_version_.value();
         lsp_.sync_document(buffer.path, buffer.text);
       }
     }

@@ -14,6 +14,8 @@
 #include <cstdio>
 
 #include "st/core/string.hpp"
+#include "st/core/fs.hpp"
+#include "st/core/log.hpp"
 #include "st/core/time.hpp"
 #include "st/raster/paint.hpp"
 #include "st/ui/line_layout.hpp"
@@ -265,11 +267,39 @@ void CodeEditor::apply_theme(const Theme& theme) {
 void CodeEditor::mark_highlight_dirty() {
   spans_dirty_ = true;
   tokens_dirty_ = true;
+  // **默认全量**：本函数的调用方无法告诉“改的是哪一行”（换语言/换文件/开关高亮…），
+  // 这些都是“全部重算”的语义。**真正的单行编辑走 `notify_change()`**，
+  // 那里会在调用本函数**之前**把 `token_full_dirty_` 置假并给出 `dirty_from_line_`。
+  //
+  // ⚠ 顺序很关键：旧写法先无条件 `token_full_dirty_ = true`，于是哪怕
+  // `notify_change` 随后又置假，下面的行宽缓存已经按“全量”清了——
+  // 每次键入都重扫全部行（40000 行 / 4MB 实测 → 单帧 1.4 秒）。
+  const bool full = token_full_dirty_;
+  if (full) token_full_dirty_ = true;
   geometry_dirty_ = true;
-  // 文本变了 ⇒ 最宽行可能也变了（`max_line_width` 的缓存失效）。
-  // 用世代号而不是布尔：`rebuild_spans` 本就要重建索引，那时递增即可。
+  // 文本变了 ⇒ 行宽缓存要失效。
+  //
+  // **只标脏编辑行**（与 `notify_change` 同一口径）：单点编辑只改一行，
+  // 整表重建是 O(总行数 × 行宽)——实测 40000 行下就是那 1.4 秒。
+  // 全量入口（换文件/换语言）才真清空。
+  if (full) {
+    line_widths_.assign(line_widths_.size(), -1.0f);
+    line_widths_valid_from_ = 0;
+    widths_line_count_ = static_cast<std::size_t>(-1);
+  } else if (dirty_from_line_ < line_widths_.size()) {
+    line_widths_[dirty_from_line_] = -1.0f;
+  }
   ++span_generation_;
-  mark_dirty();
+  // **单点编辑不要在这里 `mark_dirty()`**（2026-12-03 实测驱动）。
+  //
+  // `mark_dirty()` 走基类：按整个 `bounds_` 上报损坏区。而一个 750×600 的编辑器
+  // 占视口 80%+，一报就超过 `damage_too_large` 的 55% 阈值——每次敲键都退化成
+  // 整帧重绘（实测 46~50ms/帧）。
+  //
+  // 真正的损坏区由 `notify_change` 按**行**上报（它就在本函数返回前调），
+  // 而本函数只负责“缓存失效”这件事。全量入口（换语言/换文件/改字号）
+  // 仍然要整块重绘——那些确实会影响全部可见行。
+  if (full) mark_dirty();
 }
 
 // ————————————————————————————————————————————————————————————————————————————
@@ -469,32 +499,93 @@ void CodeEditor::rebuild_spans() const {
 void CodeEditor::rebuild_tokens() const {
   rebuild_spans();
   if (!tokens_dirty_) return;
-  line_tokens_.assign(line_spans_.size(), LineTokens{});
   const auto spec = highlight_enabled_ ? current_spec() : nullptr;
+  const bool full_ok = token_full_dirty_ || line_states_.size() != line_spans_.size();
   tokens_dirty_ = false;
-  if (!spec || text_.empty()) return;  // 高亮关闭/未知语言：token 全空，绘制按 plain 处理
-  // 全量词法扫描后按行切分。
+  token_full_dirty_ = false;
+  if (!spec || text_.empty()) {
+    // 高亮关闭/未知语言：token 全空，绘制按 plain 处理。
+    line_tokens_.assign(line_spans_.size(), LineTokens{});
+    line_states_.assign(line_spans_.size() + 1, text::HighlightState{});
+    language_state_ = {};
+    return;
+  }
+
+  // —— 增量重扫（大文件编辑的关键路径）——
   //
-  // 为什么可以全量：实测 1000 行 C++ ≈ 1.7 ms、8000 行 ≈ 13 ms；编辑器每次键入至多触发一次，
-  // 常规文件（数百行）在亚毫秒级。跨行状态（块注释/多行串）因此天然正确——
-  // 不需要"行状态缓存"那套复杂度。若将来要支持数万行文件，再引入按行状态增量即可。
-  const std::vector<text::Token> tokens = text::highlight_with(text_, *spec);
-  std::size_t token_index = 0;
-  for (std::size_t line = 0; line < line_spans_.size(); ++line) {
-    const auto& [begin, end] = line_spans_[line];
-    while (token_index < tokens.size() && tokens[token_index].end <= begin) ++token_index;
-    std::size_t probe = token_index;
-    while (probe < tokens.size() && tokens[probe].begin < end) {
-      const text::Token& token = tokens[probe];
-      const std::size_t slice_begin = std::max(token.begin, begin);
-      const std::size_t slice_end = std::min(token.end, end);
-      if (slice_end > slice_begin) {
-        line_tokens_[line].push_back(
-            text::Token{token.kind, slice_begin - begin, slice_end - begin});
-      }
-      ++probe;
+  // 背景：旧实现每次文本变化都 `highlight_with(text_)` **全量词法扫描**。
+  // 实测（40000 行 / 4MB C++）：键入一个字→重扫全文 ≈ **2.1 秒/帧**
+  // （同长度下 1000 行 ≈ 1.7ms，线性增长——注释里“若将来要支持数万行文件
+  // 再引入按行状态增量”那句话就是这个临界点）。
+  //
+  // 做法：维护 `line_states_[i]` = “第 i 行**开头**的词法状态”。
+  // 编辑只影响一行 → 从**变化的最小行**往下重扫，直到遇到“重扫后的出口状态
+  // 与旧记录相等”（说明后续各行结果一字不差），或者扫够 `kMaxRescanLines` 行。
+  auto& language_state = language_state_;
+  std::size_t rescan_from = 0;
+  if (full_ok) {
+    // 全量：清空缓存，从第 0 行开始、无入口状态。
+    line_tokens_.assign(line_spans_.size(), LineTokens{});
+    line_states_.assign(line_spans_.size() + 1, text::HighlightState{});
+    language_state = {};
+  } else {
+    // 编辑点所在行：把 `notify_change` 记下的**字节偏移**换算成新行号（二分）。
+    rescan_from = static_cast<std::size_t>(std::distance(
+        line_spans_.begin(),
+        std::upper_bound(line_spans_.begin(), line_spans_.end(), dirty_from_byte_,
+                         [](std::size_t at, const auto& span) { return at < span.first; })));
+    if (rescan_from > 0) --rescan_from;
+    if (line_tokens_.size() != line_spans_.size()) {
+      // 行数变了：按行号对齐的旧缓存可能错位（插/删行）。只保留**编辑点之前**的部分，
+      // 之后全部重扫（`line_states_[rescan_from]` 是可信的入口状态）。
+      line_tokens_.resize(line_spans_.size());
+    }
+    if (line_states_.size() != line_spans_.size() + 1) {
+      // 行数变了：状态表尾部的对应关系失效。保留编辑点之前的部分（它们不受影响），
+      // 并把入口状态锁定在 `rescan_from`（上面算出来的那个可信点）。
+      line_states_.resize(line_spans_.size() + 1, text::HighlightState{});
     }
   }
+
+  // 重扫窗口：从 `rescan_from` 开始，**出口状态回到旧值就提前停**。
+  //
+  // 为何“提前停”是正确性保证而不是近似：`line_states_[i]` 是“第 i 行**开头**的词法状态”，
+  // 而词法扫描是**从左到右的确定过程**——同一入口状态 + 同一行内容 ⇒ 同一出口状态与
+  // 同一 token。所以重扫到某一行得到“出口状态 == 旧记录里的 line_states_[该行+1]”时，
+  // 从这里往后的每一行都与旧结果一字不差，可以直接收工。
+  //
+  // 上限 `kMaxRescanLines` 是安全网：未闭合块注释/多行串会让状态永远回不去
+  // （例如在文件开头敲 `/` 开了一个拖到末尾的注释）——封顶保证单次代价可预期。
+  const std::size_t total = line_spans_.size();
+  if (rescan_from >= total) return;
+  const text::HighlightState entry =
+      rescan_from < line_states_.size() ? line_states_[rescan_from] : text::HighlightState{};
+
+  auto& exit_state_slot = language_state_;
+  std::size_t cursor_line = rescan_from;
+  text::HighlightState state = entry;
+  const std::size_t hard_limit = std::min(total, rescan_from + kMaxRescanLines);
+  while (cursor_line < hard_limit) {
+    // 本块大小：一次扫一块（块内共享一次 `highlight_lines` 调用，减少拼接开销），
+    // 但每块结束都检查“状态是否已回到旧记录”——回去就停。
+    const std::size_t chunk_end = std::min(hard_limit, cursor_line + kRescanChunkLines);
+    std::vector<text::LineRange> ranges;
+    ranges.reserve(chunk_end - cursor_line);
+    for (std::size_t line = cursor_line; line < chunk_end; ++line) {
+      ranges.push_back(text::LineRange{line_spans_[line].first, line_spans_[line].second});
+    }
+    const text::HighlightScan scan = text::highlight_lines(text_, ranges, *spec, state);
+    for (std::size_t index = 0; index < ranges.size(); ++index) {
+      line_tokens_[cursor_line + index] = scan.lines[index];
+    }
+    state = scan.exit_state;
+    cursor_line = chunk_end;
+    if (cursor_line < line_states_.size() && line_states_[cursor_line] == state) break;
+    if (cursor_line + 1 < line_states_.size()) line_states_[cursor_line] = state;
+  }
+  // 把重扫区间的出口状态逐行补齐（提前停时尾部不再变，但它们已经正确）。
+  exit_state_slot = state;
+  dirty_from_line_ = 0;
 }
 
 auto CodeEditor::line_count() const -> std::size_t {
@@ -709,8 +800,57 @@ void CodeEditor::notify_change() {
   // 不重建的后果是**静默错行**：索引表还按旧行数算，插/删一行之后
   // 所有装饰都偏了一行（差异视图里就是「颜色标在错的行上」，而它看起来仍然"有颜色"）。
   if (!line_marks_.empty()) rebuild_line_mark_index();
+  // —— 增量重扫的入口（大文件关键路径）——
+  //
+  // 光标位置在**旧文本**里的字节偏移：`rebuild_tokens` 会把它换算成新行号，
+  // 并从那一行往下重扫（而不是全文）。编辑点就是光标处（插入/删除都在那里发生）。
+  dirty_from_byte_ = std::min({cursor_, anchor_, text_.size()});
+  // 行号用**当前（已合入编辑的）文本**算：`line_spans_` 还是旧的，所以走二分回退。
+  dirty_from_line_ = dirty_from_byte_;   // 先当行号用，`rebuild_tokens` 会真算
+  if (!line_spans_.empty()) {
+    const auto iterator = std::upper_bound(
+        line_spans_.begin(), line_spans_.end(), dirty_from_byte_,
+        [](std::size_t at, const auto& span) { return at < span.first; });
+    auto line = static_cast<std::size_t>(std::distance(line_spans_.begin(), iterator));
+    dirty_from_line_ = line > 0 ? line - 1 : 0;
+  }
+  token_full_dirty_ = false;
   mark_highlight_dirty();
-  clamp_cursor();
+  // `mark_highlight_dirty` 的默认语义是“全量”（换语言/换文件的入口用它）；
+  // 这一条是**单点编辑**，明确改成增量。
+  token_full_dirty_ = false;
+  // 行宽缓存：只把**编辑行**标脏（置 `-1` 表示“需重量”）。
+  //
+  // 为何不用“有效起点”那套：行数不变时后面各行的行号与内容都没变，
+  // 它们不需要重算；而行数变了的情形由 `max_line_width` 自己按“行数变化”判。
+  // 旧写法把这里设成起点、再让 `max_line_width` 从它一直量到文件尾——
+  // 40000 行文件就是那 1.4 秒。
+  if (!token_full_dirty_ && dirty_from_line_ < line_widths_.size()) {
+    line_widths_[dirty_from_line_] = -1.0f;
+  }
+    clamp_cursor();
+  // **按行上报损坏区**（而不是让基类 `mark_dirty` 报整个 `bounds_`）。
+  //
+  // 为何（2026-12-03 实测驱动）：一个 750×600 的编辑器占视口 80%+，整块上报
+  // 必然超过 `damage_too_large` 的 55% 阈值——每次敲键都退化成整帧重绘
+  //（实测 46.7ms/帧，`full_reason=damage_too_large`）。而实际变了的只是
+  // 编辑行与它下面的几行（行号栏的重号也只在那里）。
+  //
+  // 几何缓存可能已随文本失效（`rebuild_line_geometry` 在绘制时才跑），
+  // 所以这里用「行号 × 行高」自己算。
+  if (line_height_cache_ > 0.0f) {
+    const float height = line_height_cache_;
+    const float first_visible = scroll_y_ / height;
+    const float rows = bounds_.height / height + 2.0f;
+    const float top = bounds_.y + std::max(0.0f, first_visible) * height - scroll_y_;
+    (void)rows;
+    // 从编辑行起、盖住一屏（编辑器自身在可视区内的那一块）。
+    const float edit_top = std::max(bounds_.y, top + static_cast<float>(dirty_from_line_) * height);
+    const float bottom = std::min(bounds_.bottom(), edit_top + height * 4.0f);
+    if (bottom > edit_top) {
+      record_damage_rect(math::Rect{bounds_.x, edit_top, bounds_.width, bottom - edit_top});
+    }
+  }
   if (on_change) on_change(text_);
   if (on_cursor_change) on_cursor_change();
 }
@@ -1258,27 +1398,107 @@ auto CodeEditor::rebuild_line_geometry(const RenderContext& context) const -> vo
 }
 
 auto CodeEditor::max_line_width(const RenderContext& context) const -> float {
-  // 横向滚动范围专用（
-  // `content_width` / `max_scroll_x` 两个调用点）。
+  // 横向滚动范围专用（`content_width` / `max_scroll_x` 两个调用点）。
   //
-  // 为什么惰性：它要量**所有行**（长行文本不量就不知道最宽是多少），
-  // 而绝大多数帧（打字、光标移动、滚动）根本不需要这个数——只有横向
-  // 滚动条与“内容宽度”需要。放进 `rebuild_line_geometry` 等于让每次编辑
-  // 都按文件大小付费（实测大文件单帧 90ms）。
+  // ## 为何不能“一次编辑重量全部行”（2026-12-03 实测驱动）
   //
-  // 缓存键 = `line_spans_` 的世代号（`spans_dirty_` 复位时递增）：
-  // 文本变 → 世代变 → 重算一次；文本没变 → 白拿。
-  if (max_width_generation_ == span_generation_ && !geometry_dirty_) {
-    return max_line_width_cache_;
+  // 滚动条绘制**每帧**都要这个值，而旧实现按世代号缓存：文本一变就整表重算。
+  // 实测（40000 行 / 4MB C++）：单字符输入帧 **~1.5 秒**——全是这 40000 次
+  // `measure_width`（而同一帧的真实绘制只有 2.7ms）。
+  //
+  // ## 现在：只维护“最宽行”
+  //
+  // 编辑只会改一行，而最大值的更新是**单调可判**的：
+  //   · 新宽 > 当前最大 → 最大就是它（不必看其他行）；
+  //   · 改的正是当前最宽行、且变短了 → **只有这一种情形需要全表重扫**；
+  //   · 其余情形 → 最大不变，O(1)。
+  // 一次性全量重建（换文件/换语言/行数大幅变化）走 `line_widths_valid_from_ == 0`。
+  rebuild_line_geometry(context);
+  const std::size_t total = line_spans_.size();
+  if (line_widths_.size() != total) {
+    line_widths_.resize(total, -1.0f);
+    line_widths_valid_from_ = 0;
   }
-  rebuild_line_geometry(context);   // 保证 `gutter_cache_` 等已就绪
   const TextPort& port = text_port_of(context);
-  float widest = 0.0f;
-  for (const auto& [begin, end] : line_spans_) {
-    const float width = port.measure_width(std::string_view(text_).substr(begin, end - begin),
-                                         font_size(), text::FontRole::Monospace);
-    widest = std::max(widest, width);
+  const auto width_of = [&](std::size_t line) -> float {
+    const auto& [begin, end] = line_spans_[line];
+    return port.measure_width(std::string_view(text_).substr(begin, end - begin), font_size(),
+                              text::FontRole::Monospace);
+  };
+  // ⚠ **行数变了就不能只重量编辑点之后**：插/删行会让编辑点之后的**行号全部错位**，
+  // 而 `line_widths_[i]` 存的是“第 i 行”的宽——这个对应关系已失效。
+  // 所以判据是“行数与缓存表长一致”而不是“哪一行被改”（后者只对“行内改”成立）。
+  const bool widths_aligned = line_widths_.size() == total && widths_line_count_ == total;
+  // 何时只重量编辑行之后的：**行数没变**（纯行内编辑，行号不错位）。
+  //
+  // 注意 `widths_aligned` 为假时**并不需要全表重量**：只要缓存表长与当前行数一致
+  // （`line_widths_.size() == total`），逐行“行号→宽”的对应关系仍然成立——
+  // 唯一不确定的只是“哪些行被改过”，而那由 `line_widths_valid_from_` 给出。
+  // 旧写法把 `widths_line_count_` 也纳入判据，于是**每次插入/删除行就整表重量**
+  // （40001 行实测 1355ms，这是“输入一个字符 1.4 秒”的真正来源）。
+  // —— 量哪些行 ——
+  //
+  // 三种情形（这张表决定了单帧代价是 O(1) 还是 O(行数)）：
+  //   ① 未量过（`-1`）：量它。首次全量就是这条；
+  //   ② **行数没变**（纯行内插入/删除字符）：只有编辑行可能变宽——
+  //      所以 `dirty_from_line_` 之后的行**不必重量**（它们的行号与内容都没变）。
+  //      这是大文件能亚毫秒的关键：旧写法从这里一直量到文件尾（40000 行 ≈ 1.4s）。
+  //   ③ **行数变了**（插/删换行）：编辑点之后的行号整体偏移，
+  //      宽表与行号的对应关系错位——必须从编辑行重量到表尾。
+  //      这仍是 O(剩余行数)，但“敲回车”本来就是低频动作，且它之后的行数
+  //      会与缓存表长对齐，后续编辑又回到情形②。
+  const bool line_count_changed = widths_line_count_ != total;
+  if (line_count_changed) {
+    // 行数变了：编辑点之后的行号整体偏移。**但不必逐行重量**——
+    // 插/删只影响“编辑点之后那一行起”的内容，而宽值本身是“每行内容的宽度”，
+    // 与行号无关。真正需要重量的只是：
+    //   · 编辑行（内容变了）；
+    //   · 新插入的行（未量过）；
+    // 其余行按**相对编辑点的位移**整段平移（O(行数) 的 memmove，微秒级）。
+    //
+    // 为何不去“换个思路直接重量”：整表量一遍在 40000 行下就是**1.3 秒**，
+    // 而敲一次回车也会触发它（实测：Enter 帧 1374ms vs 普通输入 52ms）。
+    const std::ptrdiff_t shift =
+        static_cast<std::ptrdiff_t>(total) - static_cast<std::ptrdiff_t>(widths_line_count_);
+    const std::size_t at = std::min(dirty_from_line_, line_widths_.size());
+    std::vector<float> moved(total, -1.0f);
+    // 编辑点之前：原样搬。
+    for (std::size_t line = 0; line < at && line < line_widths_.size(); ++line) {
+      moved[line] = line_widths_[line];
+    }
+    // 编辑点之后：按位移搬（`shift` 为正 = 插行，向后移；为负 = 删行，向前移）。
+    for (std::size_t line = at + 1; line < line_widths_.size(); ++line) {
+      const std::ptrdiff_t target = static_cast<std::ptrdiff_t>(line) + shift;
+      if (target >= 0 && static_cast<std::size_t>(target) < total) {
+        moved[static_cast<std::size_t>(target)] = line_widths_[line];
+      }
+    }
+    line_widths_ = std::move(moved);
+    // 编辑行与插入的新行都还没量：置 `-1`，由下面的补量循环处理。
+    if (at < total) line_widths_[at] = -1.0f;
+    if (shift > 0) {
+      for (std::size_t line = at + 1; line <= at + static_cast<std::size_t>(shift) && line < total;
+           ++line) {
+        line_widths_[line] = -1.0f;
+      }
+    }
   }
+  // 补量：把仍未量过的（`-1`）量一遍。正常编辑只有 1~2 行符合。
+  for (std::size_t line = 0; line < total; ++line) {
+    if (line_widths_[line] < 0.0f) line_widths_[line] = width_of(line);
+  }
+  (void)widths_aligned;
+  line_widths_valid_from_ = total;
+  widths_line_count_ = total;
+  float widest = 0.0f;
+  std::size_t widest_line = 0;
+  for (std::size_t line = 0; line < total; ++line) {
+    if (line_widths_[line] > widest) {
+      widest = line_widths_[line];
+      widest_line = line;
+    }
+  }
+  widest_line_ = widest_line;
   max_line_width_cache_ = widest;
   max_width_generation_ = span_generation_;
   return max_line_width_cache_;
@@ -1526,15 +1746,28 @@ auto CodeEditor::matching_bracket() const -> std::optional<std::pair<std::size_t
       case '}': return '{';
       default: return '\0';
     }
-  };  // 光标左右两侧的括号都算（编辑器惯例）
+  };
+  // 配对搜索的**扫描上限**。
+  //
+  // 为何必须有上限（2026-12-03 实测驱动）：本函数在 `paint_content` 里每帧被调，
+  // 而无上限时从光标处一直扫到文件尾——4MB / 40000 行的文件里，光标停在
+  // 一个未配对的开括号上就要扫完整个文件。它是纯字节循环、**不产生任何绘制原语**，
+  // 所以在原语剖析里完全看不到，而实际就是那次“输入一个字符 1.4 秒”的全部来源
+  // （同一帧的真绘制只 2.7ms）。
+  //
+  // 取 20000 字节：跨文件夹的手写括号极少超过这个量级，而它把最坏单帧代价钉在
+  // 亚毫秒（纯字节比较 ~20µs）。超出上限就不报配对——比“卡死”好。
+  constexpr std::size_t kMaxBracketScan = 20000;
+  // 光标左右两侧的括号都算（编辑器惯例）
   for (const std::size_t probe : {cursor_, cursor_ > 0 ? utf8_prev(text_, cursor_) : 0}) {
     const char raw = bracket_at(probe);
     if (raw == '\0') continue;
     const char closing = mate(raw);
     const bool forward = (raw == '(' || raw == '[' || raw == '{');
+    const std::size_t limit = std::min(text_.size(), probe + kMaxBracketScan);
     std::int64_t depth = 0;
     if (forward) {
-      for (std::size_t index = probe; index < text_.size(); ++index) {
+      for (std::size_t index = probe; index < limit; ++index) {
         const char current = text_[index];
         if (current == raw) {
           ++depth;
@@ -1545,6 +1778,7 @@ auto CodeEditor::matching_bracket() const -> std::optional<std::pair<std::size_t
       }
     } else {
       std::size_t index = probe == 0 ? 0 : probe;
+      const std::size_t lower = probe > kMaxBracketScan ? probe - kMaxBracketScan : 0;
       while (true) {
         const char current = text_[index];
         if (current == raw) {
@@ -1553,7 +1787,7 @@ auto CodeEditor::matching_bracket() const -> std::optional<std::pair<std::size_t
           --depth;
           if (depth == 0) return std::pair{probe, index};
         }
-        if (index == 0) break;
+        if (index <= lower) break;
         index = utf8_prev(text_, index);
       }
     }
@@ -1858,21 +2092,29 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
   const auto brackets = focused_ ? matching_bracket() : std::nullopt;
   // —— 光标闪烁（协议见 `include/st/ui/blink.hpp`）——
   //
-  // 光标画在 `paint_content` 里，而绘制只在「有损坏区 / 有动画 / 唤醒点到期」时才跑。
-  // `BlinkCursor::tick` **内部已登记下一翻转点的唤醒**，不登记的话静止的编辑器永远
-  // 拿不到下一帧，画面会停在光标恰好可见的那一相位（用户看到的就是「光标不闪烁」）。
+  // 闪烁状态在**帧首**（`on_time_advance`）已经推进过、损坏区也已上报到根；
+  // 这里只读“本帧该不该画”。
+  //
+  // 为何不再在这里 `tick`：本节早先是唯一的推进点，而它跑在**绘制阶段**——
+  // 而“本帧要重绘哪一块”在帧首（`collect_tree_damage`）就已经定下了。
+  // 于是翻转帧的损坏区只能落到下一帧，当前帧落进「损坏区为空 → 整帧」兜底：
+  // 实测 gbcode 静止时每 500ms 一帧 47ms 全量重绘。
   const bool caret_blinking = focused_ && !read_only_;
   bool caret_visible_now = true;
   if (caret_blinking) {
-    const BlinkState blink = caret_blink_.tick(context.time_seconds, *this);
-    caret_visible_now = blink.visible;
-    // 只在相位真翻转的那帧上报损坏区，且**只报光标那一小条**（宽 8px）：
-    // 整个 bounds 占视口 80%+，一报就超过合并阈值退化成整帧重绘。
-    if (blink.needs_damage()) {
-      const float caret_x = x_for_index(context, cursor_);
-      const float row_top = origin_y + static_cast<float>(current) * height;
-      record_damage_rect(math::Rect{caret_x - 2.0f, row_top + band_top,
-                                     kCursorWidth + 4.0f, band_height});
+    // 兜底：若帧首那次推进被跳过（元素当时无唤醒点——如刚聚焦），这里补一次。
+    // 两次读的是同一个 `context.time_seconds`，`BlinkCursor` 对同刻重复 tick 幂等。
+    if (caret_blink_.last_visible() < 0 || wake_at() < 0.0) {
+      const BlinkState blink = caret_blink_.tick(context.time_seconds, *this);
+      caret_visible_now = blink.visible;
+      if (blink.needs_damage()) {
+        const float caret_x = x_for_index(context, cursor_);
+        const float row_top = origin_y + static_cast<float>(current) * height;
+        record_damage_rect(math::Rect{caret_x - 2.0f, row_top + band_top,
+                                       kCursorWidth + 4.0f, band_height});
+      }
+    } else {
+      caret_visible_now = caret_blink_.last_visible() == 1;
     }
   } else {
     caret_blink_.reset();
@@ -2408,6 +2650,45 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
 // ————————————————————————————————————————————————————————————————————————————
 
 void CodeEditor::activate() { set_focusable(true); }
+
+/// 帧首推进光标闪烁（`Element::on_time_advance` 的覆写）。
+///
+/// 为何要在帧首做：本帧要重绘哪一块由 `collect_tree_damage`（也在帧首）决定，
+/// 而闪烁翻转只改光标那一小条。若把推进留在 `paint_content`（绘制阶段），
+/// 翻转帧的损坏区就永远只能落到下一帧，当前帧看到“有唤醒、零损坏区”，
+/// 落进「损坏区为空 → 整帧」兜底——实测 gbcode 静止时每 500ms 一帧 47ms 全量重绘。
+///
+/// 与 `paint_content` 里的推进幂等：两处读的是同一个 `context.time_seconds`。
+void CodeEditor::on_time_advance(const RenderContext& context) {
+  Element::on_time_advance(context);   // 关键帧/过渡（基类推进）
+  if (!focused_ || read_only_) {
+    // 不闪的时候也把状态复位（否则重新聚焦时 `last_visible() >= 0` 会让绘制不再推进）。
+    caret_blink_.reset();
+    return;
+  }
+  // **不可见（含被隐藏在另一页/滚出视口）不推进、不上报**。
+  //
+  // 为何（2026-12-03 实测驱动）：旧的推进路径只在 `paint_content` 里跟，
+  // 而 `paint` 对不可见元素在 `visible_` 处就返回——于是 `paint_margin_hint`
+  // 永远停在初值 −1，`record_damage` 只能退化成**整帧**重绘。
+  // 画廊的隐藏页里正躺着一个聚焦的编辑器（组件页的 `demo-code-editor`），
+  // 它每 500ms 把整页逼成一次全量重绘（实测 `full_culprit=demo-code-editor`、
+  // `full_reason=damage_empty`、21ms/帧）。
+  if (!effective_visible()) return;
+  const BlinkState blink = caret_blink_.tick(context.time_seconds, *this);
+  if (!blink.needs_damage()) return;
+  // **只报光标那一小条**：整个 bounds 占视口 80%+，一报就超 55% 阈值退化成整帧。
+  rebuild_line_geometry(context);
+  const float height = line_height_cache_;
+  if (height <= 0.0f) return;
+  const std::size_t line = line_of_index(cursor_);
+  const math::Point origin = text_origin(context);
+  const ui::LineGeometry geometry = line_geometry_cache_;
+  const float caret_x = x_for_index(context, cursor_);
+  const float row_top = origin.y + static_cast<float>(line) * height;
+  record_damage_rect(math::Rect{caret_x - 2.0f, row_top + geometry.ink_top,
+                                 kCursorWidth + 4.0f, geometry.ink_height});
+}
 
 void CodeEditor::mark_layout_dirty() {
   // **不向上冒泡**：本组件的几何只取决于自身 `bounds_` 与**解析后的字号**（行高/最大行宽

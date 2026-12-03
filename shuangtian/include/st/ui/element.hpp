@@ -579,6 +579,43 @@ void clear_children();
   /// 默认空实现：绝大多数组件不需要关心（它们的可见性已经由绘制链处理）。
   virtual void on_visibility_changed() {}
 
+  /// 时间驱动的视觉状态推进（**帧首，绘制之前**；只有登记了唤醒点的元素会被调）。
+  ///
+  /// ## 为何必须有这个钩子
+  ///
+  /// 光标闪烁/Toast 倒计时这类状态，旧写法一律在 `paint_content` 里推进（“绘制是
+  /// 元素的唯一时间源”）。那对本帧的**绘制**是对的，对**绘制范围的决策**却是错的：
+  /// `UiRoot::paint_frame` 的次序是「收集损坏区 → 决定全量/局部 → 绘制」，
+  /// 而推进发生在最后一步——于是“本次翻转需重绘的那一小条”只能进**下一帧**的
+  /// 损坏区，而当前这一帧看到的是“有唤醒、但零损坏区”，落进
+  /// 「损坏区为空 → 整帧」的兜底分支。
+  ///
+  /// 实测代价（gbcode 1280×720 / DPI 1.5 / 大文件）：静止时每 500ms（光标翻转）
+  /// 一帧 **47ms 全量重绘**（`full_reason=damage_empty`）——用户感知就是
+  /// “什么都不干，CPU 也一直在烧”。
+  ///
+  /// ## 约定
+  ///
+  /// · **有未消费唤醒点、或上一帧还有连续动画时会调**
+  ///   （见 `UiRoot::advance_time_driven_states`）——静态元素不受影响；
+  /// · 本方法里可以 `record_damage_rect(...)`，那些损坏区会被当帧的决策看到；
+  /// · **必须幂等**：`paint_content` 里可能仍会推进一次（它才是“画不画”的消费者），
+  ///   两次推进读的是同一个 `context.time_seconds`，结果必须一致。
+  ///
+  /// ## 基类默认实现：推进关键帧/过渡
+  ///
+  /// 为何把它放在基类而不是留给组件（2026-12-03 实测驱动）：关键帧推进原先只在
+  /// `Element::paint` 里做（`advance_animation`），而 `paint` 期上报的损坏区会被
+  /// **帧尾**的 `take_root_damage` 清掉（那一帧已经画了它）——于是下一帧
+  /// `collect_tree_damage` 拿到空，落进“损坏区为空 → 整帧”兜底。一个无限循环的
+  /// `pulse`（132×84 色块呼吸）就能把整页逼成 45fps 全量重绘。
+  ///
+  /// 放基类是因为**每个带关键帧/过渡的元素都会遇到同一个问题**，逐组件去实现
+  /// 必然漏（`Skeleton`/`Spinner`/`StatusDot`/`ProgressRing`/`SceneView`…）。
+  virtual void on_time_advance(const RenderContext& context) {
+    if (advance_animation(context)) request_animation();
+  }
+
   /// **悬停提示**（提示气泡文本；空串 = 不提示）。
   ///
   /// 为何做成一等属性而不是“自己 new 个 Tooltip”：提示是**交互平台能力**
@@ -1570,7 +1607,20 @@ void clear_children();
   /// 规则很硬：**只有真正还在动的元素才请求**，静态时必须停下。
   ///
   /// 同时上报损坏区：动画元素下一帧只需重画它自己那块（增量重绘）。
+  ///
+  /// ## ⚠ 不可见子树里的请求不上报、也不续帧
+  ///
+  /// 实测代价（2026-12-03，画廊）：页面切换用 `set_visible` 保留隐藏页的组件状态，
+  /// 而隐藏页里的 `Spinner` / `ProgressRing`（不确定态）仍在每帧调本函数。
+  /// 它们**永不被绘制**（`paint` 在 `visible_` 处返回）——于是 `paint_margin_hint`
+  /// 永远停在初值 −1，`record_damage` 只能退化成**整帧**重绘：一个 32px 的小转圈
+  /// 把整个 1280×720 界面每帧逼成 45fps 全量重绘（实测 `full_reason=damage_empty`、
+  /// 相机页/动效页常驻 14~34ms/帧）。
+  ///
+  /// 语义上也不该续帧：不可见的东西“在动”没人看得见——它重新可见时
+  /// （`set_visible(true)` → `mark_layout_dirty` → 重绘）会自己重建相位。
   void request_animation() const noexcept {
+    if (!effective_visible()) return;
     animation_requested_ = true;
     record_damage();
   }
@@ -1689,11 +1739,13 @@ void clear_children();
   // 外扩量就是 `paint_margin`；从未绘制过的元素外扩未知——保守要求整帧）。
 
   /// 损坏上报结果（UiRoot 收集用）。
-  struct DamageReport {
-    math::Rect rect{};         ///< 需要重绘的逻辑区域（已并入绘制外扩）
-    bool valid{false};         ///< 有无累积
-    bool needs_full{false};    ///< 外扩未知（从未绘制过）→ 整帧重绘兜底
-  };
+struct DamageReport {
+  math::Rect rect{};         ///< 需要重绘的逻辑区域（已并入绘制外扩）
+  bool valid{false};         ///< 有无累积
+  bool needs_full{false};    ///< 外扩未知（从未绘制过）→ 整帧重绘兜底
+  /// `needs_full` 是**谁**要的（元素 id，退化为类型名；空 = 未记录）。
+  std::string full_culprit{};
+};
   /// 消费累积的损坏区（调用后清零；mutable：由 UiRoot 在帧首收集，元素只负责记录）。
   [[nodiscard]] auto take_damage() const noexcept -> DamageReport;
   /// 是否有未消费的损坏上报（只读不清零）。
@@ -1829,6 +1881,11 @@ void clear_children();
     math::Rect damage{};
     bool damage_valid{false};
     bool damage_needs_full{false};
+    /// `damage_needs_full` 是**谁**要的（元素 id，退化为类型名；空 = 未记录）。
+    ///
+    /// 只在根元素上占一份字符串（`record_damage` 只在首次置位时写，不每次重写），
+    /// 换来的是一条能直接指人的定位线索："这一帧整帧了，是 `editor` 要的"。
+    std::string damage_full_culprit{};
     /// 排版显式覆盖（DSL `BoxProps` 的落点）——缺省表示"不干预主题"。
     /// 色值用两个 `optional`（互斥：设一个清另一个），于是"最后设的那个生效"不需要额外排序逻辑。
     std::optional<math::Color> text_color_override{};

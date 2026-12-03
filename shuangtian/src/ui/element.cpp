@@ -32,12 +32,32 @@ namespace {
 /// 阴影的模糊与偏移、外发光、悬浮上浮都会溢出元素矩形；剔除时如果只按 `bounds_` 判断，
 /// 这些行会被整块剔掉（表现为"卡片浮起来时边缘缺一块"这类难查的视觉回归）。
 /// 因此这里按**当前主题**算实际外扩，而不是拍一个魔法数字。
-[[nodiscard]] auto paint_margin(const RenderContext& context) -> float {
-  const Shadow lg = shadow_lg(context.theme);
-  const float shadow = std::max(lg.blur + std::abs(lg.offset_y),
-                                lg.blur2 + std::abs(lg.offset2_y));
+///
+/// ## 为何要按**元素自身**的样式分开算（2026-12-03）
+///
+/// 旧写法对所有元素都返回满配的 `lg` 阴影外扩（本机实测 **60.5px**）——
+/// 而实际带大阴影的只有卡片这类元素，绝大多数元素（色块/文字/图标/转圈）
+/// 一点也不溢出。那个 60.5 会把每个动画元素的损坏区**四周各胀 60px**：
+/// 一个 132×84 的脉冲块上报出 252×204，几十个动画块一合并就超过
+/// 视口 55% 的阈值，于是**每次局部重绘都退化成整帧**（实测动效页常驻
+/// `full_reason=damage_empty`、45fps 全量重绘 8ms/帧）。
+///
+/// 判据必须与**实际绘制**一致：真画出溢出量的元素才给对应外扩。
+[[nodiscard]] auto paint_margin(const RenderContext& context, const Style& style) -> float {
   const Metrics& metrics = context.theme.metrics();
-  return shadow + metrics.hover_glow_width + metrics.hover_lift + 2.0f;
+  // 判据是「这个元素**真会画出溢出**吗」，取它实际配的阴影（`Card` 在
+  // `apply_theme` 里把阴影令牌写进 `style_.shadow`，所以两者是同一个值）。
+  float margin = 2.0f;
+  const Shadow& shadow = style.shadow;
+  if (shadow.blur > 0.0f || shadow.blur2 > 0.0f || shadow.offset_x != 0.0f ||
+      shadow.offset_y != 0.0f || shadow.offset2_x != 0.0f || shadow.offset2_y != 0.0f) {
+    margin = std::max(margin, std::max(shadow.blur + std::abs(shadow.offset_y),
+                                       shadow.blur2 + std::abs(shadow.offset2_y)) +
+                                  2.0f);
+  }
+  // 悬浮发光与上浮：叠在阴影之外，统一加上。
+  margin += metrics.hover_glow_width + metrics.hover_lift;
+  return margin;
 }
 
 /// 子树里是否**可能**有元素与 `clip`（逻辑坐标）相交。
@@ -840,6 +860,19 @@ void Element::mark_dirty() {
 }
 
 void Element::record_damage() const noexcept {
+  // **不可见元素不上报**（含被隐藏在另一页 / 父链上有 `visible=false`）：
+  // 它的变更不可能造成可见损坏——没人画它。
+  //
+  // 为何这条不能只靠调用方（实测驱动，2026-12-03）：
+  // `request_animation` / `Advance` 现在都判了可见性，但**旧写法/组件自写**的
+  // 上报路径仍有（如编辑器 `paint_content` 里的兜底推进）。而不可见元素的
+  // `paint_margin_hint` 永远停在 −1（`paint` 在 `visible_` 处就返回），
+  // 于是它一上报就要求整帧——一个隐藏页里的 18px 转圈能把整页逼成 45fps
+  // 全量重绘（实测 `full_culprit=demo-code-editor`）。
+  //
+  // 语义上也成立：重新可见时 `set_visible` 会 `mark_layout_dirty` → 重绘，
+  // 那一帧会把它完整画一遍。
+  if (!effective_visible()) return;
   const Element* top = this;
   for (const Element* current = parent_; current != nullptr; current = current->parent_) {
     top = current;
@@ -855,15 +888,20 @@ void Element::record_damage() const noexcept {
     // （git/终端面板隐藏时的 0×0 控件），于是每次交互都退化成整帧。
     if (bounds_.is_empty()) return;
     // 非零几何且从未绘制过 → 外扩量未知，保守要求整帧。
-    top->extras().damage_needs_full = true;
-    top->extras().damage_valid = true;
+    // 记下**是谁**要的（第一个报的为准：后面再报也不会改变本帧结局，不必重写字符串）。
+    RenderExtras& root_state = top->extras();
+    if (!root_state.damage_needs_full) {
+      root_state.damage_full_culprit = derived_id().empty() ? std::string(type()) : derived_id();
+    }
+    root_state.damage_needs_full = true;
+    root_state.damage_valid = true;
     return;
   }
   const RenderExtras& self = extras();
   const math::Rect extent = bounds_.inflate(self.paint_margin_hint);
   RenderExtras& top_state = top->extras();
   top_state.damage = top_state.damage_valid ? top_state.damage.union_with(extent) : extent;
-  top->extras().damage_valid = true;
+  top_state.damage_valid = true;
 }
 
 void Element::record_damage_rect(math::Rect rect) const noexcept {
@@ -885,10 +923,12 @@ auto Element::take_damage() const noexcept -> DamageReport {
   report.rect = state.damage;
   report.valid = state.damage_valid;
   report.needs_full = state.damage_needs_full;
+  report.full_culprit = state.damage_full_culprit;
   RenderExtras& mutable_state = extras();
   mutable_state.damage = math::Rect{};
   mutable_state.damage_valid = false;
   mutable_state.damage_needs_full = false;
+  mutable_state.damage_full_culprit.clear();
   return report;
 }
 
@@ -2242,7 +2282,7 @@ void Element::paint(const RenderContext& context, raster::Surface& canvas) const
   //
   // 回填本身只算一次浮点（`paint_margin` 只依赖主题，与元素无关），
   // 放在这里对可见元素零额外开销。
-  extras().paint_margin_hint = paint_margin(context);
+  extras().paint_margin_hint = paint_margin(context, paint_style());
   if (!visible_) return;
   // **动画推进必须早于一切几何与样式读取**：`paint_style()` / 位移量都在这一行之后
   // 才是本帧的值。与 `advance_hover` 同一个位置理由（绘制是元素的唯一时间源）。
@@ -2265,7 +2305,7 @@ void Element::paint(const RenderContext& context, raster::Surface& canvas) const
                                   static_cast<float>(physical.y) * inv,
                                   static_cast<float>(physical.width) * inv,
                                   static_cast<float>(physical.height) * inv};
-    const float margin = paint_margin(context);
+    const float margin = paint_margin(context, paint_style());
     // 外扩量已在函数入口回填（见那里的说明：隐藏元素也要回填）。
     if (!subtree_may_paint(*this, logical_clip, margin)) return;
   }
@@ -2319,7 +2359,7 @@ void Element::paint_animated(const RenderContext& context, raster::Surface& canv
   //
   // 区域取 `bounds + paint_margin`：阴影/发光/内高光都画到盒子外，
   // 按 bounds 截会把它们削掉（“缩放动画期间卡片边缘发硬”）。
-  const float margin = paint_margin(context);
+  const float margin = paint_margin(context, paint_style());
   const math::Rect region = bounds_.offset(animation_translate_.x, animation_translate_.y)
                                 .inflate(margin);
   if (region.is_empty()) return;

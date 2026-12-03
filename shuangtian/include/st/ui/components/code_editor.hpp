@@ -659,6 +659,8 @@ class CodeEditor : public Element {
   /// 冒泡的代价实测极大：根一变脏 → `UiRoot::layout()` → `pending_full_ = true`
   /// → 每次编辑都整帧重绘（1280×800 下 11.5 ms），增量重绘完全失效。
   void mark_layout_dirty() override;
+  /// 覆写基类：帧首推进光标闪烁并上报损坏区（见基类 `on_time_advance` 的说明）。
+  void on_time_advance(const RenderContext& context) override;
   void insert_newline();
   void erase_backward();
   void erase_forward();
@@ -737,8 +739,18 @@ class CodeEditor : public Element {
   // **分两层**：行索引（`line_spans_`）只随文本变、一趟扫描即可；高亮 token 还要看语言规则，
   // 贵一个数量级。分开后"取行号/算列"这类高频操作不会触发高亮重算（否则批量编辑退化为 O(n²)）。
   mutable bool spans_dirty_{true};
-  mutable bool tokens_dirty_{true};
-  mutable bool geometry_dirty_{true};
+mutable bool tokens_dirty_{true};
+/// “token 缓存已不可增量修正，必须全量重建”（换语言/换文件/开关高亮/行数变了且无法对齐全触发）。
+///
+/// 与 `tokens_dirty_` 的区别：后者只说“需要重算”，本字段说“**不能增量**”。
+/// 分开的理由：大文件里每一次键入都只脏一行，增量重扫 40 行 vs 全量 40000 行
+/// 差三个数量级（实测 2.1s/帧 → 亚毫秒）。
+mutable bool token_full_dirty_{true};
+/// 本次编辑发生在**旧文本**的哪个字节偏移（`notify_change` 记，`rebuild_tokens` 换算成行号）。
+mutable std::size_t dirty_from_byte_{0};
+/// 本次编辑从**哪一行**开始可能受影响（增量重扫的起点）。
+mutable std::size_t dirty_from_line_{0};
+mutable bool geometry_dirty_{true};
   /// 文本世代号（每次 `mark_highlight_dirty` 递增）。
   ///
   /// 用途：给**惰性重算的派生量**做缓存键（目前是 `max_line_width`）。
@@ -747,9 +759,45 @@ class CodeEditor : public Element {
   mutable std::size_t span_generation_{0};
   mutable std::vector<std::pair<std::size_t, std::size_t>> line_spans_{};
   mutable std::vector<LineTokens> line_tokens_{};
+/// `line_states_[i]` = **第 i 行开头**的词法状态（跨行结构入口：块注释/多行串）。
+///
+/// 尺寸 = 行数 + 1（末项是文件尾的状态）。增量重扫靠它判“从哪行重扫”与
+/// “扫到哪就可以停”（重扫后的出口状态与旧记录相等 ⇒ 后续行一字不差）。
+mutable std::vector<text::HighlightState> line_states_{};
+/// 全文末行的词法状态（换文件/换语言时作 baseline）。
+mutable text::HighlightState language_state_{};
+/// 单次增量重扫的行数上限。
+///
+/// 为何要有上限：未闭合块注释/多行串会让“状态回到已知值”永远不发生
+/// （例如在文件开头敲 `/` 开了一个永不闭合的注释），那时重扫会一直跑到文件尾——
+/// 等于退回全量。封顶后至少保证单次代价可预期；超出部分留给下一次编辑继续。
+/// 48 行 ≈ 一屏多一点（实测单行词法 ≈ 6µs，48 行 ≈ 0.3ms）。
+static constexpr std::size_t kMaxRescanLines = 48U;
+/// 增量重扫的**分块大小**：每扫完一块就检查“状态是否已回到旧记录”，回去就停。
+/// 取 8：常见编辑的波及范围就是本行 + 下一行，块太大就白扫。
+static constexpr std::size_t kRescanChunkLines = 8U;
   mutable float line_height_cache_{0.0f};
   mutable float gutter_cache_{0.0f};
   mutable float max_line_width_cache_{0.0f};
+/// 逐行度量宽缓存（`-1` = 未量）。尺寸与 `line_spans_` 对齐。
+///
+/// 为何逐行存：最宽行只为横向滚动范围服务，而**滚动条每帧都要它**。
+/// 整表重量的代价是 O(总行数 × 行宽)——实测 40000 行下每次键入 ~1.4s
+/// （就是因为世代号一变就把整表重算一遍）。逐行缓存后单点编辑只重量那一行。
+mutable std::vector<float> line_widths_{};
+/// `line_widths_` 中从这一行起无效（之前的最多到编辑点，不受影响）。
+mutable std::size_t line_widths_valid_from_{0};
+/// 当前最宽行的行号（`max_line_width` 维护）。
+///
+/// 为何要记它：编辑后判“最大宽度要不要重算”靠它——
+/// 改的**不是**最宽行且不改得比它宽 ⇒ 最大值不变，O(1)；
+/// 否则才需重扫（大概率只是更新一下这一行的值）。
+mutable std::size_t widest_line_{0};
+/// `line_widths_` 缓存对应的**行数**（`max_line_width` 写入）。
+///
+/// 为何需要它（而不只看 `size()`）：插入/删除一行后“行数恰好一样”也可能发生
+/// （同时插一行又删一行），那时 `size()` 对不上是唯一可靠判据。
+mutable std::size_t widths_line_count_{static_cast<std::size_t>(-1)};
   /// `max_line_width_cache_` 对应的世代号（与 `span_generation_` 比较）。
   mutable std::size_t max_width_generation_{static_cast<std::size_t>(-1)};
   /// 上一帧绘制的可见行范围（1 起闭区间；`{1,0}` = 还没画过）。

@@ -80,9 +80,24 @@ ST_TEST(cull_keeps_element_whose_shadow_reaches_viewport) {
   PaintRun run;
   // 紧贴右边缘**之外**：它自己不可见，但阴影/发光会溢进视口——
   // 按元素矩形剔除会把这块阴影切掉（表现为"卡片边缘少一截"），
-  // 所以剔除必须按主题实际外扩量放宽。
+  // 所以剔除必须按**该元素实际配置的**外扩量放宽。
+  //
+  // ⚠ 必须显式配阴影：外扩量按元素自己的 `style.shadow` 算（2026-12-03 改），
+  // 默认 Button 不带阴影——那时它确实一点都不溢出，剔除它才是对的。
   auto element = make_at(Rect{static_cast<float>(kCanvasWidth) + 20.0f, 40.0f, 80.0f, 30.0f});
+  element->style().shadow = st::ui::shadow_md(Theme::light());
+  ST_REQUIRE(st::ui::shadow_md(Theme::light()).blur + 20.0f >= 20.0f);
   ST_CHECK_EQ(static_cast<int>(run.count(*element)), 1);
+}
+
+ST_TEST(cull_skips_shadowless_element_just_outside_viewport) {
+  // 与上一条**成对**：同样位置的元素，不带阴影时**不该**被画。
+  // 这条守的是"外扩量按元素实际样式算"这个判据——旧实现无条件给满额阴影外扩，
+  // 于是每个动画元素的损坏区都会四周各胀 60px（实测把动效页逼成整帧重绘）。
+  PaintRun run;
+  auto element = make_at(Rect{static_cast<float>(kCanvasWidth) + 20.0f, 40.0f, 80.0f, 30.0f});
+  element->style().shadow = st::ui::Shadow{};
+  ST_CHECK_EQ(static_cast<int>(run.count(*element)), 0);
 }
 
 ST_TEST(cull_keeps_child_outside_parent_but_inside_viewport) {

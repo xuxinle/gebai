@@ -318,7 +318,10 @@ void UiRoot::layout(bool force) {
   std::uint64_t after = kSignatureSeed;
   geometry_signature(geometry_signature, *content_, after);
   // 抽开单独比对覆层：覆层重排同样只会影响它自己（保守起见一并纳入签名）
-  if (after != before) pending_full_ = true;
+  if (after != before) {
+    pending_full_ = true;
+    layout_forced_full_ = true;   // 成因归因用（见 `last_full_reason`）
+  }
   // **几何变了就刷新输入法锚点**：窗口缩放 / 面板开合 / 消息区滚动都会挪动输入框，
   // 而候选窗靠这个坐标。不管的话：开完设置面板再输入，候选窗还在旧位置。
   // `publish_ime_caret` 自身做相等早退，几何没变时是一次矩形比较。
@@ -1936,6 +1939,48 @@ auto UiRoot::needs_frame() const noexcept -> bool {
          hint_leave_pending || hint_sticky || wake_due;
 }
 
+void UiRoot::advance_time_driven_states() {
+  // **两个驱动力**（原先只认第一个，导致连续动画每帧退化成整帧）：
+  //
+  // ① `wake_at_`：定时唤醒点已到（光标闪烁 / Toast 倒计时）。
+  // ② `followup_`：上一帧还有元素在连续动（关键帧 / 过渡 / 自转三维）。
+  //
+  // 为何②必须也在这里推进（2026-12-03 实测驱动）：关键帧推进写在
+  // `Element::paint`（`advance_animation`），它上报的损坏区会在**帧尾**被
+  // `take_root_damage` 清掉（那一帧已经画了它）——于是下一帧
+  // `collect_tree_damage` 拿到空，落进“损坏区为空 → 整帧”兜底。
+  // 实测：动效页的 `pulse`（无限循环）把整页逼成 45fps 全量重绘
+  //（6~8ms/帧），而它只是一个 132×84 色块在呼吸。
+  //
+  // 现在帧首也走一遍时间驱动：元素的 `on_time_advance` 推进自己的动画
+  // 并上报**局部**损坏区，本帧就能真正走增量路径。
+  //
+  // ⚠ 两项都不成立时直接返回（绝大多数帧，零开销）。
+  //
+  // ⚠ 不能拿“元素侧 `wake_at()` 非负”当判据：`collect_animation_requests` 采集时
+  // 已经 `clear_wake_request()`（“消费-重立”协议），所以醒来那一刻元素侧是 -1。
+  //
+  // ⚠ 也不能只看 `time_seconds_ >= wake_at_`：空闲等待前 `Application::pace_loop`
+  // 会把时间轴刷新到**当前墙钟**（否则算不准剩余时长），于是醒来那帧的
+  // `time_seconds_` 已经越过唤醒点——这正是我们要认的情形，不能把它排除掉。
+  if (wake_at_ < 0.0 && !followup_) return;
+  const RenderContext context = render_context();
+  // 全树调一次（基类默认空实现，只有真正按时间变外观的组件覆写）。
+  // 为何不在绘制里做：本帧要重绘哪一块由 `collect_tree_damage`（紧接着）决定，
+  // 而闪烁只改光标那一小条——在绘制阶段上报就只能落到下一帧，本帧落进
+  // 「损坏区为空 → 整帧」兜底（实测 gbcode 静止每 500ms 一帧 47ms 全量重绘）。
+  const auto walk = [&context](auto&& self, Element& element) -> void {
+    element.on_time_advance(context);
+    for (std::size_t index = 0; index < element.children().size(); ++index) {
+      self(self, *element.child_at(index));
+    }
+  };
+  if (content_ != nullptr) walk(walk, *content_);
+  for (const auto& overlay : overlays_) {
+    if (overlay != nullptr) walk(walk, *overlay);
+  }
+}
+
 void UiRoot::collect_tree_damage() {
   const auto merge = [this](const Element* root) {
     if (root == nullptr) return;
@@ -1943,6 +1988,8 @@ void UiRoot::collect_tree_damage() {
     if (!report.valid) return;
     if (report.needs_full) {
       pending_full_ = true;
+      // 成因定位：第一个要求整帧的元素就是答案（后面的不会改变结局）。
+      if (last_full_culprit_.empty()) last_full_culprit_ = report.full_culprit;
       return;
     }
     pending_damage_ = pending_damage_.is_empty() ? report.rect
@@ -1972,6 +2019,13 @@ auto UiRoot::paint_frame(raster::Surface& canvas) -> bool {
       update_hint(std::max(0.0, (time_seconds_ - previous) * 1000.0));
     }
   }
+  // 0.5) **帧首推进时间驱动的视觉状态**（光标闪烁/Toast 倒计时）。
+  //
+  // 为何必须在 `collect_tree_damage` 之前：本帧的“全量 or 局部”是由那一步收到的
+  // 损坏区决定的。早先这类状态只在 `paint_content`（绘制阶段）推进，于是翻转帧的
+  // 损坏区只能落到下一帧——当前帧看到“有唤醒、零损坏区”，落进下面的
+  // 「损坏区为空 → 整帧」兜底。实测：gbcode 静止每 500ms 一帧 47ms 全量重绘。
+  advance_time_driven_states();
   // 1) 收集元素上报的损坏区（上一帧之后到现在的所有变更）。
   collect_tree_damage();
   // 帧首的裁剪栈基准（画布自带的一层）。帧末要与它对上（见那里的说明）。
@@ -1994,8 +2048,10 @@ auto UiRoot::paint_frame(raster::Surface& canvas) -> bool {
   // 3) 快照并消费本次帧的损坏区（绘制期间新记录的走元素，留给下一帧）。
   const math::Rect damage = pending_damage_;
   const bool full_flag = pending_full_;
+  const bool layout_full = layout_forced_full_;
   pending_damage_ = math::Rect{};
   pending_full_ = false;
+  layout_forced_full_ = false;
 
   const math::Rect viewport_rect{0.0f, 0.0f, viewport_.width, viewport_.height};
   const math::Rect clipped_damage = damage.intersect(viewport_rect);
@@ -2050,6 +2106,27 @@ auto UiRoot::paint_frame(raster::Surface& canvas) -> bool {
   // ——跳过裁剪开销与小块拼接）。
   const bool use_full = full_flag || !canvas.supports_partial_repaint() ||
                         clipped_damage.is_empty() || damage_area > viewport_area * 0.55f;
+  // 记录整帧成因（可观测性）：六条路修法完全不同，不记就等于丢掉了“为什么”。
+  if (use_full) {
+    if (!canvas.supports_partial_repaint()) {
+      last_full_reason_ = "no_partial_support";
+    } else if (!damage.is_empty() && damage_area > viewport_area * 0.55f) {
+      // 优先级：损坏区过大是“最底层的物理原因”（即便同时有整帧标记，
+      // 收紧标脏也救不回这一帧）——先报它才不会把人引去错的地方。
+      last_full_reason_ = "damage_too_large";
+    } else if (layout_full) {
+      last_full_reason_ = "layout_changed";
+    } else if (full_flag) {
+      // `pending_full_` 不区分来源：有 culprit = 元素首次绘制前标脏（外扩未知）；
+      // 无 culprit = 显式整帧标记（`mark_dirty_all`）。
+      last_full_reason_ = last_full_culprit_.empty() ? "explicit_full" : "element_margin_unknown";
+    } else {
+      last_full_reason_ = "damage_empty";
+    }
+  } else {
+    last_full_reason_.clear();
+    last_full_culprit_.clear();
+  }
 
   painted_elements_ = 0;
   RenderContext context = render_context();

@@ -344,14 +344,25 @@ namespace gbcode_ui {
 
   /// 编辑器被编辑：标脏 + 重跑轻量检查（问题面板与状态栏计数同源）。
   auto CodeEditorPage::on_edit() -> void {
-    auto list = buffers_.value();
-    if (active_.value() < list.size()) {
-      stash_active_text(list);
-      if (!list[active_.value()].dirty) {
-        list[active_.value()].dirty = true;
-        buffers_.set(std::move(list));
-      }
+    // ⚠ **不在这里 `stash_active_text`**（2026-12-03 实测驱动）。
+    //
+    // 那个函数的语义是 `list[active].text = editor->text()`——**复制全文**。
+    // 它属于“切换/保存/关闭前把编辑器内容存回缓冲区”，而 `on_edit` 是
+    // **每一次按键**都会跑的路径：4MB 文件下每次输入就是一次 4MB 拷贝
+    // （加上 `State::set` 的全文相等比较，又是一遍），实测正好是
+    // “输入一个字符 1.4 秒”里剩下的那一大块（同帧真实绘制只 2.7ms）。
+    //
+    // 现在只在**文本真的需要同步出去**的位置取一次（`stash_active_text` 的既有
+    // 调用点：切换/保存/关闭/取会话快照），而这里只做两件 O(1) 的事：
+    // 标脏 + 递增文本版本号。`build()` 里另有“编辑器实例与已装载标签不一致”
+    // 的早退判据，不依赖缓冲里的 text 是最新的。
+    if (active_.value() < buffers_.value().size() && !buffers_.value()[active_.value()].dirty) {
+      auto list = buffers_.value();
+      list[active_.value()].dirty = true;
+      buffers_.set(std::move(list));
     }
+    // 文本版本号：`refresh_problems` 用它做指纹（O(1)），不拿全文哈希。
+    text_version_.set(text_version_.value() + 1);
     refresh_problems();
   }
 
@@ -376,9 +387,19 @@ namespace gbcode_ui {
   /// 带指纹早退（`refresh_problems_if_needed` 的实现体）：谁都能调，
   /// 输入没变就是空操作——这才敢把三个刷新时机都接上（见函数尾的时机清单）。
   auto CodeEditorPage::refresh_problems() -> void {
-    // 指纹：来源（LSP/内置）+ 活动缓冲的 key + 文本哈希 + LSP 诊断条数。
+    // 指纹：来源（LSP/内置）+ 活动缓冲的 key + 文本版本 + LSP 诊断条数。
     // 「切到无问题的文件后计数从 3 掉到 1（也不对）」那类脏状态，根子都是
     // 该刷的时机没刷——指纹把「该不该刷」从时序问题变成数据问题。
+    //
+    // ## ⚠ 不得用**全文哈希**作指纹（2026-12-03 实测驱动）
+    //
+    // 旧实现把 `fnv1a64(buffer.text)` 当指纹分量。而本函数挂在每一次按键路径上
+    // （`on_edit`），于是**每敲一个字就哈希一遍全文**：实测 40000 行 / 4MB
+    // 下这一笔加上后面的全文 lint，构成“输入一个字符要 1.4 秒”的主要开销
+    // （同一帧的绘制只有 2.7ms）。
+    //
+    // 换成 `text_version_`：它是编辑器侧的单调递增编辑计数（由 `on_edit` 递增），
+    // 与“文本真的变了”一一对应，而代价是 O(1)。
     const auto list = buffers_.value();
     const bool has_active = active_.value() < list.size();
     const auto& buffer = has_active ? list[active_.value()] : kNoBuffer;
@@ -387,7 +408,7 @@ namespace gbcode_ui {
         (from_lsp ? 0x4C5350ULL << 40 : 0x4C494EULL << 40) +   // 'LSP' / 'LIN' 来源标记
         st::hash::fnv1a64(buffer.key) * 31U +
         (from_lsp ? lsp_.problems().size() * 1315421789ULL
-                  : static_cast<std::uint64_t>(st::hash::fnv1a64(buffer.text)));
+                  : static_cast<std::uint64_t>(text_version_.value()));
     if (stamp == problems_stamp_) return;
     problems_stamp_ = stamp;
     // 重建了问题列表：递增快照版本——这是状态栏计数（文本 lambda 读 problems_）
@@ -405,6 +426,20 @@ namespace gbcode_ui {
         problems_.push_back(Problem{.line = problem.line, .warning = problem.warning,
                                     .message = problem.message});
       }
+      return;
+    }
+    // **大文件降级**：内建 lint 是 O(文件大小)，而它挂在按键路径上。
+    //
+    // 取舍（实测支撑）：40000 行文件逐行扫一遍 ~几百毫秒，而“行尾空白/Tab 缩进”
+    // 这类提示在巨型文件里的价值远低于打字流畅度——输入卡顿是用户直接能感到的。
+    // 所以超过阈值的文件**不跑内建 lint**（问题面板为空），并在状态栏如实说明；
+    // 真语义诊断走 LSP（上面那条分支），不受这个阈值影响。
+    //
+    // 为何阈值取 1 MiB：单遍 ~4MB 已实测到数百毫秒量级；1 MiB 对应约 150ms 预算下的
+    // 可接受上限，而且它仍然覆盖了绝大多数真实源码文件。
+    constexpr std::size_t kMaxLintBytes = 1024U * 1024U;
+    if (buffer.text.size() > kMaxLintBytes) {
+      problems_.clear();
       return;
     }
     problems_ = lint_text(buffer.text);

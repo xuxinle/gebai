@@ -169,6 +169,51 @@ class LanguageRegistry {
 [[nodiscard]] auto highlight_with(std::string_view code, const LanguageSpec& spec)
     -> std::vector<Token>;
 
+// ————————————————————————————————————————————————————————————————————————————
+// 分块增量着色（大文件编辑用）
+// ————————————————————————————————————————————————————————————————————————————
+
+/// 一行区间 `[begin, end)`（字节偏移；不含行尾的 `\n`）。
+struct LineRange {
+  std::size_t begin{0};
+  std::size_t end{0};
+};
+
+/// 允许跨行延续的词法状态（块注释 / 字符串 / diff 块型 …）。
+///
+/// 为何要显式列出来而不只是一个不透明整数：`CodeEditor` 拿它做“从哪一行能安全重扫”
+/// 的判断——两个状态相等就说明从这个位置往后扫的结果与全量扫描完全一致。
+///
+/// 字段均为“桶号”（不透明序号），只用于**相等比较**，不参与解释。
+struct HighlightState {
+  std::uint8_t block_comment{0};   ///< 处于哪种块注释内（0 = 不在块注释）
+  std::uint8_t string{0};          ///< 处于哪种多行串内（0 = 不在）
+  std::uint8_t markdown_block{0};  ///< markdown 围栏块内的形态（0 = 不在）
+  std::uint8_t other{0};           ///< 其余跨行形态的桶号
+
+  auto operator==(const HighlightState& other) const -> bool = default;
+};
+
+/// 增量着色的一次扫描结果。
+struct HighlightScan {
+  /// 本块各行的 token（**行内相对偏移**，与 `LineRange` 同下标一一对应）。
+  std::vector<std::vector<Token>> lines{};
+  /// 扫完最后一行之后的状态（下一块从这里接）。
+  HighlightState exit_state{};
+};
+
+/// 从 `entry_state` 开始，对 `lines`（同一段连续文本里的若干行）着色。
+///
+/// `text` 是**全文**，`lines` 给出要扫的那几行的字节区间（必须在 `text` 内、升序、连续）。
+/// 输出 `lines[i]` 的 token 偏移**相对该行行首**，口径与 `CodeEditor::line_tokens_` 一致。
+///
+/// 对比全量 `highlight_with`：这里只扫给定区间，且**携带入口状态**，因此
+/// “改一行只重扫它到状态回到已知值那一段”成为可能（见 `CodeEditor::rebuild_tokens`）。
+/// 状态回不去的极端情形（未闭合块注释一直拖到文件尾）由调用方限制重扫范围兜底。
+[[nodiscard]] auto highlight_lines(std::string_view text, const std::vector<LineRange>& lines,
+                                   const LanguageSpec& spec, HighlightState entry_state)
+    -> HighlightScan;
+
 /// 按语言名（规范名/别名/扩展名）着色；查不到语言或空输入 → 单个 `Plain` token 覆盖全文。
 [[nodiscard]] auto highlight(std::string_view code, std::string_view language) -> std::vector<Token>;
 

@@ -33,6 +33,23 @@ void register_custom_language() {
 ///
 /// 为什么值得做：状态栏的「错误 · 警告」计数与问题面板若没有真实来源，就只是摆设
 /// ——改完代码什么都不会变，读者也无法验证计数联动是对的。
+[[nodiscard]] auto lint_line(std::string_view line, std::size_t line_no) -> std::vector<Problem> {
+  std::vector<Problem> problems;
+  if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+  if (!line.empty() && (line.back() == ' ' || line.back() == '\t')) {
+    problems.push_back(Problem{line_no, true, "行尾有多余空白"});
+  }
+  if (!line.empty() && line.front() == '\t') {
+    problems.push_back(Problem{line_no, true, "用 Tab 缩进（本工程约定空格）"});
+  }
+  if (line.find("TODO") != std::string_view::npos ||
+      line.find("FIXME") != std::string_view::npos) {
+    problems.push_back(Problem{line_no, true, "待办标记（TODO/FIXME）"});
+  }
+  if (line.size() > 120) problems.push_back(Problem{line_no, true, "行超长（>120 列）"});
+  return problems;
+}
+
 [[nodiscard]] auto lint_text(std::string_view text) -> std::vector<Problem> {
   std::vector<Problem> problems;
   std::size_t line_no = 0;
@@ -40,20 +57,8 @@ void register_custom_language() {
   while (begin <= text.size()) {
     const std::size_t eol = text.find('\n', begin);
     const std::size_t end = eol == std::string_view::npos ? text.size() : eol;
-    std::string_view line = text.substr(begin, end - begin);
-    ++line_no;
-    if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
-    if (!line.empty() && (line.back() == ' ' || line.back() == '\t')) {
-      problems.push_back(Problem{line_no, true, "行尾有多余空白"});
-    }
-    if (!line.empty() && line.front() == '\t') {
-      problems.push_back(Problem{line_no, true, "用 Tab 缩进（本工程约定空格）"});
-    }
-    if (line.find("TODO") != std::string_view::npos ||
-        line.find("FIXME") != std::string_view::npos) {
-      problems.push_back(Problem{line_no, true, "待办标记（TODO/FIXME）"});
-    }
-    if (line.size() > 120) problems.push_back(Problem{line_no, true, "行超长（>120 列）"});
+    const std::vector<Problem> found = lint_line(text.substr(begin, end - begin), ++line_no);
+    problems.insert(problems.end(), found.begin(), found.end());
     if (eol == std::string_view::npos) break;
     begin = eol + 1;
   }

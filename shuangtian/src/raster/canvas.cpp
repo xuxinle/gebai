@@ -2260,6 +2260,56 @@ void Canvas::draw_canvas(const Surface& source, math::Rect destination, DrawOpti
   // 慢但正确——`draw_canvas` 是截图/离屏合成的路径，不在每帧热路径上）
   const std::span<const std::uint32_t> source_pixels = source.pixels();
 
+  // —— 1:1 整像素对齐的**快路径** ——
+  //
+  // 下面那个逐像素循环是双线性采样（每像素 4 次读 + 6 次浮点）。而界面里绝大多数
+  // 贴图是“**按原尺寸、落在整像素上**”的（图标位图、离屏合成结果、截图预览）——
+  // 那种情形下采样点恰好落在像素中心，双线性**退化为直接取值**，结果逐位相同。
+  //
+  // 实测代价（gallery 能力矩阵页）：4 次 `image` 共 8ms，占整页绘制的一半以上；
+  // 而它贴的全是 1:1 的图像。
+  //
+  // 等价性前提（四条都要成立，否则走老路）：
+  //   ① 源与目标的物理尺寸完全相等（缩放比为 1）；
+  //   ② 目标物理原点落在整像素；
+  //   ③ 无遮罩裁剪（有遮罩时逐像素 α 不同，不能走整行快路）；
+  //   ④ `opacity` 走同一个 `blend_pixel_premul`（合成语义不变）。
+  //
+  // 为何②要那么严：旧路径的采样点是 `(x + 0.5 - dst.x) * 1 - 0.5`，
+  // 只有 `dst.x` 为整数时它才恰好等于 `x - dst.x`（否则会做一次真实插值）。
+  // 收紧到整像素后，两条路径**逐位相同**。
+  const auto is_integral = [](float value) {
+    return std::abs(value - std::round(value)) < 1e-4f;
+  };
+  const bool aligned_one_to_one =
+      source_width == static_cast<int>(physical_destination.width) &&
+      source_height == static_cast<int>(physical_destination.height) &&
+      is_integral(physical_destination.x) && is_integral(physical_destination.y) &&
+      !has_mask_clip();
+  if (aligned_one_to_one) {
+    const int origin_x = static_cast<int>(std::lround(physical_destination.x));
+    const int origin_y = static_cast<int>(std::lround(physical_destination.y));
+    for (int y = area.y; y < area.bottom(); ++y) {
+      const int source_row = y - origin_y;
+      if (source_row < 0 || source_row >= source_height) continue;
+      auto* row = pixels_.data() + static_cast<std::size_t>(y) *
+                                       static_cast<std::size_t>(physical_width_);
+      const auto* src_row = source_pixels.data() +
+                            static_cast<std::size_t>(source_row) *
+                                static_cast<std::size_t>(source_width);
+      for (int x = area.x; x < area.right(); ++x) {
+        const int source_col = x - origin_x;
+        if (source_col < 0 || source_col >= source_width) continue;
+        const std::uint32_t blended = src_row[source_col];
+        const float source_alpha = static_cast<float>(channel(blended, 0)) / 255.0f;
+        const float coverage = source_alpha * math::clamp01(options.opacity);
+        if (coverage <= kCoverageEpsilon) continue;
+        row[x] = blend_pixel_premul(row[x], blended, coverage, options.blend);
+      }
+    }
+    return;
+  }
+
   for (int y = area.y; y < area.bottom(); ++y) {
     auto* row = pixels_.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(physical_width_);
     const float source_y =

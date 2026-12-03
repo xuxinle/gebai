@@ -38,6 +38,13 @@ struct Problem {
 };
 
 /// 便宜的逐行检查（不引入分析器）：行尾空白 / Tab 缩进 / TODO·FIXME / 超长行。
+///
+/// ## 为何还要一个“单行版”
+///
+/// 全文版是 O(文件大小)，而它挂在**每一次按键**路径上（`on_edit` → `refresh_problems`）。
+/// 实测 40000 行 / 4MB：它与全文哈希一起构成输入延迟的主要部分。按行做则单次代价
+/// 与文件大小无关。
+[[nodiscard]] auto lint_line(std::string_view line, std::size_t line_no) -> std::vector<Problem>;
 [[nodiscard]] std::vector<Problem> lint_text(std::string_view text);
 
 /// 一个打开的编辑器缓冲区。

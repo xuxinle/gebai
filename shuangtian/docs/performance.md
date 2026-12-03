@@ -209,6 +209,59 @@ st perf gallery --st-frames 80      # 复现
 基本用不上（`tools/glyph_coverage_distribution_probe.cpp` / `text_cost_breakdown_probe.cpp`
 都在量这个）。下一步该做的是“短行混合的专用路径”（而不是再去改缓存或整形）。
 
+### 5.2 追加一轮：增量重绘的三处断链（2026-12-03，画廊与 gbcode）
+
+口径：dev 档 / headless / **DPI 1.5** / 1280×720 / **不带 `--st-bench`**（量真实交互与空闲）。
+
+这轮全部是**增量重绘链路**的缺陷——像素结果不变，变的是“本该只重画一小块”的地方
+退化成整帧。判据看 `metrics` 的 `full_reason` / `full_culprit`（本轮新加的可观测字段）。
+
+| 场景 | 修复前 | 修复后 |
+|---|---|---|
+| gbcode 大文件单字符输入 | **1420 ms** | **50 ms** |
+| gbcode 大文件 Enter（行数变化） | 1374 ms | 51 ms |
+| gbcode 空闲帧 | 47 ms（每 500ms，全量） | **1.2 ms**（且 2 秒内只有 4 帧） |
+| 画廊动效页（`pulse` 无限循环） | FULL 6~8 ms / 45 fps | **partial 1.6 ms** |
+| 画廊数据页（`ProgressRing` 不确定态） | FULL 2.1 ms / 43 fps | **partial 0.7 ms** |
+| 画廊其余页空闲 | 每 500ms 一帧全量 | **0 帧**（完全静止） |
+
+四个真因（前两个在框架层，后两个是应用层的热点）：
+
+1. **不可见元素上报损坏区 → 整帧**。`paint_margin_hint` 只在 `paint()` 里回填，而 `paint`
+   对不可见元素在 `visible_` 处就返回 ⇒ 隐藏页里一个动画组件的 hint 永远是初值 −1，
+   于是它一上报就要求整帧。画廊的隐藏页里躺着一个聚焦的代码编辑器（每 500ms 闪一次光标），
+   把整页逼成 21ms/帧的全量重绘。修法：`record_damage` / `request_animation` 对
+   **`effective_visible()` 为假**的元素直接返回（重新可见时 `set_visible` 会标脏重绘）。
+   判据 **`full_culprit` 直接点名**了元凶（`demo-code-editor`）。
+2. **连续动画的损坏区在帧尾被清掉 → 下一帧 `damage_empty`**。关键帧推进（`advance_animation`）
+   写在 `Element::paint` 里，它上报的损坏区会在帧尾被 `take_root_damage` 清掉（那一帧
+   已经画了它）——于是下一帧 `collect_tree_damage` 拿到空，落进“损坏区为空 → 整帧”兜底。
+   一个 132×84 的 `pulse` 色块呼吸就能把整页逼成 45fps 全量重绘。修法：
+   `Element::on_time_advance` 的**基类默认实现**推送关键帧/过渡，`UiRoot::advance_time_driven_states`
+   的入口条件从「有唤醒点」扩到「有唤醒点 **或** 上一帧还在动画」（`followup_`）。
+   放基类而非逐组件：每个带关键帧的元素都会遇到同一个问题（`Skeleton`/`Spinner`/
+   `StatusDot`/`ProgressRing`/`SceneView`…）。
+3. **外扩量不分元素，把损坏区四边各胀 60px**。`paint_margin` 原先无条件返回满配 `shadow_lg`
+   的外扩（本机实测 **60.5px**）——而真正带大阴影的只有卡片。多元素动画时每块各胀
+   121px，一合并就超过视口 55% 阈值。修法：按**元素自身 `style.shadow`** 算（无阴影
+   元素只留 2px + 发光/上浮）。护栏是一对用例：`cull_keeps_element_whose_shadow_reaches_viewport`
+   与 `cull_skips_shadowless_element_just_outside_viewport`（后者在旧实现下必红）。
+4. **编辑器敲键走全文重算**（应用层，见 5.1 同源）：`notify_change` 里的全文哈希、4MB
+   全文拷贝、按行重扫无上限、行宽表整表重量。修法：`text_version_` 取代全文哈希；
+   去 4MB 拷贝；`highlight_lines` 按入口状态做**增量重扫**（`kMaxRescanLines=48`）；
+   行宽表按“行数变化”做位移平移而不是整表重量。
+
+**新增的可观测字段**（`metrics`）：`full_reason`（六条整帧路径：`no_partial_support` /
+`damage_too_large` / `layout_changed` / `element_margin_unknown` / `explicit_full` /
+`damage_empty`）与 `full_culprit`（第一个要求整帧的元素 id）。
+六条路的修法完全不同，不记就等于丢掉了“为什么”——本轮两个根因都是它直接指出来的。
+
+**仍存的整帧路径（已定位，未做）**：gbcode 的差异视图里每次输入仍有 112~240 次
+小 damage 上报，合并后覆盖全屏 → `damage_too_large`（实测 46~50 ms/帧）。根源是
+`DiffView::push_to_editors` 逐键用 `replace_text_keep_state` **重新合成整栏文本**
+（含对齐填充行），于是每一行都被重建。要真正降下来得改成“只重算改动块（hunk）”，
+那是 `DiffView` 的算法改动，与本轮的增量重绘链路无关。
+
 ---
 
 ## 6. 与既有探针/文档的关系

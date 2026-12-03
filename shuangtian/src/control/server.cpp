@@ -2088,6 +2088,10 @@ result["nodes"] = static_cast<std::uint64_t>(metrics.nodes);
   result["painted_elements"] = static_cast<std::uint64_t>(host.root().painted_elements());
   // 增量重绘的可观测性：上一帧是否走局部路径、重绘区域多大（AI/性能回归都用得上）。
   result["partial_frame"] = host.root().last_frame_partial();
+  // **整帧成因**（局部帧时为空串）：`partial_frame=false` 只说"整帧了"，不说"为什么"。
+  // 六条成因的修法完全不同（改画布/改阈值/改标脏时机/改布局），看不到成因就只能反复改代码重编。
+  result["full_reason"] = host.root().last_full_reason();
+  result["full_culprit"] = host.root().last_full_culprit();
   // 悬停提示的**计时诊断**：延时到底有没有生效只能看这两个数——
   // “推进了几次、每次多少 ms”直接回答“等够没有”，而“气泡何时出现”是间接观测量
   //（会被帧率、鼠标事件间隔混在一起）。排查提示不弹/弹太快时先看这里。

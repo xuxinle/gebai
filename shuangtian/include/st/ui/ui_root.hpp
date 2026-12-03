@@ -563,6 +563,20 @@ class UiRoot : public HostFocus {
   [[nodiscard]] auto dirty_rect() const noexcept -> math::IntRect { return dirty_rect_; }
   /// 上一帧是否走了**区域重绘**（增量）路径。
   [[nodiscard]] auto last_frame_partial() const noexcept -> bool { return last_frame_partial_; }
+  /// 上一帧走整帧的**成因**（机器可读短名；空串 = 局部帧/尚未绘制）。
+  ///
+  /// 取值：`no_partial_support`（画布不支持局部）/ `damage_empty`（无损坏区，
+  /// 被定时唤醒拉起）/ `damage_too_large`（超视口 55%）/ `explicit_full`（显式整帧标记）/
+  /// `element_margin_unknown`（元素首次绘制前就标脏：外扩量未知）/ `layout_changed`
+  /// （重排后几何真的变了）。
+  ///
+  /// 为何要把它抛到可观测层：`partial_frame=false` 只说“整帧了”，不说“为什么”。
+  /// 六条成因的修法完全不同（改画布 / 改阈值 / 改标脏时机 / 改布局），
+  /// 而看不到成因就只能反复改代码重编（一轮 20~30 秒）——实测 gbcode 稳态
+  /// 每 500ms 一帧 47ms 整帧重绘，定位它花了多轮实验。
+  [[nodiscard]] auto last_full_reason() const -> const std::string& { return last_full_reason_; }
+  /// 上一帧“要求整帧”的那个元素（id，退化为类型名；可能为空）。
+  [[nodiscard]] auto last_full_culprit() const -> const std::string& { return last_full_culprit_; }
   /// **本帧是否有可上屏的变化**（2026-10-29）：`paint_frame` 走了空帧路径
   ///（损坏区空、无整帧标记——hint 计时等驱动但画面未变）时为 false。
   /// 上层（`Application::render_frame`）据此跳过 present，避免每帧整窗拷贝
@@ -602,6 +616,17 @@ class UiRoot : public HostFocus {
 
   /// 收集 content/overlays 根元素上报的损坏区（帧首；含"外扩未知→整帧"标记）。
   void collect_tree_damage();
+  /// 帧首推进**时间驱动的视觉状态**（光标闪烁/Toast 倒计时），必须在
+  /// `collect_tree_damage` **之前**跑。
+  ///
+  /// 为何要有（实测驱动，2026-12-03）：`paint_frame` 的次序是
+  /// 「推进 → 收集损坏区 → 决定全量/局部 → 绘制」，而光标闪烁旧写法只在
+  /// `paint_content`（最后一步）里推进。于是翻转帧的损坏区只能进**下一帧**，
+  /// 当前帧看到“有唤醒、零损坏区”，落进「损坏区为空 → 整帧」兜底。
+  /// 实测：gbcode 静止时每 500ms 一帧 **47ms 全量重绘**（`full_reason=damage_empty`）。
+  ///
+  /// 只在上一帧有唤醒点**真的到期**时跑（见 `time_advance_pending_`）。
+  void advance_time_driven_states();
   /// 树里是否有元素需要重新布局（根元素上的汇总标记；O(1)）。
   [[nodiscard]] auto tree_layout_dirty() const noexcept -> bool;
 
@@ -966,9 +991,16 @@ class UiRoot : public HostFocus {
   /// 累积损坏区（逻辑像素）与"整帧"标记（帧首消费，绘制期间新记录的留给下一帧）。
   math::Rect pending_damage_{};
   bool pending_full_{true};
+  /// 本帧「整帧」是否由**重排后几何真的变了**引起（`layout` 尾部置位；
+  /// 帧首消费）。与 `last_full_culprit_` 一起分辨整帧成因。
+  bool layout_forced_full_{false};
   /// 上一帧重绘区域/是否局部（诊断用）。
   math::IntRect dirty_rect_{};
   bool last_frame_partial_{false};
+  /// 上一帧走整帧的**成因**（空串 = 局部帧或还没画过）。
+  std::string last_full_reason_{};
+  /// 上一帧“想要整帧”的那个元素（id 或类型；可能为空）。
+  std::string last_full_culprit_{};
   /// 本帧是否真的有可上屏的变化（空帧 = false；见 `last_frame_presentable`）。
   bool last_frame_presentable_{true};
   double time_seconds_{0.0};

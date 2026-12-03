@@ -170,8 +170,14 @@ ST_TEST(damage_animation_request_paints_partially) {
   box->request_animation();
   const bool partial = root.paint_frame(canvas);
   ST_CHECK(partial);
-  ST_CHECK_EQ(root.dirty_rect().x, 0);
-  ST_CHECK(root.dirty_rect().width > 0);
+  // 断言**语义**而不是具体边距：损坏区必须包住元素矩形（矩形在 (40,40,100,60)）。
+  // 不要写死 `x == 0`：那个值依赖外扩量，而外扩量按元素实际样式算
+  //（无阴影元素外扩 2px，2026-12-03 改，旧值无条件满额 60px 会把损坏区胀出四边）。
+  const st::math::IntRect dirty = root.dirty_rect();
+  ST_CHECK(dirty.x <= 40);
+  ST_CHECK(dirty.y <= 40);
+  ST_CHECK(dirty.right() >= 140);
+  ST_CHECK(dirty.bottom() >= 100);
   root.clear_dirty();
 }
 

@@ -2455,6 +2455,14 @@ auto shutdown() -> void;
   /// “打开文件后计数刷不出来”的根因正是缺这个——各路径各刷各的、时机不齐，
   /// 收敛到 `refresh_problems_if_needed()`（见其实现处的注释）后靠它早退。
   std::uint64_t problems_stamp_{0};
+  /// 活动缓冲文本的**编辑版本号**（`on_edit` 每实际改一次 +1）。
+  ///
+  /// 为何不用全文哈希当指纹：`refresh_problems` 挂在每次按键路径上，而哈希是
+  /// O(文件大小)。实测 40000 行 / 4MB：单个字符输入 1.4s 里它是主要成分之一
+  /// （同帧绘制只 2.7ms）。版本号是 O(1)，且与“文本真的变了”一一对应。
+  State<std::size_t> text_version_{0};
+  /// 已同步给语言服务的 `text_version_`（避免每帧全文比较判“变没变”）。
+  std::size_t lsp_synced_text_version_{static_cast<std::size_t>(-1)};
   std::pair<std::size_t, std::size_t> pending_jump_{0, 0};
   /// 新建/打开/另存对话框开关（三者共用一个 `FileDialog`）。
   State<bool> new_file_open_{false};

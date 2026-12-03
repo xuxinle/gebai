@@ -93,15 +93,39 @@ class Lexer {
  public:
   Lexer(std::string_view code, const LanguageSpec& spec) noexcept : code_(code), spec_(spec) {}
 
+  /// 从给定入口状态继续扫（增量着色用）。
+  ///
+  /// 入口状态的语义：那一行**开头**已处于某种跨行结构内部（块注释/多行串）。
+  /// 具体的“哪种”由调用方从 `HighlightState` 里解码成结束定界符（见 `highlight_lines`）。
+  Lexer(std::string_view code, const LanguageSpec& spec, HighlightState entry,
+        std::string_view open_terminator, TokenKind open_kind) noexcept
+      : code_(code), spec_(spec), entry_(entry), open_terminator_(open_terminator),
+        open_kind_(open_kind) {}
+
   [[nodiscard]] auto run() -> std::vector<Token> {
     if (spec_.diff_like) return run_diff();
     if (spec_.markdown_like) return run_markdown();
+    // 入口就处在跨行结构里：把它当成从位置 0 开始的一个 token，一直到找到结束符。
+    if (entry_ != HighlightState{}) {
+      const std::size_t stop = open_terminator_.empty()
+                                   ? code_.size()
+                                   : code_.find(open_terminator_, 0);
+      pos_ = stop == npos ? code_.size() : stop + open_terminator_.size();
+      emit(open_kind_, 0, pos_);
+      if (pos_ >= code_.size()) {
+        exit_ = entry_;
+        return std::move(out_);
+      }
+    }
     while (pos_ < code_.size()) {
       if (!step()) break;
     }
     flush_plain(pos_);
     return std::move(out_);
   }
+
+  /// 扫完后停在哪个跨行结构里（`HighlightState{}` = 无）。
+  [[nodiscard]] auto exit_state() const noexcept -> HighlightState { return exit_; }
 
  private:
   // —— 通用扫描 ——
@@ -258,7 +282,13 @@ class Lexer {
     const std::size_t begin = pos_;
     pos_ += spec_.block_comment_begin.size();
     const std::size_t stop = code_.find(spec_.block_comment_end, pos_);
-    pos_ = stop == npos ? code_.size() : stop + spec_.block_comment_end.size();
+    if (stop == npos) {
+      // 未闭合：一直拖到文末——记下“本块结束时仍在块注释内”（增量着色靠它接续）。
+      exit_.block_comment = 1;
+      pos_ = code_.size();
+    } else {
+      pos_ = stop + spec_.block_comment_end.size();
+    }
     emit(TokenKind::Comment, begin, pos_);
   }
 
@@ -605,6 +635,13 @@ class Lexer {
   std::string_view last_keyword_{};
   std::size_t last_keyword_end_{0};
   std::vector<Token> out_{};
+  /// 入口状态（增量着色：从某行开头接续）。空 = 全新扫描。
+  HighlightState entry_{};
+  /// 入口状态对应的结束定界符与 token 类（由 `highlight_lines` 解码）。
+  std::string_view open_terminator_{};
+  TokenKind open_kind_{TokenKind::Plain};
+  /// 扫完后的状态（末行仍在跨行结构里时非空）。
+  HighlightState exit_{};
 };
 
 /// 规范名比较（注册表用）。
@@ -756,6 +793,58 @@ auto highlight_with(std::string_view code, const LanguageSpec& spec) -> std::vec
   if (code.empty()) return std::vector<Token>{Token{TokenKind::Plain, 0, 0}};
   Lexer lexer(code, spec);
   return lexer.run();
+}
+
+auto highlight_lines(std::string_view text, const std::vector<LineRange>& lines,
+                     const LanguageSpec& spec, HighlightState entry_state) -> HighlightScan {
+  HighlightScan scan;
+  scan.lines.resize(lines.size());
+  if (lines.empty()) {
+    scan.exit_state = entry_state;
+    return scan;
+  }
+  // 把要扫的那几行**拼成一段**交给扫描器：跨行结构（块注释/多行串）
+  // 只在拼接后的连续文本里才正确，逐行扫会把它们切断。
+  const std::size_t span_begin = lines.front().begin;
+  const std::size_t span_end = lines.back().end;
+  if (span_begin > span_end || span_end > text.size()) return scan;
+  const std::string_view span = text.substr(span_begin, span_end - span_begin);
+
+  // 入口状态 → 结束定界符。目前只识别块注释与定界多行串两种
+  // （它们分别是 `block_comment` / `delimited_string` 产生的）；其余值视为无状态入口。
+  std::string_view terminator{};
+  TokenKind open_kind = TokenKind::Plain;
+  if (entry_state.block_comment != 0) {
+    terminator = spec.block_comment_end;
+    open_kind = TokenKind::Comment;
+  } else if (entry_state.string != 0) {
+    terminator = "\"\"\"";   // 三引号是唯一会被 `delimited_string` 带出状态的常见形态
+    open_kind = TokenKind::String;
+  }
+
+  Lexer lexer(span, spec, entry_state, terminator, open_kind);
+  const std::vector<Token> tokens = lexer.run();
+  scan.exit_state = lexer.exit_state();
+
+  // 按行切分（偏移回到**行内相对**口径）。
+  std::size_t token_index = 0;
+  for (std::size_t index = 0; index < lines.size(); ++index) {
+    const std::size_t begin = lines[index].begin - span_begin;
+    const std::size_t end = lines[index].end - span_begin;
+    while (token_index < tokens.size() && tokens[token_index].end <= begin) ++token_index;
+    std::size_t probe = token_index;
+    while (probe < tokens.size() && tokens[probe].begin < end) {
+      const Token& token = tokens[probe];
+      const std::size_t slice_begin = std::max(token.begin, begin);
+      const std::size_t slice_end = std::min(token.end, end);
+      if (slice_end > slice_begin) {
+        scan.lines[index].push_back(
+            Token{token.kind, slice_begin - begin, slice_end - begin});
+      }
+      ++probe;
+    }
+  }
+  return scan;
 }
 
 auto highlight(std::string_view code, std::string_view language) -> std::vector<Token> {
