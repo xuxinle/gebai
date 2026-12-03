@@ -4,7 +4,7 @@ import { VISION_MAX_IMAGE_BYTES, VISION_MIME_SET } from "@gebai/agents"
 import { resizeForVision, resizeNote } from "@gebai/agents"
 import type { ToolRegistry } from "../base/registry"
 import type { SessionStore } from "../session/store"
-import { estimateCharsTokens, estimateCtxTokens, isEngineNote, TRIM_BATCH_MESSAGES } from "../session/store"
+import { estimateCharsTokens, estimateCtxTokens, isEngineNote, TRIM_BATCH_MESSAGES, applyContextEdits } from "../session/store"
 import type { EnvManager } from "../session/env"
 import type { Sandbox } from "../security/sandbox"
 import type { EventBus } from "../base/event-bus"
@@ -95,6 +95,11 @@ function fingerprint(content: string): string {
   const body = content.startsWith("\uFEFF") ? content.slice(1) : content
   return createHash("sha256").update(body).digest("hex").slice(0, 16)
 }
+
+/** 交接标记前缀（原会话标题）：上下文已交接给新会话，本会话只读留档。
+ *  与子会话合并标记同属「引擎写的标注」：列表里一眼看出这个会话的上下文已流动到另一个会话，
+ *  不必点进去读消息才明白。 */
+const HANDOFF_MARK = "【已交接】"
 
 /** 工具调用轮次上限：不限制（超长任务不截停）。失控防线独立存在：重复检测终止（MAX_REPEAT_STALLS）、
  *  用户取消、上下文压缩、模型自然收尾；rounds 仅作计数回传（toolRounds）。 */
@@ -1574,6 +1579,17 @@ private activeSchemas(sessionId: string) {
    *  服务端前缀缓存（自动前缀缓存/上下文缓存）因此可命中：摘要调用不必以全价重发整段历史。
    *  图片内联窗口仍按**全量消息**计算（与主循环一致），否则前缀会与主循环请求失配。
    */
+  /** 回放给模型的工具参数（Tool.replayArgs="omit" 的工具只保留参数名，值换占位）：
+   *  context 这类工具的参数里就是被删/被替换的原文——原样随历史重发等于把删掉的内容放回上下文，
+   *  模型看到的现象是「我删了它还在」。会话记录与 UI 卡片不受影响（只在本回放通道脱敏）。 */
+  private replayArgsFor(name: string, args: Record<string, unknown> | undefined): Record<string, unknown> {
+    const tool = this.opts.registry.resolve(name)?.tool
+    if (!tool || tool.replayArgs !== "omit" || !args) return args ?? {}
+    const out: Record<string, unknown> = {}
+    for (const k of Object.keys(args)) out[k] = "（已省略）"
+    return out
+  }
+
   private async loadHistory(sessionId: string, user: string, inlineMultimodal = this.opts.provider.capabilities().multimodal, upToIndex?: number): Promise<MessageLike[]> {
     const session = await this.opts.store.load(sessionId, user)
     const out: MessageLike[] = []
@@ -1636,7 +1652,7 @@ private activeSchemas(sessionId: string) {
           out.push({
             role: "assistant",
             content,
-            toolCalls: m.toolCalls.map((tc) => ({ id: tc.id, name: tc.name, arguments: tc.arguments })),
+            toolCalls: m.toolCalls.map((tc) => ({ id: tc.id, name: tc.name, arguments: this.replayArgsFor(tc.name, tc.arguments) })),
           })
         } else if (content) {
           out.push({ role: "assistant", content })
@@ -1868,7 +1884,7 @@ private activeSchemas(sessionId: string) {
     user: string,
     env: Record<string, string>,
     signal: AbortSignal,
-    opts?: { workdir?: string; resolveBase?: string; projects?: PresetProject[]; role?: string; messages?: MessageLike[]; registry?: Pick<ToolRegistry, "schemas" | "resolve" | "getAgentNames">; writeGuard?: ToolContext["writeGuard"]; registerDynamic?: (def: DynamicToolDef, opts?: { overwrite?: boolean }) => Promise<{ overwritten?: boolean } | void>; unregisterDynamic?: (name: string) => Promise<void>; loadIntoRegistry?: ToolRegistry; subSessionMerge?: (content?: string) => Promise<string>; fileGuardMap?: Map<string, string | null>; multimodal?: boolean; todoScope?: { get: () => Promise<TodoItem[]>; set: (t: TodoItem[]) => Promise<void> }; ownerRunId?: string },
+    opts?: { workdir?: string; resolveBase?: string; projects?: PresetProject[]; role?: string; messages?: MessageLike[]; registry?: Pick<ToolRegistry, "schemas" | "resolve" | "getAgentNames">; writeGuard?: ToolContext["writeGuard"]; registerDynamic?: (def: DynamicToolDef, opts?: { overwrite?: boolean }) => Promise<{ overwritten?: boolean } | void>; unregisterDynamic?: (name: string) => Promise<void>; loadIntoRegistry?: ToolRegistry; subSessionMerge?: (content?: string) => Promise<string>; fileGuardMap?: Map<string, string | null>; multimodal?: boolean; todoScope?: { get: () => Promise<TodoItem[]>; set: (t: TodoItem[]) => Promise<void> }; ownerRunId?: string; contextScope?: "run" | "session" },
     depth = 0,
   ): ToolContext {
     const store = this.opts.store
@@ -2048,6 +2064,83 @@ private activeSchemas(sessionId: string) {
         },
         run: (id: string, userId: string, prompt: string, o?: SessionRunOptions) => self.run(id, userId, prompt, o),
       },
+      // 上下文编辑（context 工具，DESIGN「上下文编辑」）：编辑的是**本次运行的上下文副本**，
+      // 改完立刻派生成新会话去跑，**原会话一字不改**（历史与附件原样留档）。
+      //
+      // 为何不就地改原会话：上下文一变，服务端 KV 前缀缓存自改动点起全失效，之后的每一轮都在无缓存
+      // 状态下重发整段历史；而派生新会话只用一份整理好的上下文从头建一次缓存，之后持续命中。
+      // 仅当本上下文能拿到运行态消息数组时注入（opts.messages 可达）——拿不到就没有可编辑的副本。
+      ...(opts?.messages
+        ? {
+            contextEdit: {
+              edit: async (ops: import("../session/store").ContextEditOp[]) => {
+                const r = applyContextEdits(opts.messages!, ops)
+                // applyContextEdits 在有移除时返回新数组：原地回写，否则调用方持有的数组还是旧的
+                if (r.messages !== opts.messages) opts.messages!.splice(0, opts.messages!.length, ...r.messages)
+                return { applied: r.applied, changed: r.changed, removed: r.removed, total: opts.messages!.length }
+              },
+              handoff: async (instructions?: string) => {
+                // 防重复交接（纵深防御）：本会话已被交接出去（标题带标记）时拒绝再派一代——
+                // 上一代若没收敛住（如工具结果丢失导致原任务继续跑），会在这里把它拦住，
+                // 避免「一代任务派生出两个后继」，变成多个会话并发写同一批文件。
+                const already = await store.load(sessionId, user).catch(() => null)
+                if (already?.name?.startsWith(HANDOFF_MARK)) {
+                  throw new Error(`本会话已完成交接（${HANDOFF_MARK}${already.name.slice(HANDOFF_MARK.length)}）——原会话只读留档，请在新会话里继续工作。`)
+                }
+                // 用**编辑后的上下文副本**建新会话（不读 chat.json：原会话的改动一律不落盘）。
+                // 交接说明不在这里写消息：新会话的开工指令由紧接着的 run() 落盘（run 恒把 prompt 追加为
+                // 用户消息）——在这里再补一条会变成两条，且语义重复。
+                const prompt = (instructions ?? "").trim() || "继续完成上一条任务：上下文已整理（这是同一任务的新会话，先前历史在你上面），直接接着做，不要重述已完成的部分。"
+                const created = await store.deriveSession(sessionId, user, {
+                  messages: opts.messages!.map((m) => ({ ...m }) as unknown as Message),
+                })
+                // 原会话标题加前缀标记（列表里一眼看出「已交接出去」）：只在尚无前缀时加一次，
+                // 反复交接不叠积多个前缀
+                const srcSession = await store.load(sessionId, user).catch(() => null)
+                if (srcSession && !srcSession.name.startsWith(HANDOFF_MARK)) {
+                  await store.rename(sessionId, `${HANDOFF_MARK}${srcSession.name}`.slice(0, 80), user).catch(() => {})
+                }
+                // 接管执行：新会话后台跑（不阻塞本任务收尾，否则两个 run 互相等待）。
+                // **不禁用 context 工具**：派生会话照样能整理并再次派生（代代新生）——长任务每一代都从
+                // 干净缓存起步，比在老前缀上硬撑便宜得多。
+                //
+                // 审批姿态**按本会话实际生效的免审结论继承**，不重推导：本会话的免审可能来自
+                // 请求级 autoApprove、也可能来自会话 env `GEBAI_APPROVAL_SKIP=true`（UI 的免审开关、
+                // 浏览器本地注入、REST/WS 的 env）——只认 `approvalPolicy === "auto"` 会把后一种漏掉，
+                // 派生会话于是退回需审批姿态，表现为「新会话里工具执行不再自动审批」（实测缺陷）。
+                //
+                // env 用 buildContext 收到的 `env`（本次任务真实生效的那份）而不是 `prev.env`：
+                // 新任务的 TaskState.env 要等 run() 早期几个 await 之后才赋值，交接时可能还没就绪。
+                const prev = self.tasks.get(sessionId)
+                const taskEnv = { ...env, ...(prev?.env ?? {}) }
+                const autoApprove = await self.isApprovalSkipped(sessionId, user, taskEnv)
+                // 免审姿态**落到新会话的会话 env**（不只是本次 run 的 envOverride）：新会话是全新会话，
+                // 它自己的 env 里没有 `GEBAI_APPROVAL_SKIP`——只传 envOverride 的话，本代自动接管时免审，
+                // 但用户之后在新会话里继续对话就又变回需审批（同一任务两套姿态，用户看到的是
+                // 「交接后审批又回来了」）。会话 env 本就是会话级事实，交接时随会话一起走才对。
+                if (autoApprove) {
+                  await store.setEnv(created.id, user, { GEBAI_APPROVAL_SKIP: "true" }).catch(() => {})
+                }
+                let started = false
+                try {
+                  void self
+                    .run(created.id, user, prompt, {
+                      autoApprove,
+                      interactionMode: prev?.interactionMode,
+                      envOverride: taskEnv,
+                      role: prev?.role,
+                    })
+                    .catch(() => {})
+                  started = true
+                } catch {
+                  started = false
+                }
+                const fresh = await store.load(created.id, user)
+                return { sessionId: created.id, name: created.name, messages: fresh?.messages.length ?? created.messages.length, started, originalIntact: true }
+              },
+            },
+          }
+        : {}),
       registry: {
         schemas: (enabledOnly = true) => (opts?.registry ?? self.opts.registry).schemas(enabledOnly),
         resolve: (name) => {
@@ -3482,11 +3575,14 @@ private activeSchemas(sessionId: string) {
         subSessionMerge: ctxOpts?.subSessionMergeApply,
         todoScope: ctxOpts?.todoScope,
         ownerRunId: archive.runId,
-              // 子会话运行内定义的工具只进本次运行注册表（随运行结束释放）：同名定义天然覆盖（reg.register 原地替换），
-      // 不提供 unregisterDynamic（运行内注销语义不成立，js 侧 undefineTool 会返回环境不支持）
-      registerDynamic: async (def) => {
-        reg.register(makeDynamicTool(def))
-      },
+        // 上下文编辑作用域：子会话运行无会话记录（上下文全在本次 run 的内存里），
+        // context 工具直接对本轮消息数组应用——不落盘、不外泄父会话
+        contextScope: "run",
+        // 子会话运行内定义的工具只进本次运行注册表（随运行结束释放）：同名定义天然覆盖（reg.register 原地替换），
+        // 不提供 unregisterDynamic（运行内注销语义不成立，js 侧 undefineTool 会返回环境不支持）
+        registerDynamic: async (def) => {
+          reg.register(makeDynamicTool(def))
+        },
         multimodal: taskProvider.capabilities().multimodal,
       },
       depth,

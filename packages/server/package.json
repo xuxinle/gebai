@@ -17,7 +17,9 @@
     "lint": "echo 'no lint configured'",
     "e2e:subsession": "bun run scripts/e2e-subsession.ts",
     "e2e:subsession:real": "bun run scripts/e2e-subsession-real.ts",
-    "e2e:subsession:ui": "bun run scripts/e2e-subsession-ui-server.ts"
+    "e2e:subsession:ui": "bun run scripts/e2e-subsession-ui-server.ts",
+    "e2e:context": "bun run scripts/e2e-context.ts",
+    "e2e:context:real": "bun run scripts/e2e-context-real.ts"
   },
   "dependencies": {
     "@gebai/agents": "workspace:*",

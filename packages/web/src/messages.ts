@@ -409,7 +409,7 @@ const ENGINE_NOTE_RE = /^【(待办提醒|验证提醒)】/
 /* * 引擎提示展示名（engineNote → 称谓）：todo/verify 为引擎自律提醒，task 为任务结果写回，
  *  subsession 为子会话报告合入，interrupted 为服务进程中断的任务终止说明；
  *  cron 为存量数据（任务统一前落盘的定时任务写回）保留映射。 */
-const ENGINE_NOTE_NAME: Record<string, string> = { todo: "引擎提示", verify: "引擎提示", task: "任务", cron: "定时任务", subsession: "子会话合入", interrupted: "任务中断" }
+const ENGINE_NOTE_NAME: Record<string, string> = { todo: "引擎提示", verify: "引擎提示", task: "任务", cron: "定时任务", subsession: "子会话合入", interrupted: "任务中断", context: "上下文注记" }
 
 /**
  * 引擎提示类型判定（与服务端 `store.isEngineNote` 同口径）：**字段标记优先**，存量数据
@@ -533,6 +533,7 @@ export function appendMsg(msg: Message, stream = false, parent?: HTMLElement, pa
  *  具体后果由服务端 summary 承载，不复刻到标题（单源去重）。 */
 export function compactNoticeTitle(count: number, degraded?: string, userMessages?: number): string {
   if (degraded === "trim") return "历史消息条数超限裁剪"
+  if (degraded === "context") return "模型编辑了上下文"
   if (degraded) return "上下文溢出护栏"
   // 用户输入被摘要替换是「我的提问怎么不见了」的直接解释：条数已知时写进标题，不留悬念
   return userMessages && userMessages > 0 ? `已压缩 ${count} 条历史消息（含 ${userMessages} 条你的输入）` : `已压缩 ${count} 条历史消息`

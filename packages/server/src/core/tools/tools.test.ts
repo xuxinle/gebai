@@ -1907,11 +1907,14 @@ describe("global tools", () => {
       expect(isGlobalToolExcluded("show")).toBe(true)
       expect(isGlobalToolExcluded("fetch_url")).toBe(true)
       expect(isGlobalToolExcluded("read")).toBe(false)
-      // 全量表（构建脚本校验用）不受排除影响
+      // 全量表（构建脚本校验用）不受排除影响，也不受运行时开关（GEBAI_CONTEXT_TOOL）影响
       const all = createAllGlobalTools()
       expect(all.show).toBeDefined()
       expect(all.fetch_url).toBeDefined()
-      expect(Object.keys(all).length).toBe(Object.keys(global).length + 2)
+      // global = all − 排除的 2 个 − 运行时未开启的（context 默认关）
+      const runtimeGated = Object.keys(all).filter((n) => !(n in global) && !["show", "fetch_url"].includes(n))
+      expect(runtimeGated).toEqual(["context"])
+      expect(Object.keys(all).length).toBe(Object.keys(global).length + 2 + runtimeGated.length)
     } finally {
       _setExcludedGlobalToolsForTest([]) // 恢复空名单，防污染同文件其他用例
     }

@@ -34,6 +34,10 @@ export type ToolContext = ContractToolContext & {
  *  结构化服务视图（store/engine 双柄 + 脱管 run），工具层不直接引用引擎内部类型；
  *  子代理上下文缺省不注入（子代理不见引擎服务）。会话 env 为内存态（store.setEnv，零落盘）。 */
   sessions?: SessionControlService
+  /** 上下文编辑服务（context 工具，DESIGN「上下文编辑」）：模型整理自己的上下文并派生新会话续跑。
+   *  编辑作用于**本次运行的上下文副本**（不写会话记录），改完由 handoff 派生成新会话——原会话一字不改。
+   *  工具层只经本契约消费，不碰引擎内部类型。 */
+  contextEdit?: ContextEditService
   /** 对外动作渠道注册表（act/observe 工具用，与子Agent/事件源同款「丢文件即注册」）。
    *  进程级服务（渠道连接不该每会话一份），引擎与工具层共用同一实例。
    *  未装配时 act/observe 返回明确的装配说明（不假装成功，也不抛栈）。 */
@@ -83,6 +87,43 @@ export interface SessionControlService {
    *  目标会话忙时抛错（同会话并发 run 竞态保护，引擎 tasks.has 检查）。
    *  opts 透传引擎 run 的任务级选项（本工具用 autoApprove 定本轮审批姿态、interactionMode 定通道能力）。 */
   run: (sessionId: string, user: string, prompt: string, opts?: SessionRunOptions) => Promise<void>
+}
+
+/** 上下文编辑的服务视图（ToolContext.contextEdit，context 工具消费）：
+ *  - `edit` 编辑**本次运行的上下文副本**（内存）并返回逐条结果——**不写会话记录**：上下文一变，
+ *    服务端 KV 前缀缓存就从改动点起全失效，就地改用在已失效的老前缀上反复全价重发；
+ *  - `handoff` 把编辑后的副本派生成**新会话**并从那里继续执行，原会话一字不改（历史与附件原样留档、
+ *    标题加标记前缀）。新会话用整理好的上下文从头建一次缓存，之后持续命中。
+ *
+ *  **可代代新生**：派生会话里同样注入本服务（同一套上下文副本 + handoff），所以长任务可以
+ *  「整理 → 派生 → 再整理 → 再派生」一路接下去，每一代都从干净缓存起步。
+ *  仅会话态注入 `handoff`（子会话运行没有独立会话可交）。 */
+export interface ContextEditService {
+  edit: (ops: import("../session/store").ContextEditOp[]) => Promise<ContextEditSummary>
+  handoff?: (instructions?: string) => Promise<ContextHandoffResult>
+}
+
+/** 上下文编辑的结果摘要（工具只消费这四个计数与逐条说明——它不需要也不应该再拿一份消息全文）。 */
+export interface ContextEditSummary {
+  applied: string[]
+  /** 实际被改写的消息条数（含被移除的）。 */
+  changed: number
+  /** 被移除的消息条数。 */
+  removed: number
+  /** 改动后上下文的消息总数（含系统提示词类）。 */
+  total: number
+}
+
+/** 交接结果（工具只报「交给谁、原会话怎样」）。 */
+export interface ContextHandoffResult {
+  sessionId: string
+  name: string
+  /** 新会话消息条数（交接后的上下文规模）。 */
+  messages: number
+  /** 是否已触发新会话执行（自动启动失败时只建会话）。 */
+  started: boolean
+  /** 原会话是否一字未改（历史与附件原样留档）。 */
+  originalIntact: boolean
 }
 
 /** 脱管运行的任务级选项（session 工具 send → 引擎 run 的透传面，语义同 AgentEngine.run 同名参数）：

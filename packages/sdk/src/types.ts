@@ -80,13 +80,14 @@ export interface Message {
   /** 引擎软性提示标记，用于与用户自己的消息/真实工具调用**区分展示**（弱化通知条或带标记的工具卡）。
    * 取值：`todo` 待办续做注入（**模拟 todo 查询工具调用对**的 tool 消息携带——引擎合成的调用，非模型真实发起；
    * 存量数据为 user 形态提醒消息），`verify` 收尾验证提醒（user）、`task` 任务结果写回（user）、
-   * `subsession` 子会话报告合入（user）、`interrupted` 服务进程中断说明（user，启动时补写）。
+   * `subsession` 子会话报告合入（user）、`interrupted` 服务进程中断说明（user，启动时补写）、
+   * `context` 模型经 context 工具插入的注记（user，模型自己写进上下文的背景/指令，不是用户发言）。
    * user 形态标记的根本原因：思考类模型（DeepSeek thinking 等）**不接受以 assistant 结尾的请求**（视为前缀续写、
    * 要求回传 `reasoning_content` → 400），而这类系统合成的消息注入位置往往就是模型下一次调用的前一条；
    * 待办续做的模拟工具对尾消息是 tool 结果，天然避开该约束，标记仅作留痕与展示区分。
    * 标记之前落盘的存量提醒为 assistant 形态，按内容前缀「【待办提醒】/【验证提醒】」兜底识别
  *  （前缀兜底限定 assistant 角色）。 */
-  engineNote?: "todo" | "verify" | "task" | "subsession" | "interrupted"
+  engineNote?: "todo" | "verify" | "task" | "subsession" | "interrupted" | "context"
   /**
    * 「只进了上下文、没有触发执行」的消息标记（role=user）。
    *

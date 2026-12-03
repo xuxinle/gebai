@@ -115,8 +115,27 @@ export function createAllGlobalTools(): Record<string, Tool> {
   return out
 }
 
-/** 全局工具表（构建期排除过滤后）：被 GEBAI_BUILD_EXCLUDE_TOOLS 排除的工具不注册不暴露。 */
-export function createGlobalTools(): Record<string, Tool> {
-  const all = createAllGlobalTools()
-  return Object.fromEntries(Object.entries(all).filter(([name]) => !excludedGlobalTools.has(name)))
+/**
+ * `context`（上下文整理）工具开关（`GEBAI_CONTEXT_TOOL=on`，**默认关闭**）。
+ *
+ * 为何默认关：它是**行为改变型**能力而非普通工具——开启后模型会主动删改上下文并派生新会话接续执行，
+ * 会话形态随之改变（原会话变只读留档、当前会话不再连续）。这种改变应当由使用者明确选择，
+ * 而不是升级后被动获得。
+ *
+ * 取值：`on`/`true`/`1`/`yes` 开启（大小写不敏感），其余（含未设置）关闭。
+ */
+export function isContextToolEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  const v = String(env.GEBAI_CONTEXT_TOOL ?? "").trim().toLowerCase()
+  return v === "on" || v === "true" || v === "1" || v === "yes"
+}
+
+/** 全局工具表（构建期排除过滤后）：被 GEBAI_BUILD_EXCLUDE_TOOLS 排除的工具不注册不暴露；
+ *  `context` 另受运行时开关 `GEBAI_CONTEXT_TOOL` 控制（默认关闭，见 isContextToolEnabled）。 */
+export function createGlobalTools(env: Record<string, string | undefined> = process.env): Record<string, Tool> {
+  const allowContext = isContextToolEnabled(env)
+  return Object.fromEntries(
+    Object.entries(createAllGlobalTools()).filter(
+      ([name]) => !excludedGlobalTools.has(name) && (name !== "context" || allowContext),
+    ),
+  )
 }

@@ -5,6 +5,7 @@ import { existsSync } from "node:fs"
 import { join } from "node:path"
 import type { PresetProject, SubAgentDef } from "../base/types"
 import { SELF_PROJECT_NAME, SELF_PROJECT_ALIAS } from "../tools/projects"
+import { isContextToolEnabled } from "../tools"
 import type { ServerConfig } from "../base/config"
 import type { Sandbox } from "../security/sandbox"
 import type { SubAgentManager } from "../agents/subagents"
@@ -33,7 +34,8 @@ export interface PromptDeps {
  *  persona=身份与智体概念模型、workspace=会话工作目录与沙箱注记、channel=通道环境注记、safe_mode=安全模式注记、
  *  orchestration=脚本编排指引、batching=并行工具调用指引、planning=重大任务计划审批、artifact_naming=产物命名纪律、
  *  agent_routing=子Agent 用法路由、parallel_sessions=并行多路推进、project_bindings=子Agent 项目绑定、
- *  builtin_projects=内置项目、group=多人会话注记、subagent_catalog=可选子Agent 清单。 */
+ *  builtin_projects=内置项目、group=多人会话注记、subagent_catalog=可选子Agent 清单、
+ *  context_tool=上下文整理工具（`context`）的使用场景引导（仅该工具开启时注入）。 */
 export const PROMPT_SECTION_KEYS = [
   "persona",
   "workspace",
@@ -45,6 +47,7 @@ export const PROMPT_SECTION_KEYS = [
   "artifact_naming",
   "agent_routing",
   "parallel_sessions",
+  "context_tool",
   "project_bindings",
   "builtin_projects",
   "group",
@@ -73,6 +76,7 @@ export const PROMPT_SECTION_ORDER: readonly PromptSectionKey[] = [
   "artifact_naming",
   "agent_routing",
   "parallel_sessions",
+  "context_tool",
   // ② per-user
   "builtin_projects",
   // ③ 任务级
@@ -108,8 +112,27 @@ export function promptSectionEnabled(config: Pick<ServerConfig, "promptEnable" |
 /** 全局提示词段落（键 + 正文）：正文为空串表示当前形态不适用（如未启用安全模式），渲染时按空行丢弃。 */
 interface PromptSection {
   key: PromptSectionKey
-  text: string
+  /** 段落正文；函数形态按本次任务 env 惰性求值（用于受运行时开关控制的段落，如 context_tool）。 */
+  text: string | ((env: Record<string, string>) => string)
 }
+
+/**
+ * 上下文整理工具（`context`）的使用场景引导——仅在该工具开启时（`GEBAI_CONTEXT_TOOL=on`，见
+ * `isContextToolEnabled`）注入系统提示词。
+ *
+ * 写的是「什么时候该想到它」而不是参数用法：工具描述已经写清了 delete/replace/insert 与 head+tail，
+ * 模型真正缺的是判断力——它往往宁可让上下文涨到上限被动压缩，也想不到可以自己动手清。
+ * 因此逐条给出可识别的场景信号，每条都能对上一个它刚经历过的动作。
+ */
+const contextToolNote = [
+  "上下文整理（context 工具已开启）：你能主动整理自己的上下文，把它当常规动作而不是应急手段——",
+  "① 大段工具输出读完、结论已落到回答或文件里，原文就是废料：立刻用 head+tail 区间删掉（几百字符的输出别整段抄进参数，给首尾各一小段即可）；",
+  "② 走错路留下的废尝试（失败的定位、已废弃的方案、被推翻的中间结论）一旦确认不再需要，就清掉，别让它在后续每轮重复占位；",
+  "③ 同一话题的对话已经收敛为结论时，用 replace 把散落的铺垫换成一两句摘要；",
+  "④ 多步长任务每完成一个阶段，把该阶段的探索过程整理掉、只留结论与下一步——任务因此能一直跑下去；",
+  "⑤ 判断标准是「这段内容对接下来要做的决定还有用吗」，不是「它是否好看」。",
+  "整理后会自动派生新会话接续执行（原会话留档不动），所以不必担心删错无法追溯；但一次调用里把要改的全部写成 ops 批量完成，分散多次会重复付代价。",
+].join("")
 
 export function buildSystemPrompt(deps: PromptDeps, sessionId: string, user: string, env: Record<string, string>): string {
   const sections: PromptSection[] = [
@@ -126,6 +149,9 @@ export function buildSystemPrompt(deps: PromptDeps, sessionId: string, user: str
     { key: "artifact_naming", text: `产物命名：同一用途的每次产出起**可区分的新名**（带目的或版本，如 qa/s2-frame190.png、promo-v3-final.mp4），不要在同一个名字上反复重写——对话里的产物是按**路径引用**的，同名覆盖会让历史消息里的产物变成新内容（历史不可回看）。` },
     { key: "agent_routing", text: `任务类型路由（子Agent 两种用法语义不同：默认 agent_load 装载——其工具并入当前工具集、全程在当前上下文完成，不创建独立执行；仅当需要干净上下文（结果隔离）、防止上下文膨胀（中间过程多/输出大）或长任务并行时，才用 subsession_run 派生子会话。按下方「可选子Agent」清单选用——描述即触发场景；纯文本问答（无需工具）时直接回答，不装载子Agent。）` },
     { key: "parallel_sessions", text: `同一任务的并行多路推进（多方案对比、多文件并行修改、多角度调研等互不依赖的线）用 subsession_run 的 inherit_context:true（fork 父会话上下文）——可用 subsessions 数组一次派生多个（每个可单独传 model 走不同模型接口并行更快），报告完成即自动合入父会话；长耗子会话传 async:true 后台执行，可用 subsession_merge 随时合入阶段性成果。` },
+    // 上下文整理工具（GEBAI_CONTEXT_TOOL=on 时才注册该工具，故引导段随之开关）：给「什么场景该用它」
+    // 而不是复述参数——工具描述已写清用法，这里补的是模型容易想不到的那层判断
+    { key: "context_tool", text: (env: Record<string, string>) => (isContextToolEnabled(env) ? contextToolNote : "") }, 
     // 内置项目（歌白自身）：与文件工作台的项目列表同源——工作台能看到的项目，模型可按名寻址
     { key: "builtin_projects", text: builtinProjects(deps, user)
       .map((p) => `内置项目「${p.name}」${p.aliases?.length ? `（别名 ${p.aliases.join("/")}）` : ""}：${p.path}（project 参数可按名寻址）`)
@@ -144,7 +170,9 @@ export function buildSystemPrompt(deps: PromptDeps, sessionId: string, user: str
   const byKey = new Map(sections.map((s) => [s.key, s]))
   const text = (key: PromptSectionKey): string => {
     const s = byKey.get(key)
-    return s && promptSectionEnabled(deps.config, key) ? s.text : ""
+    if (!s || !promptSectionEnabled(deps.config, key)) return ""
+    const t = typeof s.text === "function" ? s.text(env) : s.text
+    return t
   }
   // 稳定组（跨会话共享前缀）→ 领域补充提示词（启动级配置，不含会话变量）→ 易变组（任务级/会话级）
   const volatileKeys = PROMPT_SECTION_ORDER.filter((key) => key !== "workspace" && !PROMPT_STABLE_PREFIX_KEYS.includes(key))

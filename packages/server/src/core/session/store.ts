@@ -265,6 +265,454 @@ export function isEngineNote(m: { role?: string; engineNote?: string; content?: 
   return m.role === "assistant" && ENGINE_NOTE_RE.test(typeof m.content === "string" ? m.content : "")
 }
 
+/** 上下文编辑操作（模型对自己上下文的删减/替换/插入，文本匹配定位）：
+ *  - `delete` / `replace`：`scope` 决定粒度——`text`（缺省）改消息正文里的匹配片段，`message` 改写/移除整条消息；
+ *  - `insert`：以 `anchor` 文本定位，在其消息前/后插入一条新消息。
+ *  匹配默认要求**唯一命中**（不唯一即报错并列候选，不做「猜你想改哪一条」）；`occurrence` 指定第 n 处、
+ *  `all` 处理全部命中。定位是文本子串匹配——模型看不到消息 id，能可靠指认的只有它刚读过的文字。 */
+export type ContextEditOp =
+  | ({ op: "delete"; scope?: "text" | "message"; occurrence?: number; all?: boolean } & ContextLocator)
+  | ({ op: "replace"; with: string; scope?: "text" | "message"; occurrence?: number; all?: boolean } & ContextLocator)
+  | { op: "insert"; anchor?: string; position?: "before" | "after"; text: string; role?: "user" | "assistant" }
+
+/** 定位方式（delete/replace 二选一）：
+ *  - `match`：原样子串（短片段用它）；
+ *  - `head`+`tail`：**区间定位**——从 head 起到 tail 止（含）的整段。要删几百字符的工具输出时用它：
+ *    整段抄进参数既费 token，又容易撞上模型单次输出的上限被截断（实测真实模型就踩过）。 */
+export type ContextLocator = { match: string; head?: never; tail?: never } | { head: string; tail: string; match?: never }
+
+/** 上下文编辑结果：改动后的消息表 + 逐条操作结果（供工具输出，模型据此确认自己改了什么）。 */
+export interface ContextEditResult {
+  messages: Message[]
+  applied: string[]
+  /** 实际被改写的消息条数（含被移除的）。 */
+  changed: number
+  /** 被移除的消息条数（delete 与「正文被清空后移除」合计）。 */
+  removed: number
+}
+
+/** 上下文编辑可处理的消息形态（Message 与 provider 层 MessageLike 均可赋入）：编辑只碰正文与识别标记，
+ *  两条路径（主循环改会话记录 / 子会话改内存数组）共用同一实现，不各自维护一套切片逻辑。 */
+export interface EditableMessage {
+  role: "user" | "assistant" | "tool" | "system"
+  content: string | Array<Record<string, unknown>>
+  name?: string
+  toolCalls?: Array<{ id: string; name: string; arguments?: unknown }>
+  subSession?: boolean
+  subSessionArchive?: unknown
+  subAgent?: boolean
+  subAgentRun?: unknown
+}
+
+/** 上下文编辑的可编辑判定与正文抽取：系统提示词（主 system 段/装载提示词/压缩摘要）与子会话存档
+ *  不是此刻的对话内容（前者不可改写、后者本就不进上下文），一律不参与文本匹配。 */
+function editableTextOf(m: EditableMessage): string | null {
+  if (m.role === "system" || m.subSession || m.subSessionArchive || m.subAgent || m.subAgentRun) return null
+  return typeof m.content === "string" ? m.content : null
+}
+
+/** 上下文扁平文本视图（**模型视角**）：把可编辑消息按序拼成**一整条文本**，匹配与切除都在这个全局串上做。
+ *
+ * 为何不逐条消息匹配：模型看到的是一整条会话文本，它并不知道消息边界在哪。要求匹配限定在单条消息内，
+ * 等于要它先猜引擎的内部分段——跨两条消息引用一句连续内容（提问尾句接回答开头、工具输出接后续分析）
+ * 会被判「找不到」，而那段内容在它眼里明明是连续的。
+ *
+ * 段间以单个 `\n` 相接（模型在两条消息之间看到的是一次续行）；匹配可以跨过它：删除/替换跨段时
+ * 按各消息的覆盖区间分别落刀，**替换文本只落在起始那一段**。
+ *
+ * 不可编辑消息（系统提示词/子会话存档）与空正文消息不进扁平串（没内容可匹配）；跨过它们的匹配会
+ * 跨过对应的不可见间隙——两侧文字被改，中间那条消息原样保留。 */
+const FLAT_SEP = "\n"
+
+interface FlatSegment {
+  /** 全局起点（含） */
+  start: number
+  /** 全局终点（不含） */
+  end: number
+  /** messages 下标 */
+  index: number
+}
+
+interface FlatView {
+  text: string
+  segments: FlatSegment[]
+}
+
+function buildFlatView(messages: EditableMessage[]): FlatView {
+  const segments: FlatSegment[] = []
+  let text = ""
+  for (let i = 0; i < messages.length; i++) {
+    const t = editableTextOf(messages[i])
+    if (t === null || !t) continue
+    if (segments.length) text += FLAT_SEP
+    const start = text.length
+    text += t
+    segments.push({ start, end: text.length, index: i })
+  }
+  return { text, segments }
+}
+
+/** 命中点（全局串起点）。 */
+interface FlatHit {
+  start: number
+  /** 跨过的消息条数（>1 = 跨消息命中）。 */
+  messages: number
+}
+
+/** 收集全部命中（在扁平串上做子串查找，允许跨消息边界）。 */
+function collectFlatHits(view: FlatView, match: string): FlatHit[] {
+  const hits: FlatHit[] = []
+  if (!match || !view.text) return hits
+  let at = view.text.indexOf(match)
+  while (at !== -1) {
+    const end = at + match.length
+    let touched = 0
+    for (const seg of view.segments) if (seg.end > at && seg.start < end) touched++
+    hits.push({ start: at, messages: Math.max(1, touched) })
+    at = view.text.indexOf(match, at + match.length)
+  }
+  return hits
+}
+
+/** 命中位置÷→ 所在消息下标（取命中起点所在段；纯分隔符位置落到其后一段）。 */
+function messageAt(view: FlatView, gpos: number): number {
+  for (const seg of view.segments) if (gpos >= seg.start && gpos < seg.end) return seg.index
+  for (const seg of view.segments) if (seg.start >= gpos) return seg.index
+  return view.segments.length ? view.segments[view.segments.length - 1].index : -1
+}
+
+/** 命中候选摘要（报错时给模型看「你到底指的是哪一处」：角色 + 命中点前后文）。 */
+function describeHit(view: FlatView, messages: EditableMessage[], hit: FlatHit, match: string, ordinal: number): string {
+  const idx = messageAt(view, hit.start)
+  const m = messages[idx]
+  const from = Math.max(0, hit.start - 30)
+  const snippet = view.text.slice(from, Math.min(view.text.length, hit.start + match.length + 30)).replace(/\s+/g, " ")
+  const name = m?.name ? `/${m.name}` : ""
+  const span = hit.messages > 1 ? `跨 ${hit.messages} 条` : ""
+  return `  ${ordinal}) ${m?.role ?? "?"}${name}${span ? `（${span}）` : ""}：…${from > 0 ? "…" : ""}${snippet}…`
+}
+
+/**
+ * 把一处全局区间落刀到各消息：按与各段的交集切片，**替换文本只落在起始那一段**。
+ * 区间完全落在分隔符（不覆盖任何正文字段）时，替换文本接在区间之后的下一段开头。
+ */
+function spliceFlatSpan(
+  messages: EditableMessage[],
+  view: FlatView,
+  span: { start: number; len: number },
+  replacement: string,
+  changedIdx: Set<number>,
+): void {
+  const end = span.start + span.len
+  // 用显式标记而不用 `replacement` 的真假：删除的替换文本就是空串，空串是 falsy——
+  // 拿它当「已放置」标记会在删除时永远进回退分支，把改动多落到一条无关消息上
+  let placed = false
+  for (const seg of view.segments) {
+    if (seg.end <= span.start || seg.start >= end) continue
+    const m = messages[seg.index]
+    const text = String(m.content ?? "")
+    const localStart = Math.max(span.start, seg.start) - seg.start
+    const localEnd = Math.min(end, seg.end) - seg.start
+    const next = text.slice(0, localStart) + (placed ? "" : replacement) + text.slice(localEnd)
+    // 内容真的变了才算改动：替换成完全相同的文本（replace 的 with 等于原文）不应被计为改写——
+    // 否则一次「无效编辑」会被当成有改动，进而派生出一个内容毫无变化的空会话
+    if (next !== text) changedIdx.add(seg.index)
+    m.content = next
+    placed = true
+  }
+  if (!placed) {
+    // 纯分隔符区间（或位于末尾）：替换文本接到其后最近的一段开头；无后续段则接到末段末尾
+    const next = view.segments.find((s) => s.start >= end)
+    const target = next ?? [...view.segments].reverse().find((s) => s.end <= span.start)
+    if (target && replacement) {
+      const m = messages[target.index]
+      const text = String(m.content ?? "")
+      const changed = next ? replacement + text : text + replacement
+      if (changed !== text) changedIdx.add(target.index)
+      m.content = changed
+    }
+  }
+}
+
+/**
+ * 上下文编辑的纯函数实现（不碰存储）：在传入的消息数组上应用一串删减/替换/插入操作。
+ *
+ * **编辑作用于模型的当前上下文副本**（主循环里是内存快照，不写会话记录；子会话运行就是它自己的上下文）。
+ * 改完后由调用方决定这份上下文去哪（见 `context` 工具的 handoff）。
+ *
+ * 定位在**全局扁平串**上做（见 buildFlatView）：模型眼里的会话是一整条文本，匹配可以跨消息边界。
+ *
+ * **原子且不以失败浪费往返**：先把操作规划完（同批内发生位置重叠的互相靠接），全部定位成功才动数据；
+ * 任一操作失败则输入一字不改，并在错误里一次性列出**所有**失败项——每次失败的往返也是一次全量重发，
+ * 错误信息必须能让模型在下一次调用里全部改对。
+ *
+ * 同一批里的多个操作只在起始时建一次扁平视图（同批按原文坐标规划）——多个操作写在一次调用里就只
+ * 失效一次前缀缓存，这正是把它做成 `ops` 数组而非单操作的缘由。
+ */
+export function applyContextEdits<T extends EditableMessage>(messages: T[], ops: ContextEditOp[]): {
+  messages: T[]
+  applied: string[]
+  changed: number
+  removed: number
+  /** 新增的消息（insert 产生，调用方需持久化的就靠它——它们不在原数组里）。 */
+  inserted: T[]
+} {
+  const applied: string[] = []
+  const inserted: T[] = []
+  if (!ops.length) return { messages, applied, changed: 0, removed: 0, inserted }
+  // 同批全部操作按**起始快照**的扁平串定位（后一个操作不受前一个的位移影响：模型写 ops 时看的是原文）
+  const view = buildFlatView(messages)
+  const changedIdx = new Set<number>()
+
+  /** 按 occurrence/all 选中命中；不满足唯一性时抛错。 */
+  const selectHits = (hits: FlatHit[], match: string, occurrence?: number, all?: boolean): FlatHit[] => {
+    if (all) return hits
+    if (occurrence !== undefined) {
+      const n = Math.floor(occurrence)
+      if (!Number.isFinite(n) || n < 1 || n > hits.length) {
+        throw new Error(`occurrence=${occurrence} 超出命中数（共 ${hits.length} 处）。命中位置：\n${hits.map((h, i) => describeHit(view, messages, h, match, i + 1)).join("\n")}`)
+      }
+      return [hits[n - 1]]
+    }
+    if (hits.length !== 1) {
+      throw new Error(
+        `「${match.length > 60 ? `${match.slice(0, 60)}…` : match}」命中 ${hits.length} 处：\n` +
+          hits.slice(0, 8).map((h, i) => describeHit(view, messages, h, match, i + 1)).join("\n") +
+          (hits.length > 8 ? `\n  …（共 ${hits.length} 处）` : "") +
+          "\n请给更长的唯一定位文本，或用 occurrence 指定第几处（all=true 处理全部）。",
+      )
+    }
+    return hits
+  }
+
+  /** 正文级改写计划（同一批内按起始坐标录制、重叠时靠接，最后统一应用）。 */
+  interface SpanEdit {
+    start: number
+    len: number
+    replacement: string
+  }
+  interface PlannedInsert {
+    /** 插在哪条消息的前面（messages.length = 末尾）；同位置按 batch 顺序排列 */
+    at: number
+    seq: number
+    message: T
+    desc: string
+  }
+  const edits: SpanEdit[] = []
+  const inserts: PlannedInsert[] = []
+  const wholeMsgDelete = new Set<number>()
+  const wholeMsgReplace = new Map<number, string>()
+
+  // ── 第一遍：定位并规划（只读，不改数据）──
+  // 失败不回中断：把全部有问题的操作收集起来一次性报出——每次失败的往返都是一次缓存全失效，
+  // 错误信息必须能让模型在下一次调用里全部改对。成功定位的操作在失败时同样不执行（宁单不动）。
+  const failures: string[] = []
+  const guard = <R>(fn: () => R): R | undefined => {
+    try {
+      return fn()
+    } catch (err) {
+      failures.push(err instanceof Error ? err.message : String(err))
+      return undefined
+    }
+  }
+  for (let i = 0; i < ops.length; i++) {
+    const op = ops[i]
+    if (op.op === "insert") {
+      const text = String(op.text ?? "")
+      if (!text.trim()) {
+        failures.push(`ops[${i}]（insert）text 不能为空。`)
+        continue
+      }
+      const role = op.role === "assistant" ? "assistant" : "user"
+      const anchor = String(op.anchor ?? "")
+      let at = messages.length
+      if (anchor) {
+        const hit = guard(() => selectHits(collectFlatHits(view, anchor), anchor)[0])
+        if (!hit) continue
+        const anchorIdx = messageAt(view, hit.start)
+        at = op.position === "before" ? anchorIdx : anchorIdx + 1
+      } else if (op.position === "before") {
+        at = 0
+      }
+      const message = {
+        id: randomUUID().replace(/-/g, ""),
+        role,
+        content: text,
+        // 引擎注记标记（role=user + engineNote）：这不是用户亲口说的话，UI 渲染为弱化注记条而非用户气泡，
+        // 压缩护栏的「本次任务输入」定位也不会把这条注记误当成真输入
+        ...(role === "user" ? { engineNote: "context" as const } : {}),
+        createdAt: Date.now(),
+      } as unknown as T
+      inserts.push({
+        at,
+        seq: i,
+        message,
+        // 确认只报「插了什么、插在哪」而不复述插入正文全文：工具结果也会进上下文，
+        // 在这里回显一份只会让同一段内容在窗口里白占两份
+        desc:
+          `插入${role === "user" ? "" : "（assistant）"}消息 ${text.length} 字符` +
+          (anchor ? `（${op.position === "before" ? "前" : "后"}置于匹配「${anchor.length > 30 ? `${anchor.slice(0, 30)}…` : anchor}」所在消息）` : "（末尾）"),
+      })
+      continue
+    }
+
+    // 定位：match（原样子串）或 head+tail（区间：从 head 起到 tail 止，含 tail）
+    const isSpan = typeof (op as { head?: string }).head === "string" && typeof (op as { tail?: string }).tail === "string"
+    const head = isSpan ? String((op as { head: string }).head) : ""
+    const tail = isSpan ? String((op as { tail: string }).tail) : ""
+    const match = isSpan ? "" : String((op as { match?: string }).match ?? "")
+    if (!isSpan && !match) {
+      failures.push(`ops[${i}]（${op.op}）缺定位：给 match，或用 head+tail 指定区间。`)
+      continue
+    }
+    if (isSpan && (!head || !tail)) {
+      failures.push(`ops[${i}]（${op.op}）head/tail 都要非空（区间从 head 起到 tail 止）。`)
+      continue
+    }
+    // 区间定位：找 head 的首次出现，再在其后找 tail → 区间 = [headStart, tailEnd)
+    let spanStart = -1
+    let spanLen = 0
+    if (isSpan) {
+      const headAt = collectFlatHits(view, head)
+      const tailAt = collectFlatHits(view, tail)
+      if (!headAt.length) {
+        failures.push(`ops[${i}] 找不到起始片段「${head.length > 40 ? `${head.slice(0, 40)}…` : head}」`)
+        continue
+      }
+      if (!tailAt.length) {
+        failures.push(`ops[${i}] 找不到结束片段「${tail.length > 40 ? `${tail.slice(0, 40)}…` : tail}」`)
+        continue
+      }
+      // 取「head 起点之后最近的一个 tail」；没有则用最后一个 tail（tail 在 head 之前属用法错误）
+      const h = headAt[0].start
+      const after = tailAt.map((t) => t.start).filter((s) => s >= h + head.length)
+      if (!after.length) {
+        failures.push(`ops[${i}] 结束片段「${tail.slice(0, 30)}…」出现在起始片段之前——区间应是「从 head 到它后面的 tail」。`)
+        continue
+      }
+      const tStart = after[0]
+      spanStart = h
+      spanLen = tStart + tail.length - h
+    }
+    const hits = isSpan ? [] : collectFlatHits(view, match)
+    if (!isSpan && !hits.length) {
+      failures.push(
+        `ops[${i}] 找不到「${match.length > 60 ? `${match.slice(0, 60)}…` : match}」` +
+          "（匹配在整个会话文本上做子串查找；可跨消息边界，系统提示词与子会话存档不参与）",
+      )
+      continue
+    }
+    // 区间定位命中唯一（head 首次 + 其后首个 tail），不需要 occurrence/all
+    if (isSpan && op.all !== true && op.occurrence !== undefined && Math.floor(op.occurrence) !== 1) {
+      failures.push(`ops[${i}] 区间定位（head+tail）只取首处，不支持 occurrence`);
+      continue
+    }
+
+    if (op.scope === "message") {
+      // 整条粒度：命中涉及的每一条消息各算一处候选（区间定位按整段覆盖算）
+      const perMsg: Array<{ hit: FlatHit; idx: number }> = []
+      const seen = new Set<number>()
+      const spans: FlatHit[] = isSpan ? [{ start: spanStart, messages: 1 }] : hits
+      for (const h of spans) {
+        const len = isSpan ? spanLen : match.length
+        const end = h.start + len
+        for (const seg of view.segments) {
+          if (seg.end <= h.start || seg.start >= end) continue
+          if (seen.has(seg.index)) continue
+          seen.add(seg.index)
+          perMsg.push({ hit: { start: Math.max(h.start, seg.start), messages: 1 }, idx: seg.index })
+        }
+      }
+      const picked = guard(() => selectHits(perMsg.map((p) => p.hit), match, op.occurrence, op.all))
+      if (!picked) continue
+      let appliedNow = 0
+      for (const p of picked) {
+        const target = perMsg.find((x) => x.hit.start === p.start)
+        if (!target) continue
+        if (op.op === "delete") wholeMsgDelete.add(target.idx)
+        else wholeMsgReplace.set(target.idx, op.with)
+        appliedNow++
+      }
+      applied.push(op.op === "delete" ? `删除整条消息 ${appliedNow} 条` : `替换整条消息正文 ${appliedNow} 条`)
+      continue
+    }
+
+    // 正文粒度：计划全局区间（区间定位只有一处，match 定位按 occurrence/all 选）
+    const picked: FlatHit[] = isSpan ? [{ start: spanStart, messages: 1 }] : (guard(() => selectHits(hits, match, op.occurrence, op.all)) ?? [])
+    if (!isSpan && !picked.length) continue
+    for (const h of picked) {
+      edits.push({ start: h.start, len: isSpan ? spanLen : match.length, replacement: op.op === "replace" ? op.with : "" })
+    }
+    const crossed = picked.filter((h) => h.messages > 1).length
+    const unit = isSpan ? spanLen : match.length
+    applied.push(
+      // 确认不回显被删/被替换的**内容**：工具结果同样进上下文，复述一遍等于把刚删掉的文本又放回窗口
+      (op.op === "replace"
+        ? `替换正文片段 ${picked.length} 处（${unit} → ${op.with.length} 字符）`
+        : `删除正文片段 ${picked.length} 处（${unit} 字符/处${isSpan ? "，按首尾区间" : ""}）`) + (crossed ? "，跨消息边界" : ""),
+    )
+  }
+
+  // 有任何失败：一字不改（输入数组零动），把所有问题一次报出
+  if (failures.length) {
+    throw new Error(
+      (failures.length === 1 ? failures[0] : `${failures.length} 个操作未能执行，本次一字未改：\n${failures.map((f) => `- ${f}`).join("\n")}`) +
+        "\n（批内全部操作要么全做要么全不做——分段小改会多次失效前缀缓存）",
+    )
+  }
+
+  // ── 第二遍：应用（到这里已全部定位成功，不会中途失败）──
+  // 区间重叠时靠接：后一个与前一个相交则从它末尾起算，替换文本依次拼接（绝不出现「以删掉的位置为基准」）
+  const merged: SpanEdit[] = []
+  for (const e of edits.sort((a, b) => a.start - b.start || a.len - b.len)) {
+    const last = merged[merged.length - 1]
+    if (last && e.start < last.start + last.len) {
+      const lastEnd = last.start + last.len
+      const eEnd = e.start + e.len
+      last.replacement += e.replacement
+      last.len = Math.max(lastEnd, eEnd) - last.start
+    } else {
+      merged.push({ ...e })
+    }
+  }
+  // 从后往前应用，避免前面的改写移动后面的坐标
+  for (const e of [...merged].sort((a, b) => b.start - a.start)) {
+    spliceFlatSpan(messages, view, e, e.replacement, changedIdx)
+  }
+
+  // 整条消息的删除/改写（在正文改写之后按原下标处理；正文已被改写的照旧整条覆盖/移除）
+  const doomed = new Set<T>()
+  for (const idx of wholeMsgDelete) {
+    const m = messages[idx]
+    if (!m) continue
+    doomed.add(m)
+  }
+  for (const [idx, withText] of wholeMsgReplace) {
+    const m = messages[idx]
+    if (!m || doomed.has(m)) continue
+    m.content = withText
+    changedIdx.add(idx)
+  }
+
+  // 插入：按位置从后往前插（同位置按原顺序）
+  for (const p of [...inserts].sort((a, b) => b.at - a.at || b.seq - a.seq)) {
+    messages.splice(p.at, 0, p.message)
+    inserted.push(p.message)
+    applied.push(p.desc)
+  }
+
+  // 本次编辑**删空**的消息一并移除（空正文进模型请求毫无意义）。只认本次改过的下标——
+  // assistant(toolCalls) 的正文本来就为空（内容在 toolCalls 里），凭「正文为空」泛删会把工具调用删光。
+  // 带 toolCalls 的消息即使正文空也不在此移除（它承载调用记录，清掉会产生孤儿配对）
+  for (const i of changedIdx) {
+    const m = messages[i]
+    if (!m || doomed.has(m) || m.toolCalls?.length) continue
+    if (typeof m.content === "string" && !m.content.trim() && editableTextOf(m) !== null) doomed.add(m)
+  }
+  const next = doomed.size ? messages.filter((m) => !doomed.has(m)) : messages
+  return { messages: next, applied, changed: changedIdx.size + doomed.size, removed: doomed.size, inserted }
+}
+
 /** repairToolPairing 的结构化入参（Message 与 provider 层 MessageLike 均可赋入）。 */
 export interface PairingRepairMessage {
   id?: string
@@ -493,6 +941,45 @@ export class SessionStore {
     await this.ensureDir(join(dir, "tmp"))
     await this.save(session, { touch: false }) // 导入不动排序基线（保留导出侧时间，列表按原时间归组）
     return session
+  }
+
+  /**
+   * 从现有会话派生一个新会话（上下文交接，DESIGN「上下文交接」）：新 id、同样归属、消息全量拷贝。
+   *
+   * 为何需要：上下文一旦被改写（模型删改上下文、压缩、护栏降级），服务端前缀缓存自改动点起全失效，
+   * 老会话之后的每一轮都在无缓存状态下重发整段历史。把**改好的上下文**交接给一个新会话，
+   * 新会话从头建立一次缓存后就能持续命中；老会话原样留档（历史与附件都在，只读）。
+   *
+   * 不搬的东西：usage 基线（`ctxInputTokens`/`ctxAtMessage` 是老会话的锚点，对新会话无意义）、
+   * 截断计数（已写进消息文本的提示不动）。吐带：`loadedSubAgents`（否则新会话看不到已装载的子Agent）、
+   * `dynamicTools`（js defineTool 定义）、`todos`（未完成的事要继续）。
+   */
+  async deriveSession(
+    sessionId: string,
+    userId: string,
+    opts: { name?: string; messages?: Message[] } = {},
+  ): Promise<SessionData> {
+    const src = await this.load(sessionId, userId)
+    if (!src) throw new Error(`session not found: ${sessionId}`)
+    const now = Date.now()
+    const name = (opts.name ?? "").trim().slice(0, SessionStore.IMPORT_NAME_MAX) || `${src.name}（续）`.slice(0, SessionStore.IMPORT_NAME_MAX)
+    const created: SessionData = {
+      id: randomUUID().replace(/-/g, ""),
+      name,
+      userId,
+      // 消息拷贝一份（与源会话不共享对象：两边各自落盘，后续编辑互不影响）
+      messages: (opts.messages ?? src.messages).map((m) => ({ ...m })),
+      todos: src.todos.map((t) => ({ ...t })),
+      createdAt: now,
+      updatedAt: now,
+      ...(src.loadedSubAgents?.length ? { loadedSubAgents: [...src.loadedSubAgents] } : {}),
+      ...(src.dynamicTools?.length ? { dynamicTools: src.dynamicTools.map((t) => ({ ...t })) } : {}),
+      ...(src.pinned ? { pinned: true } : {}),
+    }
+    const dir = this.dir(userId, created.id)
+    await this.ensureDir(join(dir, "tmp"))
+    await this.save(created, { touch: false })
+    return created
   }
 
   async load(id: string, user?: string): Promise<SessionData | null> {
