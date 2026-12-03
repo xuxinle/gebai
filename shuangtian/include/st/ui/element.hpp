@@ -775,59 +775,7 @@ void clear_children();
   /// 与 `Switch` 的开关动画同一套做法：没用独立的 tick 钩子，而是在 `paint()` 里
   /// 用 `context.time_seconds` 推进——少一条需要应用驱动的生命周期，也就不存在
   /// "忘了 tick 所以动画不动"这类问题。动画期间会 `mark_dirty` 让下一帧继续。
-  auto advance_hover(const RenderContext& context) const -> float {
-    RenderExtras& state = extras();   // 惰性创建：第一次推进悬浮过渡时才分配
-    const float target = hovered_ ? 1.0f : 0.0f;
-    const double duration = context.theme.metrics().hover_duration;
-    const double now = context.time_seconds;
-    // `advancing`：时间在走吗？静态帧（首帧/离屏单帧/测试）直接到位，
-    // 免得画面停在半程。这条与 `Switch::knob_progress` 同一口径。
-    const bool advancing = now > state.last_hover_time;
-    state.last_hover_time = now;
-
-    // ⚠ 这里必须严格区分"正在过渡"与"已经静止"。
-    // 早先的写法是"只要 elapsed < 1 就声明 animating"，而静止元素每帧都会把
-    // `hover_start_` 重置为当前时间 → elapsed 恒为 0 → **永久声明 animating**
-    // → 根节点每帧都脏 → 应用 100% 占一个核（实测 6 秒耗 6.12 秒 CPU）。
-    // 忙循环对"帧耗时基准"是不可见的，所以当时没被测出来。
-    if (state.hover_start >= 0.0) {   // —— 过渡中 ——
-      if (duration <= 0.0 || !advancing) {
-        state.hover_t = target;
-        state.hover_start = -1.0;
-        state.hover_animating = false;
-        return state.hover_t;
-      }
-      const double progress = (now - state.hover_start) / duration;
-      if (progress >= 1.0) {
-        state.hover_t = target;
-        state.hover_start = -1.0;
-        state.hover_animating = false;
-      } else {
-        state.hover_t = state.hover_from + (target - state.hover_from) * static_cast<float>(progress);
-        state.hover_animating = true;   // 只在这一支声明"还要下一帧"
-        // 同时上报损坏区：过渡帧只需重画该元素那块（增量重绘；否则下一帧
-        // 损坏区为空 → 回落整帧，实测悬停过渡仍然每帧全屏）。
-        record_damage();
-      }
-      return state.hover_t;
-    }
-
-    // —— 静止：只有目标与当前值不同才启动过渡 ——
-    if (state.hover_t != target) {
-      if (duration <= 0.0 || !advancing) {
-        state.hover_t = target;   // 静态帧直接落位（不卡半程）
-        state.hover_animating = false;
-        return state.hover_t;
-      }
-      state.hover_from = state.hover_t;   // 从**当前视觉进度**接着动（不跳变）
-      state.hover_start = now;
-      state.hover_animating = true;
-      record_damage();
-      return state.hover_t;
-    }
-    state.hover_animating = false;   // 真正静止：不请求下一帧
-    return state.hover_t;
-  }  /// 当前悬浮进度（不推进，只读；用于布局等非绘制阶段）。
+  auto advance_hover(const RenderContext& context) const -> float;  /// 当前悬浮进度（不推进，只读；用于布局等非绘制阶段）。
   [[nodiscard]] auto hover_progress() const noexcept -> float {
     const RenderExtras* state = extras_if_any();
     return state != nullptr ? state->hover_t : 0.0f;
@@ -1121,126 +1069,29 @@ void clear_children();
   /// `elevation_surface()`（#FEFEFF），而 alpha 恰好也是 255——实测 `fill=白` +
   /// `elevation=Flat` 读回 254,254,255，只查 alpha 的断言看不出来。
   /// 非虚单一入口的理由见 `refresh_theme`（72 组件里 65 个不转调基类）。
-  void apply_declared_overrides(const Theme& theme) {
-    // 页面底渐变最先（它是“我比默认更靠后”的底，后面的 `surface`/`fill` 应当盖过它）。
-    apply_theme_backdrop(theme);
-    apply_surface(theme);
-    apply_text_overrides();
-    // 外观规则回放：Tokens 从新主题现解析——换肤一致性只在 `apply_appearance` 一处发生。
-    if (extras_ != nullptr && extras_->appearance.has_value()) {
-      const Tokens tokens(theme);
-      (void)ui::apply_appearance(*this, tokens, *extras_->appearance);
-    }
-    // 显式填充/描边**必须排在 `appearance` 之后**：`elevation`/`variant` 档位走的也是
-    // `apply_appearance`，它会把 `background` 重置成 `elevation_surface()`。
-    apply_declared_paint(theme);
-    // **玻璃缺省档排在声明回放之后**（2026-11-23 调顺序）：旧顺序是玻璃在前，
-    // 那时 `apply_theme_glass` 会把主题底色**写进存档**，于是需要
-    // `fill_override_from_declaration` 去区分“谁写的”。现在玻璃**只写 `style_`、
-    // 不碰存档**，于是存档恒等于“调用方声明了什么”（单一事实源），那个区分字段
-    // 与 `top_highlight_base_alpha`（因回写存档而需另存原始强度）都随之消失。
-    // 前提是它必须排在声明之后：显式 `fill` 已落，玻璃看一眼存档就知道该不该让位。
-    apply_theme_glass(theme);
-    apply_text_overrides();   // 文本显式覆盖最后回放（盖过 appearance 的 text）
-  }
+  void apply_declared_overrides(const Theme& theme);
 
   /// 把“随主题的页面底渐变”落到 `style_`（`Style::use_theme_backdrop` 为真时）。
   ///
   /// 为何单独一个回放入口：渐变颜色属于主题，而 `build()` 拿不到“新主题”（换肤不重跑）；
   /// 只有在下发主题这一步同步，亮/暗切换才会跟着变。
-  void apply_theme_backdrop(const Theme& theme) {
-    if (!style_.use_theme_backdrop) return;
-    if (const auto& gradient = theme.backdrop_gradient()) {
-      style_.set_gradient_background(*gradient, theme.colors().bg);
-    } else {
-      style_.set_solid_background(theme.colors().bg);   // 无渐变则退回纯色
-    }
-  }
+  void apply_theme_backdrop(const Theme& theme);
 
   /// 把“随主题的玻璃缺省档”落到 `style_`（`Style::theme_glass` 为真时）。
   ///
   /// 只覆盖**底色与 tint**：`blur`/`refraction` 与主题无关（是“玻璃多厚/多弯”而不是
   /// “亮不亮”）。本函数必须在下发主题这一步同步：`build()` 拿不到新主题（换肤不重跑）。
-  void apply_theme_glass(const Theme& theme) {
-    if (!style_.theme_glass) return;
-    // **只在调用方没显式要求底色时**才用主题档：`theme_glass` 是“缺省值”，
-    // 而 `fill` 是“这块就是某色”；无条件盖底会把显式的 `fill` 吃掉。
-    // 判据直接查存档：本函数**不再写入** `fill`（旧实现会写，于是必须用
-    // `fill_override_from_declaration` 再区分“谁写的”）。现在存档只由声明写入。
-    if (extras_ == nullptr || !extras_->declared_paint.fill.has_value()) {
-      style_.set_solid_background(theme.metrics().glass_fill);
-    }
-    // `tint` 同理：**显式声明优先**（实测 2026-11-19：无条件写 tint 会把运行时
-    // `set glass=…tint:0.9` 盖回 0.22——现象是“回读成功、画面完全不变”）。
-    if (!style_.backdrop_tint_declared) {
-      style_.backdrop_tint = theme.metrics().glass_tint;
-    }
-    // **高光颜色随主题**（2026-11-19 用户：“高光亮度和颜色要随主题背景”）：
-    // 只在调用方**没显式给颜色**时取主题值，强度保持调用方给的比例、按主题的
-    // `glass_highlight_strength` 再乘一道亮度（暗底白线对比远高于亮底，不降会“白得发假”）。
-    //
-    // 旧实现还要 `top_highlight_base_alpha`（另存“原始强度”）与 `top_highlight_color_declared`，
-    // 因为那时本函数**每帧**跑且会把合成结果**回写存档**——存档里的 `a` 已乘过 `strength`，
-    // 下帧再乘就逐帧衰减到 0；且首帧 `style_.top_highlight.a` 还是 0 → 跳过合成 → 黑边。
-    // 现在只在主题变更时跑、且**不回写存档**，两个前提都没了，两个字段随之消失。
-    if (extras_ != nullptr && extras_->declared_paint.top_highlight.has_value() &&
-        !extras_->declared_paint.top_highlight_color_declared) {
-      const math::Color tint = theme.metrics().glass_highlight;
-      const float strength = theme.metrics().glass_highlight_strength;
-      const std::uint8_t base_alpha = extras_->declared_paint.top_highlight->a;
-      if (base_alpha != 0U) {
-        const auto scaled = static_cast<std::uint8_t>(std::clamp(
-            static_cast<float>(base_alpha) * strength, 0.0f, 255.0f));
-        style_.top_highlight = math::Color{tint.r, tint.g, tint.b, scaled};
-      }
-    }
-  }
+  void apply_theme_glass(const Theme& theme);
 
   /// 把**显式底/描边/阴影/高光**落到 `style_`（在组件自己的 `apply_theme` **之后**）。
   ///
   /// 为何必须“声明回放”而不是“设一次”：组件 `apply_theme` 每次主题下发都会重算颜色
   ///（`Card` 把 `background` 重置为 `colors().surface`、`border_color` 重置为 `border`），
   /// 只写一次的话下次主题变更就被盖回去（玻璃卡片从半透明变回实心白）。
-  void apply_declared_paint(const Theme& theme) {
-    (void)theme;
-    if (extras_ == nullptr) return;
-    const PaintDeclarations& paint = extras_->declared_paint;
-    if (!paint.any()) return;   // 无声明：整个回放空转，直接跳过
-    // 逐项回放。顺序内只有一条拘束：`fill` 与 `surface` 都给时它优先（与
-    // `BoxProps` 文档口径一致）；其余四项彼此正交。
-    if (paint.fill.has_value()) {
-      // 走 `set_solid_background`：它清掉组件可能铺的渐变，
-      // 否则渐变残影会盖住显式要求的纯色（与 `apply_surface` 同一条义务）。
-      style_.set_solid_background(*paint.fill);
-    }
-    if (paint.border_color.has_value()) style_.border_color = *paint.border_color;
-    // 显式高光：`Card::apply_theme` 按抬升档位重写它，而 `elevation = Flat`
-    //（青璃卡片必需）会把 `highlight:0.75` 抹成透明。
-    if (paint.top_highlight.has_value()) style_.top_highlight = *paint.top_highlight;
-    // 显式阴影（含**内阴影**）：`Card::apply_theme` 在抬升档位 0 时清空 `shadow`。
-    if (paint.shadow.has_value()) style_.shadow = *paint.shadow;
-    // 显式描边宽度最后落（描边画在高光之后，所以它得能看到高光的最终值）。
-    if (paint.border_width.has_value()) style_.border_width = *paint.border_width;
-  }
+  void apply_declared_paint(const Theme& theme);
 
   /// 把表面档位落到 `style_.background`。
-  void apply_surface(const Theme& theme) {
-    if (extras_ == nullptr || extras_->surface == Surface::None) return;
-    const Palette& colors = theme.colors();
-    switch (extras_->surface) {
-      case Surface::None: return;
-      // 逐档都走 `set_solid_background`：`surface` 的语义是“我要**这个纯色底**”，
-      // 而组件可能已经铺了渐变（Button 的 Primary）——只写 `background` 会让渐变残影盖住它。
-      case Surface::Base: style_.set_solid_background(colors.surface); return;
-      case Surface::Alt: style_.set_solid_background(colors.surface_alt); return;
-      case Surface::Sunken: style_.set_solid_background(colors.surface_sunken); return;
-      // 内容区：两个模式取**不同的层**（理由见枚举处注释）。
-      case Surface::Content:
-        style_.set_solid_background(theme.mode() == ThemeMode::Dark ? colors.surface_sunken
-                                                                    : colors.surface_raised);
-        return;
-    }
-  }
+  void apply_surface(const Theme& theme);
 
  public:
 
@@ -1267,15 +1118,7 @@ void clear_children();
     mark_dirty();
   }
   /// 设文本色为**主题语义色调**（跟着主题走；首选方式）。已存的字面色覆盖被清除。
-  void set_text_tone(Tone tone) {
-    extras().text_tone_override = tone;
-    extras().text_color_override.reset();
-    // 色调要查主题才能得出具体色值：有宿主就当场解，没宿主要等下一帧。
-    if (const Theme* theme = host() != nullptr ? host()->host_theme() : nullptr) {
-      style_.color = tone_color(*theme, tone);
-    }
-    mark_dirty();
-  }
+  void set_text_tone(Tone tone);
   /// 设字号（显式值，盖过主题的 `font_base`）。
   void set_text_size(float size) {
     extras().text_size_override = size;
@@ -1309,24 +1152,9 @@ void clear_children();
     return state != nullptr ? state->text_weight_override : kNoWeight;
   }
   /// 把显式排版覆盖回放进 `style_`（`apply_theme` 末尾调；没有覆盖就不动）。
-  void apply_text_overrides() {
-    const RenderExtras* state = extras_if_any();
-    if (state == nullptr) return;   // 从未设过覆盖：不动（连分配都不做）
-    if (state->text_color_override.has_value()) style_.color = *state->text_color_override;
-    if (state->text_size_override >= 0.0f) style_.font_size = state->text_size_override;
-    if (state->text_weight_override.has_value()) style_.font_weight = *state->text_weight_override;
-  }
+  void apply_text_overrides();
   /// 清掉全部显式排版覆盖（回到纯主题；测试与“恢复默认”用）。
-  void clear_text_overrides() {
-    RenderExtras* state = extras_if_any() != nullptr ? extras_.get() : nullptr;
-    if (state != nullptr) {
-      state->text_color_override.reset();
-      state->text_tone_override.reset();
-      state->text_size_override = -1.0f;
-      state->text_weight_override.reset();
-    }
-    mark_layout_dirty();
-  }
+  void clear_text_overrides();
   /// 计算自身尺寸（写入 `measured_`）；容器组件需递归测量子节点。
   virtual void measure(const RenderContext& context, const Constraints& constraints);
   /// 应用最终矩形并布局子节点。
