@@ -1934,9 +1934,9 @@ auto UiRoot::needs_frame() const noexcept -> bool {
   // 帧循环睡眠，到点那一刻才拉起一帧。时间轴是 `set_time` 推进的单调秒，
   // 与元素登记 `request_wake_at` 时用的口径同源。
   const bool wake_due = wake_at_ >= 0.0 && time_seconds_ >= wake_at_;
-  return dirty_ || followup_ || pending_full_ || !pending_damage_.is_empty() ||
-         tree_layout_dirty() || tree_damage_pending() || hint_due ||
-         hint_leave_pending || hint_sticky || wake_due;
+  return dirty_ || followup_ || pending_full_ || !pending_damage_list_.empty() ||
+         !pending_damage_.is_empty() || tree_layout_dirty() || tree_damage_pending() ||
+         hint_due || hint_leave_pending || hint_sticky || wake_due;
 }
 
 void UiRoot::advance_time_driven_states() {
@@ -1991,6 +1991,15 @@ void UiRoot::collect_tree_damage() {
       // 成因定位：第一个要求整帧的元素就是答案（后面的不会改变结局）。
       if (last_full_culprit_.empty()) last_full_culprit_ = report.full_culprit;
       return;
+    }
+    // **累积逐块列表而不是包围盒**（见 `pending_damage_list_` 的声明处说明）：
+    // 几个相距很远的改动点，包围盒就是整屏。同时仍维护包围盒（给 `dirty_rect_`
+    // 这个诊断值与“保守上界”用）。
+    //
+    // `report.pieces` 是元素侧逐块记的（`Element::record_damage` / `record_damage_rect`
+    // 都会 push），它才是“真正变了哪几块”；`report.rect` 只是它们的包围盒。
+    for (const math::Rect& piece : report.pieces) {
+      if (!piece.is_empty()) pending_damage_list_.push_back(piece);
     }
     pending_damage_ = pending_damage_.is_empty() ? report.rect
                                                  : pending_damage_.union_with(report.rect);
@@ -2047,6 +2056,8 @@ auto UiRoot::paint_frame(raster::Surface& canvas) -> bool {
   }
   // 3) 快照并消费本次帧的损坏区（绘制期间新记录的走元素，留给下一帧）。
   const math::Rect damage = pending_damage_;
+  std::vector<math::Rect> damage_list = std::move(pending_damage_list_);
+  pending_damage_list_.clear();
   const bool full_flag = pending_full_;
   const bool layout_full = layout_forced_full_;
   pending_damage_ = math::Rect{};
@@ -2057,8 +2068,15 @@ auto UiRoot::paint_frame(raster::Surface& canvas) -> bool {
   const math::Rect clipped_damage = damage.intersect(viewport_rect);
   const float viewport_area =
       std::max(1.0f, viewport_rect.width * viewport_rect.height);
-  const float damage_area =
-      clipped_damage.is_empty() ? 0.0f : clipped_damage.width * clipped_damage.height;
+  // **面积按逐块相加**（不是包围盒面积）：几个相距很远的小块，
+  // 各自都很小，相加才是它们真实的绘制成本。用包围盒面积就回到“整屏”。
+  float damage_area = 0.0f;
+  for (math::Rect& piece : damage_list) {
+    piece = piece.intersect(viewport_rect);
+    if (piece.is_empty()) continue;
+    damage_area += piece.width * piece.height;
+  }
+  std::erase_if(damage_list, [](const math::Rect& piece) { return piece.is_empty(); });
   // **定时唤醒到期**：本帧就是被它拉起的（光标要求翻转/Tost 到期）。
   //
   // ⚠ 这一帧**必须真的画**：元素的 `request_wake_at` 是“消费-重立”协议
@@ -2082,7 +2100,7 @@ auto UiRoot::paint_frame(raster::Surface& canvas) -> bool {
   //（`last_frame_presentable_` = false），上层据此跳过 present
   //（后备缓冲里的画面就是最新，多拷一次是纯浪费；WARP 下那是 CPU 多线程的
   // 整纹理拷贝，实测每帧 ~7ms）。hint 计时已在本函数开头推进过，跳过绘制不影响它。
-  if (!full_flag && clipped_damage.is_empty() && !wake_due && !animating) {
+  if (!full_flag && damage_list.empty() && !wake_due && !animating) {
     last_frame_presentable_ = false;
     collect_animation_requests();
     (void)take_root_damage();
@@ -2105,7 +2123,7 @@ auto UiRoot::paint_frame(raster::Surface& canvas) -> bool {
   // 通常是“只有定时唤醒到期”的帧）/ 损坏区过大（超过视口 55% 时整帧更划算
   // ——跳过裁剪开销与小块拼接）。
   const bool use_full = full_flag || !canvas.supports_partial_repaint() ||
-                        clipped_damage.is_empty() || damage_area > viewport_area * 0.55f;
+                        damage_list.empty() || damage_area > viewport_area * 0.55f;
   // 记录整帧成因（可观测性）：六条路修法完全不同，不记就等于丢掉了“为什么”。
   if (use_full) {
     if (!canvas.supports_partial_repaint()) {
@@ -2145,21 +2163,28 @@ auto UiRoot::paint_frame(raster::Surface& canvas) -> bool {
     dirty_rect_ = math::IntRect{0, 0, static_cast<int>(viewport_.width),
                                 static_cast<int>(viewport_.height)};
   } else {
-    // 局部：清损坏区 + 推裁剪 + 绘制整树。
+        // 局部：**逐个矩形**清底 + 推裁剪 + 绘制整树。
     //
     // 为什么"重画整树"而不是只重画变化的元素：区域内可能叠着其他元素（z 序在后的
     // 邻层），只画变化元素会把邻居盖掉；而 `Element::paint` 自带**按裁剪域剔除**
-    // （与视口剔除同一机制，含阴影/发光外扩），整树遍历里越界分支全部 O(1) 跳过，
+    //（与视口剔除同一机制，含阴影/发光外扩），整树遍历里越界分支全部 O(1) 跳过，
     // 留下的正好是"与损坏区相交的全部元素"——z 序自然正确。
-    canvas.push_clip_rect(clipped_damage);
-    canvas.fill_rect(clipped_damage, raster::Paint::solid(theme_.colors().bg), 0.0f,
-                     raster::DrawOptions{.blend = raster::BlendMode::Src});
-    if (content_ != nullptr) paint_subtree(context, *content_, canvas);
-    // 叠加层绘制与回收走 `paint_overlays`（`paint` 里摘除自己的那条路要延后析构，
-    // 见其注释——范围 for 在这里会因容器被改而迭代器失效）。
-    paint_overlays(context, canvas);
-    canvas.pop_clip();
+    //
+    // 多个矩形逐个画（而不是合并包围盒）：相距很远的几块合并后就是整屏。
+    // 重叠部分重画两遍也无害——重画是幂等的（同源同管线的同一批像素）。
+    for (const math::Rect& piece : damage_list) {
+      canvas.push_clip_rect(piece);
+      canvas.fill_rect(piece, raster::Paint::solid(theme_.colors().bg), 0.0f,
+                       raster::DrawOptions{.blend = raster::BlendMode::Src});
+      if (content_ != nullptr) paint_subtree(context, *content_, canvas);
+      // 叠加层绘制与回收走 `paint_overlays`（`paint` 里摘除自己的那条路要延后析构，
+      // 见其注释——范围 for 在这里会因容器被改而迭代器失效）。
+      paint_overlays(context, canvas);
+      canvas.pop_clip();
+    }
     last_frame_partial_ = true;
+    // `dirty_rect_` 对外仍报**包围盒**（它是“本帧动过哪一大块”的诊断值，
+    // 不是绘制成本）；需要逐块信息的可以加字段，但不影响重绘正确性。
     dirty_rect_ = clipped_damage.round_out();
   }
   // 绘制后汇总"还有谁在动"（与 `paint()` 同一时机：必须在所有绘制之后）。

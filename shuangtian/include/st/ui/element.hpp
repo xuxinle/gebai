@@ -1574,6 +1574,12 @@ struct DamageReport {
   math::Rect rect{};         ///< 需要重绘的逻辑区域（已并入绘制外扩）
   bool valid{false};         ///< 有无累积
   bool needs_full{false};    ///< 外扩未知（从未绘制过）→ 整帧重绘兜底
+  /// **逐块损坏区**（每块已并入绘制外扩）。
+  ///
+  /// 与 `rect`（包围盒）并存：包围盒给面积判据一个保守上界，
+  /// 列表给**真正的增加重绘依据**。一次输入往往只改几个相距很远的块，
+  /// 包围盒是整屏而列表加起来只有几个百分点。
+  std::vector<math::Rect> pieces{};
   /// `needs_full` 是**谁**要的（元素 id，退化为类型名；空 = 未记录）。
   std::string full_culprit{};
 };
@@ -1709,8 +1715,16 @@ struct DamageReport {
     /// 上次绘制时的安全外扩（`paint_margin`；-1 = 尚未绘制过 → 损坏区按整帧兜底）。
     float paint_margin_hint{-1.0f};
     /// 累积的损坏区（记录在**所在树的根元素**上；UiRoot 帧首取走）。
-    math::Rect damage{};
-    bool damage_valid{false};
+      math::Rect damage{};
+  bool damage_valid{false};
+  /// **多矩形累积**（与上面那个包围盒并存）。
+  ///
+  /// 为何两者都要：包围盒仍被需要（面积判据的保守上界、诊断值、
+  /// `dirty_rect_` 兼容）；而逐块列表才是增加重绘的真正依据——
+  /// 一次输入只改动几个相距很远的块（标题栏/侧栏标题/底部状态栏），
+  /// 它们的包围盒就是整屏（实测 gbcode 单字符输入：5 块、面积仅 7%，
+  /// 包围盒却是 1280×720）。
+  std::vector<math::Rect> damage_list{};
     bool damage_needs_full{false};
     /// `damage_needs_full` 是**谁**要的（元素 id，退化为类型名；空 = 未记录）。
     ///

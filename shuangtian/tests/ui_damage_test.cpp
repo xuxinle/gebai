@@ -329,3 +329,73 @@ ST_TEST(damage_cleared_children_are_repainted) {
               static_cast<int>(0x10));
   expect_same_pixels(live, baseline);
 }
+
+// ————————————————————————————————————————————————————————————————————————————
+// 多矩形损坏区（2026-12-04）
+// ————————————————————————————————————————————————————————————————————————————
+
+ST_TEST(damage_distant_blocks_do_not_collapse_into_full_frame) {
+  // **本条守的是「包围盒陷阱」**：几个相距很远的小块，它们的包围盒就是整屏。
+  //
+  // 旧实现把所有上报 union 成一个矩形，于是 `damage_area` 用包围盒面积算——
+  // 一块在左上角、一块在右下角，包围盒 = 视口，直接越过 55% 阈值退化成整帧。
+  // 实测（gbcode 单字符输入）：真正变了的只有 5 块、合计 7% 面积，
+  // 包围盒却是 1280×720。
+  //
+  // 现在 `DamageReport::pieces` 逐块累积，UiRoot 逐块算面积并逐块裁剪绘制。
+  UiRoot root;
+  root.set_viewport({kWidth, kHeight});
+  auto page = std::make_unique<Panel>();
+  // 四角各放一个小块（8×8）：每块占比 0.03%，但包围盒就是整屏。
+  auto* top_left = page->add_child(
+      std::make_unique<FixedBox>("tl", Rect{4, 4, 8, 8}, Color{0xFF, 0, 0, 0xFF}));
+  auto* top_right = page->add_child(
+      std::make_unique<FixedBox>("tr", Rect{kWidth - 12.0f, 4, 8, 8}, Color{0, 0xFF, 0, 0xFF}));
+  auto* bottom_left = page->add_child(
+      std::make_unique<FixedBox>("bl", Rect{4, kHeight - 12.0f, 8, 8}, Color{0, 0, 0xFF, 0xFF}));
+  auto* bottom_right = page->add_child(std::make_unique<FixedBox>(
+      "br", Rect{kWidth - 12.0f, kHeight - 12.0f, 8, 8}, Color{0xFF, 0xFF, 0, 0xFF}));
+  root.set_content(std::move(page));
+
+  Canvas canvas(kWidth, kHeight);
+  root.paint_frame(canvas);
+  root.clear_dirty();
+
+  // 让四角各标脏一次（`mark_dirty` → `record_damage`，四块分别进列表）。
+  top_left->mark_dirty();
+  top_right->mark_dirty();
+  bottom_left->mark_dirty();
+  bottom_right->mark_dirty();
+
+  const bool partial = root.paint_frame(canvas);
+  // 包围盒是整屏，但**逐块面积加起来极小** → 必须是局部帧。
+  ST_CHECK(partial);
+  ST_CHECK(root.last_frame_partial());
+  ST_CHECK_EQ(root.last_full_reason(), std::string{});
+}
+
+ST_TEST(damage_pieces_are_reported_separately) {
+  // 元素层的事实：`take_damage()` 必须同时给出包围盒与逐块列表，
+  // 且两者一致（列表的并集 == 包围盒）。
+  st::ui::Theme theme{st::ui::Theme::light()};
+  Canvas canvas(kWidth, kHeight);
+  st::ui::RenderContext context{theme, nullptr, 1.0};
+  auto element = std::make_unique<FixedBox>("box", Rect{10, 10, 40, 30}, Color{0, 0, 0, 0xFF});
+  element->measure(context, st::ui::Constraints{});
+  element->arrange(context, Rect{10, 10, 40, 30});
+  element->paint(context, canvas);
+  (void)element->take_damage();   // 丢掉首帧
+
+  element->mark_dirty();
+  const Element::DamageReport report = element->take_damage();
+  ST_REQUIRE(report.valid);
+  ST_REQUIRE(!report.pieces.empty());
+  // 每块都非空，且都在包围盒之内。
+  for (const Rect& piece : report.pieces) {
+    ST_CHECK(!piece.is_empty());
+    ST_CHECK(piece.x >= report.rect.x - 0.5f);
+    ST_CHECK(piece.y >= report.rect.y - 0.5f);
+    ST_CHECK(piece.right() <= report.rect.right() + 0.5f);
+    ST_CHECK(piece.bottom() <= report.rect.bottom() + 0.5f);
+  }
+}

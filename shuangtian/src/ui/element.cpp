@@ -900,7 +900,9 @@ void Element::record_damage() const noexcept {
   const RenderExtras& self = extras();
   const math::Rect extent = bounds_.inflate(self.paint_margin_hint);
   RenderExtras& top_state = top->extras();
+  // 包围盒（保守上界/诊断）与**逐块列表**（真正的增加重绘依据）同时维护。
   top_state.damage = top_state.damage_valid ? top_state.damage.union_with(extent) : extent;
+  top_state.damage_list.push_back(extent);
   top_state.damage_valid = true;
 }
 
@@ -914,6 +916,7 @@ void Element::record_damage_rect(math::Rect rect) const noexcept {
   }
   RenderExtras& top_state = top->extras();
   top_state.damage = top_state.damage_valid ? top_state.damage.union_with(rect) : rect;
+  top_state.damage_list.push_back(rect);
   top_state.damage_valid = true;
 }
 
@@ -924,8 +927,10 @@ auto Element::take_damage() const noexcept -> DamageReport {
   report.valid = state.damage_valid;
   report.needs_full = state.damage_needs_full;
   report.full_culprit = state.damage_full_culprit;
+  report.pieces = state.damage_list;
   RenderExtras& mutable_state = extras();
   mutable_state.damage = math::Rect{};
+  mutable_state.damage_list.clear();
   mutable_state.damage_valid = false;
   mutable_state.damage_needs_full = false;
   mutable_state.damage_full_culprit.clear();

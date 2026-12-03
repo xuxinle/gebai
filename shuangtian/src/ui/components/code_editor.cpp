@@ -325,9 +325,16 @@ void CodeEditor::report_line_damage(std::size_t line) const {
   // 行 → 屏幕 Y：与绘制同源（`bounds_.y + kTopPadding + line*height - scroll_y_`）。
   const float row_top =
       bounds_.y + kTopPadding + static_cast<float>(line) * height - scroll_y_;
-  // 从该行起盖住**一屏多一点**（下面几行的行号与文字可能因重号/重排而变）。
+  // 从该行起盖住**若干行**（行号栏重号、后续行可能重排）。
+  //
+  // ⚠ 不要写成 `row_top + bounds_.height`（那等于整个编辑器）：
+  // 一个 984×584 的编辑器占视口 61%，一报就超 `damage_too_large` 的 55% 阈值
+  // ——每次敲键都退化成整帧（实测 gbcode 单字符输入 50~60ms）。
+  // 实际受影响的只是编辑行及其后几行（行宽/词法状态变化只会从编辑行往下传）。
+  constexpr std::size_t kDamageLines = 6;
   const float top = std::max(bounds_.y, row_top);
-  const float bottom = std::min(bounds_.bottom(), row_top + bounds_.height + height);
+  const float bottom =
+      std::min(bounds_.bottom(), row_top + height * static_cast<float>(kDamageLines));
   if (bottom <= top) return;
   record_damage_rect(math::Rect{bounds_.x, top, bounds_.width, bottom - top});
 }
