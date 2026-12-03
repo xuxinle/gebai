@@ -1125,6 +1125,33 @@ void TextRenderer::set_coverage_contrast(float contrast) noexcept {
   cache_->glyph_bytes = 0;
 }
 
+void TextRenderer::set_coverage_gamma(float gamma) noexcept {
+  // 上界 4 是**护栏**：Skia 的 `SK_GAMMA_EXPONENT` 是浮点常量，实际有意义的是
+  // sRGB(0) / 线性(1) / 幂函数三档。过大的值会把 LUT 推到纯白/纯黑两端
+  // （中间调全失），表现为“文字只剩一圈边”——那不是可用的档位。
+  const float clamped = std::clamp(gamma, 0.0f, 4.0f);
+  if (clamped == coverage_gamma_) return;
+  coverage_gamma_ = clamped;
+  // 与对比度同理：换 gamma = 换 LUT = 换位图，旧条目必须作废。
+  const std::scoped_lock lock(cache_->mutex);
+  cache_->glyphs.clear();
+  cache_->lru_order.clear();
+  cache_->glyph_bytes = 0;
+}
+
+void TextRenderer::set_coverage_post_gamma(float gamma) noexcept {
+  // 下界 1.0：小于 1 是「加实」方向，而那条路在 LUT 里已经有对比度可走；
+  // 上界 3 是护栏（3 以上笔画会细到断线，不是可用档位）。
+  const float clamped = std::clamp(gamma, 1.0f, 3.0f);
+  if (clamped == coverage_post_gamma_) return;
+  coverage_post_gamma_ = clamped;
+  // 后置曲线同样改位图内容，旧条目必须作废。
+  const std::scoped_lock lock(cache_->mutex);
+  cache_->glyphs.clear();
+  cache_->lru_order.clear();
+  cache_->glyph_bytes = 0;
+}
+
 auto TextRenderer::glyph_bitmap_of(char32_t codepoint, float pixel_size, FontRole role,
                                     int embolden_steps, bool bold, std::uint32_t text_color) const
     -> std::shared_ptr<const GlyphBitmap> {
@@ -1190,6 +1217,13 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
   // **对比度进键**：它改的是位图映射（不同 contrast = 不同 LUT = 不同位图）。
   const auto contrast_bucket =
       static_cast<std::uint64_t>(std::lround(coverage_contrast_ * 100.0f));
+  // **gamma 也必须进键**：它同样改 LUT（见 `set_coverage_gamma`）。
+  // 漏了就重现“切主题后字重不变”的假象：暗底换了 gamma，但命中的是亮底那份位图。
+  const auto gamma_bucket = static_cast<std::uint64_t>(std::lround(coverage_gamma_ * 100.0f));
+  // 后置 gamma 同样进键（它改的是位图内容）。同为 Centi 粒度：
+  // 低于 0.01 的变化不可能肉眼分辨，但必须**分开缓存**（否则切档看不出变化）。
+  const auto post_gamma_bucket =
+      static_cast<std::uint64_t>(std::lround(coverage_post_gamma_ * 100.0f));
   // **亚像素相位也必须进键**：同一字形的 4 个相位是**不同位图**（边缘相位不同），
   // 混用等于把上一个相位的位图当这个用——症状是"某些字突然变模糊/变锐"。
   // 按 Skia 的 `SkPackedGlyphID` 语义：它把亚像素位置直接编进字形 ID。
@@ -1216,8 +1250,8 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
   for (const std::uint64_t field :
        {static_cast<std::uint64_t>(face.face_index()), static_cast<std::uint64_t>(glyph),
         static_cast<std::uint64_t>(size_bucket), supersample_bucket, contrast_bucket,
-        lcd ? std::uint64_t{1} : std::uint64_t{0}, static_cast<std::uint64_t>(steps),
-        subpixel_bucket, luminance_bucket}) {
+        gamma_bucket, post_gamma_bucket, lcd ? std::uint64_t{1} : std::uint64_t{0},
+        static_cast<std::uint64_t>(steps), subpixel_bucket, luminance_bucket}) {
     key = mix(key, field);
   }
   {
@@ -1237,11 +1271,15 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
   // —— Skia 的校正表（`SkTMaskGamma<3,3,3>`）——
   //
   // 参数取 Skia 的量化口径（gamma 2.6 定点、contrast 8bit），建表用**量化后**还原的值，
-  // 否则与 Skia 差一档。gamma 用 `SK_GAMMA_EXPONENT`（0 = sRGB），contast 用
-  // `coverage_contrast_`（默认 `SK_GAMMA_CONTRAST` = 0.5）。
+  // 否则与 Skia 差一档。contast 用 `coverage_contrast_`（默认 `SK_GAMMA_CONTRAST` = 0.5），
+  // gamma 用 `coverage_gamma_`（默认 `kDefaultGamma` = 0，即 sRGB）。
+  //
+  // 两个旋钮的**作用面不重叠**：对比度经 `adjustedContrast = contrast·linDst`
+  // 在暗底衰减到零，而 gamma 在暗底上作用显著——所以“亮底加实”与“暗底减薄”
+  // 用的是不同旋钮，互不干扰（实测数据见 `set_coverage_gamma` 的注释）。
   const skia::MaskGamma skia_gamma = skia::MaskGamma::build(
       skia::external_contrast(skia::internal_contrast(coverage_contrast_)),
-      skia::external_gamma(skia::internal_gamma(skia::kDefaultGamma)));
+      skia::external_gamma(skia::internal_gamma(coverage_gamma_)));
   // ⚠ 挑表用**文字色**，不是覆盖率（Skia `SkScalerContext.cpp:173` →
   // `SkMaskGamma.h:237`）。按覆盖率选桶会把校正的“方向性”彻底弄丢：
   // 同一字形随边缘浓淡去查 8 张语义互斥的表，边缘中间调被抽走。
@@ -1429,6 +1467,28 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
       } else {
         bitmap->coverage =
             rasterize_skia_gray(samples, sample_width, out_width, out_height, preblend);
+      }
+      // —— LUT 之后的覆盖率 gamma（`c^g`）——
+      //
+      // **`1.0` 时跳过**：这是默认值，也是“复刻 Skia”的前提。短路的目的有两条，
+      // 第二条才是正确性相关的：
+      //   ① **性能**：避免对每个字形每个像素调一次 `pow`（CAD 字形 3 通道 × 上千像素）。
+      //   ② **可证性**：`:post_gamma_default_is_identity` 断言的是“默认档与不做
+      //      任何后置逐位相等”——它抓住的是“**默认值被改成非 1.0**”这类回退。
+      //
+      // ⚠ 如实说明：`std::pow(c, 1.0f)` 实测对 500 万个随机 float **全部精确恒等**
+      // （diff=0），所以去掉这个短路**不会**改变默认输出——本条曾被当作逆向验证的
+      // 靶子，结果“回退后测试仍绿”并非护栏失效，而是这个回退真的不改变行为。
+      // 要验证那条断言有效，应当把**默认值**改成 1.2（届时它必须变红）。
+      //
+      // 为何需要它：暗底上 Skia 的两个旋钮都失效（对比度被 `linDst≈0.004` 归零、
+      // gamma<1 直接砍 37%），而“轻微打薄”需要平滑的中间档。数据见
+      // `set_coverage_post_gamma` 的注释。
+      if (coverage_post_gamma_ != 1.0f) {
+        const float exponent = coverage_post_gamma_;
+        for (float& value : bitmap->coverage) {
+          value = std::pow(std::clamp(value, 0.0f, 1.0f), exponent);
+        }
       }
     }
   }

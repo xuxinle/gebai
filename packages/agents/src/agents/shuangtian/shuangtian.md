@@ -204,6 +204,12 @@ shuangtian_batch({ actions: [
   别把「4 秒构建完」误判为「没编」。
 - 工程能否被驱动，取决于它是否解析通用命令行——模板已包含 `st::app::parse_common_options`；
      自己写入口时**务必解析** `--st-control-port`/`--st-control-file`，否则控制通道无从连接。
+- **命令行两个命名空间**（写错前缀会被直接报错退出，而不是静默忽略）：
+  框架通用参数一律 `--st-` 前缀（`--st-headless` / `--st-control-port` / `--st-shots` /
+  `--st-theme` / `--st-scale` / `--st-frames` …，由 `parse_common_options` 登记），
+  **业务参数裸 `--`**（`--ui` / `--dir` / `--script` …）。应用在自己的 `AppOption` 表里
+  登记 `--st-` 开头的名字会被 `validate_app_options` **直接报错**（防“自家开关静默变成框架的”）。
+  `--st-help` 把两段分开列；任何拼错/未知参数都是 exit 2 + 点名该参数。
 - 写动态数据界面（列表/表格/标签页）时，每项给**业务 key**（`set_key` 或 `List::sync_items`），
   刷新用 sync 而**不是** `clear_items` + 逐个 `add_item`——否则元素 id 随索引漂移，
   「刷新后按 id 操作到别的数据」这类错很难查（id 形如 `tasks/ListItem@task-42`，与位置无关）。
@@ -459,7 +465,7 @@ shuangtian_batch({ actions: [
 
 ## 7 用 JS 控制组件（应用开启脚本能力时）
 
-应用若以 `--enable-script` 启动，你可以用 `shuangtian_call(method="script", params=…)` 直接在应用进程里
+应用若以 `--st-enable-script` 启动，你可以用 `shuangtian_call(method="script", params=…)` 直接在应用进程里
 **读写界面**。这比逐次 `set`/`invoke` 更高效（一次脚本里改多项属性只算一次跨界），也适合「多处联动」的批量调整。
 
 ```jsonc
@@ -869,6 +875,7 @@ phone / computer / camera / car / plane / robot / man / woman（+ `gltf/CesiumMa
 | 想确认 | 看哪里 |
 |---|---|
 | **我能构建吗 / exe 在哪** | `run(action=shape, target=…)` |
+| **命令行参数该带什么前缀** | 框架通用参数一律 `--st-`（`--st-headless`/`--st-control-*`/`--st-shots`/`--st-frames`…），业务参数裸 `--`（`--ui`/`--dir`/`--script`）；写错前缀 = `未知参数` 退出 2，症状是“应用起不来、控制文件不出现”——看 `run(action=logs)`，别猜 |
 | **三维脚本某字段怎么写** | `st_api --shape <形状>` / `--scopes`（**不要读源码**） |
 | 三维脚本是否合法 | `st_api --check <json>`（退出码非 0 = 有问题） |
 | 引擎把脚本理解成了什么 | `st_api --normalize <json>` |
@@ -903,7 +910,7 @@ phone / computer / camera / car / plane / robot / man / woman（+ `gltf/CesiumMa
 
 - 控制通道**默认没有任意代码执行入口**（没有 eval）：只有数据与动作。需要「跑代码」就用框架自己的能力
   （`run`/`test`）或全局工具。
-- **例外（需明确开启）**：应用若以 `--enable-script` 启动，控制通道会多出 `script` 方法（经
+- **例外（需明确开启）**：应用若以 `--st-enable-script` 启动，控制通道会多出 `script` 方法（经
   `shuangtian_call` 可达），可在应用进程内执行 JS——脚本只能调**显式注册的界面宿主函数**
   （`ui_get`/`ui_find`/`ui_set`/`ui_invoke`/`log`，无文件/网络/进程），并受内存/栈/时长/转换深度
   四重配额。**默认不开启**：若要验证这条路径，先确认应用是不是以该开关注入启动

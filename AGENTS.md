@@ -156,10 +156,10 @@ bun run mutate:status:why # 只读自查：指纹过期了没、该不该重跑�
 
 # 霜天（原生桌面框架，C++23；与 TS 侧测试相互独立）
 (cd shuangtian && ./bootstrap.sh)                    # 自举工具链（首次/工具链改动后）
-(cd shuangtian && ./build/bin/st build codeeditor --profile dev) # 构建示例（增量：改一文件约 3s）
+(cd shuangtian && ./build/bin/st build gbcode --profile dev) # 构建示例（增量：改一文件约 3s）
 (cd shuangtian && ./build/bin/st test)               # 框架单元测试（219 项 / 3956 断言）
 (cd shuangtian && ./build/bin/st test --san)         # ASan + UBSan 档（发现 UB 即视为 bug）
-(cd shuangtian && ./build/dev/bin/codeeditor --headless --enable-script --frames 3)  # 脚本层示例（默认关闭，需显式开关）
+(cd shuangtian && ./build/dev/bin/gbcode --st-headless --st-enable-script --st-frames 3)  # 脚本层示例（默认关闭，需显式开关）
 (cd shuangtian && ./build/bin/st lint)               # 禁用特性静态扫描（须 0 违规；豁免在 CONVENTIONS §8 登记）
 (cd shuangtian && python3 tools/st_win_check.py)       # Windows 窗口后端验证（wine+Xvfb：真实鼠标/键盘/缩放 + 截图）
 (cd shuangtian && python3 tools/st_project_check.py)  # 独立工程全链路验收（init→构建→运行→控制通道→缓存→交叉编译）

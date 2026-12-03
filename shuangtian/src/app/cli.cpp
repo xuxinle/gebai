@@ -81,7 +81,8 @@ auto common_options_usage(std::string_view program) -> std::string {
       "  --st-theme-file PATH  自定义主题 JSON（稀疏覆盖；也看 ST_THEME_FILE）\n"
       "  --st-renderer MODE    auto（按实测帧耗时选更快）/ gpu / software\n"
       "  --st-text-lcd MODE    文字抗锯齿：auto（默认亚像素 LCD）/ on / off（灰度基准）\n"
-      "  --st-text-skia-contrast C Skia 管线的对比度系数（auto = 内置 0.5）\n"
+      "  --st-text-skia-contrast C Skia 管线的对比度系数（auto = 按主题：亮 0.95 / 暗 0.5）\n"
+      "  --st-text-post-gamma G LUT 后置覆盖率 gamma（auto = 按主题：亮 1.0 / 暗 1.4）\n"
       "  --st-text-color-emoji M  彩色 emoji（COLR）：auto（= 开）/ on / off\n"
       "  --st-ui-font-scale F     界面字号缩放（auto = 1.0，整条字号阶梯同乘）\n"
       "  --st-control-port N   控制通道端口（0 = 自动选空闲端口）\n"
@@ -90,6 +91,7 @@ auto common_options_usage(std::string_view program) -> std::string {
       "  --st-enable-script    开启进程内脚本能力（默认关闭）\n"
       "  --st-frames N         跑够 N 帧后退出\n"
       "  --st-ms N             跑够 N 毫秒后退出\n"
+      "  --st-bench N          渲染基准：跑 N 帧且每帧强制整帧重绘（`st perf` 靠它拿稳态样本）\n"
       "  --st-log-file PATH    日志落盘（父目录自动建；也看 ST_LOG_FILE）\n"
       "  --st-log-level NAME   trace / debug / info / warn / error / off\n"
       "  --st-crash-dir DIR    崩溃报告落盘目录（也看 ST_CRASH_DIR）\n"
@@ -214,6 +216,25 @@ auto parse_common_options(int argc, char** argv, CommonOptions& options) -> Stat
         }
       }
       options.app.text_skia_contrast = *parsed;
+    } else if (argument == "--st-text-post-gamma") {
+      auto parsed = value(argument);
+      if (!parsed) return forward_error(parsed.error());
+      if (*parsed != "auto") {
+        try {
+          std::size_t consumed = 0;
+          (void)std::stof(*parsed, &consumed);
+          if (consumed != parsed->size()) {
+            return unexpected(ErrorCode::Invalid,
+                              std::format("{} 需要一个数值（或 auto），收到「{}」", argument,
+                                          *parsed));
+          }
+        } catch (const std::exception&) {
+          return unexpected(ErrorCode::Invalid,
+                            std::format("{} 需要一个数值（或 auto），收到「{}」", argument,
+                                        *parsed));
+        }
+      }
+      options.app.text_post_gamma = *parsed;
     } else if (argument == "--st-text-color-emoji") {
       auto parsed = value(argument);
       if (!parsed) return forward_error(parsed.error());
@@ -327,6 +348,19 @@ auto parse_common_options(int argc, char** argv, CommonOptions& options) -> Stat
       auto number = parse_int(*parsed, argument);
       if (!number) return forward_error(number.error());
       options.max_ms = static_cast<std::uint32_t>(*number < 0 ? 0 : *number);
+    } else if (argument == "--st-bench") {
+      // 渲染基准（框架级开关，见 `AppOptions::bench_frames` 的说明）。
+      //
+      // 为何收进框架：`st perf` 默认给应用传 `--bench N`，而它长期只有 gallery 实现——
+      // 其它应用一律以「未知参数: --bench」退出，于是**只有 gallery 能被 `st perf` 量**。
+      // 实测后果（gbcode）：只能改走 `--bench 0`，那时拿到的是空帧（p50 **0.02ms**，
+      // 真实是 38ms）——报告看着“很快”，而那是一个根本没有样本的读数。
+      // 这里同时接受 `--bench`（无 `st-` 前缀）：`st perf` 与既有脚本用的就是这个名字。
+      auto parsed = value(argument);
+      if (!parsed) return forward_error(parsed.error());
+      auto number = parse_int(*parsed, argument);
+      if (!number) return forward_error(number.error());
+      options.app.bench_frames = static_cast<std::uint32_t>(*number < 0 ? 0 : *number);
     } else if (argument == "--st-perf-frames") {
       auto parsed = value(argument);
       if (!parsed) return forward_error(parsed.error());
@@ -403,6 +437,7 @@ auto common_option_takes_value(std::string_view name) noexcept -> bool {
       "--st-text-lcd-filter",
       "--st-text-correct",
       "--st-text-skia-contrast",
+      "--st-text-post-gamma",
       "--st-text-fit-slant",
       "--st-text-min-stem",
       "--st-text-ink-compensation",
@@ -411,8 +446,9 @@ auto common_option_takes_value(std::string_view name) noexcept -> bool {
       "--st-app-id",
       "--st-theme-file",      "--st-control-port",  "--st-control-file",
       "--st-shots",           "--st-frames",        "--st-ms",
-      "--st-perf-frames",     "--st-perf-report",   "--st-log-file",
-      "--st-log-level",       "--st-crash-dir",
+      "--st-bench",           "--bench",            "--st-perf-frames",
+      "--st-perf-report",     "--st-log-file",      "--st-log-level",
+      "--st-crash-dir",
   };
   for (const std::string_view flag : kValueFlags) {
     if (flag == name) return true;
@@ -457,6 +493,7 @@ auto is_known_common_flag(std::string_view name) noexcept -> bool {
       "--st-text-lcd-filter",
       "--st-text-correct",
       "--st-text-skia-contrast",
+      "--st-text-post-gamma",
       "--st-text-fit-slant",
       "--st-text-min-stem",
       "--st-text-ink-compensation",
@@ -470,6 +507,8 @@ auto is_known_common_flag(std::string_view name) noexcept -> bool {
       "--st-shots",
       "--st-frames",
       "--st-ms",
+      "--st-bench",
+      "--bench",
       "--st-perf-frames",
       "--st-perf-report",
       "--st-log-file",

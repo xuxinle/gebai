@@ -498,7 +498,7 @@ describe("收尾验证提醒（改代码未跑测试的任务结束注入一次�
       rmSync(home, { recursive: true, force: true })
     }
     for (const [index, command] of [
-      "./build/debug/bin/gallery --headless --frames 3", // 运行产物非验证
+      "./build/debug/bin/gallery --st-headless --st-frames 3", // 运行产物非验证
       "git add -A && git commit -m 'latest fixes'", // git 提交（latest 含 test 字面不得误命中）
       "ls -la && cat build/log.txt",
       "curl -s http://localhost:3000/api/health",

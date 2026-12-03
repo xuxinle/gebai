@@ -19,6 +19,7 @@ summary: 界面的地基：文字层级、按钮变体、容器与分隔。选�
 | 详情面板的一行 | `KeyValueRow` | 两个 `Text` 靠 `flex_grow` 抢宽度 |
 | 展示快捷键 | `Kbd`（组合键序列） | 手写 `"Ctrl+S"` 字符串（按键帽样式不统一） |
 | 一个链接 | `Link`（可带外部跳转标记） | 蓝色 `Text`（不可点、无悬停） |
+| 一张图片 | `ImageView`（拉伸/等比/平铺 + 圆角裁切） | 自己画贴图（高 DPI 下模糊、裁切算错） |
 
 ## 组合套路
 
@@ -41,10 +42,11 @@ summary: 界面的地基：文字层级、按钮变体、容器与分隔。选�
 
 ## 本族清单
 
-`Text` · `Heading` · `Icon` · `Button` · `Card` · `Divider` · `KeyValueRow` · `DividerLabel` · `Kbd` · `Link`
+`Text` · `Heading` · `Icon` · `Button` · `Card` · `Divider` · `KeyValueRow` · `DividerLabel` · `Kbd` · `Link` · `ImageView`
 
 - `components/basic/Text.md` · `components/basic/Heading.md` · `components/basic/Icon.md` · `components/basic/Button.md` · `components/basic/Card.md`
 - `components/basic/Divider.md` · `components/basic/KeyValueRow.md` · `components/basic/DividerLabel.md` · `components/basic/Kbd.md` · `components/basic/Link.md`
+- `components/basic/ImageView.md`
 
 ## 更细
 

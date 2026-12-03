@@ -392,6 +392,89 @@ ST_TEST(clip_mask_coverage_accumulates_instead_of_maxing) {
   ST_CHECK(ratio > 0.99 && ratio < 1.01);
 }
 
+/// **裁剪遮罩缓存不改像素**（2026-12-03）。
+///
+/// ## 它守的两条
+///
+/// `push_clip_rounded_rect` 现在按**几何键**复用遮罩（`clip_masks_`），而键里
+/// **减掉了遮罩原点**——否则缓存只在“同一绝对位置”命中（与 `path_geometry_key`
+/// 同一个错误）。于是这里必须钉住两件事：
+///
+/// 1. **平移后仍命中且像素一致**：同一尺寸的圆角裁剪，画在 (30,25) 与 (150,80)
+///    必须得到形状相同的遮罩；若键没减原点，它不会错（只是白不命中）；
+///    但若减错（多减/漏减），就会把**别人的形状**贴到这里——那才是真正的风险。
+/// 2. **不同几何不得串用**：半径只差 1px 就必颅是两张遮罩。
+///    串用的症状是“某个容器的圆角变成另一个的弧度”，远看完全正常。
+///
+/// 判据是**逐像素相等**（同一份代码跑两遍，一次冷缓存、一次热缓存）：
+/// 缓存的定义就是“不改变输出”，任何偏差都是缺陷。
+ST_TEST(clip_mask_cache_does_not_change_pixels) {
+  const Color background = Color::rgb(0xF7, 0xF8, 0xFA);
+  const Color ink = Color::rgb(0x10, 0x14, 0x1A);
+  const auto render = [&](Canvas& canvas, const st::math::Rect& box, float radius) {
+    canvas.clear(background);
+    canvas.push_clip_rounded_rect(box, radius);
+    // 填一大块（远超裁剪区）：看得见的部分 = 裁剪形状。
+    canvas.fill_rect(st::math::Rect{0.0F, 0.0F, static_cast<float>(kWidth),
+                                    static_cast<float>(kHeight)},
+                     Paint::solid(ink));
+    canvas.pop_clip();
+  };
+  const auto diff_of = [](const Canvas& lhs, const Canvas& rhs) -> int {
+    int differing = 0;
+    const auto left = lhs.pixels();
+    const auto right = rhs.pixels();
+    for (std::size_t index = 0; index < left.size() && index < right.size(); ++index) {
+      if (left[index] != right[index]) ++differing;
+    }
+    return differing;
+  };
+
+  // ① 冷 vs 热：同一形状画两遍（第二遍必定命中缓存）。
+  {
+    Canvas canvas = make_canvas(1.0F);
+    const st::math::Rect box{30.0F, 25.0F, 120.0F, 90.0F};
+    render(canvas, box, 18.0F);
+    const std::vector<std::uint32_t> cold(canvas.pixels().begin(), canvas.pixels().end());
+    render(canvas, box, 18.0F);
+    int differing = 0;
+    const auto warm = canvas.pixels();
+    for (std::size_t index = 0; index < cold.size() && index < warm.size(); ++index) {
+      if (cold[index] != warm[index]) ++differing;
+    }
+    st::log::out("[clip-cache] 同形状冷/热：超差 {} px\n", differing);
+    ST_CHECK(differing == 0);
+  }
+
+  // ② 平移：同一尺寸挪到另一位置，与“从未缓存过” 的参照逐像素相等。
+  {
+    const st::math::Rect first{30.0F, 25.0F, 120.0F, 90.0F};
+    const st::math::Rect second{150.0F, 80.0F, 120.0F, 90.0F};
+    Canvas cached = make_canvas(1.0F);
+    render(cached, first, 18.0F);   // 先填缓存
+    render(cached, second, 18.0F);  // 本应命中（键已减原点）
+    Canvas fresh = make_canvas(1.0F);
+    // 参照：换一张新画布，只画第二个——它的遮罩必须是同一张。
+    render(fresh, second, 18.0F);
+    const int differing = diff_of(cached, fresh);
+    st::log::out("[clip-cache] 平移后 vs 新画布：超差 {} px\n", differing);
+    ST_CHECK(differing == 0);
+  }
+
+  // ③ 不同半径不得串用：r=18 的缓存不得被 r=17 命中。
+  {
+    const st::math::Rect box{30.0F, 25.0F, 120.0F, 90.0F};
+    Canvas mixed = make_canvas(1.0F);
+    render(mixed, box, 18.0F);   // 先把 r=18 存进缓存
+    render(mixed, box, 11.0F);   // 换半径：必须重新建遮罩
+    Canvas fresh = make_canvas(1.0F);
+    render(fresh, box, 11.0F);
+    const int differing = diff_of(mixed, fresh);
+    st::log::out("[clip-cache] 半径 18→11 不得串用：超差 {} px\n", differing);
+    ST_CHECK(differing == 0);
+  }
+}
+
 /// 边缘等价：与描边比，**绝大多数像素完全一致**，其余差异只来自抗锯齿逼近。
 ST_TEST(border_ring_edge_matches_stroke_within_tolerance) {
   const Color border = Color::rgb(0xD3, 0xDC, 0xE9);

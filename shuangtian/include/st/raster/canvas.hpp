@@ -399,6 +399,20 @@ class Canvas final : public Surface {
   float inverse_scale_{1.0f};
   std::vector<std::uint32_t> pixels_{};
   std::vector<ClipFrame> clip_stack_{};
+  /// **圆角/路径裁剪的遮罩缓存**（键 → 遮罩）。
+  ///
+  /// ## 为何要它（2026-12-03 实测驱动）
+  ///
+  /// `push_clip_rounded_rect` 原本每次调用都 `make_shared<Mask>` + 完整光栅化一遍。
+  /// 而界面里的圆角裁剪是**每帧重复且几何完全不变**的（滚动容器、卡片、输入框
+  /// 就那几种尺寸），与阴影遮罩完全同构——实测（gbcode，`ST_PAINT_PROFILE=1` 的
+  /// 原语层分解）：**8 次调用计 8.3 ms**（每次 ~1.04 ms，是那一帧里最贵的一项，
+  /// 比全部文字绘制 14.5 ms / 138 次还集中）。
+  ///
+  /// 键取**遮罩自身的尺寸 + 局部路径**（不是绝对坐标）：遮罩内容只取决于
+  /// “形状相对左上角怎么长”，与它画在哪里无关——所以同一个圆角容器平移后
+  /// 仍然命中同一张遮罩（同 `shadow_mask` 的键口径）。
+  std::vector<std::pair<std::uint64_t, std::shared_ptr<const Mask>>> clip_masks_{};
   /// 阴影遮罩缓存（键 → 遮罩）。上限 `kShadowMaskCacheLimit`，超限丢弃最早的一项。
   std::vector<std::pair<std::uint64_t, std::shared_ptr<const Mask>>> shadow_masks_{};
   /// 两层合一阴影贴图缓存（键 → 贴图）。上限同 `shadow_mask`，超限丢弃最早一项。

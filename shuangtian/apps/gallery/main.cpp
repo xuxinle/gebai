@@ -2,7 +2,7 @@
 ///
 /// 用法：
 ///   gallery --st-headless [--st-frames 3] [--st-scale 2.0] [--st-control-port 0] [--st-control-file path]
-///           [--st-theme dark] [--st-shots DIR] [--bench N]
+///           [--st-theme dark] [--st-shots DIR] [--st-bench N]
 /// 无头模式下不创建窗口，控制通道（TCP）承担全部交互：tree / find / get / set / invoke /
 /// input.* / capture / visual / wait / metrics —— 智能体可据此开发与验证界面。
 ///
@@ -184,18 +184,27 @@ struct Options {
   /// “跑多久后退出”的语义由框架定义（`max_frames` / `max_ms`），拆成同名字段
   /// 就成了第二份口径。应用只读它，不重新解释。
   st::app::CommonOptions common{};
-  /// 渲染基准帧数（`--bench N`）：每帧**强制全量重绘**并报告分阶段分位耗时。
-  std::uint32_t bench{0};
   /// 请求系统标题栏/边框（默认关：窗框一律自绘，见 `CONVENTIONS.md` §10 第 7 条）。
   bool decorations{false};
 };
 
+/// 渲染基准帧数：已统一到框架开关 `--st-bench`（见 `AppOptions::bench_frames`）。
+///
+/// 为何还要这个薄薄的一层：gallery 的基准**输出**是它特有的（分阶段分位 + 绘制原语
+/// 分解），而框架那个开关只负责“每帧强制整帧重绘”（所有应用都有）。两者共用一个
+/// **来源**（`AppOptions::bench_frames`）、不同的输出。
+[[nodiscard]] auto gallery_bench_frames(const st::app::AppOptions& app) -> std::uint32_t {
+  return app.bench_frames;
+}
+
 /// 本应用特有参数表（框架通用开关**不在这里**，别重复声明）。
+///
+/// ⚠ `--st-bench`（渲染基准帧数）现在由**框架**提供（`AppOptions::bench_frames`），
+/// 不在这里重复声明。旧版这是 gallery 自己的 `--bench`，而那个名字只在本应用认识，
+/// 其余应用被 `st perf` 传进来时一律以「未知参数」退出——于是只有 gallery 能被量。
+/// 框架开关一律带 `st-` 前缀：不带前缀的名字归应用（如 `--workspace`）。
 [[nodiscard]] auto gallery_options() -> std::vector<st::app::AppOption> {
   return {
-      {.name = "--bench",
-       .value_count = 1,
-       .help = "渲染基准：跑 N 帧强制定量重绘并报告分阶段耗时"},
       {.name = "--decorations",
        .value_count = 0,
        .help = "使用系统标题栏/边框（默认自绘）"},
@@ -237,15 +246,6 @@ struct Options {
   Options options;
   options.common = common;
   options.decorations = values.has("--decorations");
-  if (const std::string bench = values.get("--bench"); !bench.empty()) {
-    auto number = st::parse_i64(bench);
-    if (!number.has_value() || *number < 0) {
-      return st::unexpected(st::ErrorCode::Invalid,
-                            std::format("--bench 的取值不是非负整数: {}", bench));
-    }
-    options.bench = static_cast<std::uint32_t>(*number);
-  }
-
   // 框架的解析结果**原样**成为启动参数：不再往下一层抄一遍。
   st::app::AppOptions app = common.app;
   app.title = "霜天 · 组件画廊";
@@ -624,11 +624,11 @@ void emit_perf_report(st::app::Application& app, const Options& options) {
                      sites[rank].ms, sites[rank].calls, sites[rank].site);
       }
     }
-    // **样本量自述**：`--bench 150` 的 150 帧是可信的；`--bench 3` 的 3 帧只能看趋势。
-    // 数字后面不跟样本量就是“裸数字”（本仓反复踩的坑）。
-    if (frames < 30) {
-      st::log::out("  ⚠ 只有 {} 帧样本（分位需 ≥30 帧才有意义）——请用 --bench 150 重跑\n",
-                   frames);
+    // **样本量自述**：`--st-bench 150` 的 150 帧是可信的；`--st-bench 3` 的 3 帧只能看趋势。
+// 数字后面不跟样本量就是“裸数字”（本仓反复踩的坑）。
+  if (frames < 30) {
+    st::log::out("  ⚠ 只有 {} 帧样本（分位需 ≥30 帧才有意义）——请用 --st-bench 150 重跑\n",
+                 frames);
     }
   }
   return 0;
@@ -1086,12 +1086,16 @@ auto run_app(int argc, char** argv) -> int {
   app.root().mark_dirty_all();
   app.render_frame();
 
-  if (options.bench > 0) {
-    const int bench_code = run_render_bench(app, options.bench);
+  // 渲染基准：帧数来自框架开关 `--st-bench`（`AppOptions::bench_frames`），
+  // 而**每帧强制整帧重绘**已由 `Application::tick()` 统一负责（所有应用都有）。
+  // 这里只剩 gallery 特有的那部分：把分阶段分位与绘制原语分解**打到终端**。
+  if (const std::uint32_t bench_frames = gallery_bench_frames(options.common.app);
+      bench_frames > 0) {
+    const int bench_code = run_render_bench(app, bench_frames);
     // **跑完不退出**：`st perf` 要靠控制通道来取报告。bench 只是一段“强制定量采样”
     // 的前置动作，取完报告由外部发 `shutdown`（与 `--st-frames` 那条退路不同）。
     // 若没人来取，进程会一直空转——所以只在开了剖析时才留着
-    // （`--bench` 单独用是命令行看数字的老用法，那时应当跑完就退）。
+    // （`--st-bench` 单独用是命令行看数字的老用法，那时应当跑完就退）。
     if (options.common.app.profile_frames > 0) {
       while (!app.quit_requested()) {
         app.tick();

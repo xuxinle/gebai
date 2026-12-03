@@ -328,7 +328,7 @@
 
 ```sh
 # ① 先验字段（不渲染，秒级）
-caiyun --headless --preview-model <json> --out 预览.png
+caiyun --st-headless --preview-model <json> --out 预览.png
 
 # ② 改完素材必跑自检（能查出尺寸/嵌套/字段错）
 st_api --check <json>

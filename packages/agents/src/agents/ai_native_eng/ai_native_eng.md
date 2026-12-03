@@ -37,7 +37,7 @@
 
 ```
 ① 构建        st build <target>                    # 框架与工具链自举，离线可构建
-② 无头启动    st run --headless → 控制通道(TCP)     # 无需 X11/桌面；握手成功才算就绪
+② 无头启动    st run <target> -- --st-headless → 控制通道(TCP)   # 无需 X11/桌面；握手成功才算就绪
 ③ 看结构      tree / find / get                    # 组件树 + 选择器（语义层）
 ④ 看画面      capture（PNG）                       # 无头下唯一的"看见"通道
 ⑤ 操作        set / invoke / click / type / key    # 数据面（推荐）与真实输入（验证路径）

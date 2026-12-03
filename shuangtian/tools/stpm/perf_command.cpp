@@ -295,13 +295,17 @@ auto command_perf(const PerfRequest& request) -> int {
       request.out.empty() ? st::fs::join(root, std::format("tmp/perf-{}.json", target)) : request.out;
   std::vector<std::string> app_args{"--st-headless", "--st-control-port", "0", "--st-control-file",
                                     control_file, "--st-perf-frames", std::to_string(frames)};
-  // **默认用 `--bench`**（每帧强制全量重绘）：不传的话，静止界面从第二帧起
+  // **默认用 `--st-bench`**（每帧强制全量重绘）：不传的话，静止界面从第二帧起
   // 就不脏、`paint_frame` 走空帧早退——实测只会拿到 3 个稳态样本，
   // 而报告会诚实地说“样本不足”（那份报告没用）。
-  // 要量**真实交互**（含局部重绘）时传 `--bench 0` 显式关掉。
+  // 要量**真实交互**（含局部重绘）时传 `--st-bench 0` 显式关掉。
+  //
+  // ⚠ 名字带 `st-` 前缀：框架开关一律带前缀（不带前缀的 `--workspace` 之类归应用）。
+  // 这里曾传裸 `--bench`，而它只有 gallery 自己实现过——其它应用一律以
+  // 「未知参数: --bench」退出，于是**只有 gallery 能被 `st perf` 量**。
   const std::uint32_t effective_bench = request.bench_given ? bench : frames;
   if (effective_bench > 0) {
-    app_args.push_back("--bench");
+    app_args.push_back("--st-bench");
     app_args.push_back(std::to_string(effective_bench));
   }
   st::process::StreamHandle child;

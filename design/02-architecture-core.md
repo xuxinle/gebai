@@ -1964,7 +1964,7 @@ exe 探测不数相对级数（数错一次就静默失败）：`XIANGQI_BIN` �
 ##### 册府：TS 直接控制霜天应用（无头形态）
 
 册府（知识库）不再做独立客卿边车（`keqing/cpp/cefu` 已移除）——TS 子代理直接控制霜天册府
-应用的无头形态：`cefu.exe --headless --control-port 0 --control-file <ctl>` 起进程，读 ctl 拿
+应用的无头形态：`cefu.exe --st-headless --st-control-port 0 --st-control-file <ctl>` 起进程，读 ctl 拿
 port+token，经**长度前缀 JSON-RPC**（4 字节大端长度 + `{id,method,params}`）`hello` 握手后，
 用 `script {code:"app.cefu.<fn>(...)"}` 调桥函数。**一份 C++ 代码两个形态**（有头给人看、
 无头给歌白用），数据同一个 SQLite 库（`{GEBAI_HOME}/data/cefu/cefu.db`），不会再有

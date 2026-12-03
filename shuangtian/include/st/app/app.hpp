@@ -203,9 +203,21 @@ struct AppOptions {
   /// 截图里的文字与实际运行看到的是同一种合成方式，开发闭环的视觉判断才成立。
   /// 需要可逐像素断言的灰度基准（跨版本回归对比等）时显式传 `--st-text-lcd=off`。
   std::string text_lcd{"auto"};
-/// **Skia 管线的对比度系数**（`--st-text-skia-contrast`）：`auto` / `[0,1]` 数值。
-/// 对应 Skia 的 `SK_GAMMA_CONTRAST`（默认 0.5）。
-std::string text_skia_contrast{"auto"};
+  /// **Skia 管线的对比度系数**（`--st-text-skia-contrast`）：`auto` / `[0,1]` 数值。
+  /// 对应 Skia 的 `SK_GAMMA_CONTRAST`（默认 0.5）。
+  ///
+  /// ⚠ 它**只作用于亮底**（暗底 `linDst` 衰减到零）。`auto` = 按主题分档：
+  /// 亮色 `0.95` / 暗色 `0.5`。实测亮色 0.5→0.95：墨量 +10.1%、实心占比 +45%，
+  /// 暗色不动（+0.1%）。ideas 见 `src/app/app.cpp` 的 `apply_theme_text_params`。
+  std::string text_skia_contrast{"auto"};
+  /// **LUT 之后的覆盖率 gamma**（`--st-text-post-gamma`）：`auto` / 数值（`[1,3]`）。
+  ///
+  /// 对覆盖率做 `c^g`：`1.0` = 完全等价于 Skia（默认、零开销），`>1` 使中间调变浅。
+  /// 存在的唯一理由：暗底上 Skia 的两个旋钮都失效（对比度被 `linDst≈0.004` 归零、
+  /// gamma<1 直接砍 37%），而“轻微打薄”需要一个平滑的中间档。
+  /// `auto` = 按主题分档：亮色 `1.0`、暗色 `1.4`（墨量 −16%）。
+  /// 这是 **Skia 没有的一道工序**，所以默认亮色必须是 1.0。
+  std::string text_post_gamma{"auto"};
   /// **彩色 emoji（COLR 分层）**（`--st-text-color-emoji`）：`auto`（= 开）/ `on` / `off`。
   std::string text_color_emoji{"auto"};
   /// **界面字号缩放**：`auto` / 数值字面量（见 `resolve_ui_font_scale`）。
@@ -321,6 +333,28 @@ std::string text_skia_contrast{"auto"};
   std::uint32_t max_frames{0};        ///< >0 时跑满即退出（无头冒烟/CI 用）
   bool exit_on_ready{false};          ///< 首帧后立即退出（自检用）
   double frame_budget_ms{16.0};       ///< 帧间隔目标
+
+  /// **渲染基准帧数**（>0 = 跑这么多帧、且每帧强制整帧重绘；0 = 正常交互）。
+  ///
+  /// ## 为何在框架而不在应用（2026-12-03）
+  ///
+  /// `st perf` 默认给应用传 `--bench N`——不传的话静止界面从第二帧起就不脏，
+  /// `paint_frame` 走空帧早退，**拿不到稳态样本**（实测只有 3 个，报告会诚实地说
+  /// “样本不足”，那份报告没用）。
+  ///
+  /// 但这个开关一直只有 gallery 自己实现，其它应用一律以
+  /// `未知参数: --bench` 退出——于是「**只有 gallery 能被 `st perf` 量**」。
+  /// 实测（gbcode）：走 `--bench 0` 才能跑，而那时量到的是空帧（p50 **0.02ms**），
+  /// 与真实每帧 38ms 差三个数量级。同理还踩到过：`shuangtian_run` 与 `st perf`
+  /// 用的 `--headless`（而非 `--st-headless`）也不被应用识别。
+  ///
+  /// 收进框架的理由与 `profile_frames` 完全相同：它是**测量口径**，不是产品行为；
+  /// 每个应用各自接一次的结果就是“只有一个应用能被量”。
+  ///
+  /// 语义：主循环里每帧先 `root().mark_dirty_all()` 再 `tick()`（与 gallery 的
+  /// `run_render_bench` 同一手法），跑满帧数后**不自己退出**——`st perf` 要靠控制
+  /// 通道取报告，取完由它发 `shutdown`（开剖析时如此；没开剖析则跑完即退）。
+  std::uint32_t bench_frames{0};
 
   /// **帧剖析采样帧数**（0 = 不剖析）。>0 时创建一个 `perf::FrameProfiler`，
   /// 逐帧记录阶段/元素，并可通过 `Application::perf_report()` 取回诊断报告。

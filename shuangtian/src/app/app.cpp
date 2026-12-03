@@ -175,6 +175,51 @@ auto resolve_text_lcd(std::string_view mode) -> bool {
   return mode == st::ui::ThemeMode::Dark;
 }
 
+/// 亮底主题的对比度档位（`SK_GAMMA_CONTRAST`）。
+///
+/// 为何不是 Skia 的 0.5：亮底黑字有 **irradiation illusion**（亮背景使相邻暗笔画
+/// 看起来更细），而实测亮色的物理墨量本来就**多于**暗色（暗/亮 = 0.94），所以问题
+/// 不在“印得不够实”而在“看着不够实”。抬对比度是唯一只动亮底、且能平滑调节
+/// 中间调的手段。
+///
+/// 为何是 **0.95**（用户逐档目视选定，2026-12-03）：这是本参数的实际天花板——
+/// 取值被夹在 `[0,1]`，且曲线斜率在末端递减，再往上推收益极小。逐档实测
+/// （`gbcode` 纯文本页，亮色 #141418 / #F4F5F9，1x DPI）：
+///
+/// | 档位 | 总墨量 | 实心占比 | 虚边占比 |
+/// |---|---|---|---|
+/// | 0.50（Skia 原值） | 11091 | .177 | .485 |
+/// | 0.70 | 11588（+4.5%） | .207（+17%） | .466 |
+/// | 0.85 | 11971（+7.9%） | .236（+33%） | .448 |
+/// | **0.95（选用）** | **12210（+10.1%）** | **.257（+45%）** | **.438** |
+///
+/// 安全性（中文密集小字是最脆弱的一组，“阴影图空间压缩” 12~14px）：
+/// 从 0.50 到 0.95，这三行的**虚边占比单调下降** .473 → .414、实心单调上升
+/// .160 → .261、墨量 +10.8%——三个量同向，说明是“正常把中间调往上推”，
+/// 没有出现“边缘被抽空 + 局部爆黑”那种糊法。
+///
+/// 它是**产品取向**而非 Skia 默认值，所以抽成常量：测试要能引用同一个数。
+inline constexpr float kLightContrast = 0.95f;
+
+/// 暗底主题的 LUT 后置覆盖率 gamma（`c^g`，`1.0` = 完全等价于 Skia）。
+///
+/// 暗底上 Skia 的两个旋钮都失效（对比度被 `linDst ≈ 0.004` 归零；gamma 一降到 1
+/// 以下就撞进 sRGB 线性分支，暗底墨量直接 −37%），所以“轻微打薄”只能用这道
+/// 后置曲线。实测（暗底 #F2F2F5 / #0B0B0E，墨量积分）：
+///
+/// | 后置 g | 墨量 | vs Skia 原样 | 实心门槛 |
+/// |---|---|---|---|
+/// | 1.0 | 0.6900 | ±0 | 0.695 |
+/// | 1.2 | 0.6501 | −5.8% | 0.738 |
+/// | **1.4（选用）** | **0.5984** | **−13.3%** | **0.781** |
+/// | 1.6 | 0.5543 | −19.7% | 0.812 |
+///
+/// 为何是 **1.4**（用户逐档目视选定，2026-12-03）：`gbcode` 纯文本页实测，
+/// 墨量 10322 → 8657（−16.1%）、实心占比 .153 → .126（−17.3%）、
+/// 虚边占比 .532 → .587。比 1.2 更能压掉“暗底亮字刺眼”，但尚未进入
+/// “笔画变虚”那个区间（1.6 起实心门槛已到 0.812，边缘像素大量掉出实心）。
+inline constexpr float kDarkPostGamma = 1.4f;
+
 /// 解析一个可选浮点覆盖项（`auto` / 空 = 不覆盖）。
 ///
 /// 与 `resolve_text_gamma` 同一个容错口径：**整串严格**（`1.4abc` 不算 1.4）。
@@ -191,16 +236,43 @@ auto optional_float(std::string_view value) -> std::optional<float> {
 }
 /// 把**与主题相关**的文字参数写进渲染器。
 ///
-/// Skia 管线只有一项按主题可调：对比度（`SK_GAMMA_CONTRAST`）。
+/// Skia 管线按主题分档的文字参数：对比度 + LUT 后置覆盖率 gamma。
+///
 /// 主题可在**运行期**切换（控制通道 `theme`），所以必须能重施——否则会出现
 /// "切到亮色还用着暗色的档位"：界面变了，只有文字渲染没变，比不接分档更难发现。
 ///
-/// **优先级：命令行选项 > 环境变量 > Skia 默认**。命令行必须压过环境变量
+/// **优先级：命令行选项 > 环境变量 > 主题默认档**。命令行必须压过环境变量
 /// （否则同一台机器上残存的 `ST_TEXT_*` 会静默盖掉命令行，调试时最难查）。
+///
+/// ## 为何两个旋钮要分主题（且只能用不同旋钮）
+///
+/// 用户报「亮色主题字体太瘦、暗色反过来太冲」。实测先把现象翻成量
+/// （`gbcode` 纯文本页、亮/暗同内容同布局、1x DPI、墨量 = 感知覆盖率之和）：
+///
+/// | | 有墨 px | 总墨量 | 实心占比(>0.85) |
+/// |---|---|---|---|
+/// | 亮色（旧默认） | 21836 | 11091 | 0.177 |
+/// | 暗色（旧默认） | 21582 | 10322 | 0.153 |
+///
+/// 即**亮色的物理墨量本来就比暗色多 7%**（暗/亮 = 0.94），所以那不是
+/// “渲染偏瘦”，而是亮底黑字的 **irradiation illusion**（亮底使相邻暗笔画
+/// 看起来更细）。对它的正确应对是“把中间调再推高一点”，而且**只动亮色**。
+///
+/// 两个旋钮的作用面恰好互补（实测，墨量积分）：
+///
+/// | 旋钮 | 亮底 #141418/#F4F5F9 | 暗底 #F2F2F5/#0B0B0E |
+/// |---|---|---|
+/// | 对比度 0.5 → 0.9 | 0.558 → 0.626（+12%） | 0.514 → 0.514（**无效**）|
+/// | 后置 gamma 1.0 → 1.2 | — | 0.690 → 0.650（**−5.8%**）|
+///
+/// 对比度在暗底失效的原因是硬语义：`adjustedContrast = contrast · linDst`，
+/// 而暗底白字的 `linDst = to_luma(1 − 0.949) = 0.004`——乘上去就没了（实测
+/// 连 `contrast = −100` 也不改一个字节）。所以暗底“打薄”只能用后置 gamma。
 void apply_theme_text_params(st::text::TextRenderer& renderer, st::ui::ThemeMode mode,
                              const st::app::AppOptions& options) {
-  (void)mode;   // Skia 的对比度与主题无关（方向性由 LUT 自身按文字色处理）
-  float contrast = st::text::skia::kDefaultContrast;
+  const bool dark = mode == st::ui::ThemeMode::Dark;
+  // —— 对比度 ——（只影响亮底；暗底保持 Skia 默认值）
+  float contrast = dark ? st::text::skia::kDefaultContrast : kLightContrast;
   if (const auto value = fs::read_env("ST_TEXT_SKIA_CONTRAST");
       value.has_value() && !value->empty()) {
     if (const auto parsed = optional_float(*value); parsed.has_value()) contrast = *parsed;
@@ -209,6 +281,17 @@ void apply_theme_text_params(st::text::TextRenderer& renderer, st::ui::ThemeMode
     contrast = *parsed;
   }
   renderer.set_coverage_contrast(contrast);
+
+  // —— LUT 后置 gamma ——（只影响暗底；亮底保持 1.0 即 Skia 等价）
+  float post_gamma = dark ? kDarkPostGamma : 1.0f;
+  if (const auto value = fs::read_env("ST_TEXT_POST_GAMMA");
+      value.has_value() && !value->empty()) {
+    if (const auto parsed = optional_float(*value); parsed.has_value()) post_gamma = *parsed;
+  }
+  if (const auto parsed = optional_float(options.text_post_gamma); parsed.has_value()) {
+    post_gamma = *parsed;
+  }
+  renderer.set_coverage_post_gamma(post_gamma);
 }
 
 auto resolve_ui_font_scale(std::string_view mode) -> float {
@@ -1067,7 +1150,45 @@ auto Application::perf_report() const -> std::optional<perf::Report> {
   context.device_scale = snapshot.device_scale;
   context.width = static_cast<int>(root_.viewport().width);
   context.height = static_cast<int>(root_.viewport().height);
-  return impl_->frame_profiler->report(context);
+  std::optional<perf::Report> report = impl_->frame_profiler->report(context);
+  // **把绘制原语分解接进报告**（`ST_PAINT_PROFILE=1` 时才挂剖析器）。
+  //
+  // 为何要接：元素级热点能告诉你「哪个元素贵」，但不能告诉你「它贵在哪个原语」。
+  // 实测（gbcode）：`editor` 每帧自持 38ms，而在元素这一层看不出到底是
+  // 文字、填充还是裁剪——降一层就能直接读到 `text 0.7ms / fill_rect 31ms`。
+  // 在那之前只能改一份源码、重编、重启再看，一轮 20~30 秒。
+  if (report.has_value() && impl_->profiling) {
+    Json primitives = Json::array();
+    const raster::PaintProfiler& profiler = impl_->profiler;
+    for (std::size_t index = 0; index < static_cast<std::size_t>(raster::PaintOp::Count); ++index) {
+      const auto op = static_cast<raster::PaintOp>(index);
+      const raster::PaintOpStat& stat = profiler.op(op);
+      if (stat.calls == 0) continue;
+      Json item = Json::object();
+      item["op"] = std::string(raster::paint_op_name(op));
+      item["calls"] = static_cast<std::int64_t>(stat.calls);
+      item["ms"] = stat.ms;
+      item["pixels"] = static_cast<std::int64_t>(stat.pixels);
+      item["us_per_call"] =
+          stat.calls == 0 ? 0.0 : stat.ms * 1000.0 / static_cast<double>(stat.calls);
+      // 最贵的调用点：原语名不指向任何可改的行，`file:line` 才指向。
+      std::vector<raster::PaintSiteStat> sites = stat.sites;
+      std::ranges::sort(sites, [](const auto& lhs, const auto& rhs) { return lhs.ms > rhs.ms; });
+      Json site_list = Json::array();
+      for (std::size_t rank = 0; rank < std::min<std::size_t>(3, sites.size()); ++rank) {
+        Json site = Json::object();
+        site["at"] = sites[rank].site;
+        site["calls"] = static_cast<std::int64_t>(sites[rank].calls);
+        site["ms"] = sites[rank].ms;
+        site_list.push_back(std::move(site));
+      }
+      item["hot_sites"] = std::move(site_list);
+      primitives.push_back(std::move(item));
+    }
+    report->sections_json = std::string("{\"primitives\":") + json_dump(primitives, false) +
+                            "," + report->sections_json.substr(1);
+  }
+  return report;
 }
 
 auto Application::perf_frames_csv() const -> std::string {
@@ -2886,6 +3007,22 @@ void Application::tick() {
   // UI 回调落地（`Tasks::post_ui` 的积压）：放在 render 之前——回调写 `State`
   // 标脏后**本帧**重组/绘制即生效（放 render 后则永远慢一帧，与泵的时序教训同源）。
   (void)impl_->tasks.pump();
+  // **渲染基准帧**：每帧强制整帧重绘（`AppOptions::bench_frames`）。
+  //
+  // ## 为何在 `tick()` 里而不是主循环里
+  //
+  // 自带主循环的应用（gbcode / caiyun 等一堆）并不走 `Application::run_loop()`——
+  // 它们自己 `while (...)` 里调 `app.tick()`。把这件事写在 `run_loop` 里，
+  // 等于又把“只有一部分应用能被 `st perf` 量”那个缺口造了一遍（正是上一版
+  // `--bench` 只有 gallery 实现的重演）。`tick()` 是**所有**应用的共同咽喉。
+  //
+  // 为何必须强制：静止界面从第二帧起就不脏，`paint_frame` 走空帧早退，
+  // 剖析器拿到的是 0.02ms 的“空帧”而不是真实绘制成本（实测 gbcode 真机是 38ms，
+  // 差三个数量级）。手法与 gallery 的 `run_render_bench` 相同。
+  if (options_.bench_frames > 0) {
+    root_.mark_dirty_all();
+    impl_->repaint = true;
+  }
   if (impl_->repaint || root_.dirty()) render_frame();
   // 脚本定时器：按帧推进，不额外起线程（ST_NO_SCRIPT 下恒空，编译期消除）
 #ifndef ST_NO_SCRIPT

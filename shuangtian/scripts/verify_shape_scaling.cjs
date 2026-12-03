@@ -56,7 +56,7 @@ const rows = [];
 for (const [w, h] of sizes) {
   const mp4 = path.join(TMP, `out_${w}x${h}.mp4`);
   try {
-    execFileSync(EXE, ["--headless", "--script", path.join(TMP, "scale.json"),
+    execFileSync(EXE, ["--st-headless", "--script", path.join(TMP, "scale.json"),
                        "--render", mp4, "--render-size", `${w}x${h}`,
                        "--render-frames", "10"], { stdio: "ignore", timeout: 120000 });
   } catch (e) {

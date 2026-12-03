@@ -430,7 +430,7 @@
       ],
       "//note": "建木（三维建模与演示工作台）：监听 scenes/*.js 与 *.py 并热重载——.js 走 three.js 表达层、.py 走 bpy（Blender 建模 API），两者产出同一个 ThreeScene；支持旋转/缩放/平移/悬浮/点选。脚本是运行期读的（不 embed）——用户写的就是它已经会写的东西。",
       "//slow": "它是常驻应用（有主循环），不适合当单元测试跑；验证靠 tools/jianmu_e2e.py 与 tests/ui_three_view_test.cpp",
-      "//system": "GUI 子系统（Subsystem=2）：建木是桌面工作窗口，双击不弹控制台。\n带参数从 cmd 跑（--headless / --scene 等 e2e 依赖它）时输出不会丢：入口的\n`startup_configure_console` 会把 stdout 接回父控制台（见 core/entry.cpp）。",
+      "//system": "GUI 子系统（Subsystem=2）：建木是桌面工作窗口，双击不弹控制台。\n带参数从 cmd 跑（--st-headless / --scene 等 e2e 依赖它）时输出不会丢：入口的\n`startup_configure_console` 会把 stdout 接回父控制台（见 core/entry.cpp）。",
       "system": "gui",
       "//icon": "exe 文件图标（资源管理器/快捷方式/任务栏看到的 RT_GROUP_ICON）。\n源图 apps/jianmu/assets/jianmu-icon.png 由 tools/make_icons.py 画、tools/make_ico.py 打包。",
       "icon": "apps/jianmu/assets/jianmu.ico",
@@ -542,7 +542,7 @@
         "apps/gebai_desktop/*.cpp"
       ],
       "//note": "歌白桌面端：霜天原生宿主（自绘窗口 + 整窗 WebView2）+ 内嵌的 gebai 服务端侧车。\n它取代原先的 Rust tao/wry 启动器（packages/desktop/launcher）：同样的能力——物化侧车、解析监听端口、导航页面、关窗回收——只是宿主换成框架自己的（跨平台同一套代码、无 Rust 工具链依赖）。",
-      "//system": "GUI 子系统：桌面端双击不弹控制台。带 --headless 从终端跑时，入口的 `startup_configure_console` 会把 stdout 接回父控制台（e2e 靠它读日志）。",
+      "//system": "GUI 子系统：桌面端双击不弹控制台。带 --st-headless 从终端跑时，入口的 `startup_configure_console` 会把 stdout 接回父控制台（e2e 靠它读日志）。",
       "system": "gui",
       "//icon": "exe 文件图标：与 gebai.exe / Web UI favicon 同一记号（源图 packages/web/public/favicon.svg，由 packages/desktop/scripts/gen-icon.ts 渲染成 packages/desktop/icons/icon.ico 后拷入库）。",
       "icon": "apps/gebai_desktop/assets/gebai.ico",
@@ -559,7 +559,7 @@
       "exclude_sources": [
         "src/pkg/*"
       ],
-      "//system": "GUI 子系统：小白是桌面 AI 对话窗口，双击不弹控制台（--headless 时入口接回 stdout）。",
+      "//system": "GUI 子系统：小白是桌面 AI 对话窗口，双击不弹控制台（--st-headless 时入口接回 stdout）。",
       "system": "gui",
       "//defines": "构建期预置的连接参数（条件编译，见 main.cpp 的 XIAOBAI_HAS_PRESET_*）。三者各自独立，给哪个预置哪个：XIAOBAI_BASE_URL（兼容端点到 /v1）、XIAOBAI_MODEL（模型名，预置后设置面板不展示该字段）、XIAOBAI_API_KEY（Bearer 令牌）。**默认不在这里预置**——部署参数不提交进仓库，改用 `st build xiaobai --define 'XIAOBAI_MODEL=\\\"…\\\"'`（可重复，只作用于本次构建，同名覆盖本清单）。本应用**不写任何配置文件**：配置只存在于内存里，关窗即忘；没预置的值由用户在设置面板里现填（面板会自动回显已预置/已填的值）。",
       "//icon": "exe 文件图标（资源管理器/任务栏/快捷方式看到的 RT_GROUP_ICON）。源图由 tools/make_icons.py 画（火箭），再由 tools/make_ico.py 转多尺寸——两件必须同源，否则窗口图标与桌面图标会是两个标。",
@@ -578,7 +578,7 @@
         "src/pkg/*"
       ],
       "//note": "织网：弯曲标量图的动态神经网络实验室。**不用张量**（节点=标量、多进多出靠边上的弯曲曲线），**允许有环**（展开步数=记忆长度）。学习不走梯度：learners.hpp 把全部可调量摊平成向量做黑箱搜索（进化/退火/随机），梯度下降保留作对照（--learner 缺省即梯度）。",
-      "//system": "GUI 子系统（三维自绘网络图，双击不弹控制台）；--headless 时入口接回 stdout。",
+      "//system": "GUI 子系统（三维自绘网络图，双击不弹控制台）；--st-headless 时入口接回 stdout。",
       "//icon": "exe 文件图标。源图由 tools/make_icons.py 画（弯曲连线 + 节点），再由 tools/make_ico.py 转多尺寸——两件必须同源。",
       "icon": "apps/netlab/assets/netlab.ico",
       "embed": [
@@ -595,7 +595,7 @@
         "src/pkg/*"
       ],
       "//note": "霜天桌面：替代原生桌面的全屏置底启动器（壁纸 + 真实应用图标网格 + 液态玻璃任务栏），同时也是液态玻璃特性的验收载体。**不内嵌子窗口**：点图标只是 spawn 起真实 exe，应用窗口自然浮在桌面之上。窗口形态（铺满显示器/置底/隐藏系统任务栏）由 shell 层的 fill_monitor / stay_at_bottom / set_system_taskbar_visible 提供，`--windowed` 可切回普通窗口。应用清单读 exe 同目录的 desktop.json。玻璃 = Style::backdrop_blur + backdrop_refraction + backdrop_dispersion（GPU 生效，软件/无头降级实色底）。",
-      "//system": "GUI 子系统（桌面环境，双击不弹控制台）；--headless 时入口 startup_configure_console 接回 stdout，无头冒烟靠它读日志。",
+      "//system": "GUI 子系统（桌面环境，双击不弹控制台）；--st-headless 时入口 startup_configure_console 接回 stdout，无头冒烟靠它读日志。",
       "//icon": "exe 文件图标（标题栏/任务栏/资源管理器）。由 tools/st_desktop_icon_gen.py 按 splash.cpp 的品牌几何绘制，与内嵌的 st_desktop-icon.png **同一份像素**的不同尺寸档——否则窗口图标与桌面图标会是两个标。",
       "icon": "apps/st_desktop/assets/st_desktop.ico",
       "//embed": "**全套应用图标**：各应用自己那份 `<app>-icon.png`（就是它们的窗口/任务栏图标），覆盖 `group all` 的八个应用 + 桌面自己——桌面图标必须与任务栏一致，不自己另画一套。桌面那份由 `tools/st_desktop_icon_gen.py` 按 `src/app/splash.cpp` 的品牌几何（三条主干 + ±52° 分叉 + 中心点）绘制，与启动卡上的标同源。另加壁纸位图 `bg-slate.png`（复用裁云素材库的石面细纹：亮度 36.5%，玻璃才有可透的亮度差）。合计约 1MB。",
@@ -1242,6 +1242,36 @@
       "exclude_sources": [
         "src/pkg/*"
       ]
+    },
+    "text_draw_anatomy_probe": {
+      "kind": "executable",
+      "sources": [
+        "tools/text_draw_anatomy_probe.cpp"
+      ],
+      "exclude_sources": [
+        "src/pkg/*"
+      ],
+      "//note": "文字绘制成本的归因量尺：把 `text` 原语的 102µs/次拆成整形 / 取位图 / 混合三份（由 gbcode 的原语层分解实测驱动）"
+    },
+    "fill_rect_align_probe": {
+      "kind": "executable",
+      "sources": [
+        "tools/fill_rect_align_probe.cpp"
+      ],
+      "exclude_sources": [
+        "src/pkg/*"
+      ],
+      "//note": "`fill_rect` 的**坐标对齐**代价：同一面积、同一调用次数，小数坐标回落完整路径光栅化。由 gbcode 诊断波浪线（24 条×800 次/帧）实测驱动"
+    },
+    "editor_frame_anatomy_probe": {
+      "kind": "executable",
+      "sources": [
+        "tools/editor_frame_anatomy_probe.cpp"
+      ],
+      "exclude_sources": [
+        "src/pkg/*"
+      ],
+      "//note": "`CodeEditor` 每帧绘制的成分消融：把「editor 每帧 37ms」拆成高亮/行号/文本整形三段，逐项关掉看总量掉多少（与 `ui_big_editors_bench` 的分工：那个量「随内容量增长的部分」，这个量「稳态每一帧花在哪」）"
     },
     "paint_traverse_cost_probe": {
       "kind": "executable",

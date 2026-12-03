@@ -313,8 +313,54 @@ class TextRenderer {
 
   /// Skia 管线的对比度系数（`SK_GAMMA_CONTRAST`，取值 `[0, 1]`，默认 0.5）。
   /// 它进缓存键：不同 contrast = 不同 LUT = 不同位图。
+  ///
+  /// ⚠ **它只作用于亮底**。Skia 的 `adjustedContrast = contrast · linDst`
+  /// （`linDst = to_luma(1 − 文字色)`），暗底白字的 `linDst ≈ 0.004`，于是对比度
+  /// 被衰减到几乎为零——实测暗底 0.5 → 0.9 墨量只动 0.1%（噪声级），连**负值**
+  /// 也毫无效果。要调暗底笔画的浓淡，用 `set_coverage_gamma`（那条路只动暗底）。
   void set_coverage_contrast(float contrast) noexcept;
   [[nodiscard]] auto coverage_contrast() const noexcept -> float { return coverage_contrast_; }
+
+  /// LUT 的 gamma 指数（Skia 的 `SK_GAMMA_EXPONENT`）：`0` = sRGB 传递函数（默认），
+  /// `1` = 线性光，其余按幂函数理解。取值夹在 `[0, 4]`。
+  ///
+  /// ⚠ **它是调暗底笔画浓淡的那条路**：与 `set_coverage_contrast` 恰好相反，
+  /// gamma 在暗底上作用显著、在亮底上影响有限。实测（墨量积分，亮/暗分别 0.7/0.5
+  /// 对比度）：
+  ///
+  /// | gamma | 亮底 #141418/#F4F5F9 | 暗底 #F2F2F5/#0B0B0E |
+  /// |---|---|---|
+  /// | 0（sRGB，默认） | 0.592 | 0.514 |
+  /// | 1.0 | 0.765 | **0.323** |
+  /// | 2.0 | 0.618 | **0.486** |
+  /// | 2.6 | 0.553 | 0.551 |
+  ///
+  /// 两个旋钮**正交**：想「亮色加实」就抬 contrast，想「暗色减薄」就抬 gamma
+  /// （暗底 gamma↑ 使中间调变浅）。它同样进缓存键（不同 LUT = 不同位图）。
+  void set_coverage_gamma(float gamma) noexcept;
+  [[nodiscard]] auto coverage_gamma() const noexcept -> float { return coverage_gamma_; }
+
+  /// **LUT 之后的覆盖率 gamma**（`c^g`，默认 `1.0` = 不做任何事）。
+  ///
+  /// 为何需要它：Skia 的两个旋钮在暗底上都不可用——对比度被
+  /// `adjustedContrast = contrast·linDst ≈ 0.004` 归零；gamma 一降到 1 以下
+  /// 就撞进 sRGB 的线性分支（暗底墨量 −37%，字体直接变虚）。也就是说暗底
+  /// **没有可用的中间档**。要「轻微打薄」，只能在这一层加一道后置曲线：
+  ///
+  /// | 后置 g | 墨量 | vs 原样 | 实心门槛 |
+  /// |---|---|---|---|
+  /// | **1.0（默认）** | 0.6900 | ±0 | 0.695 |
+  /// | 1.10 | 0.6694 | −3.0% | 0.715 |
+  /// | 1.20 | 0.6501 | −5.8% | 0.738 |
+  /// | 1.30 | 0.6319 | −8.4% | 0.758 |
+  ///
+  /// ⚠ **这是 Skia 没有的一道工序**（Skia 的 LUT 输出直接就是覆盖率）。
+  /// 所以默认值必须是 `1.0`，且 `1.0` 时**完全跳过**这一步——否则就是无声地
+  /// 偏离了“复刻 Skia”这个前提，而那种偏离事后极难归因。
+  void set_coverage_post_gamma(float gamma) noexcept;
+  [[nodiscard]] auto coverage_post_gamma() const noexcept -> float {
+    return coverage_post_gamma_;
+  }
 
   /// 文字色 / 背景色（`0xRRGGBB`）。Skia 按**文字色**索引 LUT、
   /// 按 `dst = 1 − src`（感知反色）猜背景——与 `SkTMaskGamma::preBlend` 同口径。
@@ -458,6 +504,17 @@ class TextRenderer {
   bool subpixel_{false};
   /// Skia 管线的对比度（`SK_GAMMA_CONTRAST`，默认 0.5）。
   float coverage_contrast_{0.5f};
+  /// LUT 的 gamma 指数（`SK_GAMMA_EXPONENT`，默认 `0` = sRGB 传递函数）。
+  ///
+  /// 与对比度**正交**：对比度只作用于亮底（`adjustedContrast = contrast·linDst`
+  /// 在暗底衰减到零），而 gamma 在暗底上作用显著——它是「暗底打薄」的通路。
+  float coverage_gamma_{0.0f};
+  /// LUT **之后**的覆盖率 gamma（`c^g`，默认 1.0 = 跳过）。
+  ///
+  /// 存在理由：暗底上 Skia 的两个旋钮都不可用（见 `set_coverage_post_gamma`），
+  /// 而“轻微打薄”需要一个**平滑**的中间档。`1.0` 时整段计算被短路，
+  /// 因此默认行为与复刻 Skia 的管线**逐字节一致**。
+  float coverage_post_gamma_{1.0f};
   /// 文字色 / 背景色（用于索引 LUT 的亮度桶；默认黑字白底）。
   ///
   /// 口径是 **0xRRGGBB（不含 alpha）**——必须与 `MaskGamma::preblend` 的解析

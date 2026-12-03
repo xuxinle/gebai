@@ -89,7 +89,7 @@ describe("resolveCefuBin 探测顺序", () => {
 
 describe("resolveCefuMode：启动姿态", () => {
   test("缺省是窗口（不是无头）——用户报的就是这个", () => {
-    // 为何捕这条：旧实现把 `--headless` 写死在参数字符串里，读代码时很容易
+    // 为何捕这条：旧实现把 `--st-headless` 写死在参数字符串里，读代码时很容易
     // 以为“它本来就这样”而没意识到那是个默认值。
     expect(resolveCefuMode({})).toBe("window")
     expect(resolveCefuMode({ CEFU_HEADLESS: "" })).toBe("window")
@@ -107,16 +107,16 @@ describe("resolveCefuMode：启动姿态", () => {
 describe("buildCefuArgs：命令行拼接", () => {
   const base = { dbPath: "/home/x/cefu.db", noSeedPath: "/home/x/no-seed.md", ctlFile: "/home/x/ctl.json" }
 
-  test("窗口模式**不得出现** `--headless`", () => {
+  test("窗口模式**不得出现** `--st-headless`", () => {
     const args = buildCefuArgs({ ...base, mode: "window" })
-    expect(args).not.toContain("--headless")
+    expect(args).not.toContain("--st-headless")
     expect(args[0]).toBe("--db")
   })
 
-  test("无头模式才带 `--headless`（且只在开头一个）", () => {
+  test("无头模式才带 `--st-headless`（且只在开头一个）", () => {
     const args = buildCefuArgs({ ...base, mode: "headless" })
-    expect(args.filter((a) => a === "--headless").length).toBe(1)
-    expect(args[0]).toBe("--headless")
+    expect(args.filter((a) => a === "--st-headless").length).toBe(1)
+    expect(args[0]).toBe("--st-headless")
   })
 
   test("四个必需参数一个都不能漏（漏 seed 污染生产库、漏 ctl 连不上）", () => {
@@ -125,10 +125,13 @@ describe("buildCefuArgs：命令行拼接", () => {
     expect(args[args.indexOf("--db") + 1]).toBe(base.dbPath)
     expect(args).toContain("--seed")
     expect(args[args.indexOf("--seed") + 1]).toBe(base.noSeedPath)
-    expect(args).toContain("--control-port")
-    expect(args[args.indexOf("--control-port") + 1]).toBe("0")
-    expect(args).toContain("--control-file")
-    expect(args[args.indexOf("--control-file") + 1]).toBe(base.ctlFile)
+    // 框架通用参数必须带 `--st-` 前缀（裸名会被应用当未知参数拒掉）
+    expect(args).toContain("--st-control-port")
+    expect(args[args.indexOf("--st-control-port") + 1]).toBe("0")
+    expect(args).toContain("--st-control-file")
+    expect(args[args.indexOf("--st-control-file") + 1]).toBe(base.ctlFile)
+    expect(args).not.toContain("--control-port")
+    expect(args).not.toContain("--control-file")
   })
 
   test("uiDir：给了才追加（空值不产生孤立的 `--ui`）", () => {

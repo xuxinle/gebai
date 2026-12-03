@@ -1,8 +1,10 @@
 #include "rasterize_internal.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
+#include <span>
 #include <vector>
 
 namespace st::raster::detail {
@@ -241,6 +243,38 @@ void fill_path_aa(Canvas& canvas, const Path& path, const Paint& paint,
                       [&canvas, &paint, &options](int y, const std::vector<CoverageRun>& runs) {
                         canvas.blend_coverage_runs(y, runs, paint, options.opacity, options.blend);
                       });
+}
+
+void fill_rect_aa(Canvas& canvas, math::Rect physical, const Paint& paint,
+                  const DrawOptions& options) {
+  if (physical.is_empty()) return;
+  const math::IntRect clip = canvas.clip_rect();
+  if (clip.is_empty()) return;
+  const float top = physical.y;
+  const float bottom = physical.bottom();
+
+  // 行范围与 `fill_path_aa` 同一口径（多算一行无害：下面覆盖率为 0 的行会被跳过）。
+  const int first_y = std::max(clip.y, static_cast<int>(std::floor(top)));
+  const int last_y = std::min(clip.bottom(), static_cast<int>(std::ceil(bottom)) + 1);
+  if (first_y >= last_y) return;
+
+  // ⚠ **不在这里夹 x**：路径版也是把原始 `left/right` 交给 `blend_coverage_runs`，
+  // 由它按 `clip_rect()` 夹（端点像素的小数分摊也在那里算）。提前夹会改变端点覆盖率的
+  // 小数部分（夹后两端变成整像素 → 覆盖率从 k/4·小数 变成 k/4·1），就不再逐位相同。
+  std::array<CoverageRun, 1> runs{};
+  runs[0].x0 = physical.x;
+  runs[0].x1 = physical.right();
+  for (int y = first_y; y < last_y; ++y) {
+    int covered_subsamples = 0;
+    for (int sample = 0; sample < kSubsamples; ++sample) {
+      const float sample_y =
+          static_cast<float>(y) + (static_cast<float>(sample) + 0.5f) * kSubsampleWeight;
+      if (sample_y >= top && sample_y < bottom) ++covered_subsamples;
+    }
+    if (covered_subsamples == 0) continue;
+    runs[0].weight = static_cast<float>(covered_subsamples) * kSubsampleWeight;
+    canvas.blend_coverage_runs(y, runs, paint, options.opacity, options.blend);
+  }
 }
 
 /// 把路径覆盖率写入遮罩（路径坐标减去 `origin` 得到遮罩局部坐标）。用于裁剪、阴影与 GPU 路径遮罩。

@@ -7,8 +7,9 @@
  *
  * 1. **翻源码查字段**：`model_rot` 是不是 `model_spin`？`y` 是顶边还是基线？
  *    `align` 0 是居中还是左？——每次都要 `grep` 渲染器 `.cpp`，而**答案本该由工具回答**。
- * 2. **拼命令行**：`caiyun.exe --headless --script x.json --render out.mp4 --keep-frames
- *    --render-frames 0`；路径、引号、工作目录、`--strict` 默认值都得记对。
+ * 2. **拼命令行**：`caiyun.exe --st-headless --script x.json --render out.mp4 --keep-frames
+ *    --render-frames 0`；路径、引号、工作目录、`--strict` 默认值都得记对，还得记住
+ *    框架参数一律 `--st-` 前缀、业务参数裸 `--`。
  * 3. **轮询完成**：渲染是异步的，只能反复 `ls` 产物或读日志。
  * 4. **抽帧核验**：自己调 ffmpeg、自己挑时间点、自己读图。
  * 5. **量化验收**：自己跑 measure 脚本再解读数字。
@@ -30,7 +31,7 @@
  * ## 为何直接调 exe 而不经控制通道
  *
  * 控制通道要应用先启动、要连 token、要处理"同一应用只允许一个实例"。
- * 而"写脚本 → 验证 → 出片"是**离线批处理**，`exe --headless` 更直接、
+ * 而"写脚本 → 验证 → 出片"是**离线批处理**，`exe --st-headless` 更直接、
  * 且天然带退出码（严格模式的拦截就靠它）。控制通道留给"交互式调参"场景
  * （`shuangtian_*` 那套仍然可用）。
  */
@@ -328,7 +329,7 @@ export const scriptCheckTool: Tool = {
     // 两个入口共用 `strict_violation_count` 判据，不会各说各话。
     const r = await runProc(
       exe,
-      ["--headless", "--check-layout", "--script", scriptPath],
+      ["--st-headless", "--check-layout", "--script", scriptPath],
       dirname(scriptPath),
       30_000,
     )
@@ -426,7 +427,7 @@ export const filmRenderTool: Tool = {
     // 退出码 2，而报错只说了参数名，很容易误以为是脚本问题。
     const frameDir = join(dirname(outPath), "frames")
     const argv = [
-      "--headless",
+      "--st-headless",
       "--strict",
       "--script",
       scriptPath,

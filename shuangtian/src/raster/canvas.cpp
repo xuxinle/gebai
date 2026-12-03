@@ -1403,6 +1403,22 @@ void Canvas::fill_rect(math::Rect rect, const Paint& paint, float radius, DrawOp
     return;
   }
 
+  // **无圆角的矩形：解析覆盖率**（不走路径管线）。
+  //
+  // 这是上面 `simple` 快路的补齐：那条只收“四边全为整数”，而界面里大量矩形坐标
+  // 含小数（行高 17.85 × DPI 1.25 下的行顶、图标居中的 half-pixel 偏移……）。
+  // 它们以前全部回落给 `fill_path_aa`，而一个矩形经那条管线得到的仍然只是
+  // “每行一条运行段”——实测 **3.013 µs vs 0.056 µs（54×）**。
+  //
+  // 为何不直接把 `simple` 的判据放宽（去掉 `aligned`）：那个分支走的是 `blend_span`，
+  // 它按**整像素区间**混合、没有端点小数分摊——用它会丢掉抗锯齿（一个 10.3px 宽的
+  // 细条会被画成 10px 硬边）。解析覆盖率那条则完整保留了子采样语义
+  //（`tests/rect_fill_equivalence_test.cpp` 逐像素比对）。
+  if (radius <= 0.0f) {
+    detail::fill_rect_aa(*this, rect, paint, options);
+    return;
+  }
+
   Path path;
   if (radius > 0.0f) {
     path.add_rounded_rect(rect, radius);
@@ -2425,9 +2441,10 @@ void Canvas::push_clip_rect(math::Rect rect) {
 }
 
 void Canvas::push_clip_rounded_rect(math::Rect rect, float radius) {
-  OpScope scope(*this, PaintOp::ClipMask);
-  // 入参是**逻辑坐标**：换算到物理后再构造路径（否则 2x 屏上裁剪区域只覆盖左上 1/4，
-  // 子项会被整片裁掉——表现为"卡片里的内容凭空消失"）。
+  // ⚠ **不在这里记 OpScope**：它下面调的 `push_clip_path` 已经记了一次。
+  // 两处都记时报告会把真实 8.3ms 报成 **16.6ms**（实测：8 次调用、每次 2.08ms，
+  // 而 `push_clip_path` 那一行自己也是 8.3ms/4 次）——同一段代码被算了两遍。
+  // 记账的粒度保持“真正做活的那个函数”，否则“哪类原语贵”这个数的总量就是错的。
   const math::Rect physical = math::Rect{rect.x * scale_, rect.y * scale_, rect.width * scale_,
                                          rect.height * scale_};
   Path path;
@@ -2449,15 +2466,72 @@ void Canvas::push_clip_path(const Path& path) {
     clip_stack_.push_back(frame);
     return;
   }
-  auto mask = std::make_shared<Mask>(area.width, area.height);
-  detail::rasterize_mask(*mask, path, static_cast<float>(area.x), static_cast<float>(area.y));
+  // **遮罩按几何缓存**（与 `shadow_mask` 同一思路，见 `clip_masks_` 的说明）。
+  //
+  // 键 = 局部路径（相对 `area` 左上角） + 遮罩尺寸。它排除了位置：同一圆角容器
+  // 平移后仍是同一张遮罩——界面里的裁剪区本就是“那几种尺寸，每帧反复画”。
+  std::uint64_t key = 1469598103934665603ULL;
+  const auto mix = [&key](std::uint64_t part) {
+    key ^= part;
+    key *= 1099511628211ULL;
+  };
+      mix(static_cast<std::uint64_t>(area.width));
+    mix(static_cast<std::uint64_t>(area.height));
+    {
+    // 与 `path_geometry_key` 同一量化口径（1/256 像素），但**减掉遮罩原点**：
+    // 不这么做缓存就只在“同一绝对位置”命中，而那是最不可能发生的场景。
+    const float origin_x = static_cast<float>(area.x);
+    const float origin_y = static_cast<float>(area.y);
+    for (const auto& command : path.commands()) {
+      mix(static_cast<std::uint64_t>(static_cast<std::uint8_t>(command.kind)));
+      mix(static_cast<std::uint64_t>(static_cast<std::int64_t>(
+              std::lround((command.p1.x - origin_x) * 256.0F))) +
+          0x40000000ULL);
+      mix(static_cast<std::uint64_t>(static_cast<std::int64_t>(
+              std::lround((command.p1.y - origin_y) * 256.0F))) +
+          0x40000000ULL);
+      const bool has_p2 = command.kind == PathCommand::Kind::QuadTo ||
+                          command.kind == PathCommand::Kind::CubicTo;
+      if (has_p2) {
+        mix(static_cast<std::uint64_t>(static_cast<std::int64_t>(
+                std::lround((command.p2.x - origin_x) * 256.0F))) +
+            0x40000000ULL);
+        mix(static_cast<std::uint64_t>(static_cast<std::int64_t>(
+                std::lround((command.p2.y - origin_y) * 256.0F))) +
+            0x40000000ULL);
+      }
+      if (command.kind == PathCommand::Kind::CubicTo) {
+        mix(static_cast<std::uint64_t>(static_cast<std::int64_t>(
+                std::lround((command.p3.x - origin_x) * 256.0F))) +
+            0x40000000ULL);
+        mix(static_cast<std::uint64_t>(static_cast<std::int64_t>(
+                std::lround((command.p3.y - origin_y) * 256.0F))) +
+            0x40000000ULL);
+      }
+    }
+  }
+  std::shared_ptr<const Mask> mask{};
+  for (const auto& entry : clip_masks_) {
+    if (entry.first == key) {
+      mask = entry.second;
+      break;
+    }
+  }
+  if (mask == nullptr) {
+    auto built = std::make_shared<Mask>(area.width, area.height);
+    detail::rasterize_mask(*built, path, static_cast<float>(area.x), static_cast<float>(area.y));
+    // 上限保护（与阴影遮罩同量级：真实界面里裁剪区种类是十几个）
+    constexpr std::size_t kClipMaskCacheLimit = 64;
+    if (clip_masks_.size() >= kClipMaskCacheLimit) clip_masks_.erase(clip_masks_.begin());
+    clip_masks_.emplace_back(key, built);
+    mask = std::move(built);
+  }
   ClipFrame frame = current_clip();
   frame.rect = area;
   frame.mask = std::move(mask);
   frame.mask_origin_x = area.x;
   frame.mask_origin_y = area.y;
-  clip_stack_.push_back(std::move(frame));
-}
+  clip_stack_.push_back(std::move(frame));}
 
 void Canvas::pop_clip() {
   if (clip_stack_.size() > 1) clip_stack_.pop_back();

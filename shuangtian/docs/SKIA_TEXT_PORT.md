@@ -221,6 +221,32 @@ appreciably improve quality, but it always cost more RAM and draws slower"。
 Skia 没有这两个步骤。本管线也不施加——但只在 `SkiaCorrect` 模式下不施加，
 `Gamma` / `Skia` 两个旧模式行为完全不变。
 
+### 5. LUT 之后的覆盖率 gamma（**霜天自己加的一道**，默认关）
+
+**这是本文件里唯一一处“Skia 没有、我们加了”的东西**。默认 `1.0`，此时整段计算
+被跳过，管线与 Skia **逐位相同**（回归：`text_post_gamma_default_is_identity`）。
+
+为何非加不可：暗底上 Skia 的两个旋钮**都不可用**。
+
+| 旋钮 | 为何失效 | 实测 |
+|---|---|---|
+| 对比度 `SK_GAMMA_CONTRAST` | `adjustedContrast = contrast · linDst`，暗底白字的 `linDst = to_luma(1−0.949) = 0.004` | `contrast` 从 −100 到 10，LUT **逐字节相同** |
+| gamma `SK_GAMMA_EXPONENT` | 降到 1 就撞进 sRGB 线性分支 | 暗底墨量 0.514 → 0.323（**−37%**，笔画发虚到不堪用） |
+
+即暗底**没有可用的中间档**。要“轻微打薄”只能加一条平滑曲线：
+
+| 后置 g | 墨量 | vs Skia 原样 | 实心门槛 |
+|---|---|---|---|
+| 1.0 | 0.6900 | ±0 | 0.695 |
+| 1.2 | 0.6501 | −5.8% | 0.738 |
+| 1.4 | 0.5984 | −13.3% | 0.781 |
+| 1.6 | 0.5543 | −19.7% | 0.812 |
+
+实现：`TextRenderer::set_coverage_post_gamma`，在 `rasterize_skia_*` 输出后对
+覆盖率做 `c^g`。**端点不动**（`0^g=0`、`1^g=1`），所以笔画中心不会发灰。
+它是**产品取向**旋钮（暗色主题默认 1.4），不属于“复刻 Skia”范畴，
+故单独列在这里而不是混进对照表。
+
 ## 四、怎么用
 
 ```

@@ -183,10 +183,10 @@ async function main(): Promise<void> {
   const ctlFile = join(home, "ctl.json")
   const appLog: string[] = []
   const app = spawn(exe, [
-    "--headless",
-    "--control-port", "0",
-    "--control-file", ctlFile,
-    "--shots", home,
+    "--st-headless",
+    "--st-control-port", "0",
+    "--st-control-file", ctlFile,
+    "--st-shots", home,
     "--home", appHome,
     "--ui", uiDir,
     "--agent", url,

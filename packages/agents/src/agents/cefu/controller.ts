@@ -5,7 +5,7 @@
  *
  * ```
  * 册府（有窗口的 C++ 进程）◀──TCP 长度前缀 JSON-RPC──▶ 本控制器（跑在 gebai 宿主里）
- * --control-port 0 --control-file ctl.json        script {code:"app.cefu.search(...)"}
+ * --st-control-port 0 --st-control-file ctl.json  script {code:"app.cefu.search(...)"}
  * ```
  *
  * ## 为何缺省带窗口（不是无头）
@@ -67,7 +67,7 @@ const MAX_UP = 16
  * ## 为何缺省改成 window（2026-11-11，用户报「拟人自动启动的册府不要用无头模式」）
  *
  * 人格（拟人模式）一旦声明 `agents: ["cefu"]`，面板的 `memoryStats` 与 `cefu_*`
- * 工具首次调用就会拉起册府。旧实现**写死 `--headless`**，于是：
+ * 工具首次调用就会拉起册府。旧实现**写死 `--st-headless`**，于是：
  *
  * - 用户在桌面上看不到任何窗口——一个知识库在后台默默写库，没有任何可见性；
  * - 无头形态下**三维图谱页不存在**（`main.cpp` 的 `mount_graph_view` 在
@@ -107,14 +107,21 @@ export interface CefuArgsInput {
  * 拼册府命令行。
  *
  * 抽成纯函数是为了能钉住两件事：
- * 1. **窗口模式不得出现 `--headless`**（这正是用户报的缺陷——写死在字符串里，
+ * 1. **窗口模式不得出现 `--st-headless`**（这正是用户报的缺陷——写死在字符串里，
  *    读代码时很容易以为“它本来就这样”而没意识到是个默认值）；
- * 2. `--seed` / `--control-file` / `--ui` 一个都不能漏（漏 seed 会把示例数据
+ * 2. `--seed` / `--st-control-file` / `--ui` 一个都不能漏（漏 seed 会把示例数据
  *    导进生产库；漏 control-file 会让自动化永远连不上）。
+ *
+ * ## 两套参数名：框架通用 `--st-*`，业务裸 `--`
+ *
+ * `--db`/`--seed`/`--ui` 是册府应用自己登记的，`--st-headless`/`--st-control-*`
+ * 是框架通用参数（霜天 `validate_app_options` 直接拒掉应用登记 `--st-` 前缀）。
+ * 写错前缀的后果是应用以「未知参数」退出（exit 2）——控制文件永不出现，
+ * 外面只会看到“等了 30s 没就绪”。
  */
 export function buildCefuArgs(input: CefuArgsInput): string[] {
-  const args = input.mode === "headless" ? ["--headless"] : []
-  args.push("--db", input.dbPath, "--seed", input.noSeedPath, "--control-port", "0", "--control-file", input.ctlFile)
+  const args = input.mode === "headless" ? ["--st-headless"] : []
+  args.push("--db", input.dbPath, "--seed", input.noSeedPath, "--st-control-port", "0", "--st-control-file", input.ctlFile)
   if (input.uiDir) args.push("--ui", input.uiDir)
   return args
 }

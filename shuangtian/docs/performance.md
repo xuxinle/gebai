@@ -26,8 +26,8 @@ st perf gallery            # → 一条命令，拿到"该改哪里"的结论
 | 参数 | 默认 | 说明 |
 |---|---|---|
 | `--st-frames N` | 200 | 剖析采样帧数。**≥30 才有统计意义**（报告会自己说样本够不够） |
-| `--bench N` | 同 frames | 让应用每帧强制全量重绘。**默认开启**——静止界面第二帧起不重绘，拿不到样本 |
-| `--bench 0` | — | 显式关闭 → 量**真实交互**（含局部重绘），帧数会少很多 |
+| `--st-bench N` | 同 frames | 让应用每帧强制全量重绘（框架开关 `AppOptions::bench_frames`）。**默认开启**——静止界面第二帧起不重绘，拿不到样本 |
+| `--st-bench 0` | — | 显式关闭 → 量**真实交互**（含局部重绘），帧数会少很多 |
 | `--profile NAME` | release | 构建/运行档。**用 dev/debug 的数字不能和 release 比** |
 | `--out PATH` | `tmp/perf-<target>.json` | 报告落盘位置 |
 | `--json` | 关 | 报告原样打到 stdout（自动化读取） |
@@ -128,12 +128,34 @@ st::perf::startup_mark("font.load");   // 关键里程碑，同名多次会合�
 | 3 | "dev 档 10ms，比 release 慢 3 倍" | 档位不同，**根本不可比** | `caveats` 的 `profile`；`--compare` 会直接拒绝比 |
 | 4 | "`app-root` 每帧 56ms" | 那是**含子孙**的耗时，它自己几乎不花时间 | 看 `mean_ms`（自持）不是 `total_ms` |
 | 5 | "3 个样本的中位数是 4.5ms" | 样本不足，分位没有意义 | `caveats` 的 `samples`；`n < 30` |
-| 6 | "`--bench` 的数字就是真实体验" | 那是**最坏情况**（每帧全量重绘） | 真实交互用 `--bench 0` |
+| 6 | "`--st-bench` 的数字就是真实体验" | 那是**最坏情况**（每帧全量重绘） | 真实交互用 `--st-bench 0` |
+| 7 | "元素热点里 `editor` 38ms，可它自己只要 3ms" | 元素层只能告诉“哪个元素贵”，**不能告诉“贵在哪个原语”** | 开 `ST_PAINT_PROFILE=1`，读 `sections.primitives`（见 §2.4） |
+
+---
+
+## 2.4 `sections.primitives`：元素再往下一层（需要 `ST_PAINT_PROFILE=1`）
+
+**元素热点只能告诉你“哪个元素贵”，不能告诉你“它贵在哪个原语”。** 实测代价
+（gbcode）：`editor` 每帧自持 38ms，而在元素这一层看不出到底是文字、填充还是裁剪——
+降一层就直接读到 `text 14ms / clip_mask 16.6ms / fill_rect 6.6ms`。在那之前只能
+改源码、重编、重启再看，一轮 20~30 秒。
+
+```bash
+ST_PAINT_PROFILE=1 st perf gbcode --st-frames 60    # 报告里多出 sections.primitives
+```
+
+字段：`op` / `calls` / `ms` / `pixels` / `us_per_call` / `hot_sites[]`（`at`=文件:行）。
+
+两个必读口径：
+
+- **`ms` 是“最后一帧”**（与 gallery 的 `--st-bench` 诊断同源），而 `metrics`/`phases`
+  是整个采样窗口的分位。**不要拿它们相减**算“未归因”——那不是同一帧。
+- **`hot_sites` 才指向可改的那一行**。“fill_rect 6.6ms”不指向任何行动；
+  “fill_rect 6.6ms，其中 733 次全在 `canvas.cpp:1336`” 才告诉你去改哪里。
 
 ---
 
 ## 5. 当前基线（2026-11-02 实测，dev 档 / headless / DPI 1.5 / 1178×736）
-
 > **契约：实测（冻结）**。要更新就追加新一轮，**不要覆盖旧数字**。
 
 ```bash
@@ -153,6 +175,40 @@ st perf gallery --st-frames 80      # 复现
   这是一次性成本，但它决定了"用户多久看到界面"。
 - 稳态 paint 9.84ms 中，`Input` 类两个实例合计约 4.1ms（占 42%）。
 
+### 5.1 追加一轮：gbcode 与两个绘制原语缺陷（2026-12-03）
+
+口径：dev 档 / headless / **DPI 1.25** / 1280×720 / `--st-bench` 每帧全量重绘 /
+`ST_PAINT_PROFILE=1` / 打开 `src/ui/element.cpp`（2494 行，带 24 条 LSP 诊断）。
+
+| 项 | 修复前 | 修复后 |
+|---|---|---|
+| 帧 p50 | 35.30 ms | **23.37 ~ 25.31 ms** |
+| `clip_mask` | 8 次 / **8.3 ms**（每次 1.04 ms） | 4 次 / **0.01 ms**（每次 2.1 µs） |
+| 诊断波浪线（探针，24 条×200 字宽） | +43.32 ms | **+2.62 ms** |
+
+两个真因（都是**框架层**，不是应用层）：
+
+1. **小数坐标的 `fill_rect` 回落完整路径光栅化**。`Canvas::fill_rect` 的快路径只收
+   “四边全为整数”，而界面里大量矩形坐标是小数（行高 17.85、DPI 1.25 下的行顶）。
+   实测 **3.013 µs vs 0.056 µs（54×）**（`tools/fill_rect_align_probe.cpp`）。
+   修法：轴对齐矩形走**解析覆盖率**（`detail::fill_rect_aa`），与路径管线**逐位等价**
+   （`tests/rect_fill_equivalence_test.cpp`，14 组几何 Δ=0，含 DPI 1.25/1.5/2 与裁剪）。
+2. **圆角裁剪遮罩每帧重建**。`push_clip_rounded_rect` 每次 `make_shared<Mask>` + 完整
+   光栅化，而裁剪区的几何在帧间完全不变（同 `shadow_mask` 的处境）。修法：按
+   **相对原点的几何键**缓存（`tests/... clip_mask_cache_does_not_change_pixels`）。
+
+同时修了一个**测量口径缺陷**：`push_clip_rounded_rect` 与它调的 `push_clip_path`
+各记一次 `OpScope`，于是报告把真实 8.3 ms 报成 **16.6 ms**（同一段代码算两遍）。
+记账粒度保持在“真正做活的那个函数”。
+
+**仍存的瓶颈（已量化，未做）**：`text` 占 paint 的 **60~80%**（138 次调用 / 17~20 ms，
+即 102~142 µs/次）。拆开量（`tools/text_draw_anatomy_probe.cpp`）：整形几乎免费
+（`measure_width` 0.1 µs/行），冷/热对比 42 ms → 2.1 ms（字形位图缓存**是命中的**），
+所以钱花在**小字形的逐像素混合**上：有效像素 13 ns/px，而 SIMD 长行下界是 0.3 ns/px。
+原因是小字笔画细、**满格覆盖（≥0.999）比例极低**，那条 `simd::blend_row` 快路径
+基本用不上（`tools/glyph_coverage_distribution_probe.cpp` / `text_cost_breakdown_probe.cpp`
+都在量这个）。下一步该做的是“短行混合的专用路径”（而不是再去改缓存或整形）。
+
 ---
 
 ## 6. 与既有探针/文档的关系
@@ -160,7 +216,7 @@ st perf gallery --st-frames 80      # 复现
 | 想知道 | 用什么 |
 |---|---|
 | **一次拿到结论** | `st perf <target>` |
-| 逐绘制原语分解 + 最贵调用点 | `ST_PAINT_PROFILE=1 <app> --bench N` |
+| **逐绘制原语分解 + 最贵调用点** | `ST_PAINT_PROFILE=1` + `st perf <target>`，读 `sections.primitives`（§2.4） |
 | 与历史基线对比 | `st perf --compare 旧.json,新.json` |
 | 三维/视频渲染性能 | `docs/perf-benchmark.md`（裁云出片与 Blender 对比） |
 | 绘制原语的深度诊断 | `docs/PAINT_DIAGNOSIS.md` |

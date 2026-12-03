@@ -1243,8 +1243,8 @@ describe("run 生命周期", () => {
     expect(result.output).toContain("-control.json")
     expect(result.data).toMatchObject({ ok: true, pid: 777, port: server.port })
     const launch = commands.find((item) => item.cmd.includes(LAUNCH_MARK))
-    expect(launch?.cmd).toContain("--headless")
-    expect(launch?.cmd).toContain("--control-file")
+    expect(launch?.cmd).toContain("--st-headless")
+    expect(launch?.cmd).toContain("--st-control-file")
   })
 
   test("action=status：进程与通道状态一并汇报", async () => {

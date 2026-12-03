@@ -72,7 +72,7 @@ describe("caiyun / louyue", () => {
       //     光照配方的具体字段值、实测静止占比）。它讲的是“裁云的库里有什么”，
       //     依赖方根本不知道这个库存在。
       //
-      // 为何不是"把 sh 命令包一层"：模型自己拼 `caiyun.exe --headless --script …`
+      // 为何不是"把 sh 命令包一层"：模型自己拼 `caiyun.exe --st-headless --script …`
       // 需要记住六个参数与它们的交互（`--strict` 默认、`--render-frames` 语义、
       // 帧落在哪），而一步写错就是一轮 100 秒的渲染。工具把这些固定动作变成一次调用。
       if (name === "caiyun") {
