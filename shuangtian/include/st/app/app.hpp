@@ -206,17 +206,17 @@ struct AppOptions {
   /// **Skia 管线的对比度系数**（`--st-text-skia-contrast`）：`auto` / `[0,1]` 数值。
   /// 对应 Skia 的 `SK_GAMMA_CONTRAST`（默认 0.5）。
   ///
-  /// ⚠ 它**只作用于亮底**（暗底 `linDst` 衰减到零）。`auto` = 按主题分档：
-  /// 亮色 `0.95` / 暗色 `0.5`。实测亮色 0.5→0.95：墨量 +10.1%、实心占比 +45%，
-  /// 暗色不动（+0.1%）。ideas 见 `src/app/app.cpp` 的 `apply_theme_text_params`。
+  /// ⚠ 它**几乎只作用于亮底**（暗底 `linDst` 衰减到零，连 `contrast = −100`
+  /// 也不改一个字节）。`auto` = `0.5`，即 Skia 的 `SK_GAMMA_CONTRAST`——
+  /// **亮暗不分档**。详见 `src/app/app.cpp` 的 `kLightContrast`。
   std::string text_skia_contrast{"auto"};
   /// **LUT 之后的覆盖率 gamma**（`--st-text-post-gamma`）：`auto` / 数值（`[1,3]`）。
   ///
   /// 对覆盖率做 `c^g`：`1.0` = 完全等价于 Skia（默认、零开销），`>1` 使中间调变浅。
-  /// 存在的唯一理由：暗底上 Skia 的两个旋钮都失效（对比度被 `linDst≈0.004` 归零、
-  /// gamma<1 直接砍 37%），而“轻微打薄”需要一个平滑的中间档。
-  /// `auto` = 按主题分档：亮色 `1.0`、暗色 `1.4`（墨量 −16%）。
-  /// 这是 **Skia 没有的一道工序**，所以默认亮色必须是 1.0。
+  /// `auto` = `1.0`——**亮暗不分档**，即 Skia 等价。
+  ///
+  /// 它是 **Skia 没有的一道工序**，所以默认必须是 1.0；保留它只为当手动逃生舱
+  /// （暗底上对比度旋钮被 `linDst≈0.004` 归零，真要轻微打薄只剩这一条路）。
   std::string text_post_gamma{"auto"};
   /// **彩色 emoji（COLR 分层）**（`--st-text-color-emoji`）：`auto`（= 开）/ `on` / `off`。
   std::string text_color_emoji{"auto"};
