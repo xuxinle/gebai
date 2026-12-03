@@ -1,3 +1,5 @@
+#pragma once
+
 /// 织网 · 无梯度学习器（`gradient-free learning`）
 ///
 /// ## 为什么这个模型特别适合无梯度

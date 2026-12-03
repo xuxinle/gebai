@@ -1,3 +1,5 @@
+#pragma once
+
 /// AgX 的**真值实现**：走 Blender 的 OCIO LUT（`AgX_Base_sRGB.cube`）。
 ///
 /// ## 为什么必须换成 LUT（实测差距）

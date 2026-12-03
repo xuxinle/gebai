@@ -1,3 +1,5 @@
+#pragma once
+
 /// USD（Universal Scene Description）导出：把裁云的三维内容交给下游三维管线。
 ///
 /// ## 只导什么

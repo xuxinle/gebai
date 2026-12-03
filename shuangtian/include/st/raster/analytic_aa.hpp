@@ -1,3 +1,5 @@
+#pragma once
+
 // 霜天 · 解析面积抗锯齿（复刻 Skia 的 SkScan_AAAPath 核心思想）
 //
 // Skia 的算法（`src/core/SkScan_AAAPath.cpp:33-89`）要点：

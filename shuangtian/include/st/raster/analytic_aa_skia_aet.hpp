@@ -1,3 +1,5 @@
+#pragma once
+
 // 霜天 · 解析面积抗锯齿（Skia 定点模型）——**活动边表版**
 //
 // 与 `analytic_aa_skia_fixed.hpp` 的定点语义**完全一致**（同一套 FDot6 顶点量化 /

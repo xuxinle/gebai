@@ -1,5 +1,8 @@
 #pragma once
 
+
+// lint-allow: L22 `kAnimIdle`/`kAnimPending` 是 `mutable` 成员 `indicator_start_` 的默认值来源
+//（成员的默认值必须在类内写），且 .cpp 的绘制路径要与它比较——挪出去会逼出额外机制，代价大于收益。
 /// @file segmented_control.hpp
 /// @brief `SegmentedControl`：分段控件（`[ 日 | 周 | 月 ]`；选中段有滑块指示）。
 ///

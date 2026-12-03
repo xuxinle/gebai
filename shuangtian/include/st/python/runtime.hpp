@@ -1,3 +1,5 @@
+#pragma once
+
 // 霜天 · MicroPython 嵌入宿主
 //
 // ## 这一层做什么

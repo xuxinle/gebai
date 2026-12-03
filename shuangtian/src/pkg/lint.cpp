@@ -27,7 +27,7 @@ struct RuleSpec {
 };
 
 /// 规则表（与 `CONVENTIONS.md` §8 一一对应）。
-constexpr std::array<RuleSpec, 21> kRules{{
+constexpr std::array<RuleSpec, 22> kRules{{
     {"L1", "禁止裸 new/delete/malloc/free（用 unique_ptr/RAII/容器）",
      R"(\bnew\s|\bdelete\s|\bmalloc\s*\(|\bfree\s*\(|\brealloc\s*\()"},
     {"L2", "禁止 C 风格强制转换（用 static_cast/bit_cast）",
@@ -207,6 +207,23 @@ constexpr std::array<RuleSpec, 21> kRules{{
     // 它们的符号由大量其他头间接提供，收进来会刷出上千条假警报，
     // 而一个天天喊假警报的规则两天后就会被整体关掉。
     {"L21", "标准库头必须自给（用了 std::format/optional/… 就要 include 对应头）", ""},
+    // L22：**头文件只放协议，参数值下沉到 .cpp**
+    //
+    // 为何这条值得单独成为规则（实测代价，2026-12-04）：改一处 `constexpr` 参数值
+    // 就逼所有 include 它的 TU 重编。gallery 上实测：改 `theme.hpp`/`element.hpp`
+    // **一行注释**就从 8.28s 涨到 **32s**（重编 8 个单元）。而那里放着的往往只是
+    // “这条车道多宽”“柱子圆角多少”这种调一次的观感参数。
+    //
+    // 判据（两类都算违规）：
+    // ① 头文件里的**浮点/整型 constexpr 参数值**（`kLanePitch = 24.0F`）——
+    //    它们不是协议，只是实现细节，应下沉到对应 .cpp 的匿名命名空间；
+    // ② 头文件里**大段函数体**（默认参数/内联完成度）——同理会拉长每个 TU 的解析。
+    //
+    // 豁免（不报）：
+    // · 协议性常量：`std::size_t` 哨兵（`kNoRow = static_cast<...>(-1)`）、
+    //   位宽/掩码/容量上限这类**调用方也要知道**的值；
+    // · 模板/constexpr 函数——它们**必须**在头里（否则无法实例化）。
+    {"L22", "头文件只放协议：浮点/整型参数常量与大段函数体下沉到 .cpp", ""},
 }};
 
 // 词法净化（去注释 / 去字符串内容）已抽到 `st/pkg/cpp_lex.hpp` 共用：
@@ -787,6 +804,167 @@ constexpr std::array<std::string_view, 19> kElementStateMembers{
 /// `tools/std_include_audit.py` 有同一份规则表（含 `--fix` 自动补齐能力）。
 /// 改这里要同步那边；两边口径必须一致，否则"lint 说没问题、工具说要补"会让人
 /// 不知道该信哪个。
+/// L22：**头文件只放协议**——浮点/整型参数常量与大段函数体下沉到 .cpp。
+///
+/// ## 为何需要它（实测驱动，2026-12-04）
+///
+/// 改一处 `constexpr` 参数值就逼**所有 include 它的 TU 重编**。gallery 上实测：
+/// 改 `theme.hpp` / `element.hpp` **一行注释**就从 8.28s 涨到 **32s**（重编 8 个单元）；
+/// 框架全量 391 单元的代价更大。而那里放着的往往只是“车道多宽”“柱圆角多少”
+/// 这种调一次就不再动的观感参数。
+///
+/// 同步了统计：当前 `include/**` 共 53.6k 行，其中 **940 个函数体**就在头里，
+/// `element.hpp` 单文件 2006 行 / 97 个函数体、`dsl.hpp` 1498 行 / 43 个。
+///
+/// ## 判据（只报两类，宁漏不误报）
+///
+/// ① **浮点参数常量**：`constexpr float/double ... = <字面量>`。
+///    浮点值基本不可能是协议（位宽/掩码/容量都是整数），而它们正是“调一下看观感”
+///    的那类东西，误报率极低。
+/// ② **大段函数体**：函数定义（`... ) {`）落在头里且**累计**超过阈值。
+///    这类必然拉长每个 TU 的解析，与是不是参数无关。
+///
+/// ## 刻意不报（避免“一上来就全红”的规则被整体关掉）
+///
+/// - **整型 `constexpr`**：`kMaxDepth=128`、`kNoRow=static_cast<size_t>(-1)`
+///   这些往往是调用方也要知道的协议（容量上限/哨兵值），一刀切会刷出上百条假警报。
+/// - **模板 / `consteval` / 标为 `inline` 的函数**：它们**必须**在头里。
+/// - **`to_string` / `enum_name` 这类映射**：是协议面（枚举 ⇄ 文本的真实契约）。
+[[nodiscard]] auto check_header_protocol_only(const std::vector<std::string_view>& lines,
+                                             std::string_view path, std::size_t& suppressed)
+    -> std::vector<LintViolation> {
+  const std::string file_name = fs::file_name(path);
+  const bool is_header = file_name.ends_with(".hpp") || file_name.ends_with(".h");
+  if (!is_header) return {};
+  // **第三方与生成产物不在本规则的管辖内**：
+  // · `third_party/` 是外部源码（`quickjs.c` 内部会 `#include` 自己，加 `#pragma once`
+  //   反而编不过——实测踩过）；
+  // · 构建产物目录（`build/`、`.st/`、`embed/`）里的头是拷贝，改它们没有意义。
+  // 判据用路径片段而不是文件名：这些目录名在各级都稳定。
+  {
+    const std::string normalized = std::string(path);
+    static const std::array<std::string_view, 6> kExcludedDirs{
+        "third_party/", "/build/", "\\build\\", "/.st/", "/embed/", "\\.st\\"};
+    for (std::string_view marker : kExcludedDirs) {
+      if (normalized.find(marker) != std::string::npos) return {};
+    }
+  }
+  std::vector<LintViolation> violations;
+  LexState lex;
+
+  // **include guard 是头文件的最低卫生要求**（2026-12-04：实测 16 个头缺它）。
+  // 没有 guard 时，重复包含会把整份头**再解析一遍**——多层间接包含下这是
+  // 实打实的编译时间；而且一旦有人在头里放了定义，立刻变成重定义错误。
+  // 判据看**第一条预处理/代码之前的位置**（`#pragma once` 常在文件顶部的
+  // 说明注释之后——实测 3 个文件就是这么被漏报的）。只跳过注释与空行。
+  {
+    bool guarded = false;
+    for (std::size_t index = 0; index < lines.size(); ++index) {
+      const std::string_view line = trim(lines[index]);
+      if (line.empty() || line.starts_with("//") || line.starts_with("/*") ||
+          line.starts_with("*")) {
+        continue;   // 文件顶部说明注释：跳过，继续找 guard
+      }
+      if (line == "#pragma once" || line.starts_with("#ifndef") ||
+          line.starts_with("#if !defined")) {
+        guarded = true;
+      }
+      break;   // 第一条实质代码/预处理：到此为止
+    }
+    if (!guarded) {
+      LintViolation violation;
+      violation.file = std::string(path);
+      violation.line = 1;
+      violation.rule = "L22";
+      violation.text = "头文件缺 include guard（`#pragma once`）：重复包含会重复解析整份头";
+      violation.advisory = true;
+      violations.push_back(std::move(violation));
+    }
+  }
+
+  // 浮点参数常量：`constexpr float kX = 24.0F;` / `inline static constexpr double ...`
+  static const std::regex float_param(
+      R"((?:inline\s+)?(?:static\s+)?constexpr\s+(?:float|double)\s+(\w+)\s*=)");
+  // 头里的函数定义（非模板、非 inline、非 constexpr）：`... ) {` 结尾，且下一行不是 `;`
+  static const std::regex func_body(R"(^[A-Za-z_~][\w:<>,\s\*&]*\b(\w+)\s*\([^;]*\)\s*(?:const\s*)?(?:noexcept\s*)?\{?\s*$)");
+
+  // 文件顶部的行内豁免（登记制，与 L20 同口径）：**必须先查**——
+  // 放在扫描循环里会让它只对"那几行恰好命中"的文件生效（实测踩过：
+  // 豁免写在文件头、违规在第 144 行，结果照样报警）。
+  for (std::size_t index = 0; index < lines.size() && index < 5; ++index) {
+    if (has_allow_comment(lines[index], "L22")) {
+      ++suppressed;
+      return {};
+    }
+  }
+
+  std::size_t body_lines = 0;
+  int first_body_line = 0;
+  for (std::size_t index = 0; index < lines.size(); ++index) {
+    const LexedLine lexed = lex_line(lines[index], lex);
+    const std::string& code = lexed.code;
+    const std::string_view trimmed = trim(code);
+    if (trimmed.empty()) continue;
+
+    std::smatch match;
+    if (std::regex_search(code, match, float_param)) {
+      // 数学常量与哨兵不算参数：它们是**协议**（`kPi` 就是 π，改了没有意义），
+      // 且 `kAuto`/`kUnbounded` 这类"无穷大标记"是调用方也要理解的语义值。
+      static const std::array<std::string_view, 6> kProtocolValues{
+          "kPi", "kReciprocalPi", "kTwoPi", "kAuto", "kUnbounded", "kInfinity"};
+      const std::string name = match[1].str();
+      const bool is_protocol = std::any_of(
+          kProtocolValues.begin(), kProtocolValues.end(),
+          [&name](std::string_view candidate) { return candidate == name; });
+      if (is_protocol) continue;
+      // `public:` 段里的常量是**协议面**（调用方要读默认值/上限），不报。
+      // 判据：往上找最近的访问说明符；找不到说明在命名空间级——
+      // 命名空间级的要保守（本仓里它们多为跨模块共享的契约值）。
+      bool in_public = true;
+      for (std::size_t back = index + 1; back > 0; --back) {
+        const std::string_view above = trim(lines[back - 1]);
+        if (above == "private:" || above == "protected:") {
+          in_public = false;
+          break;
+        }
+        if (above == "public:") break;
+      }
+      if (in_public) continue;
+      LintViolation violation;
+      violation.file = std::string(path);
+      violation.line = static_cast<int>(index) + 1;
+      violation.rule = "L22";
+      violation.text = std::format("浮点参数常量 `{}` 在头里：挪到对应 .cpp 的匿名命名空间",
+                                   match[1].str());
+      violation.advisory = true;
+      violations.push_back(std::move(violation));
+      continue;
+    }
+
+    // 函数体：排除模板/inline/constexpr（它们必须在头）+ `{` 后紧跟 return 的一行式也不行。
+    if (std::regex_search(code, func_body) && code.find('{') != std::string::npos &&
+        code.find("template") == std::string::npos && code.find("inline") == std::string::npos &&
+        code.find("constexpr") == std::string::npos &&
+        code.find("friend") == std::string::npos) {
+      if (body_lines == 0) first_body_line = static_cast<int>(index) + 1;
+      ++body_lines;
+    }
+  }
+
+  // 头文件里的实现体总量（阈值取 40：低于它的多是构造/析构委派这种短函数）。
+  if (body_lines > 40) {
+    LintViolation violation;
+    violation.file = std::string(path);
+    violation.line = first_body_line;
+    violation.rule = "L22";
+    violation.text = std::format("头里有 {} 处函数定义（从第 {} 行起）：实现下沉到 .cpp",
+                                 body_lines, first_body_line);
+    violation.advisory = true;
+    violations.push_back(std::move(violation));
+  }
+  return violations;
+}
+
 [[nodiscard]] auto check_std_includes_self_contained(
     const std::vector<std::string_view>& lines, std::string_view path,
     std::size_t& suppressed) -> std::vector<LintViolation> {
@@ -911,6 +1089,9 @@ constexpr std::array<std::string_view, 19> kElementStateMembers{
     violations.push_back(std::move(violation));
   }
   for (auto& violation : check_std_includes_self_contained(lines, path, suppressed)) {
+    violations.push_back(std::move(violation));
+  }
+  for (auto& violation : check_header_protocol_only(lines, path, suppressed)) {
     violations.push_back(std::move(violation));
   }
   return violations;

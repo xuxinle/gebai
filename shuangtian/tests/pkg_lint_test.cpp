@@ -611,3 +611,110 @@ auto count() -> std::size_t {
 )";
   ST_CHECK_EQ(count_rule(lint_source("src/core/l21_ubiq.cpp", source), "L21"), 0U);
 }
+
+// ————————————————————————————————————————————————————————————————————————————
+// L22：头文件只放协议（参数值下沉到 .cpp）
+// ————————————————————————————————————————————————————————————————————————————
+
+ST_TEST(lint_l22_flags_private_float_parameter_constants) {
+  // 真实形态（table.hpp 的 13 个泳道参数）：类 private 段里的观感参数。
+  // 改它们会逼所有 include 它的 TU 重编——实测 gallery 改一行就多花 24s。
+  const std::string source = R"(
+#pragma once
+namespace st::ui {
+class LaneProbe {
+ private:
+  static constexpr float kLanePitch = 24.0F;
+  inline static constexpr double kCurveBend = 0.92;
+  mutable float pitch_{kLanePitch};
+};
+}  // namespace st::ui
+)";
+  const auto violations = lint_source("l22_lane.hpp", source);
+  ST_CHECK(has_rule(violations, "L22"));
+  ST_CHECK_EQ(count_rule(violations, "L22"), std::size_t{2});
+}
+
+ST_TEST(lint_l22_ignores_public_protocol_constants) {
+  // 反面一：`public:` 段是**协议面**（调用方要读默认值/上限），不报。
+  // 反面二：数学常量与哨兵是协议值（kPi 改了没有意义）。
+  // 反面三：整型常量不报（容量上限/哨兵多为跨模块契约）。
+  const std::string source = R"(
+#pragma once
+namespace st::ui {
+class PublicProbe {
+ public:
+  static constexpr float kDefaultLineSpacing = 1.05F;
+  static constexpr std::size_t kNoRow = static_cast<std::size_t>(-1);
+};
+constexpr float kPi = 3.14159265F;
+}  // namespace st::ui
+)";
+  ST_CHECK_EQ(count_rule(lint_source("l22_public.hpp", source), "L22"), 0U);
+}
+
+ST_TEST(lint_l22_ignores_implementation_files) {
+  // 规则只管头文件：.cpp 里的参数常量正是它该在的地方。
+  const std::string source = R"(
+namespace {
+constexpr float kLanePitch = 24.0F;
+}
+)";
+  ST_CHECK_EQ(count_rule(lint_source("l22_impl.cpp", source), "L22"), 0U);
+}
+
+ST_TEST(lint_l22_file_level_allow_comment_suppresses) {
+  // 登记制豁免：文件头部（前 5 行）的 `// lint-allow: L22 ...` 让整个文件豁免。
+  // ⚠ 这条守的是一个实测缺陷：豁免检查起初写在扫描循环里，于是
+  // 「豁免在第 2 行、违规在第 144 行」的文件照样报警——豁免形同虚设。
+  const std::string source = R"(
+#pragma once
+// lint-allow: L22 这里的是成员默认值来源，挪不出去
+namespace st::ui {
+class AllowedProbe {
+ private:
+  static constexpr float kAnimIdle = -1.0F;
+};
+}  // namespace st::ui
+)";
+  ST_CHECK_EQ(count_rule(lint_source("l22_allow.hpp", source), "L22"), 0U);
+}
+
+ST_TEST(lint_l22_flags_header_without_include_guard) {
+  // 真实缺陷形态（2026-12-04 实测扫出 100+ 个）：没有 `#pragma once` 的头，
+  // 被重复包含时会**重复解析整份头**。多层间接包含下这是实打实的编译时间。
+  const std::string source = R"(
+/// 一个没有 guard 的头
+namespace st::probe {
+struct Payload { int value{-1}; };
+}  // namespace st::probe
+)";
+  const auto violations = lint_source("l22_unguarded.hpp", source);
+  ST_CHECK(has_rule(violations, "L22"));
+  ST_CHECK_EQ(count_rule(violations, "L22"), std::size_t{1});
+}
+
+ST_TEST(lint_l22_accepts_guard_after_leading_comment_block) {
+  // `#pragma once` 常写在文件顶部的说明注释**之后**。判据必须跳过注释与空行，
+  // 否则会漏报（实测有 3 个文件就是这样被误报的）。
+  const std::string source = R"(
+/// 文件说明第一行
+/// 第二行
+/// 第三行
+#pragma once
+
+namespace st::probe {
+struct Payload { int value{-1}; };
+}  // namespace st::probe
+)";
+  ST_CHECK_EQ(count_rule(lint_source("l22_guarded.hpp", source), "L22"), 0U);
+}
+
+ST_TEST(lint_l22_ignores_third_party_headers) {
+  // 第三方源码不归本规则管：`quickjs.c` 内部会 `#include` 自己，
+  // 加 `#pragma once` 反而编不过（实测踩过，一次构建直接红）。
+  const std::string source = R"(
+typedef struct JSValue { int tag; } JSValue;
+)";
+  ST_CHECK_EQ(count_rule(lint_source("third_party/quickjs/probe.hpp", source), "L22"), 0U);
+}

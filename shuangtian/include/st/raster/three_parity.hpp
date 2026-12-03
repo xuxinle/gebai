@@ -1,3 +1,5 @@
+#pragma once
+
 /// @file three_parity.hpp
 /// @brief **过渡层**：把旧的三参数签名接到统一内核 `pbr.hpp` 上。
 ///

@@ -1,3 +1,5 @@
+#pragma once
+
 // ⚠ 本文件由 tools/wayland_bindgen.py 生成——**请勿手改**。
 //
 // 输入：third_party/wayland/{wayland,xdg-shell,xdg-decoration-unstable-v1}.xml

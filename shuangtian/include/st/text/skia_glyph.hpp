@@ -1,3 +1,5 @@
+#pragma once
+
 // 霜天 · Skia 字形渲染算法复刻
 //
 // 对应 Skia（skia@8643b1d）：
