@@ -647,7 +647,9 @@ class CodeEditor : public Element {
   /// 重建**纯文本行索引**（一趟扫描，便宜）。
   void rebuild_spans() const;
   /// 重建**高亮 token 缓存**（依赖文本与语言规则，较贵；只在绘制/需要时做）。
-  void rebuild_tokens() const;
+  /// `frame_time` = 本帧的 `RenderContext::time_seconds`（帧内护栏用；
+  /// 传负值表示"未知帧"——此时不拦，每次调用都正常推进）。
+  void rebuild_tokens(double frame_time) const;
   /// 行数变化后把 `line_states_` **平移**对齐到新行数（而不是重扫全表）。
   void align_line_states() const;
   /// 滚动位置变化时往外报（并列视图同步用）；无变化不调。
@@ -824,6 +826,28 @@ mutable bool geometry_dirty_{true};
   mutable std::size_t span_generation_{0};
   mutable std::vector<std::pair<std::size_t, std::size_t>> line_spans_{};
   mutable std::vector<LineTokens> line_tokens_{};
+  /// **已扫到第几行**（`rebuild_tokens` 每轮写；`highlight_progress` 读）。
+  ///
+  /// 只用于可观测性：判"预算截断后有没有续扫推进"必须有一个与 token 内容无关的
+  /// 量——不能去数"连续非空 token 的行"（Markdown 的空行/纯文本行本来就没 token）。
+  mutable std::size_t highlight_scanned_lines_{0};
+  /// **本帧已扫过一轮**（时间预算按帧算，不按调用次数算）。
+  ///
+  /// 为什么必须有（2026-12-04 实测）：`rebuild_line_geometry` 在一次绘制里有
+  /// **13 个调用点**（`paint_content`/`cursor_rect`/`hit_test`/…），每个都会走到
+  /// `rebuild_tokens`。而时间预算是在**单次调用**里算的——于是"一帧"里连着跑
+  /// 十几轮，每轮各花一个预算 ⇒ 预算形同失效（实测 601 行全量在**一帧**内扫完，
+  /// `code_editor_large_text_highlights_incrementally` 因此变红）。
+  ///
+  /// 现在改成：**帧内第一轮负责推进，后续调用只读不扫**（保留 `tokens_dirty_`
+  /// 为真，下一帧继续）。帧判据用 `RenderContext::time_seconds`——同一帧内它不变，
+  /// 而跨帧必然变（`UiRoot` 每帧推进时间轴；测试的 `draw(seconds)` 也是逐帧给值）。
+  ///
+  /// 用时间而不是"帧号"的原因：`RenderContext` 没有帧号字段，而它是**聚合体**，
+  /// 新增字段会静默改变既有初始化式的字段对应关系（见 `reduced_motion` 那里的
+  /// 实测记录）。`time_seconds` 是同一件事的现成入口。
+  mutable double highlight_frame_marker_{-1.0};
+  mutable bool highlight_frame_scanned_{false};
 /// `line_states_[i]` = **第 i 行开头**的词法状态（跨行结构入口：块注释/多行串）。
 ///
 /// 尺寸 = 行数 + 1（末项是文件尾的状态）。增量重扫靠它判“从哪行重扫”与

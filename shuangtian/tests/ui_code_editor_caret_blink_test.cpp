@@ -333,7 +333,9 @@ ST_TEST(code_editor_single_key_types_do_not_rebuild_all_highlights) {
                      rebuilds() - rebuilds_before));
   const auto [done_after, total_after] = progress();
   expect(total_after >= total, "行数不该减少");
-  expect(done_after + 2 >= total_after, "键入后高亮应当仍然完整");
+  expect(done_after + 2 >= total_after,
+         std::format("键入后高亮应当仍然完整：{}/{}（键入前 {}/{}，全量重建 {} 次）",
+                     done_after, total_after, done_before, total, rebuilds() - rebuilds_before));
 }
 
 ST_TEST(code_editor_enter_does_not_rebuild_all_highlights) {

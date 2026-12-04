@@ -674,12 +674,36 @@ void CodeEditor::align_line_states() const {
   line_states_ = std::move(aligned);
 }
 
-void CodeEditor::rebuild_tokens() const {
+void CodeEditor::rebuild_tokens(double frame_time) const {
   rebuild_spans();
   if (!tokens_dirty_) return;
+
   const auto spec = highlight_enabled_ ? current_spec() : nullptr;
   // 续扫中（上次被时间预算截断）：本轮仍然属于同一轮批量重建。
   const bool resuming = highlight_resume_byte_ != kNoResume;
+
+  // **时间预算按帧算，不按调用次数算**（2026-12-04 实测驱动）。
+  //
+  // `rebuild_line_geometry` 在一次绘制里有 13 个调用点（`paint_content`、
+  // `cursor_rect`、`hit_test`、`scroll_metrics`…），每个都会走到这里。而预算是
+  // 在**单次调用**里算的 ⇒ "一帧"里连着跑十几轮、每轮各花一个预算
+  // ⇒ 预算形同失效：实测 601 行在**一帧**内全扫完（续扫日志 32→96→184→280→368…），
+  // `code_editor_large_text_highlights_incrementally` 因此变红。
+  //
+  // 现在：**每帧只允许推进一轮批量重扫**，旗标由 `paint_content` 在帧首清掉
+  //（那是每帧唯一的绘制入口）。`frame_time < 0` 表示调用方不知道帧
+  //（测试直调/离屏），此时不拦——否则单测只有第一轮能跑。
+  //
+  // ⚠ **只拦批量（全量/续扫），不拦增量编辑**（2026-12-04 逆向验证抓到）：
+  // 键入一个字符走增量路径（`full_ok` 为假），波及范围本来就只有几行、一次调用
+  // 就扫完。若把它也拦掉，编辑点之后的 token 会**等下一帧才补上**
+  // ⇒ `code_editor_single_key_types_do_not_rebuild_all_highlights` 报
+  // "键入后高亮应当仍然完整"（它只在 `draw()` 之后读一次进度）。
+  const bool bulk_before = token_full_dirty_ || resuming;
+  if (frame_time >= 0.0 && bulk_before) {
+    if (highlight_frame_scanned_) return;
+    highlight_frame_scanned_ = true;
+  }
   // `line_states_[i]` = “第 i 行**开头**的状态”，所以它比行数多一格（末尾出口状态）。
   //
   // ⚠ 判据必须是 `size != spans + 1`。原来写的是 `!= spans`——而它**永远为真**，
@@ -704,6 +728,7 @@ void CodeEditor::rebuild_tokens() const {
     line_states_.assign(line_spans_.size() + 1, text::HighlightState{});
     language_state_ = {};
     highlight_resume_byte_ = kNoResume;
+    highlight_scanned_lines_ = line_spans_.size();   // 无词法 = 全部"已处理"
     return;
   }
 
@@ -768,7 +793,10 @@ void CodeEditor::rebuild_tokens() const {
   // 上限 `kMaxRescanLines` 是安全网：未闭合块注释/多行串会让状态永远回不去
   // （例如在文件开头敲 `/` 开了一个拖到末尾的注释）——封顶保证单次代价可预期。
   const std::size_t total = line_spans_.size();
-  if (rescan_from >= total) return;
+  if (rescan_from >= total) {
+    highlight_scanned_lines_ = total;
+    return;
+  }
   const text::HighlightState entry =
       rescan_from < line_states_.size() ? line_states_[rescan_from] : text::HighlightState{};
 
@@ -827,6 +855,14 @@ void CodeEditor::rebuild_tokens() const {
   //
   // 这正是框架的设计原则：**数据可以分批算，画面先实时渲染可见的**——
   // 未上色的行按纯文本画（完全可读），后台/后续帧把 token 补上再重绘。
+  // 进度语义：**批量重扫**时是"推进到第几行"；**增量重扫**时不代表缺口
+  //（只从编辑点往后扫了一段，其余行仍是上一轮的旧 token，全都有效）。
+  //
+  // ⚠ 不能无条件写 `cursor_line`（2026-12-04 实测）：键入一个字符走增量路径，
+  // `rescan_from` 是编辑行、`cursor_line` 停在 `rescan_from + 块大小`（≈8），
+  // 于是进度从 201/201 掉成 **8/201** —— 看起来像"高亮只剩 8 行"，
+  // 而实际全篇 token 都是有效的（`code_editor_single_key_types_...` 因此变红）。
+  if (bulk_rescan) highlight_scanned_lines_ = cursor_line;
   if (cursor_line < total && bulk_rescan) {
     // 下次从 `cursor_line` 接着扫（`line_states_[cursor_line]` 已经是可信入口状态）。
     highlight_resume_byte_ = line_spans_[cursor_line].first;
@@ -1658,7 +1694,7 @@ auto CodeEditor::rebuild_line_geometry(const RenderContext& context) const -> vo
   // `rebuild_tokens` 可能还有“上次没扫完、本次接着扫”的活要干（时间预算截断）。
   // 旧写法的短路会把续扫永远阻断——实测大文件只在首帧扫了 2000 行就不动了。
   if (!geometry_dirty_ && !tokens_dirty_) return;
-  rebuild_tokens();
+  rebuild_tokens(context.time_seconds);
   line_height_cache_ = text_port_of(context).line_height(font_size()) * line_spacing_;
   // **一行的几何从框架拿**（`ui::layout_text_line`）：墨迹落位、墨迹带范围
   // 全部由它给出，组件不再自己算偏移。
@@ -2311,6 +2347,11 @@ void CodeEditor::set_hover_diagnostic(const DiagnosticMark* mark) {
 }
 
 void CodeEditor::paint_content(const RenderContext& context, raster::Surface& canvas) const {
+  // **帧首**：放开"本帧已扫过高亮"的旗标（见 `rebuild_tokens` 的帧内护栏）。
+  //
+  // 这里是每帧**唯一**的绘制入口，所以它就是"新的一帧开始了"的可靠信号
+  //（比帧号靠谱：测试的 `draw(seconds)` 可以让 `time_seconds` 连续两帧同值）。
+  highlight_frame_scanned_ = false;
   if (bounds_.is_empty()) return;
   if (std::getenv("ST_SKIP_EDITOR_PAINT") != nullptr) return;   // 二分探针
   const SyntaxPalette& syntax = context.theme.syntax();
@@ -3586,7 +3627,19 @@ auto CodeEditor::get_property(std::string_view name) const -> std::optional<std:
   // 所以「打开/切标签后要多久上齐色」= 总行数 / 每帧能扫的行数。没有这个数，
   // 只能看到「帧一直在跑」却不知道是"还在扫"还是"扫完又反复标脏"。
   if (name == "highlight_progress") {
-    return std::format("{}/{}", line_spans_.size(), line_count());
+    // **已扫到的行号 / 总行数**。
+    //
+    // ⚠ 这个属性踩过两个坑，都记在这里免得后人再试：
+    //
+    // ① 第一版返回 `line_spans_.size()`（容器尺寸）——恒等于总行数，于是"进度"
+    //    永远满，`code_editor_large_text_highlights_incrementally` 恒红（那条用例
+    //    正是靠它断言语预算截断生效）。
+    // ② 第二版改成"从头部数**连续非空 token 的行**"——对 C++ 对，但对 Markdown
+    //    **错**：空行/纯文本行本来就不产生 token，于是打开 `.md` 时进度显示
+    //    `1/1643`（第 2 行是空行就停了），看起来像"只有首行有高亮"。
+    //
+    // 现在直接用扫描器自己记的进度（`highlight_scanned_lines_`），与 token 内容无关。
+    return std::format("{}/{}", highlight_scanned_lines_, line_spans_.size());
   }
 
   if (name == "highlight_progress") {
