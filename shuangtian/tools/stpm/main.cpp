@@ -1180,7 +1180,13 @@ struct DependencyPlan {
 };
 
 /// registry 源：任一 Registry 依赖给出索引地址（多个时取第一个，并在解析处如实校验）；
-/// 无 registry 依赖 → 空索引（path 源依赖仍可解，求解器会给出合成版本）。
+/// 无 registry 依赖 → **空索引**（path/http 源依赖仍可解，求解器会给出合成版本）。
+///
+/// ⚠ 空索引必须是一个**合法的空 packages 数组**，不能是空对象：
+/// `Registry::parse_json` 对对象形态要求有 `packages` 字段，缺失即报
+/// “索引缺少 packages 数组”——于是**只用 http/path 源的工程连 `st fetch` 都跑不起来**。
+/// 实测（2026-12-04）：一个只依赖 GitHub tarball 的包，`st fetch` 直接报这个错，
+/// 而它根本没有 registry 依赖。
 [[nodiscard]] auto load_registry(const st::pkg::Manifest& manifest)
     -> st::Result<st::pkg::Registry> {
   for (const auto& dependency : manifest.dependencies) {
@@ -1189,14 +1195,18 @@ struct DependencyPlan {
       return st::pkg::Registry::load(dependency.source.location);
     }
   }
-  return st::pkg::Registry::parse_json(st::Json::object(), "(empty)");
+  // 构造 `{"packages": []}`：形状合法且空，求解器会走"无索引条目但有显式来源"的路。
+  st::Json empty = st::Json::object();
+  empty["packages"] = st::Json::array();
+  return st::pkg::Registry::parse_json(empty, "(empty)");
 }
 
 /// 求解（或 `--locked` 时读锁）。
 /// 传递依赖的清单读**依赖自己的 st.pkg**（`DependencyProvider` 注入：求解器不做 I/O，
 /// 生产侧在这里读依赖目录）。归档/http 源当前拿不到源码目录（解包待 st::codec），
 /// 如实报错而不是假装"无传递依赖"——那会把缺依赖静默漏掉。
-[[nodiscard]] auto plan_dependencies(const st::pkg::Manifest& manifest, bool locked)
+[[nodiscard]] auto plan_dependencies(const st::pkg::Manifest& manifest, bool locked,
+                                    const st::pkg::FetchOptions& cached_fetch_options)
     -> st::Result<DependencyPlan> {
   const std::string lock_path = st::fs::join(manifest.directory, "st.lock");
   if (locked) {
@@ -1206,16 +1216,34 @@ struct DependencyPlan {
   }
   auto registry = load_registry(manifest);
   if (!registry) return st::forward_error(registry.error());
-  const st::pkg::DependencyProvider provider = [](const st::pkg::ResolvedPackage& package)
+  // ## 传递依赖的清单从哪来
+  //
+  // 求解器不做 I/O，`DependencyProvider` 负责“给我这个包的依赖清单”。
+  //
+  // · 目录源（path / 已解包的 GitTarball）→ 直接读它的 `st.pkg`；
+  // · **归档源（http）→ 当场取一次**（下载 → 校验 → 解包 → 读清单）。
+  //
+  // 后者曾经直接报 `Unsupported`（“归档解包待 st::codec 接入”）。那在**解包已接通后
+  // 就成了假限制**：一个只有 http 依赖、且那个包自己无依赖的工程，
+  // 连 `st fetch` 都跑不起来（实测 2026-12-04）。
+  //
+  // 代价：求解阶段可能多下载一次。可接受——结果落内容寻址缓存，后续 fetch 直接命中。
+  const st::pkg::FetchOptions& fetch_options = cached_fetch_options;
+  const st::pkg::DependencyProvider provider = [&fetch_options](const st::pkg::ResolvedPackage& package)
       -> st::Result<std::vector<st::pkg::DependencySpec>> {
-    if (!package.source.is_directory_source() || package.source.location.empty()) {
-      return st::unexpected(st::ErrorCode::Unsupported,
-                            std::format("依赖 {} 的来源（{}）暂不能读传递依赖：归档解包"
-                                        "待 st::codec 接入（DESIGN §7.4）",
-                                        package.name,
-                                        st::pkg::source_kind_name(package.source.kind)));
+    std::string directory;
+    if (package.source.is_directory_source() && !package.source.location.empty()) {
+      directory = package.source.location;
+    } else {
+      // 归档源：取一次（缓存命中时只是读本地）。
+      auto fetched = st::pkg::fetch_package(package, fetch_options);
+      if (!fetched) return st::forward_error(fetched.error());
+      directory = fetched->directory;
     }
-    auto nested = st::pkg::Manifest::load(st::fs::join(package.source.location, "st.pkg"));
+    const std::string manifest_path = st::fs::join(directory, "st.pkg");
+    // 无 `st.pkg` 的包（纯 C 库、非霜天包）就是**没有传递依赖**，不是错误。
+    if (!st::fs::is_regular_file(manifest_path)) return std::vector<st::pkg::DependencySpec>{};
+    auto nested = st::pkg::Manifest::load(manifest_path);
     if (!nested) return st::forward_error(nested.error());
     return nested->dependencies;
   };
@@ -1235,7 +1263,10 @@ auto command_deps(const Arguments& arguments) -> int {
     st::log::out("无第三方源码依赖（框架本体零依赖；需要时在 st.pkg 的 dependencies.source 段登记）\n");
     return 0;
   }
-  auto plan = plan_dependencies(*manifest, arguments.has("locked"));
+  auto plan = plan_dependencies(*manifest, arguments.has("locked"),
+                                st::pkg::FetchOptions{.cache_dir = shared_cache_dir(),
+                                                      .work_dir = manifest->directory,
+                                                      .offline = arguments.has("offline")});
   if (!plan) {
     std::fprintf(stderr, "错误: %s\n", plan.error().to_string().c_str());
     return 1;
@@ -1267,7 +1298,10 @@ auto command_fetch(const Arguments& arguments) -> int {
     st::log::out("无第三方源码依赖，无需获取\n");
     return 0;
   }
-  auto plan = plan_dependencies(*manifest, arguments.has("locked"));
+  auto plan = plan_dependencies(*manifest, arguments.has("locked"),
+                                st::pkg::FetchOptions{.cache_dir = shared_cache_dir(),
+                                                      .work_dir = manifest->directory,
+                                                      .offline = arguments.has("offline")});
   if (!plan) {
     std::fprintf(stderr, "错误: %s\n", plan.error().to_string().c_str());
     return 1;
@@ -1308,7 +1342,10 @@ auto command_vendor(const Arguments& arguments) -> int {
     return 0;
   }
   // vendor 走真求解（不吃 --locked：固化的是"现在解出来的"这棵树，锁是它的产物之一）。
-  auto plan = plan_dependencies(*manifest, /*locked=*/false);
+  auto plan = plan_dependencies(*manifest, /*locked=*/false,
+                                st::pkg::FetchOptions{.cache_dir = shared_cache_dir(),
+                                                      .work_dir = manifest->directory,
+                                                      .offline = arguments.has("offline")});
   if (!plan) {
     std::fprintf(stderr, "错误: %s\n", plan.error().to_string().c_str());
     return 1;

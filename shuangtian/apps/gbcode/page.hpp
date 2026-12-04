@@ -1180,6 +1180,10 @@ auto open_recent(const std::string& path) -> void;
     /// 切当前编辑器的高亮语言（也改写标签的语言字段，切回来时保持一致）。
   void set_language(const std::string& name);
 
+  /// 用语法解析结果刷新编辑器的**结构高亮**（可选增强；无 tree-sitter 时静默无操作）。
+  /// 挂了两个时机：切语言、打开文件。
+  void refresh_syntax_highlight();
+
 
   /// 当前活动缓冲是否处于 Markdown 预览形态（是 .md 且 `md_preview_` 开着）。
   /// 标签栏的切换钮与编辑区的互斥声明都从这里推，避免两处各写一份判断。

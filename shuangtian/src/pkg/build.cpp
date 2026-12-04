@@ -31,6 +31,119 @@
 
 namespace st::pkg {
 
+// ─────────────────────────────────────────────────────────────────────
+// 依赖适配清单（`st.dep.json`）
+//
+// ## 它解决的问题
+//
+// `st fetch` 把依赖代码放到缓存目录，但**构建不知道该拿它们怎么办**：
+// tree-sitter 的头在 `lib/include`、源是 `lib/src/lib.c`；纯头文件库只有
+// `include/`；有的包还要额外 `-std=` 标志。让构建去猜布局，一定会猜错。
+//
+// 因此让**每个包自己声明一次**：依赖根目录放一份 `st.dep.json`，
+// 消费者构建时自动按它接线。这是 C/C++ 包管理的通行形态（vcpkg 的 portfile、
+// conan 的 recipe 都是同一意图），只是这里用最简的 JSON。
+//
+// ## 为何不是可选
+//
+// 不写 `st.dep.json` 的依赖**仍可用**：按「只把头文件目录加进 include」处理
+//（够用于纯头文件库）。要编源码的包才需要写它。
+// ─────────────────────────────────────────────────────────────────────
+
+/// 一个依赖声明的接线方式（相对路径保持相对，由调用方按依赖根解析）。
+struct DependencyLayout {
+  std::vector<std::string> include_dirs{};
+  std::vector<std::string> sources{};
+  std::vector<std::string> c_flags{};
+};
+
+/// 读依赖根目录的 `st.dep.json`。不存在时返回空布局（不报错）。
+[[nodiscard]] auto read_dependency_layout(const std::string& directory) -> DependencyLayout {
+  DependencyLayout layout;
+  const std::string path = fs::join(directory, "st.dep.json");
+  if (!fs::is_regular_file(path)) return layout;
+  auto text = fs::read_text(path);
+  if (!text) return layout;
+  auto parsed = st::json_parse(*text);
+  if (!parsed.has_value()) return layout;
+  const st::Json& json = *parsed;
+  const auto strings = [&json](std::string_view key) {
+    std::vector<std::string> out;
+    if (const st::Json* array = st::json_find(json, key); array != nullptr && array->is_array()) {
+      for (const auto& item : *array) {
+        if (item.is_string()) out.push_back(item.get<std::string>());
+      }
+    }
+    return out;
+  };
+  layout.include_dirs = strings("include_dirs");
+  layout.sources = strings("sources");
+  layout.c_flags = strings("c_flags");
+  return layout;
+}
+
+/// 收集本工程**已 fetch 的依赖**的接线（按 `st.lock`）。
+///
+/// ## 为何以 `st.lock` 为准而不是 `st.pkg`
+///
+/// `st.pkg` 写的是**意图**（“我要 tree-sitter ^0.27”，可能来自 http/path/任何源），
+/// 而 `st.lock` 是**已解出的实际位置**——只有它知道代码如今躺在哪。
+/// 直接读清单就得重跑一次求解（还要网络），与"已 fetch 完”这个事实脱节。
+///
+/// ## 锁定路径也要能用
+///
+/// `st.lock` 里 `source.kind == path` 时 `location` 是**清单目录相对**的，
+/// 要用本工程目录解析；缓存来的包则没写在锁里（只有 sha256），
+/// 那种情况回到清单里找同名依赖的解析结果。两条都试，取第一个可用的。
+[[nodiscard]] auto collect_dependency_wiring(const Manifest& manifest)
+    -> std::vector<std::pair<std::string, DependencyLayout>> {
+  std::vector<std::pair<std::string, DependencyLayout>> out;
+  if (manifest.dependencies.empty()) return out;
+
+  const std::string lock_path = fs::join(manifest.directory, "st.lock");
+  std::vector<std::string> directories;
+  if (fs::is_regular_file(lock_path)) {
+    if (auto text = fs::read_text(lock_path); text.has_value()) {
+      auto parsed = st::json_parse(*text);
+      if (parsed.has_value() && parsed->is_object()) {
+        const st::Json& json = *parsed;
+        const st::Json* packages = st::json_find(json, "packages");
+        if (packages != nullptr && packages->is_array()) {
+          for (const auto& item : *packages) {
+            const st::Json* source = st::json_find(item, "source");
+            if (source == nullptr || !source->is_object()) continue;
+            const std::string location = st::json_get_string(*source, "location");
+            if (location.empty()) continue;
+            const std::string resolved =
+                fs::is_absolute(location) ? location : fs::join(manifest.directory, location);
+            if (fs::is_directory(resolved)) directories.push_back(resolved);
+          }
+        }
+      }
+    }
+  }
+
+  // 锁里没给出可用目录（缓存来的包）时，回退到清单里 path 源的解析结果。
+  for (const auto& dependency : manifest.dependencies) {
+    if (dependency.source.kind != SourceSpec::Kind::Path) continue;
+    if (dependency.source.location.empty()) continue;
+    const std::string resolved = fs::is_absolute(dependency.source.location)
+                                     ? dependency.source.location
+                                     : fs::join(manifest.directory, dependency.source.location);
+    if (!fs::is_directory(resolved)) continue;
+    if (std::ranges::find(directories, resolved) != directories.end()) continue;
+    directories.push_back(resolved);
+  }
+
+  for (const auto& directory : directories) {
+    DependencyLayout layout = read_dependency_layout(directory);
+    ST_LOG_INFO("依赖接线：{} → include {} / sources {} / c_flags {}", directory,
+                layout.include_dirs.size(), layout.sources.size(), layout.c_flags.size());
+    out.emplace_back(directory, std::move(layout));
+  }
+  return out;
+}
+
 // 内容哈希（实现见文件后部的 `content_hash_of`）。
 // 前置声明在**命名空间外**：`serialize_deps_meta`（匿名命名空间内）要用它写第 4 列，
 // 而 `file_content_hash` / `deps_entry_matches` 是公开 API（要有回归测试直接调），
@@ -86,6 +199,24 @@ struct CompileUnit {
   /// （如工程开了 `-Werror` 而某个目标要 `-Wno-error=...`）。
   std::vector<std::string> extra_flags{};
 };
+
+/// 把已 fetch 依赖的 include 目录追加给一批编译单元。
+///
+/// 单独抽成函数是因为它要作用于**两批**单元：本工程的库级单元（`units`，
+/// 顶层 `sources` 来的）与目标级单元（`target_units`）。两处漏一处就是静默降级。
+void apply_dependency_includes(
+    std::vector<CompileUnit>& units_to_wire,
+    const std::vector<std::pair<std::string, DependencyLayout>>& wiring) {
+  for (const auto& [directory, layout] : wiring) {
+    if (layout.include_dirs.empty()) continue;
+    for (auto& unit : units_to_wire) {
+      for (const auto& dir : layout.include_dirs) {
+        unit.extra_include_dirs.push_back(fs::join(directory, dir));
+      }
+    }
+  }
+}
+
 
 /// 检查模式的增量状态：`build/<profile>/.check_state`。
 ///
@@ -3968,6 +4099,28 @@ auto build(const Manifest& manifest, const BuildOptions& options) -> Result<Buil
     framework = std::move(*loaded);
   }
   Manifest effective = manifest;
+  // ## 测试构建也要看得到**可选依赖**（`tests` 目标上的 `optional_*` 声明）
+  //
+  // 为何走「`tests` 目标」而不是工程级：可选依赖（如 tree-sitter）只应有
+  // 具体用它的目标看见。写进工程级 `include_dirs` 会进每一个编译单元，
+  // 那就把"应用的可选依赖"变成了"框架的构建依赖"。
+  //
+  // 为何不能只靠用例里的 `__has_include` 自降级：那样 `st test` 永远走
+  // **降级分支**，核心逻辑没被任何用例覆盖——"测试全绿但什么都没测"。
+  // 实测教训：加这段之前，`syntax_kind_*` 三条核心用例全部直接 `return`。
+  //
+  // 目录不存在时**静默跳过**（与 `build()` 同口径）——没拉依赖的机器不会因此变红，
+  // 而拉了的机器能看到真实逻辑被覆盖。
+  if (const TargetSpec* tests_target = effective.find_target("tests");
+      tests_target != nullptr) {
+    for (const auto& dir : tests_target->optional_include_dirs) {
+      // 与 `build()` 同一口径：相对路径按清单目录解析。
+      // ⚠ 这里**存绝对路径**：`include_dirs` 后续会被 `--verbose` 原样拼进命令行，
+      // 而测试二进制的 cwd 不一定是根目录。
+      const std::string absolute = fs::is_absolute(dir) ? dir : fs::join(manifest.directory, dir);
+      if (fs::exists(absolute)) effective.include_dirs.push_back(absolute);
+    }
+  }
   // 日志开关 → **编译期**裁掉（`ST_LOG_DISABLED`）。
   //
   // ⚠ 三个坑都踩过（都表现为"报构建完成、开关静默失效"）：
@@ -4544,6 +4697,20 @@ auto build(const Manifest& manifest, const BuildOptions& options) -> Result<Buil
   std::vector<CompileUnit> units =
       make_units(effective, pruned_sources, object_dir, third_party_paths, library_includes,
                  framework_sources);
+  // ## 已 fetch 依赖的接线（**在构建本目标任何单元之前先算好**）
+  //
+  // 为何要在这里：本工程的源可以写在**顶层 `sources`**（→ `units`，库级）
+  // 或**目标 `targets.<名>.sources`**（→ `target_units`）。包通常写顶层，
+  // 此时它走 `units` 这条路。只给 `target_units` 接线的后果（实测 2026-12-04）：
+  //
+  //     [DIAG3] unit=treesitter.cpp inc=0 needs=1       ← 编译时 include 为 0
+  //     [DIAG]  接线 target=st_treesitter units=1 inc=3 ← 接线在这之后才跑
+  //
+  // 于是 `__has_include("tree_sitter/api.h")` 为假，依赖包静默退化成降级模式——
+  // 构建成功、运行说"依赖未接入"，而依赖实际已 fetch 到本地。这类“静默降级”
+  // 比构建失败难查得多，所以接线必须发生在**任何单元编译之前**。
+  const auto dependency_wiring = collect_dependency_wiring(manifest);
+  apply_dependency_includes(units, dependency_wiring);
   // 框架单元专用的标志集（框架自己的头/宏/严格集）——它决定框架对象能否跨工程命中缓存。
   // **C 标志必须取 `framework->c_flags`**（框架清单的）：取 `manifest.c_flags` 在框架自建时
   // 恰好相等（同一个清单），只有独立工程引用时才暴露——见 `make_framework_flags` 的注释。
@@ -4786,12 +4953,22 @@ if (target->kind == "group") {
   }
 }
 
-  std::vector<CompileUnit> target_units;
-  if (!target->sources.empty() || !target->embed.empty()) {
+    std::vector<CompileUnit> target_units;
+  if (!target->sources.empty() || !target->embed.empty() ||
+      !target->optional_sources.empty() || !dependency_wiring.empty()) {
     std::vector<std::string> target_sources;
     for (const auto& pattern : target->sources) {
       auto matches = fs::expand_glob(manifest.directory, pattern);
       if (!matches) return forward_error(matches.error());
+      for (const auto& item : *matches) target_sources.push_back(item);
+    }
+    // **可选源**：零命中不算错（依赖可能没拉），命中就当普通源编。
+    //
+    // 与 `sources` 的差别只有一条：`expand_glob` 零命中不报错。
+    // 其余完全一致——它们最终要进同一个编译单元列表。
+    for (const auto& pattern : target->optional_sources) {
+      auto matches = fs::expand_glob(manifest.directory, pattern);
+      if (!matches) continue;              // 目录不存在 → 静默跳过
       for (const auto& item : *matches) target_sources.push_back(item);
     }
     // ## `inherit_project_embed = false`：把工程级嵌入从本目标里剔出去
@@ -4914,8 +5091,39 @@ if (target->kind == "group") {
                     before_dedupe - target_sources.size());
       }
     }
+    // **已 fetch 依赖的源**：必须在 `make_units` 之前并入 `target_sources`，
+    // 否则它们不会变成编译单元。
+    //
+    // 依赖的源走 `target_third_party`（宽松告警、跳 PCH）——它们是第三方代码，
+    // 本工程的 `-Wall -Werror` 不应管到人家头上。
+    // 依赖声明的 `c_flags` 记下来，`make_units` 之后按源路径下发给对应单元。
+    std::map<std::string, std::vector<std::string>> dependency_flags;
+    for (const auto& [directory, layout] : dependency_wiring) {
+      for (const auto& source : layout.sources) {
+        const std::string absolute = fs::join(directory, source);
+        if (!fs::is_regular_file(absolute)) {
+          ST_LOG_WARN("依赖 {} 声明的源不存在：{}", fs::file_name(directory), source);
+          continue;
+        }
+        target_sources.push_back(absolute);
+        target_third_party.insert(absolute);
+        if (!layout.c_flags.empty()) dependency_flags[absolute] = layout.c_flags;
+      }
+    }
     target_units =
         make_units(effective, target_sources, object_dir, target_third_party, unit_includes);
+    // 依赖自己的编译标志：**只给它自己的源**，不能污染本工程单元。
+    // 典型用例：tree-sitter 是 C 代码，需要 `-std=gnu11`，而本工程是 C++23。
+    for (auto& unit : target_units) {
+      if (const auto found = dependency_flags.find(unit.source); found != dependency_flags.end()) {
+        unit.extra_flags.insert(unit.extra_flags.end(), found->second.begin(), found->second.end());
+      }
+    }
+    // **已 fetch 依赖的接线**（`st.dep.json`）
+    //
+    // 依赖的 include 目录：与库级单元同一份逻辑（见 `apply_dependency_includes`）。
+    apply_dependency_includes(target_units, dependency_wiring);
+    // 依赖要编的源已在上面（`make_units` 之前）追到 `target_sources`。
     // **目标级 include 目录**（`TargetSpec::include_dirs`）只追加给本目标的单元。
     //
     // 为何走 `extra_include_dirs` 而不是工程级 `-I`：工程级对所有目标生效，
@@ -4935,6 +5143,38 @@ if (target->kind == "group") {
                                        resolved.end());
       }
       ST_LOG_INFO("目标 {}：追加 {} 个目标级 include 目录", options.target, resolved.size());
+    }
+    // **可选 include 目录**：与上方同理，但**目录不存在时静默跳过**。
+    //
+    // 为何不直接写进 `include_dirs`：那会把「没拉依赖」变成「路径写错」——
+    // 构建报错、整个目标连编都编不过，而它本该降级。实测场景：
+    // tree-sitter 在 `deps/`（不入库），克隆后未拉依赖的机器上 `st test` 全红。
+    //
+    // 跳过后 `__has_include("tree_sitter/api.h")` 自然为假，
+    // `st::syntax` 的降级分支生效——这是"缺失"与"不存在"的正确区分。
+    if (target != nullptr && !target->optional_include_dirs.empty()) {
+      std::vector<std::string> resolved;
+      resolved.reserve(target->optional_include_dirs.size());
+      std::vector<std::string> missing;
+      for (const auto& dir : target->optional_include_dirs) {
+        const std::string absolute = fs::is_absolute(dir) ? dir : fs::join(manifest.directory, dir);
+        if (!fs::exists(absolute)) {
+          missing.push_back(dir);
+          continue;
+        }
+        resolved.push_back(absolute);
+      }
+      if (!resolved.empty()) {
+        for (auto& unit : target_units) {
+          unit.extra_include_dirs.insert(unit.extra_include_dirs.end(), resolved.begin(),
+                                         resolved.end());
+        }
+      }
+      ST_LOG_INFO("目标 {}：可选 include 目录 {}/{} 存在", options.target, resolved.size(),
+                  resolved.size() + missing.size());
+      for (const auto& dir : missing) {
+        ST_LOG_INFO("目标 {}：可选 include 目录不存在，已跳过：{}", options.target, dir);
+      }
     }
     // **目标级编译标志**（`TargetSpec::flags`）。
     //
@@ -5443,6 +5683,24 @@ namespace {
       add(source);
     }
   }
+  // ## 可选源：**无论顶层有没有源**都要收
+  //
+  // 为何不放在下面那个循环里：循环被 `top_level_count > 0` 提前短路——
+  // 而**框架自己**（本仓）顶层就有 `src/**/*.cpp`，永远走不到那里。
+  // 但框架的 `tests` 目标需要 tree-sitter 的 C 源才能让 `syntax_kind_*` 用例
+  // 真正覆盖到有依赖的路径（否则永远走降级分支）。
+  //
+  // 收集口径与 `build()` 一致：相对清单目录展开，零命中不报错。
+  for (const TargetSpec& target : manifest.targets) {
+    if (target.optional_sources.empty()) continue;
+    for (const std::string& pattern : target.optional_sources) {
+      auto expanded = fs::expand_glob(manifest.directory, pattern);
+      if (!expanded) continue;          // 目录不存在 → 静默跳过
+      for (const std::string& item : *expanded) {
+        add(fs::is_absolute(item) ? item : fs::join(manifest.directory, item));
+      }
+    }
+  }
   if (top_level_count > 0) return out;
   for (const TargetSpec& target : manifest.targets) {
     if (target.kind != "executable" && target.kind != "library") continue;
@@ -5453,6 +5711,7 @@ namespace {
         add(fs::is_absolute(item) ? item : fs::join(manifest.directory, item));
       }
     }
+    // 注：目标级可选源已在上面统一收过（那里不受 `top_level_count` 短路影响）。
   }
   return out;
 }
@@ -5483,6 +5742,23 @@ namespace {
     framework = std::move(*loaded);
   }
   Manifest effective = manifest;
+  // ## 测试构建也要看得到**可选依赖**（`tests` 目标上的 optional_* 声明）
+  //
+  // 为何走「`tests` 目标」而不是工程级：可选依赖（如 tree-sitter）只应有
+  // 具体用它的目标看见。工程级的 `include_dirs` 会进每一个编译单元，
+  // 那就把"应用的可选依赖"变成"框架的构建依赖"了。
+  //
+  // 为何不能只靠用例里的 `__has_include` 自降级：那样 `st test` 永远走
+  // **降级分支**，核心逻辑没被任何用例覆盖——"测试全绿但什么都没测"。
+  // 实测教训：加上可选 include 之前，`syntax_kind_*` 三条用例全部直接 return。
+  //
+  // 目录不存在时静默跳过（与 `build()` 同口径），所以没拉依赖的机器不会变红。
+  if (const TargetSpec* tests_target = effective.find_target("tests"); tests_target != nullptr) {
+    for (const auto& dir : tests_target->optional_include_dirs) {
+      const std::string absolute = fs::is_absolute(dir) ? dir : fs::join(manifest.directory, dir);
+      if (fs::exists(absolute)) effective.include_dirs.push_back(absolute);
+    }
+  }
   if (framework.has_value()) {
     const auto append = [](std::vector<std::string>& target, const std::vector<std::string>& extra) {
       target.insert(target.end(), extra.begin(), extra.end());

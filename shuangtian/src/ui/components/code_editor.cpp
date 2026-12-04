@@ -615,6 +615,51 @@ void CodeEditor::set_language(std::string language) {
   mark_highlight_dirty();
 }
 
+void CodeEditor::set_external_highlight(std::vector<text::Token> tokens) {
+  // 清空也算一次变更（“撤掉外部结果”），但省掉无意义的重复标脏。
+  if (tokens.empty() && external_highlight_.empty()) return;
+  external_highlight_ = std::move(tokens);
+  mark_highlight_dirty();
+}
+
+void CodeEditor::apply_external_highlight_overlay() const {
+  if (external_highlight_.empty() || line_tokens_.empty()) return;
+
+  // ## 覆盖算法：按字节区间在**已分好的行 token**上改类别
+  //
+  // 为何不重建 `line_tokens_`：外部结果只覆盖若干段，其余行的词法结果是对的——
+  // 重建会把整个增量缓存的好处丢掉（大文件就是几秒）。
+  //
+  // 做法：对每个外部片段，找出它跨的行，把该行内与它重叠的 token **拆开并换类别**。
+  // 区间完全覆盖才换——部分重叠不换（那多半是边界口径不同，换反而出错）。
+  for (const auto& overlay : external_highlight_) {
+    if (overlay.begin >= overlay.end) continue;
+    for (std::size_t line = 0; line < line_spans_.size(); ++line) {
+      const std::size_t line_begin = line_spans_[line].first;
+      const std::size_t line_end = line_spans_[line].second;
+      if (overlay.end <= line_begin || overlay.begin >= line_end) continue;
+
+      auto& tokens = line_tokens_[line];
+      std::vector<text::Token> replaced;
+      replaced.reserve(tokens.size() + 2);
+      bool touched = false;
+      for (const auto& token : tokens) {
+        // token 的区间是**行内相对**还是**全文绝对**？
+        // `text::highlight_lines` 收到的是行范围，产出的 token 偏移**相对该行起点**。
+        const std::size_t token_begin = line_begin + token.begin;
+        const std::size_t token_end = line_begin + token.end;
+        if (token_begin >= overlay.begin && token_end <= overlay.end) {
+          if (token.kind != overlay.kind) touched = true;
+          replaced.push_back(text::Token{overlay.kind, token.begin, token.end});
+        } else {
+          replaced.push_back(token);
+        }
+      }
+      if (touched) tokens = std::move(replaced);
+    }
+  }
+}
+
 void CodeEditor::set_language_spec(text::LanguageSpec spec) {
   if (spec.name.empty()) spec.name = "custom";
   language_ = spec.name;
@@ -883,8 +928,7 @@ void CodeEditor::rebuild_tokens() const {
       line_tokens_[cursor_line + index] = scan.lines[index];
     }
     state = scan.exit_state;
-    cursor_line = chunk_end;
-    // 提前停：增量模式下“状态回到旧值”就停；批量模式下再看时间预算。
+    cursor_line = chunk_end;    // 提前停：增量模式下“状态回到旧值”就停；批量模式下再看时间预算。
     if (!bulk_rescan && cursor_line < line_states_.size() && line_states_[cursor_line] == state) {
       break;
     }
@@ -915,6 +959,15 @@ void CodeEditor::rebuild_tokens() const {
   // 于是进度从 201/201 掉成 **8/201** —— 看起来像"高亮只剩 8 行"，
   // 而实际全篇 token 都是有效的（`code_editor_single_key_types_...` 因此变红）。
   if (bulk_rescan) highlight_scanned_lines_ = cursor_line;
+  // ## 外部结构高亮的覆盖
+  //
+  // 位置选在「本帧重扫告一段落」之后：它不参与词法状态机（不是状态机的产物），
+  // 而是从外面**整批换进来**的补充结论。
+  //
+  // 语义：**同一字节区间**上以外部结果为准；区间之外仍是词法结果。
+  // 为何不是「接管高亮」：词法器在关键字/标识符上又快又对，
+  // 而语法解析在原始字符串/跨行块注释上有定论——各用所长。
+  apply_external_highlight_overlay();
   if (cursor_line < total && bulk_rescan) {
     // 下次从 `cursor_line` 接着扫（`line_states_[cursor_line]` 已经是可信入口状态）。
     highlight_resume_byte_ = line_spans_[cursor_line].first;

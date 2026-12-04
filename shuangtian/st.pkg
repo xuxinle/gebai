@@ -50,7 +50,6 @@
     "src/net/*.cpp",
     "src/pkg/*.cpp",
     "src/ext/*.cpp",
-    "src/syntax/*.cpp",
     "src/edit/*.cpp",
     "src/lsp/*.cpp",
     "src/perf/*.cpp",
@@ -385,6 +384,20 @@
         "apps/gbcode/assets/gbcode-icon.png",
         "apps/gbcode/assets/gbcode-logo.svg",
         "apps/gbcode/assets/icons.svg"
+      ],
+      "//optional_include_dirs": "语法解析（可选）。三段路径缺一不可：\n  deps/st-treesitter/include        —— 封装层的公共头（零 C 类型）\n  deps/tree-sitter/lib/include      —— tree-sitter 运行时\n  deps/tree-sitter/lib/src          —— 它的 unicode/ 内部头\n另外还要 C++ 语法包的 src（语言定义）。\n\n全走 optional_*：deps/ 不入库（见那里的 README）。克隆后没拉依赖的机器上，\n这些目录不存在 → 静默跳过 → gbcode 的 `__has_include` 为假 → 退回纯词法高亮。\n这条降级路径是**设计行为**，不是缺陷。",
+      "optional_include_dirs": [
+        "deps/st-treesitter/include",
+        "deps/tree-sitter/lib/include",
+        "deps/tree-sitter/lib/src",
+        "deps/tree-sitter-cpp/src"
+      ],
+      "//optional_sources": "封装层自己的源 + tree-sitter 运行时 + C++ 语法包。\n\nscanner.c 不能漏：它不在 lib.c 的聚合里，而 C++ 语法包需要它\n（否则链接期 undefined reference to tree_sitter_cpp_external_scanner_*）。",
+      "optional_sources": [
+        "deps/st-treesitter/src/*.cpp",
+        "deps/tree-sitter/lib/src/lib.c",
+        "deps/tree-sitter-cpp/src/parser.c",
+        "deps/tree-sitter-cpp/src/scanner.c"
       ]
     },
     "louyue": {

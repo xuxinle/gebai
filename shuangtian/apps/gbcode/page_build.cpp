@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "page.hpp"
+#include "syntax_boost.hpp"
 #include "st/ui/components/window_frame.hpp"
 #include "st/ui/components/terminal.hpp"
 #include "st/ui/components/slow_content.hpp"
@@ -778,7 +779,36 @@ struct CodeEditorPage::MdLayoutTarget final : st::ui::SlowLayoutTarget {
     if (active_.value() < list.size()) list[active_.value()].language = name;
     buffers_.set(std::move(list));
     if (editor != nullptr) editor->set_language(name);
+    refresh_syntax_highlight();
     status_.set("语言已切为 " + name);
+  }
+
+  /// 用语法解析结果刷新编辑器的**结构高亮**（可选增强，没有 tree-sitter 时静默无操作）。
+  ///
+  /// ## 为何在这里而不是每次按键
+  ///
+  /// 语法解析是**全量重解**（几百行无感，几万行就有感了），而词法高亮是增量的。
+  /// 本轮的定位是“先让结构信息真正用起来”，刷新时机挂在**会改变全文的场合**：
+  /// 切语言、打开文件。后续要接实时编辑，应该做**延迟 + 局部重解**，
+  /// 而不是在按键路径上直接解全量。
+  void CodeEditorPage::refresh_syntax_highlight() {
+    if (editor == nullptr) return;
+    if (!gbcode::syntax_available()) return;          // 依赖不在：保持词法器结论
+
+    const std::string language = language_.value();
+    if (gbcode::syntax_language_for(language).empty()) {
+      // 这个语言没有语法包：**清掉外部结果**（不是“什么都不做”）——
+      // 否则切到没支持的语言后，上一门语言的覆盖会留在画面上。
+      editor->set_external_highlight({});
+      return;
+    }
+    const std::string text = editor->text();
+    auto spans = gbcode::syntax_spans(language, text);
+    if (spans.empty()) {
+      editor->set_external_highlight({});
+      return;
+    }
+    editor->set_external_highlight(std::move(spans));
   }
 
 

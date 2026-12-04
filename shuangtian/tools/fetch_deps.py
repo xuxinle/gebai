@@ -63,6 +63,13 @@ DEPS: list[Dependency] = [
         note="C 语法包（tree-sitter 的语言定义；每种语言一个包）",
         subdirs=("src", "LICENSE"),
     ),
+    Dependency(
+        name="tree-sitter-cpp",
+        repo="tree-sitter/tree-sitter-cpp",
+        tag="v0.23.4",
+        note="C++ 语法包（gbcode 主力语言）",
+        subdirs=("src", "LICENSE"),
+    ),
 ]
 
 

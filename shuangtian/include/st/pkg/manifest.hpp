@@ -115,6 +115,28 @@ struct TargetSpec {
   /// 相对路径按**工程清单所在目录**解析（与工程级同口径）；绝对路径原样使用
   /// （环境变量指向的仓库外依赖通常是绝对路径）。
   std::vector<std::string> include_dirs{};
+  /// **可选**的额外 include 目录（语义同 `include_dirs`，但**目录不存在时不报错**）。
+  ///
+  /// ## 为什么需要它（与 `optional_embed` 同一个理由）
+  ///
+  /// tree-sitter 这类依赖**不入库**（`deps/`，用 `tools/fetch_deps.py` 拉取）。
+  /// 对克隆了仓库但没拉依赖的机器，把它写进 `include_dirs` 会导致：
+  ///
+  /// - 若构建对缺失目录报错 → **没拉依赖就编不过**，等于把可选依赖变成必需依赖；
+  /// - 若手工删掉那一行 → 有依赖的机器也得改清单，两边不能共存。
+  ///
+  /// 两者都不对。正确行为是：**目录在就加进命令行，不在就静默跳过**——
+  /// 此时 `__has_include` 自然为假，代码自己的降级分支生效（见 `st::syntax`）。
+  std::vector<std::string> optional_include_dirs{};
+  /// **可选**的额外源文件 glob（语义同 `include_third_party_sources`，但**零匹配不报错**）。
+  ///
+  /// 与 `optional_include_dirs` 配对：头目录与源都来自那个可拉取的依赖目录。
+  /// 零命中时什么都不编（不是错误）——同批的 include 目录也不存在，
+  /// 该目标自己的降级分支会把功能关掉。
+  ///
+  /// 与 `include_third_party_sources` 的区别：后者零命中是**错误**（白名单写错该被发现），
+  /// 这里零命中是**预期**（依赖本就可能没拉）。
+  std::vector<std::string> optional_sources{};
   /// 编译期嵌入的资源文件 glob（`battery/embed.hpp`，见 `third_party/battery/UPSTREAM.md`）。
   ///
   /// 写在**目标**上而不是工程级：嵌入集合决定生成的声明头内容，而声明头是按目标隔离的

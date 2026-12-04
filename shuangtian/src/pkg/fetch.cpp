@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "pkg_internal.hpp"
+#include "st/codec/archive.hpp"
 #include "st/core/error.hpp"
 #include "st/core/fs.hpp"
 #include "st/core/log.hpp"
@@ -238,7 +239,44 @@ namespace {
   return fetched;
 }
 
-/// 明文 http 来源（下载 + 校验 + 缓存；解包待 codec）。
+/// 把归档字节解到缓存条目，并返回**可用的源码根**（含 `st.pkg` 的那层）。
+///
+/// ## 为何要剥一层前缀
+///
+/// GitHub 的 tag 归档（`/tarball/refs/tags/v1.0`）内部是单层前缀目录：
+/// `owner-repo-<sha>/st.pkg`。若原样解到 `{cache}/{sha256}/src/`，则源码根会变成
+/// `src/owner-repo-<sha>/`，而依赖方拿到 `src/` 后找不到 `st.pkg`——
+/// 症状是“下载成功、路径已返回，但构建说找不到清单”。
+///
+/// 判定：解包后若 `src/` 下**恰有一个目录且无文件**，就看那个目录里有没有
+/// `st.pkg`；有则把它提上一层。不凭猜：没有 `st.pkg` 时保持原样（
+/// 非标准打包的归档可能有别的布局，不该被动。
+[[nodiscard]] auto extract_archive(const std::vector<std::uint8_t>& bytes,
+                                   const std::string& entry_dir) -> Result<std::string> {
+  const std::string source_dir = st::fs::join(entry_dir, "src");
+  if (auto status = st::codec::archive_extract_to(bytes, source_dir); !status) {
+    return forward_error(status.error());
+  }
+
+  // 单层前缀目录检测（只处理 GitHub tarball 那种确定形态）。
+  auto children = st::fs::list_dir(source_dir);
+  if (!children || children->size() != 1) return source_dir;
+  const st::fs::DirEntry& only = (*children)[0];
+  if (!only.is_dir) return source_dir;
+  if (!st::fs::is_regular_file(st::fs::join(only.path, "st.pkg"))) return source_dir;
+
+  // 把前缀目录的内容上提一层：先移到临时名，再整体改名。
+  // 不逐个移动子项——那要处理重名与部分失败，而 `src` 里只有这一个目录。
+  const std::string staged = st::fs::join(entry_dir, "src_unwrapped");
+  if (auto moved = st::fs::rename(only.path, staged); !moved) return forward_error(moved.error());
+  if (auto removed = st::fs::remove_all(source_dir); !removed) return forward_error(removed.error());
+  if (auto restored = st::fs::rename(staged, source_dir); !restored) {
+    return forward_error(restored.error());
+  }
+  return source_dir;
+}
+
+/// 明文 http 来源（下载 + 校验 + 解包 + 缓存）。
 [[nodiscard]] auto fetch_http(const ResolvedPackage& package, const SourceSpec& spec,
                               const FetchOptions& options) -> Result<FetchedPackage> {
   const std::string key = spec.sha256;
@@ -270,26 +308,67 @@ namespace {
                                   spec.sha256, digest, spec.location));
   }
   const std::string actual_key = spec.sha256.empty() ? digest : spec.sha256;
-  std::string cached;
-  if (!options.cache_dir.empty()) {
-    const std::string entry = cache_entry(options, actual_key);
-    const std::string target = st::fs::join(entry, "archive.bin");
-    if (st::fs::exists(target)) {
-      if (auto removed = st::fs::remove_all(entry); !removed) return forward_error(removed.error());
+
+  // ## 没配缓存目录时：解到临时目录（保持与带缓存时同一行为）
+  //
+  // 内容寻址缓存是**可选**的（`cache_dir` 为空也能 fetch）。不配缓存时把
+  // 解包结果放临时目录——调用方拿到路径就能用，只是不跨次复用。
+  if (options.cache_dir.empty()) {
+    const auto scratch = st::fs::temp_dir();
+    if (scratch.empty()) {
+      return unexpected(ErrorCode::Io, "无法确定临时目录：请配置 cache_dir");
     }
-    if (auto created = st::fs::create_directories(entry); !created) return forward_error(created.error());
-    if (auto written = st::fs::write_bytes(target, response->body); !written) {
-      return forward_error(written.error());
+    const std::string entry = st::fs::join(scratch, "st_fetch_" + actual_key);
+    if (auto created = st::fs::create_directories(entry); !created) {
+      return forward_error(created.error());
     }
-    if (auto origin = write_origin(entry, spec, actual_key, spec.location); !origin) {
-      return forward_error(origin.error());
-    }
-    cached = std::format("，归档字节已缓存于 {}", target);
+    auto source_dir = extract_archive(response->body, entry);
+    if (!source_dir) return forward_error(source_dir.error());
+    FetchedPackage fetched;
+    fetched.package = package;
+    fetched.package.source = spec;
+    fetched.sha256 = actual_key;
+    fetched.directory = *source_dir;
+    return fetched;
   }
-  return unexpected(ErrorCode::Unsupported,
-                    std::format("归档解包由 codec 层提供（并行开发中）：依赖 {} 已从 {} 下载并校验 "
-                                "sha256={}（{} 字节）{}；请改用 path 源（已解包目录）",
-                                package.name, spec.location, actual_key, response->body.size(), cached));
+
+  const std::string entry = cache_entry(options, actual_key);
+  const std::string archive_path = st::fs::join(entry, "archive.bin");
+  const std::string source_dir = st::fs::join(entry, "src");
+
+  // ## 缓存命中要**看源码目录**，不是看归档
+  //
+  // 早先的实现只存 `archive.bin` 就返回“已缓存”，因为当时不解包——
+  // 现在既然要给人一个可用的源码目录，判据必须是 `src/` 存在。
+  // 只判归档会让上一版留下的“只有归档、没解包”的缓存永远不修。
+  if (st::fs::is_directory(source_dir)) {
+    FetchedPackage fetched;
+    fetched.package = package;
+    fetched.package.source = spec;
+    fetched.sha256 = actual_key;
+    fetched.directory = source_dir;
+    return fetched;
+  }
+
+  if (auto removed = st::fs::remove_all(entry); !removed) return forward_error(removed.error());
+  if (auto created = st::fs::create_directories(entry); !created) return forward_error(created.error());
+  if (auto written = st::fs::write_bytes(archive_path, response->body); !written) {
+    return forward_error(written.error());
+  }
+  auto extracted = extract_archive(response->body, entry);
+  if (!extracted) return forward_error(extracted.error());
+  // origin 写在**解包成功之后**：写太早会让“有 origin、无 src”的半成品
+  // 看起来像完整缓存。
+  if (auto origin = write_origin(entry, spec, actual_key, spec.location); !origin) {
+    return forward_error(origin.error());
+  }
+
+  FetchedPackage fetched;
+  fetched.package = package;
+  fetched.package.source = spec;
+  fetched.sha256 = actual_key;
+  fetched.directory = *extracted;
+  return fetched;
 }
 
 }  // namespace

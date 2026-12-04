@@ -191,7 +191,25 @@ class CodeEditor : public Element {
     mark_highlight_dirty();
   }
   [[nodiscard]] auto highlight_enabled() const noexcept -> bool { return highlight_enabled_; }
-  void set_tab_width(int width);
+
+  /// 外部提供的**结构高亮**（语法解析器的结果）。
+  ///
+  /// ## 为什么需要这个入口
+  ///
+  /// 内置词法器是状态机，它在三类构造上会判错：原始字符串 `R"d(…)d"`、
+  /// 带转义的 `"a\"b"`、跳行块注释 `/* … */`。语法解析对这些有定论。
+  ///
+  /// ## 语义（调用方必须知道）
+  ///
+  /// - 传入的片段**覆盖**词法器在**同一区间**上的结论（字节半开区间，`[begin, end)`）；
+  /// - 区间**之外**仍用词法器——所以这不是“接管高亮”，而是“纠正若干段”；
+  /// - 传空 vector 等于清除外部结果（**不**等于“什么都不着色”）；
+  /// - 外部结果**不参与**增量缓存的失效判定：每次 `set_external_highlight` 会
+  ///   标脏重排高亮，由调用方自己把握调用频率（建议文档变更后一次）。
+  void set_external_highlight(std::vector<text::Token> tokens);
+  [[nodiscard]] auto external_highlight() const noexcept -> const std::vector<text::Token>& {
+    return external_highlight_;
+  }  void set_tab_width(int width);
   [[nodiscard]] auto tab_width() const noexcept -> int { return tab_width_; }
   /// 插入空格而非制表符（默认 true）。
   void set_insert_spaces(bool value) noexcept { insert_spaces_ = value; }
@@ -863,6 +881,17 @@ mutable bool geometry_dirty_{true};
 mutable std::vector<text::HighlightState> line_states_{};
 /// 全文末行的词法状态（换文件/换语言时作 baseline）。
 mutable text::HighlightState language_state_{};
+/// 外部结构高亮结果（语法解析器给的）。
+///
+/// 语义：覆盖词法器在**同一字节区间**上的结论；不参与增量状态机
+/// （它不是状态机的产物，而是从外面整批换进来的）。
+std::vector<text::Token> external_highlight_{};
+
+/// 把 `external_highlight_` 套到 `line_tokens_` 上（按字节区间覆盖）。
+///
+/// 为何单开一个函数：它要在**每次重扫收尾**后跑，而重扫有多条提前返回的路径；
+/// 写成局部代码块容易漏掉某条。
+void apply_external_highlight_overlay() const;
 /// 单次增量重扫的行数上限。
 ///
 /// 为何要有上限：未闭合块注释/多行串会让“状态回到已知值”永远不发生
