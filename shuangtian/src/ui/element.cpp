@@ -1205,10 +1205,18 @@ void Element::apply_surface(const Theme& theme) {
       case Surface::Base: style_.set_solid_background(colors.surface); return;
       case Surface::Alt: style_.set_solid_background(colors.surface_alt); return;
       case Surface::Sunken: style_.set_solid_background(colors.surface_sunken); return;
-      // 内容区：两个模式取**不同的层**（理由见枚举处注释）。
+      // 内容区（编辑器/差异视图这些"阅读面"）：走 `code_bg`。
+      //
+      // 为何不再用 `sunken`/`raised`（2026-12-04，用户要求编辑器配色对齐 VSCode）：
+      // `surface_sunken` 是**全局凹槽**语义（输入框/代码块/面板内槽），
+      // 而 `ui_theme_test` 锁着它比面板暗 ≥1.10——那是外壳的层次约束，
+      // 与"编辑器自己的底色"不是同一件事。
+      // 内容区只服务编辑器，改用专用 token 后：
+      //   · 深色 → VSCode `editor.background` #1E1E1E；
+      //   · 亮色 → VSCode `editor.background` #FFFFFF（与旧值相同）。
+      // 两者都不再受外壳阶梯的约束。
       case Surface::Content:
-        style_.set_solid_background(theme.mode() == ThemeMode::Dark ? colors.surface_sunken
-                                                                    : colors.surface_raised);
+        style_.set_solid_background(colors.code_bg);
         return;
     }
   }

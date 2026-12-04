@@ -114,32 +114,39 @@ auto Theme::light() -> Theme {
   // 刚好卡在"浅底上单层不超过 16% 否则显脏"的上限内。
   palette.shadow = hex(0x0A0A1226U);
   palette.selection = hex(0xC6CBF7FFU);
-  palette.code_bg = hex(0xF2F3F7FFU);
-  palette.code_border = hex(0xE4E5ECFFU);
-  // 语法色板（浅色）：关键字紫、字符串绿、数字橙、注释灰、类型青、函数蓝——彼此高辨识度
-  theme.syntax_.plain = hex(0x1E2433FFU);
-  theme.syntax_.keyword = hex(0x8B31C7FFU);
-  theme.syntax_.type = hex(0x0E7C86FFU);
-  theme.syntax_.string = hex(0x1A7F4BFFU);
-  theme.syntax_.number = hex(0xB45309FFU);
-  theme.syntax_.comment = hex(0x8A94A6FFU);
-  theme.syntax_.function = hex(0x3B4BC8FFU);
-  theme.syntax_.operator_ = hex(0x64748BFFU);
-  theme.syntax_.punctuation = hex(0x94A3B8FFU);
-  theme.syntax_.preprocessor = hex(0xC2410CFFU);
-  theme.syntax_.builtin = hex(0x0F766EFFU);
-  theme.syntax_.attribute = hex(0xBE185DFFU);
-  theme.syntax_.key = hex(0x2E3AB4FFU);
-  theme.syntax_.tag = hex(0xB91C1CFFU);
-  theme.syntax_.inserted = hex(0x15803DFFU);
-  theme.syntax_.deleted = hex(0xB91C1CFFU);
-  theme.syntax_.line_number = hex(0xA0AEC0FFU);
-  theme.syntax_.current_line = hex(0x4655D80AU);
-  theme.syntax_.selection = hex(0x4655D833U);
-  theme.syntax_.find_highlight = hex(0xF5D76E66U);  // 黄系：全部命中（VSCode 同族）
-  theme.syntax_.find_active = hex(0xF0A72EFFU);     // 当前命中更深
-  theme.syntax_.cursor = hex(0x4655D8FFU);
-  theme.syntax_.matching_bracket = hex(0xF59E0B55U);
+  // 编辑器/内容区底（浅色）：VSCode Light Modern 的 `editor.background` 就是**纯白**。
+  palette.code_bg = hex(0xFFFFFFFFU);
+  palette.code_border = hex(0xE5E5E5FFU);   // VSCode `panel.border`
+  // 语法色板（浅色）：**逐项对齐 VSCode「2026 Light」默认浅色主题**。
+  //
+  // 与深色档同一套映射与同一条 include 链推导，只是换成 light 侧：
+  // `2026-light.json` → `light_modern.json` → `light_plus.json` → `light_vs.json`。
+  // 注意两处与旧主题差别很大的值：
+  //   · `plain` = `#202020`（不是纯黑）——VSCode 2026 Light 的 `editor.foreground`；
+  //   · `keyword` = `#0550ae`（深蓝，不是纯蓝 `#0000ff`，那不是用户选的这两个主题的值）。
+  theme.syntax_.plain = hex(0x202020FFU);
+  theme.syntax_.keyword = hex(0x0550AEFFU);
+  theme.syntax_.type = hex(0x267F99FFU);
+  theme.syntax_.string = hex(0x0A3069FFU);
+  theme.syntax_.number = hex(0x098658FFU);
+  theme.syntax_.comment = hex(0x6E7781FFU);
+  theme.syntax_.function = hex(0x8250DFFFU);
+  theme.syntax_.operator_ = hex(0x000000FFU);
+  theme.syntax_.punctuation = hex(0x800000FFU);
+  theme.syntax_.preprocessor = hex(0x0000FFFFU);
+  theme.syntax_.builtin = hex(0x267F99FFU);
+  theme.syntax_.attribute = hex(0xE50000FFU);
+  theme.syntax_.key = hex(0x001080FFU);
+  theme.syntax_.tag = hex(0x116329FFU);
+  theme.syntax_.inserted = hex(0x116329FFU);
+  theme.syntax_.deleted = hex(0x82071EFFU);
+  theme.syntax_.line_number = hex(0x606060FFU);
+  theme.syntax_.current_line = hex(0xEAEAEA40U);
+  theme.syntax_.selection = hex(0x0069CC40U);
+  theme.syntax_.cursor = hex(0x202020FFU);
+  theme.syntax_.matching_bracket = hex(0x0069CC40U);
+  theme.syntax_.find_highlight = hex(0x0069CC40U);
+  theme.syntax_.find_active = hex(0x0069CCAAU);
   // 终端色板（浅色）：**白底 + 暗色 16 色**。
   //
   // 为何不能沿用深底那套：ANSI 色是**协议固定语义**（`31` 永远是红），
@@ -345,33 +352,67 @@ auto Theme::dark() -> Theme {
   // 才能提供一点“离地”分离度。
   palette.shadow = hex(0x000000B3U);
   palette.selection = hex(0x2B3D66FFU);
-  // 代码块/行内代码底：与“编辑器底”再拉开一档（代码块是嵌在正文里的凹槽）。
-  palette.code_bg = hex(0x0D0D11FFU);
-  palette.code_border = hex(0x26262EFFU);
-  // 语法色板（深色）：同族色相提亮，保证在深底上仍有足够对比
-  theme.syntax_.plain = hex(0xD7E0F0FFU);
-  theme.syntax_.keyword = hex(0xC792EAFFU);
-  theme.syntax_.type = hex(0x7FDBFFFFU);
-  theme.syntax_.string = hex(0xA5E075FFU);
-  theme.syntax_.number = hex(0xF7A85FFFU);
-  theme.syntax_.comment = hex(0x6B7A90FFU);
-  theme.syntax_.function = hex(0x93A1FFFFU);
-  theme.syntax_.operator_ = hex(0x9AA9C0FFU);
-  theme.syntax_.punctuation = hex(0x7C8AA3FFU);
-  theme.syntax_.preprocessor = hex(0xFFB07BFFU);
-  theme.syntax_.builtin = hex(0x7FE3D4FFU);
-  theme.syntax_.attribute = hex(0xFF9ED2FFU);
-  theme.syntax_.key = hex(0xA0ADFFFFU);
-  theme.syntax_.tag = hex(0xFF8F8FFFU);
-  theme.syntax_.inserted = hex(0x6EE7A0FFU);
-  theme.syntax_.deleted = hex(0xFF9A9AFFU);
-  theme.syntax_.line_number = hex(0x54637AFFU);
-  theme.syntax_.current_line = hex(0x8B9AFF1AU);
-  theme.syntax_.selection = hex(0x8B9AFF44U);
-  theme.syntax_.find_highlight = hex(0x6B5B1E99U);  // 暗色下的黄系命中
-  theme.syntax_.find_active = hex(0x9A7B1FFFU);
-  theme.syntax_.cursor = hex(0xB8C4FFFFU);
-  theme.syntax_.matching_bracket = hex(0xE6BD6D55U);
+  // 编辑器/内容区底：**对齐 VSCode「2026 Dark」的 `editor.background`**。
+  //
+  // `code_bg` 服务 `Surface::Content`（编辑器这些"阅读面"），
+  // 不再与外壳阶梯（`surface_sunken`）挂钩：VSCode 的编辑器底色本来就不在
+  // 那套"凹槽"关系里（2026 Dark 的编辑器 #121314 **比**侧栏 #181818 **暗**，
+  // 而本仓的外壳阶梯要求凹槽比面板暗 ≥1.10——两条约束不能同时套一层 token）。
+  palette.code_bg = hex(0x121314FFU);
+  palette.code_border = hex(0x2A2B2CFFU);   // 2026 Dark `textBlockQuote.border` 同族
+  // 语法色板（深色）：**逐项对齐 VSCode「2026 Dark」默认深色主题**。
+  //
+  // 色值来自 vscode 仓库 `extensions/theme-defaults/themes/`，按 include 链
+  // `2026-dark.json` → `dark_modern.json` → `dark_plus.json` → `dark_vs.json`
+  // 叠出**最终生效值**（同 scope 后出现者覆盖），不是凭记忆写。
+  //
+  // ## Scope → TokenKind 的映射（本组件没有 semantic token，只能按词法类别靠）
+  //
+  // | 本组件       | VSCode scope                        | 2026 Dark |
+  // |--------------|-------------------------------------|-----------|
+  // | `plain`      | `meta.embedded` / editor.foreground | `#BBBEBF` |
+  // | `comment`    | `comment`                           | `#8b949e` |
+  // | `keyword`    | `keyword` / `storage`               | `#569cd6` |
+  // | `type`       | `entity.name.type` / `support.type`  | `#4EC9B0` |
+  // | `function`   | `entity.name.function`              | `#d2a8ff` |
+  // | `string`     | `string`                            | `#a5d6ff` |
+  // | `number`     | `constant.numeric`                  | `#b5cea8` |
+  // | `operator_`  | `keyword.operator`                  | `#d4d4d4` |
+  // | `punctuation`| `punctuation.definition.tag`        | `#808080` |
+  // | `preprocessor`| `meta.preprocessor`                | `#569cd6` |
+  // | `builtin`    | `support.type`                      | `#4EC9B0` |
+  // | `attribute`  | `entity.other.attribute-name`       | `#9cdcfe` |
+  // | `key`        | `meta.object-literal.key`           | `#9CDCFE` |
+  // | `tag`        | `entity.name.tag`                   | `#7ee787` |
+  // | `inserted`   | `markup.inserted`                   | `#7ee787` |
+  // | `deleted`    | `markup.deleted`                    | `#ffa198` |
+  //
+  // 行号/当前行/选择/光标也取同主题的 `editorLineNumber.*`、`editor.lineHighlightBackground`、
+  // `editor.selectionBackground`、`editorCursor.foreground`（透明度原样保留——
+  // 它们本来就是 RGBA，本组件也是 RGBA）。
+  theme.syntax_.plain = hex(0xBBBEBFFFU);
+  theme.syntax_.keyword = hex(0x569CD6FFU);
+  theme.syntax_.type = hex(0x4EC9B0FFU);
+  theme.syntax_.string = hex(0xA5D6FFFFU);
+  theme.syntax_.number = hex(0xB5CEA8FFU);
+  theme.syntax_.comment = hex(0x8B949EFFU);
+  theme.syntax_.function = hex(0xD2A8FFFFU);
+  theme.syntax_.operator_ = hex(0xD4D4D4FFU);
+  theme.syntax_.punctuation = hex(0x808080FFU);
+  theme.syntax_.preprocessor = hex(0x569CD6FFU);
+  theme.syntax_.builtin = hex(0x4EC9B0FFU);
+  theme.syntax_.attribute = hex(0x9CDCFEFFU);
+  theme.syntax_.key = hex(0x9CDCFEFFU);
+  theme.syntax_.tag = hex(0x7EE787FFU);
+  theme.syntax_.inserted = hex(0x7EE787FFU);
+  theme.syntax_.deleted = hex(0xFFA198FFU);
+  theme.syntax_.line_number = hex(0x858889FFU);
+  theme.syntax_.current_line = hex(0x242526FFU);
+  theme.syntax_.selection = hex(0x276782DDU);
+  theme.syntax_.cursor = hex(0xBBBEBFFFU);
+  theme.syntax_.matching_bracket = hex(0x3994BC55U);
+  theme.syntax_.find_highlight = hex(0x27678290U);
+  theme.syntax_.find_active = hex(0x3994BCAAU);
   // 终端色板（深色）：经典终端黑 `#0C0C0C` + 亮 16 色。
   // 底取经典黑而不是 `surface_sunken`（`#050507`）：后者是**通用凹槽语义**
   //（输入框/代码底共用），奇黑偏沉；`#0C0C0C` 才是“一块屏幕”应当的观感。
