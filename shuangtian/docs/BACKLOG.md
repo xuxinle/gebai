@@ -7646,6 +7646,25 @@ clangd 已装环境，对 gbcode 逐功能实测。下面每条都附「现象 �
 
 ## P2
 
+### 等宽像素吸附只接进了 code_editor：terminal / completion_popup 未接（2026-12-04）
+
+**现状**：`4bb46197` 加了 `TextDrawOptions::PixelSnap`（等宽文本把字形落点吸附到
+物理像素整数倍，消除亚像素相位逐字符漂移导致的重复栅格化）。目前只有
+`code_editor` 的正文/行号栏/行尾注解/输入法候选打开了它。
+
+**还该接但没接的**（都用 `FontRole::Monospace`）：
+
+| 文件 | 用途 | 判断 |
+|---|---|---|
+| `terminal.cpp` | 终端字符网格 | **该接**：字符格子对齐是硬需求，收益与 code_editor 同级 |
+| `completion_popup.cpp` | 补全列表的代码片段 | **该接**：要跟编辑器正文同一套落点，否则同一段代码在两个位置字距不同 |
+| `markdown_view.cpp` / `html_view.cpp` | 代码块 | 该接，但**只限代码块那几处**，正文（比例字体）绝不能接 |
+| `apps/caiyun/motion.cpp` | 视频字幕脚本 | **不该接**：那是排版文本，不是字符网格 |
+
+做法：在这些 `port.draw(...)` 末尾补 `, 0.0f, false, TextDrawOptions{.pixel_snap = ...::On}`。
+改完**必须出图对比**——吸附会改字距，`markdown_view` 的代码块与正文混排处
+最容易看出"代码块比正文紧/松了一点"。
+
 ### GPU 画布不支持局部重绘：每个脏帧都是整屏（2026-12-04）
 
 **现状**：`D3d11Canvas::supports_partial_repaint()` 返回 `false`，于是
