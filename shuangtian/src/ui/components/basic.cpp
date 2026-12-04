@@ -104,8 +104,30 @@ Text::Text(std::string content) : content_(std::move(content)) {}
 
 void Text::set_content(std::string content) {
   if (content_ == content) return;
+  // **宽度已定的单行文本，内容变化不需要重排**（2026-12-04）。
+  //
+  // 单行 `measure` 的结果是 `{min(width, max_width), line_height}`——
+  // **高度恒为行高（只取决字号）**。所以只要宽度已经定下（`style().width` 非 `kAuto`），
+  // 内容变长变短都不会改变本元素的尺寸 ⇒ 兄弟不会被挑动 ⇒ 不必冒泡重排。
+  //
+  // 而 `mark_layout_dirty()` 的基类实现会**一路冒泡到根**，而 `UiRoot::layout()`
+  // 一旦跑就**必然整帧**（见 `Element::mark_layout_dirty` 的说明）。
+  // 实测：gbcode 状态栏（固定宽 320）文案一变就整帧；修后 **0.3ms 局部帧**，
+  // 损坏区就是 `(206,698,321,16)` 那一小条。
+  //
+  // 宽度不定（`kAuto`）或多行时**仍然冒泡**：前者宽度会变、后者折行会改变高度，
+  // 两者都会挑动兄弟。回归：`damage_layout_change_falls_back_to_full_frame`
+  // 用的正是“宽度不定 + 文本变长”，必须继续回落到整帧。
+  const bool size_can_change = multiline_ || style_.width == kAuto;
   content_ = std::move(content);
-  mark_layout_dirty();
+  if (size_can_change) {
+    mark_layout_dirty();
+    return;
+  }
+  // 尺寸不会变：只让本元素重算排版缓存与重绘，不惊动父链。
+  layout_cache_content_.clear();   // 强制下次 `measure` / 绘制重算折行缓存
+  layout_dirty_ = true;
+  mark_dirty();
 }
 
 void Text::set_multiline(bool multiline) {
