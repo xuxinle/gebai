@@ -2714,11 +2714,16 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
       };
       std::size_t consumed = 0;
       for (const auto& token : tokens) {
-        const std::size_t token_begin = std::min(token.begin, row.size());
+        // **强制单调**：token 列表可能重叠或乱序（块注释跨越整段、`slice_begin` 的
+        // 夹取会造出覆盖整行的 token），而这里的 `pen` 是**逐段累加**的——
+        // 一旦某段起点早于已消费位置，`pen` 就回退，后续所有文字整体左移，
+        // 画出来就是「同一行内容叠两遍 + 后半段错位」（用户报的「高亮错位」）。
+        //
+        // 早先只看 `segment.back().end == seg_begin` 判合并，对**重叠**完全没有防护。
+        const std::size_t token_begin = std::max(consumed, std::min(token.begin, row.size()));
         if (token_begin > consumed) push(consumed, token_begin, syntax.plain);
-        const std::size_t length = std::min(token.end, row.size()) - token_begin;
-        if (length == 0) continue;
-        const std::size_t token_end = token_begin + length;
+        const std::size_t token_end = std::min(token.end, row.size());
+        if (token_end <= token_begin) continue;   // 完全落在已消费区间 → 跳过
         push(token_begin, token_end, token_color(syntax, token.kind));
         consumed = token_end;
       }
