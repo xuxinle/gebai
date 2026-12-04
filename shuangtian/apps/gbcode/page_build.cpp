@@ -296,8 +296,37 @@ namespace gbcode_ui {
     // 文本灌入：只在本帧的编辑器实例与「已装载的标签」不一致时写
     // （`set_text` 会清撤销栈并把光标归零；每次重组都写会让打字被重置——实测踩到）
     if (editor != nullptr && active < buffers.size() && buffers[active].key != loaded_key_) {
+      // **切换前把旧标签的视图状态存回去**（光标/滚动/撤销历史）。
+      //
+      // 为什么必须在这里做（2026-12-04）：`set_text` 的语义是「换了一份文档」，
+      // 它按设计清 `cursor_`/`scroll_*`/`undo_stack_`。不存的话，用户在第 800 行
+      // 改了几处、撤销栈 10 步，切去别的文件再切回来就**回到第 1 行、历史全没**。
+      // 实测这不是性能问题（字形缓存跨文档共享，重灌后滚回仍是 0 字栅格化），
+      // 纯粹是状态没地方存。
+      //
+      // 注意 `buffers` 是 const 快照（本帧读用）；写回走 `buffers_.set(...)`，
+      // 与 gbcode 里其它状态更新同一路径（`State<T>::set` 会判变化并触发重组）。
+      if (!loaded_key_.empty()) {
+        auto updated = buffers_.value();
+        bool stashed = false;
+        for (auto& buffer : updated) {
+          if (buffer.key != loaded_key_) continue;
+          buffer.view_state.emplace(editor->capture_view_state());
+          stashed = true;
+          break;
+        }
+        if (stashed) buffers_.set(std::move(updated));
+      }
       editor->set_language(buffers[active].language);
       editor->set_text(buffers[active].text);
+      // **灌完立刻恢复该标签的视图状态**（首次打开时没有旧状态，跳过即可，
+      // `set_text` 已经给了"从头展示"的默认）。
+      if (buffers[active].view_state.has_value()) {
+        editor->restore_view_state(*buffers[active].view_state);
+        auto cleared = buffers_.value();
+        if (active < cleared.size()) cleared[active].view_state.reset();
+        buffers_.set(std::move(cleared));
+      }
       // 二进制文件按只读打开（与 `OpenBuffer::binary` 同一真值源）。
       // 不设的话它能被编辑、Ctrl+S 把屏幕上的乱码写回原文件（实测）。
       // 非二进制一律回 false：否则从二进制标签切到普通文件会“继承”只读态。

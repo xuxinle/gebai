@@ -6,11 +6,13 @@
 
 #pragma once
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "st/core/fs.hpp"
+#include "st/ui/components/code_editor.hpp"  // ViewState（切标签恢复视图与撤销栈）
 
 namespace gbcode_ui {
 
@@ -70,8 +72,15 @@ struct OpenBuffer {
   /// `editor->set_text()`，而 `set_text` 把 scroll/cursor 归零（那是“换了一份文档”
   /// 的正确语义，不能改）。要保住浏览位置，就在**离开**标签时把视口与光标存回当前
   /// 缓冲，切回来再恢复。两者都是 0 时与旧行为一致（首次打开从开头展示）。
-  float scroll_y{0.0f};        ///< 垂直滚动偏移（像素）
-  std::size_t cursor_index{0}; ///< 光标字节偏移（用于“上次编辑处”）
+  /// **完整视图状态**（光标/锚点/横纵滚动/撤销重做栈）。
+  ///
+  /// 旧版只有 `scroll_y` + `cursor_index` 两个标量，能保住"看到哪儿"，但保不住
+  /// **撤销历史**——用户切走再切回来，改动就撤不回来了（2026-12-04 实测）。
+  /// 改为直接存编辑器的 `ViewState`（它带完整撤销/重做栈）。
+  ///
+  /// `std::optional`：首次打开没有旧状态，此时 `set_text` 给的"从头展示"就是对的；
+  /// 用一个"空状态"表达"没存过"，比用 0 值伪造要少一类歧义。
+  std::optional<st::ui::CodeEditor::ViewState> view_state{};
 
   /// 相等：`State<T>::set` 用它判变化（整个 vector 的比较依赖它）。
   /// 文本比较成本可接受（只在写入时判一次）；真要省可就只比元数据，

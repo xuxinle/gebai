@@ -365,6 +365,37 @@ void CodeEditor::report_line_range_damage(std::size_t first, std::size_t last) c
   record_damage_rect(math::Rect{bounds_.x, band_top, bounds_.width, bottom - band_top});
 }
 
+auto CodeEditor::capture_view_state() const -> ViewState {
+  ViewState state;
+  state.cursor = cursor_;
+  state.anchor = anchor_;
+  state.scroll_x = scroll_x_;
+  state.scroll_y = scroll_y_;
+  // 撤销/重做栈**整个带走**：它们的条目本身就含被替换的文本，不存文本就撤不回来
+  // （只存光标位置没有意义）。`Snapshot` 是纯值类型，拷贝安全。
+  state.undo = undo_stack_;
+  state.redo = redo_stack_;
+  return state;
+}
+
+void CodeEditor::restore_view_state(ViewState state) {
+  // **必须在 `set_text` 之后调用**：这里不碰文本，只恢复视图与历史。
+  // 若文本不是同一份，光标/滚动会被下面的夹取规则搬到错误的位置
+  // ——调用方负责顺序（见头文件 `ViewState` 的说明）。
+  cursor_ = std::min(state.cursor, text_.size());
+  anchor_ = std::min(state.anchor, text_.size());
+  scroll_x_ = state.scroll_x;
+  scroll_y_ = state.scroll_y;
+  undo_stack_ = std::move(state.undo);
+  redo_stack_ = std::move(state.redo);
+  // 恢复后要让画面按新状态重画：滚动位置变了，且光标可能跳到视口外。
+  mark_scroll_dirty();
+  // 光标与滚动都要重新夹取——但 `clamp_scroll` 需要 context（行高/视口高），
+  // 本函数在帧首泵里跑，那时行几何还没算。所以只**标记**需要夹取，
+  // 由下一帧的绘制路径消费（那里 `rebuild_line_geometry` 已跑过）。
+  scroll_needs_clamp_ = true;
+}
+
 void CodeEditor::mark_highlight_dirty() {
   spans_dirty_ = true;
   tokens_dirty_ = true;
@@ -1614,6 +1645,13 @@ auto CodeEditor::cursor_at(math::Point point) const noexcept -> MouseCursor {
 }
 
 auto CodeEditor::rebuild_line_geometry(const RenderContext& context) const -> void {
+  // 恢复视图状态后的**一次性**夹取：`restore_view_state` 在帧首泵里跑，
+  // 那时行几何还没算（`max_scroll_y` 依赖行高与视口高），所以只能在这里做。
+  // `mutable` 成员 + `const` 函数：夹取属于"计算正确显示状态"，不改语义状态。
+  if (scroll_needs_clamp_) {
+    scroll_needs_clamp_ = false;
+    const_cast<CodeEditor*>(this)->clamp_scroll(context);
+  }
   // **未扫完的高亮也必须进来**（2026-12-04）：
   //
   // 几何本身没变时这个函数是空操作（`geometry_dirty_` 短路），但

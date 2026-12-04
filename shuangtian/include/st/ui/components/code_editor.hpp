@@ -66,6 +66,39 @@ struct ThemeSnapshot {
 
 class CodeEditor : public Element {
  public:
+
+  /// 撤销栈的一条：被替换的文本 + 光标/锚点。**移到 public** 是因为 `ViewState`
+  /// （切标签存状态）要带上完整撤销栈，而它必须在 public 接口里可见。
+  struct Snapshot {
+    std::string text{};
+    std::size_t cursor{0};
+    std::size_t anchor{0};
+    auto operator==(const Snapshot& other) const -> bool = default;
+  };
+
+  struct ViewState {
+    std::size_t cursor{0};
+    std::size_t anchor{0};
+    float scroll_x{0.0f};
+    float scroll_y{0.0f};
+    /// 撤销/重做栈。**带文本副本**：撤销栈的条目本身就含被替换的文本，
+    /// 不存文本就无法真正撤回（只存光标位置没有意义）。
+    std::vector<Snapshot> undo{};
+    std::vector<Snapshot> redo{};
+
+    /// 相等：宿主把它塞进 `OpenBuffer`（一个 `State<T>` 的元素），
+    /// 而 `State::set` 靠整个容器的比较判变化——缺了它整条链路编译不过。
+    auto operator==(const ViewState& other) const -> bool = default;
+  };
+
+  /// 取当前视图状态（切走前调）。
+  [[nodiscard]] auto capture_view_state() const -> ViewState;
+  /// 恢复视图状态（切回后调，**必须在 `set_text` 之后**）。
+  ///
+  /// 滚动会被夹到合法范围（`clamp_scroll` 需要 context，延迟到下一帧绘制时生效）——
+  /// 所以恢复后立刻读 `scroll_offset()` 可能还是旧值，这是有意的：
+  /// 那时行高还没算出来，强行算会得到错误的上界。
+  void restore_view_state(ViewState state);
   CodeEditor();
   ~CodeEditor() override;
   CodeEditor(const CodeEditor&) = delete;
@@ -586,11 +619,7 @@ class CodeEditor : public Element {
   using LineTokens = std::vector<text::Token>;
 
   /// 编辑快照（撤销/重做）。
-  struct Snapshot {
-    std::string text{};
-    std::size_t cursor{0};
-    std::size_t anchor{0};
-  };
+  // `Snapshot` 已移到 public 区（`ViewState` 要引用它）。
 
   [[nodiscard]] auto current_spec() const -> std::shared_ptr<const text::LanguageSpec>;
   /// 上下标量滚动夹取（垂直/水平共用一处；`scroll_to_line`/滚轮/动作面全部经此）。
@@ -865,6 +894,21 @@ mutable std::size_t widths_line_count_{static_cast<std::size_t>(-1)};
   /// 上一帧绘制时两条滚动条的轨道矩形（`cursor_at` 用；它拿不到 `RenderContext`）。
   ///
   /// 为何缓存而不是现算：滚动条可见性依赖 `max_scroll_x(context)`（要量最宽行）
+  /// **视图状态快照**：切标签时保存/恢复"用户在这个文件里看到哪儿、能撤回什么"。
+  ///
+  /// 为什么需要它（2026-12-04 实测）：多标签切换走 `set_text(buffer.text)`，
+  /// 而 `set_text` 的语义是「换了一份文档」——它按设计清 `cursor_`、`scroll_x/y_`、
+  /// `undo_stack_`、`redo_stack_`。于是用户在第 800 行改了几处、撤销栈里有 10 步，
+  /// 切去另一个文件再切回来：**回到第 1 行、撤销历史全没、改动撤不回来**。
+  ///
+  /// 这不是性能问题（实测字形缓存跨文档共享、重灌后滚回仍是 0 字栅格化），
+  /// 纯粹是**状态没地方存**。
+  ///
+  /// 刻意**不含全文**：文本在宿主 buffer 里，重复存一份只会让两份数据互相漂移。
+  /// 恢复时必须保证「文本已经是这份」，否则光标/滚动会被夹到错误的行上
+  /// ——调用方负责先 `set_text` 再 `restore_view_state`。
+
+
   /// 与 `max_scroll_y()`（要行高），两者都要 context。而指针查询发生在鼠标移动时，
   /// 那时没有 context。缓存的滞后期只有一帧，而滚动条的出现/消失不由鼠标驱动。
   mutable math::Rect last_v_bar_rect_{};
@@ -874,6 +918,9 @@ mutable std::size_t widths_line_count_{static_cast<std::size_t>(-1)};
   mutable std::shared_ptr<const text::LanguageSpec> spec_cache_{};
   mutable bool spec_resolved_{false};
 
+  /// 恢复视图状态后需要一次滚动夹取（帧首泵里没有 context，只能延后到绘制路径）。
+  /// 不清它会让「切回标签后滚动停在越界位置」——那在文档变短时是真会发生。
+  mutable bool scroll_needs_clamp_{false};
   std::vector<Snapshot> undo_stack_{};
   std::vector<Snapshot> redo_stack_{};
   std::int64_t last_edit_ms_{0};

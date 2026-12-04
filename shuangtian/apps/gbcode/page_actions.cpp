@@ -569,9 +569,12 @@ namespace gbcode_ui {
   void CodeEditorPage::stash_active_text(std::vector<OpenBuffer>& list) {
     if (editor != nullptr && active_.value() < list.size()) {
       list[active_.value()].text = editor->text();
-      // 同时存**视图状态**（滚动 + 光标）——切回来时恢复，否则回到开头（用户报的缺陷）。
-      list[active_.value()].scroll_y = editor->scroll_offset().y;
-      list[active_.value()].cursor_index = editor->cursor_index();
+      // 同时存**完整视图状态**（光标/锚点/横纵滚动/**撤销与重做栈**）。
+      //
+      // 旧版只存 `scroll_y` + `cursor_index`：能保住"看到哪儿"，但**保不住撤销历史**
+      // ——用户切走再切回来，改动就撤不回来了（2026-12-04 实测发现）。
+      // `ViewState` 带完整撤销栈，所以这里换掉旧的两个标量。
+      list[active_.value()].view_state.emplace(editor->capture_view_state());
     }
   }
 
@@ -629,10 +632,16 @@ void CodeEditorPage::load_active_text() {
   loaded_key_ = list[active_.value()].key;   // 标记「已装载」——build() 末尾据此跳过
   editor->set_language(list[active_.value()].language);
   editor->set_text(list[active_.value()].text);
-  // 恢复该标签上次的视图状态（滚动 + 光标）。set_text 已把它们归零，这里写回。
-  // `scroll_offset` 属性写入同时会通知 on_scroll；这里直接调组件 API 即可。
-  editor->set_scroll_offset(0.0f, list[active_.value()].scroll_y);
-  editor->set_cursor_index(list[active_.value()].cursor_index);
+  // 恢复该标签上次的**完整视图状态**（`set_text` 已把它们全部归零，这里写回）。
+  //
+  // 用 `restore_view_state` 而不是逐个 `set_*`：它同时恢复撤销/重做栈，
+  // 并负责"滚动越界要夹取"的延后处理（帧首没有行高，夹不了）。
+  if (list[active_.value()].view_state.has_value()) {
+    editor->restore_view_state(*list[active_.value()].view_state);
+    // **不 reset**：`list` 在这条路径上是局部副本（`activate` 的实参来自
+    // `buffers_.value()` 的拷贝），清它没有意义；真正的清理发生在
+    // `stash_active_text` 下次覆盖它（`emplace` 会替换旧值）。
+  }
   refresh_problems();
 }
 
