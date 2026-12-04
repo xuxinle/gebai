@@ -1488,6 +1488,17 @@ auto Application::font_stack() const -> const st::text::FontStack* {
 }
 
 auto Application::device_scale() const -> float { return impl_->device_scale; }
+auto Application::warm_text(std::string_view utf8, float size, std::optional<float> device_scale,
+                            text::FontRole role, bool bold, std::uint32_t text_color, int phases_x,
+                            int phases_y) -> std::size_t {
+  // `start()` 之前没有渲染器（字体还没装载）——返回 0 而不是崩溃。
+  // 与 `font_stack()` 同一时序约束，理由见那处的注释。
+  if (impl_->renderer == nullptr) return 0;
+  const float scale = device_scale.value_or(impl_->device_scale);
+  return impl_->renderer->warm_text(utf8, size, scale, role, bold, text_color, phases_x,
+                                    phases_y);
+}
+
 
 auto Application::base_scale() const -> float {
   // 后端不知道基准时（无头）退到当前值：语义是“没有系统缩放这个概念，那就把当前值当基准”。

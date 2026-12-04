@@ -511,6 +511,28 @@ class Application final : public control::Host, public ui::WindowControl {
   /// 用法：需要长期持有的调用方在 **`start()` 之后**取一次并保存（那时恒非空），
   /// 而不是提前缓存一个引用。
   [[nodiscard]] auto font_stack() const -> const st::text::FontStack*;
+  /// **预热一段文本的字形位图**（转发到主线程的 `TextRenderer`）。
+  ///
+  /// 为什么必须有这条转发（不能只给 `font_stack()` 让应用自己建 `TextRenderer`）：
+  /// 预热的目的就是让**将来的绘制命中缓存**，而绘制走的是 `Application` 内部的
+  /// 那一个 `TextRenderer`。应用另建一个只会写进另一份缓存——跑完看起来成功、
+  /// 实际一点没快（本会话实测踩过同型陷阱：用离屏端口预热，主线程命中不到）。
+  ///
+  /// 用法（主线程、切片调用，每帧给一个预算）：
+  /// ```cpp
+  /// // 每帧最多花 8ms，把当前页/其它页的文本喂进去；返回 0 表示这一批已热
+  /// const std::size_t created = app.warm_text(text, size, app.device_scale(), role, ...);
+  /// ```
+  ///
+  /// `device_scale` 缺省用当前应用的（与绘制一致）；显式传值只在"要预热另一块
+  /// 画布"的场合才需要，且**必须与那块画布的 scale 相同**（见 `warm_text` 的注释）。
+  ///
+  /// **`start()` 之前返回 0**（字体未装载，与 `font_stack()` 同一时序约束）。
+  auto warm_text(std::string_view utf8, float size, std::optional<float> device_scale = std::nullopt,
+                 text::FontRole role = text::FontRole::Proportional, bool bold = false,
+                 std::uint32_t text_color = 0x000000U, int phases_x = 4, int phases_y = 4)
+      -> std::size_t;
+
   [[nodiscard]] auto metrics() const -> control::Metrics override;
   /// 控制通道 `perf` 用：报告 JSON（同 `st::perf::to_json` schema）。
   /// `capacity > 0` 时顺带把剖析器容量扩到该值（“我现在要采 2000 帧”）。

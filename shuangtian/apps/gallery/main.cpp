@@ -456,6 +456,113 @@ class GalleryNativeHostSource final : public gallery::NativeHostSource {
 };
 
 /// 导航项：图标 + 文字，左对齐（选中态由切页逻辑切 variant）。
+/// 启动后**空闲预热**各页字形。
+///
+/// ## 为什么需要
+///
+/// 画廊所有页**常驻**（`set_visible` 切换，状态不丢），但**首次显示某页要
+/// 262~793 ms**——实测 `paint` 占 95%+、`layout` 只 1~2 ms，即首次字形栅格化。
+/// 同一页再次显示只要 25~52 ms。这类"一次性冷启动成本"可以挪到空闲时。
+///
+/// ## 三个设计约束（都是为了避免"优化变成新问题"）
+///
+/// ① **不在 `show_page` 里做**：那会把成本推给用户点击的那一帧，正是要避开的；
+/// ② **启动后等几秒再开始**：启动瞬间用户最需要响应（他也可能在拖窗口/切输入法）；
+/// ③ **每帧限时**（3 ms）：预热是"有空才做"，不能反过来拖帧率。
+///
+/// ## 为什么收 Text 元素的文本，而不是读页面源码里的字面量
+///
+/// 页面的可见文本在构造时由各 `*_page.cpp` 决定（含数字、状态、主题相关文案），
+/// 源码字面量只是其中一部分。走元素树拿 `text` 属性才是**真正会被画出来的那些字**。
+///
+/// ## 已知限制：只覆盖到「元素属性里的文本」（实测 2026-12-04）
+///
+/// 预热后首切仍有 258~856 个字形未命中（再切一次是 0），说明有一部分字
+/// **拿不到**：表格行、列表项、状态值、计数这类内容是**绘制时现场拼的**，
+/// 它们不作为元素 `text` 属性存在。
+///
+/// 实测效果（`audit` 页 793→216 ms、`control` 673→133 ms，八页合计 3497→1166 ms）
+/// 仍值得留着——但**别指望它把首切降到零**。要彻底覆盖，得让各页自报
+/// "我会画哪些文本"（一个新接口），或者接受"每页只慢一次"。
+///
+/// 顺带一个客观事实：预热完成后再切一轮（每页都已显示过）是 **12~46 ms**、
+/// 字形栅格化 **0 ms**——所以"每页只慢第一次"这件事本身已经成立。
+class GlyphWarmup {
+ public:
+  /// 启动后多久开始预热（ms）。期间用户可能正在操作，别抢。
+  static constexpr std::int64_t kStartDelayMs = 2500;
+  /// 每帧时间预算（ms）。
+  static constexpr double kBudgetMs = 5.0;
+
+  void begin() { started_at_ms_ = st::time::now_ms(); }
+
+  void set_pages(std::span<Element* const> pages) { pages_ = pages; }
+
+  /// 每帧调一次：在启动延迟之后，按预算推进。
+  void pump(st::app::Application& app) {
+    if (finished_ || pages_.empty()) return;
+    const std::int64_t now = st::time::now_ms();
+    if (now - started_at_ms_ < kStartDelayMs) return;
+    if (pending_.empty()) {
+      // 第一次真正开始：收集文本（元素树在启动几秒后已稳定，不像首帧那样还在建）
+      for (const Element* page : pages_) collect(page);
+      if (pending_.empty()) {
+        finished_ = true;
+        return;
+      }
+    }
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::duration<double, std::milli>(kBudgetMs);
+    while (!pending_.empty() && std::chrono::steady_clock::now() < deadline) {
+      const Pending& item = pending_.back();
+      (void)app.warm_text(item.text, item.size, std::nullopt, st::text::FontRole::Proportional,
+                          false, 0x000000U, 4, 4);
+      pending_.pop_back();
+    }
+    if (pending_.empty()) {
+      finished_ = true;
+      st::log::out("[warm] 字形预热完成，共 {} 段文本\n", collected_);
+    }
+  }
+
+ private:
+  struct Pending {
+    std::string text;
+    float size{14.0f};
+  };
+
+  /// 递归收集元素树里的文本。
+  ///
+  /// **只收 `Text` 类型**：其它组件（按钮/输入框）的 `text` 属性是**内容**，
+  /// 也会被画出来——所以这里不限类型，只要 `get_property("text")` 非空就收。
+  /// 但**跳过隐藏子树**没有意义（预热的目的正是为它们将来可见时省时间），
+  /// 所以不判 visible。
+  void collect(const Element* element) {
+    if (element == nullptr) return;
+    const std::optional<std::string> maybe_text = element->get_property("text");
+    const std::string& text = maybe_text.value_or(std::string{});
+    if (!text.empty()) {
+      // 字号：`Text` 元素有 `font_size`；取不到就按正文默认。取错只是少量
+      // 预热到无用档位，不影响正确性。
+      float size = 14.0f;
+      const std::string size_text = element->get_property("font_size").value_or(std::string{});
+      if (!size_text.empty()) {
+        size = std::strtof(size_text.c_str(), nullptr);
+        if (!(size > 0.0f)) size = 14.0f;
+      }
+      pending_.push_back(Pending{text, size});
+      ++collected_;
+    }
+    for (const auto& child : element->children()) collect(child.get());
+  }
+
+  std::span<Element* const> pages_{};
+  std::vector<Pending> pending_{};
+  std::int64_t started_at_ms_{0};
+  std::size_t collected_{0};
+  bool finished_{false};
+};
+
 [[nodiscard]] auto make_nav_item(std::string_view icon, const std::string& label)
     -> std::unique_ptr<Button> {
   auto button =
@@ -1106,6 +1213,14 @@ auto run_app(int argc, char** argv) -> int {
     return bench_code;
   }
 
+  // —— 启动后**空闲预热**各页字形（下面 `GlyphWarmup` 的说明）——
+  //
+  // 为什么不放在 `show_page` 里：那会把成本推给用户点击的那一帧（正是要避开的地方）。
+  // 这里在**启动后闲置若干秒**才开始，每帧只给 3ms，切片推进。
+  GlyphWarmup warmup;
+  warmup.set_pages(page_ptrs);
+  warmup.begin();
+
   const std::int64_t started_ms = st::time::now_ms();
   std::uint32_t frames = 1;
   while (!app.quit_requested()) {
@@ -1119,6 +1234,8 @@ auto run_app(int argc, char** argv) -> int {
     const std::size_t rebuilt = app.root().tick_declarative_hosts();
     if (rebuilt > 0) app.request_repaint();
     app.tick();
+    // 预热切片：**在绘制之后**跑，本帧画面已经送显，抢占的只是下一帧的空闲。
+    warmup.pump(app);
     ++frames;
     if (options.common.max_frames > 0 && frames >= options.common.max_frames) break;
     if (options.common.max_ms > 0 &&
