@@ -370,3 +370,43 @@ ST_TEST(code_editor_enter_does_not_rebuild_all_highlights) {
                      "行数变化被当成了“缓存失效”，而它只需按位移平移状态表",
                      rebuilds() - before));
 }
+
+ST_TEST(code_editor_single_edit_does_not_ask_for_a_followup_full_frame) {
+  // **本条守的是「一次编辑只该产生一帧局部重绘」**。
+  //
+  // 缺陷本相（2026-12-04 实测）：高亮扫描的“收尾帧”判据写成了
+  // `else if (rescan_from < total)`——而普通键入时 `rescan_from` 是编辑行号、
+  // `total` 是总行数，**永远小于**。于是每次按键都 `request_animation()`：
+  //
+  //   · 按键帧本身是好的（27ms，局部帧，只报编辑行那几行）；
+  //   · 但它请求的**下一帧**有续帧、无损坏区 ⇒ `damage_list.empty()`
+  //     ⇒ 退化成**整帧**（实测 48.9ms，`full_reason=damage_empty`）。
+  //
+  // 判据：键入一个字符之后，**除按键帧外不应再有需要绘制的帧**
+  // （稳态应当立刻安静下来）。
+  Fixture fixture;
+  fixture.editor->set_language("cpp");
+  std::string text;
+  for (int line = 0; line < 200; ++line) {
+    text += std::format("int value_{} = {};\n", line, line);
+  }
+  fixture.editor->set_text(text);
+
+  // 预热：把首屏高亮与光标相位都跑到稳态。
+  for (int index = 0; index < 40 && fixture.root.needs_frame(); ++index) fixture.draw(0.0);
+  fixture.root.clear_dirty();
+  expect(!fixture.root.needs_frame(), "预热后仍在要帧（稳态没到）");
+
+  // 键入一个字符。
+  fixture.editor->set_cursor_index(text.size() / 2);
+  fixture.editor->insert_text("x");
+  expect(fixture.root.needs_frame(), "键入后应当要一帧（编辑结果要画出来）");
+  fixture.draw(0.0);   // 这一帧就是按键帧
+
+  // **关键**：按键帧画完后，不应再有人请求下一帧。
+  // 若这里要约帧，说明又走了“收尾帧”那条路 —— 而它没有损坏区，
+  // 下一帧会落进 `damage_list.empty()` 的整帧兜底。
+  expect(!fixture.root.needs_frame(),
+         "一次编辑后仍要下一帧 —— 高亮扫描的收尾帧判据把普通键入也当成了“本轮批量扫完”"
+         "（下一帧会变成 damage_empty 整帧）");
+}

@@ -607,6 +607,8 @@ class CodeEditor : public Element {
   /// 为何不直接用 `mark_dirty()`：它按整个 `bounds_` 上报，而一个 750×600 的编辑器
   /// 占视口 80%+，一报就超过 `damage_too_large` 的 55% 阈值——每次敲键退化成整帧。
   /// 这里从 `line` 起盖住一屏（行高与内边距都是现成的缓存值，不用等几何重算）。
+  /// 上报某一行区间的损坏区（行号为 0 起末开区间）。
+  void report_line_range_damage(std::size_t first, std::size_t last) const;
   void report_line_damage(std::size_t line) const;
   /// `replace_text_keep_state` 的收尾：根据新旧行边界算出“真正变了哪一段”，
   /// 供后续增量重扫与行宽复用（避免整表失效）。

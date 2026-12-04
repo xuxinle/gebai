@@ -340,23 +340,25 @@ void CodeEditor::prepare_incremental_after_replace(
 }
 
 void CodeEditor::report_line_damage(std::size_t line) const {
-  if (line_height_cache_ <= 0.0f || bounds_.is_empty()) return;
-  const float height = line_height_cache_;
-  // 行 → 屏幕 Y：与绘制同源（`bounds_.y + kTopPadding + line*height - scroll_y_`）。
-  const float row_top =
-      bounds_.y + kTopPadding + static_cast<float>(line) * height - scroll_y_;
   // 从该行起盖住**若干行**（行号栏重号、后续行可能重排）。
   //
   // ⚠ 不要写成 `row_top + bounds_.height`（那等于整个编辑器）：
-  // 一个 984×584 的编辑器占视口 61%，一报就超 `damage_too_large` 的 55% 阈值
-  // ——每次敲键都退化成整帧（实测 gbcode 单字符输入 50~60ms）。
-  // 实际受影响的只是编辑行及其后几行（行宽/词法状态变化只会从编辑行往下传）。
+  // 一个 984×590 的编辑器占视口 63%，一报就超 `damage_too_large` 的 55% 阈值
+  // ——每次敲键都退化成整帧。实际受影响的只是编辑行及其后几行。
   constexpr std::size_t kDamageLines = 6;
-  // 行区间夹到视口内：**上下用同一基准**，否则 `row_top` 在视口外时会算出一个
-  // 跨整屏的区间（实测插行时报出 603px 高、占视口 65% 的块 → `damage_too_large`）。
-  const float band_top = std::max(bounds_.y, row_top);
-  const float band_bottom = row_top + height * static_cast<float>(kDamageLines);
-  const float bottom = std::min(bounds_.bottom(), band_bottom);
+  report_line_range_damage(line, line + kDamageLines);
+}
+
+void CodeEditor::report_line_range_damage(std::size_t first, std::size_t last) const {
+  if (line_height_cache_ <= 0.0f || bounds_.is_empty()) return;
+  if (last <= first) return;
+  const float height = line_height_cache_;
+  // 行区间 → 屏幕 Y（与绘制同源：`bounds_.y + kTopPadding + line*height - scroll_y_`）。
+  const float span_top = bounds_.y + kTopPadding + static_cast<float>(first) * height - scroll_y_;
+  const float span_bottom = bounds_.y + kTopPadding + static_cast<float>(last) * height - scroll_y_;
+  // 夹到元素矩形内（行区间可能远超视口，那是扫描范围不是脏区）。
+  const float band_top = std::max(bounds_.y, span_top);
+  const float bottom = std::min(bounds_.bottom(), span_bottom);
   if (bottom <= band_top) return;
   record_damage_rect(math::Rect{bounds_.x, band_top, bounds_.width, bottom - band_top});
 }
@@ -797,18 +799,31 @@ void CodeEditor::rebuild_tokens() const {
     highlight_resume_byte_ = line_spans_[cursor_line].first;
     tokens_dirty_ = true;          // 让下一帧的 `rebuild_tokens` 继续
     token_full_dirty_ = false;     // 已不是“从零开始”的全量
-    // 用 `request_animation()` 而不是 `record_damage()`：后者在绘制期登记的
-    // 损坏区会被帧尾的 `take_root_damage` 清掉（那帧已经画了它）；
-    // 前者走 `followup_` 汇总链，能真正保证“下一帧还会来”。
-    request_animation();
-  } else if (rescan_from < total) {
-    // 刚扫完：**只请求这一帧**把颜色上齐，然后停下。
+    // **两道都要**：
+    // ① `request_animation()` 保证“下一帧还会来”（绘制期登记的东西可能被帧尾清掉）；
+    // ② 报**本帧真正重算过的那段行区**，让下一帧變成局部帧。
     //
-    // ⚠ 原来写的是 `else if (full_ok)`——而 `full_ok` 在扫完后仍为真，
-    // 于是每帧都再 `request_animation()` ⇒ `followup_` 永远不灭 ⇒
-    // 空帧每 500ms 拉一次整帧重绘（实测 40000 行文件稳态 52~75ms/帧）。
-    // 判据改成 `rescan_from < total`：只有“本次真的扫了东西”才需要收尾帧。
+    // ⚠ 只做 ① 的后果（2026-12-04 实测）：下一帧被拉起来了，但**没有任何元素上报
+    // 损坏区** ⇒ `damage_list.empty()` ⇒ `use_full` 为真 ⇒ `damage_empty` 整帧
+    // （实测 48.8ms，而它本来只需重画那几十行）。
+    //
+    // 从这里到 `cursor_line` 的行都是本帧刚上了新颜色的，它们的绘制结果变了。
+    report_line_range_damage(rescan_from, cursor_line);
+    request_animation();
+  } else if (rescan_from < total && resuming) {
+    // **只在“本轮批量重建刚好收尾”时请求收尾帧**。
+    //
+    // ⚠ 判据必须是 `resuming`，不能只看 `rescan_from < total`（2026-12-04 实测）：
+    // 普通键入时 `rescan_from` 是编辑行号、`total` 是总行数，**永远小于**——
+    // 于是每次按键都走这一支，每次都 `request_animation()`。
+    // 后果：紧跟按键帧的**下一帧**变成“有续帧、无损坏区”
+    // ⇒ `damage_list.empty()` ⇒ **48.9ms 整帧**（`full_reason=damage_empty`），
+    // 而它本来一个像素都不用重画。
+    //
+    // `resuming` 才是“上一帧没扫完、本帧接上”的真值：只有那种情况下
+    // 前面几帧还有“未上色 → 已上色”的变化需要一次收尾重绘。
     highlight_resume_byte_ = kNoResume;   // 收尾：下次从头重算
+    report_line_range_damage(rescan_from, cursor_line);
     request_animation();
   }
 }
