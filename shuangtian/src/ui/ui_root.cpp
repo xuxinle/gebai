@@ -2172,6 +2172,9 @@ auto UiRoot::paint_frame(raster::Surface& canvas) -> bool {
     //
     // 多个矩形逐个画（而不是合并包围盒）：相距很远的几块合并后就是整屏。
     // 重叠部分重画两遍也无害——重画是幂等的（同源同管线的同一批像素）。
+    if (std::getenv("ST_DBG_PIECES") != nullptr) {
+      ST_LOG_INFO("[pieces] n={}", damage_list.size());
+    }
     for (const math::Rect& piece : damage_list) {
       canvas.push_clip_rect(piece);
       canvas.fill_rect(piece, raster::Paint::solid(theme_.colors().bg), 0.0f,

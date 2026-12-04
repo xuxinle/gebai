@@ -768,6 +768,8 @@ class CodeEditor : public Element {
   /// 40000 行文件单次键入变成 **122ms**（每次按键都烧满 8ms 预算）。
   static constexpr std::size_t kNoResume = static_cast<std::size_t>(-1);
   mutable std::size_t highlight_resume_byte_{kNoResume};
+  /// 全量高亮重建的累计次数（诊断/测试用；见属性面 `highlight_full_rebuilds`）。
+  mutable std::size_t full_rebuilds_{0};
 /// “token 缓存已不可增量修正，必须全量重建”（换语言/换文件/开关高亮/行数变了且无法对齐全触发）。
 ///
 /// 与 `tokens_dirty_` 的区别：后者只说“需要重算”，本字段说“**不能增量**”。

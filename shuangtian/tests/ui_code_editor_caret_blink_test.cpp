@@ -266,3 +266,71 @@ ST_TEST(code_editor_small_text_highlights_without_extra_frames) {
   }
   expect(extra < 3, std::format("20 行文本花了 {} 个额外帧 —— 渐进机制对小文本过度开销", extra));
 }
+
+ST_TEST(code_editor_single_key_types_do_not_rebuild_all_highlights) {
+  // **本条守的是「一次输入只重扫几行，不是全部」**。
+  //
+  // 缺陷本相（2026-12-04 实测）：`full_ok` 的判据写的是
+  // `line_states_.size() != line_spans_.size()`——而 `line_states_` 存的是
+  // “第 i 行开头的状态”，**本来就比行数多一格**（末尾出口状态）。
+  // 于是这个比较**永远为真**，每次键入都被判成“全量重建”。
+  //
+  // 后果（40000 行文件）：`rebuild_tokens` 连续 6 次 × 8ms 时间预算 + 收尾帧
+  // ⇒ 单次键入 **~122ms**；修正判据后 **22~31ms**。
+  //
+  // 判据用**扫过的行数**而不是耗时（与机器速度无关）：
+  // 键入一个字符后，`highlight_progress` 应保持“全部已上色”，
+  // 且**不需要**跨帧续扫。
+  Fixture fixture;
+  CodeEditor::set_highlight_budget_ms_for_test(0.15);
+  struct Restore {
+    ~Restore() { CodeEditor::set_highlight_budget_ms_for_test(0.0); }
+  } restore;
+  fixture.editor->set_language("cpp");
+  std::string text;
+  for (int line = 0; line < 200; ++line) {
+    text += std::format("int value_{} = {};\n", line, line);
+  }
+  fixture.editor->set_text(text);
+
+  auto progress = [&]() -> std::pair<std::size_t, std::size_t> {
+    const std::string value = fixture.editor->get_property("highlight_progress").value_or("0/0");
+    const std::size_t slash = value.find('/');
+    return {std::stoull(value.substr(0, slash)), std::stoull(value.substr(slash + 1))};
+  };
+
+  // 先让首屏上色完成（预算极小，需要若干帧）。
+  int warmup = 0;
+  while (progress().first + 1 < progress().second && warmup < 500) {
+    fixture.draw(0.0);
+    ++warmup;
+  }
+  const auto [done_before, total] = progress();
+  expect(done_before + 1 >= total, "预热阶段没把高亮扫完");
+
+  // 键入一个字符（**真实编辑路径**：`insert_text` 走 `notify_change`，
+  // 而不是 `set_property("text", ...)`——后者本来就是"换文档"，该全量）。
+  auto rebuilds = [&]() -> std::size_t {
+    return std::stoull(
+        fixture.editor->get_property("highlight_full_rebuilds").value_or("0"));
+  };
+  const std::size_t rebuilds_before = rebuilds();
+  fixture.root.clear_dirty();
+  fixture.editor->set_cursor_index(0);
+  fixture.editor->insert_text("x");
+  fixture.draw(0.0);
+
+  // **核心判据**：一次键入不该触发"全量重建"。
+  //
+  // 为什么不用 `highlight_progress`：它对小文本**区分不出**两者——
+  // 清空重扫在一帧预算内就能扫完，进度照样 100%（逆向验证抓到这条恒绿）。
+  // `highlight_full_rebuilds` 是累计的"判定为全量"次数，增量才是真相。
+  expect(rebuilds() == rebuilds_before,
+         std::format("一次键入触发了 {} 次全量高亮重建（应为 0）—— `full_ok` 判据把"
+                     "恒真的比较（`line_states_.size() != line_spans_.size()`）"
+                     "当成了“缓存失效”",
+                     rebuilds() - rebuilds_before));
+  const auto [done_after, total_after] = progress();
+  expect(total_after >= total, "行数不该减少");
+  expect(done_after + 2 >= total_after, "键入后高亮应当仍然完整");
+}

@@ -615,8 +615,14 @@ void CodeEditor::rebuild_tokens() const {
   const auto spec = highlight_enabled_ ? current_spec() : nullptr;
   // 续扫中（上次被时间预算截断）：本轮仍然属于同一轮批量重建。
   const bool resuming = highlight_resume_byte_ != kNoResume;
+  // `line_states_[i]` = “第 i 行**开头**的状态”，所以它比行数多一格（末尾出口状态）。
+  //
+  // ⚠ 判据必须是 `size != spans + 1`。原来写的是 `!= spans`——而它**永远为真**，
+  // 于是每次键入都被判成“全量重建”，再叠加时间预算就成了每键 ~120ms
+  //（实测 40000 行：`rebuild_tokens` 连续 6 次 × 8ms + 收尾帧）。
   const bool full_ok =
-      token_full_dirty_ || resuming || line_states_.size() != line_spans_.size();
+      token_full_dirty_ || resuming || line_states_.size() != line_spans_.size() + 1;
+  if (full_ok) ++full_rebuilds_;
   tokens_dirty_ = false;
   token_full_dirty_ = false;
   if (!spec || text_.empty()) {
@@ -2213,6 +2219,7 @@ void CodeEditor::set_hover_diagnostic(const DiagnosticMark* mark) {
 
 void CodeEditor::paint_content(const RenderContext& context, raster::Surface& canvas) const {
   if (bounds_.is_empty()) return;
+  if (std::getenv("ST_SKIP_EDITOR_PAINT") != nullptr) return;   // 二分探针
   const SyntaxPalette& syntax = context.theme.syntax();
   const Palette& colors = context.theme.colors();
   rebuild_line_geometry(context);
@@ -2269,8 +2276,7 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
   //    文字上方必然空一截；
   // ③ 两者都是为了补框架缺位而在应用层打的补丁（违反“框架问题不在应用层修”）。
   // 现统一为：带**贴合墨迹**（`ink_top`/`ink_height`），文字按 `origin_y` 落位。
-  const ui::LineGeometry line_geometry = line_geometry_cache_;
-  const float text_offset = line_geometry.origin_y;   // 向后兼容的名字（本函数内部）
+  const ui::LineGeometry line_geometry = line_geometry_cache_;  const float text_offset = line_geometry.origin_y;   // 向后兼容的名字（本函数内部）
   const float band_top = line_geometry.ink_top;
   const float band_height = line_geometry.ink_height;
   const std::size_t current = line_of_index(cursor_);
@@ -2542,16 +2548,47 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
     if (tokens.empty()) {
       draw_span(0, row.size(), syntax.plain);
     } else {
+      // **相邻同色片段合并成一段**（2026-12-04 实测驱动）。
+      //
+      // 为何：`draw_span` 每段要两次文本操作——`port.draw`（布局+光栅化）与
+      // `port.measure_width`（再量一次宽）。而一行的 token 经常是一堆**同色相邻**
+      // 片段（标识符与运算符各自切分，但颜色相同），每段一次布局就是纯浪费。
+      //
+      // 实测（40000 行代码文件、33 可见行、开启高亮）：**107ms/帧**全在 token
+      // 分段绘制上（关闭高亮后只剩 22ms）。
+      //
+      // 做法：先把本行铺成一个“色块序列”（[起点, 终点, 颜色]），相邻同色合并，
+      // 再按色块绘制。序列很小（≤ token 数），代价可忽略。
+      struct Segment {
+        std::size_t begin{0};
+        std::size_t end{0};
+        math::Color color{};
+      };
+      std::vector<Segment> segments;
+      segments.reserve(tokens.size() + 2);
+      const auto push = [&](std::size_t seg_begin, std::size_t seg_end, math::Color color) {
+        if (seg_end <= seg_begin) return;
+        if (!segments.empty() && segments.back().color == color &&
+            segments.back().end == seg_begin) {
+          segments.back().end = seg_end;   // 同色紧邻 → 并入
+          return;
+        }
+        segments.push_back(Segment{seg_begin, seg_end, color});
+      };
       std::size_t consumed = 0;
       for (const auto& token : tokens) {
         const std::size_t token_begin = std::min(token.begin, row.size());
-        if (token_begin > consumed) draw_span(consumed, token_begin, syntax.plain);
+        if (token_begin > consumed) push(consumed, token_begin, syntax.plain);
         const std::size_t length = std::min(token.end, row.size()) - token_begin;
         if (length == 0) continue;
-        draw_span(token_begin, token_begin + length, token_color(syntax, token.kind));
-        consumed = token_begin + length;
+        const std::size_t token_end = token_begin + length;
+        push(token_begin, token_end, token_color(syntax, token.kind));
+        consumed = token_end;
       }
-      if (consumed < row.size()) draw_span(consumed, row.size(), syntax.plain);
+      if (consumed < row.size()) push(consumed, row.size(), syntax.plain);
+      for (const Segment& segment : segments) {
+        draw_span(segment.begin, segment.end, segment.color);
+      }
     }
 
     // —— 行尾注解（`LineDecoration::end_text`：blame 作者/日期这类灰字）——
@@ -3403,6 +3440,13 @@ auto CodeEditor::get_property(std::string_view name) const -> std::optional<std:
   // 是一个真实的外部可观测状态——测试靠 `needs_frame()` 断言它**不可靠**
   //（实测：回退掉续扫机制后，`needs_frame` 仍可能因别的动画为真，测试恒绿）。
   // 有了这个值，回归测试可以直接钉住“扫完 / 没扫完”。
+  // 全量高亮重建的**累计次数**：诊断/测试用。
+  //
+  // 为何需要它：`highlight_progress`（已扫行数）**区分不出**“增量重扫几行”
+  // 与“清空重扫全表”——小文本一帧就能扫完，两者进度都到 100%。
+  // 而 `full_ok` 判据写错（恒真）会让每次键入都清空重扫，正是实测踩到的缺陷。
+  // 回归测试用这个计数的**增量**判定（正常键入应为 0）。
+  if (name == "highlight_full_rebuilds") return std::to_string(full_rebuilds_);
   if (name == "highlight_progress") {
     const std::size_t total = line_spans_.empty() ? 0U : line_spans_.size();
     std::size_t done = 0;
@@ -3567,7 +3611,8 @@ auto CodeEditor::property_names() const -> std::vector<std::string_view> {
           "font_scale", "scroll",
           "first_visible_line", "visible_lines", "goto_line", "find_needle", "find_matches",
               "find_active", "find_case",  "find_word", "line_height", "text_offset", "caret_top",
-    "ink_height", "baseline", "caret_blink", "highlight_progress", "diagnostics",
+    "ink_height", "baseline", "caret_blink", "highlight_progress",
+    "highlight_full_rebuilds", "diagnostics",
     "diagnostic_errors", "hover_diagnostic", "end_annotations"});
 }
 
