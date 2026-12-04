@@ -15,6 +15,8 @@
 
 #include "st/core/string.hpp"
 #include "st/core/fs.hpp"
+#include <chrono>
+
 #include "st/core/log.hpp"
 #include "st/core/time.hpp"
 #include "st/raster/paint.hpp"
@@ -2072,7 +2074,7 @@ void CodeEditor::ensure_cursor_visible(const RenderContext& context) {
 void CodeEditor::set_scroll_offset(float x, float y) {
   scroll_x_ = std::max(0.0f, x);
   scroll_y_ = std::max(0.0f, y);
-  mark_dirty();
+  mark_scroll_dirty();
 }
 
 /// 上下标量滚动夹取（垂直/水平共用一处）——`scroll_to_line`/滚轮/动作面全部经此。
@@ -2094,7 +2096,7 @@ void CodeEditor::scroll_by(float dx, float dy) {
   const float before_y = scroll_y_;
   scroll_x_ = std::max(0.0f, scroll_x_ + dx);
   scroll_y_ = std::max(0.0f, scroll_y_ + dy);
-  mark_dirty();
+  mark_scroll_dirty();
   notify_scroll(before_x, before_y);
 }
 
@@ -2105,7 +2107,7 @@ void CodeEditor::scroll_to_line(std::size_t line) {
   // 开了空白滚动后上限不再是“内容−视口”，因此不能再让 `clamp_scroll`（需 context）
   // 独自负责——`scroll_to_line` 自身就是完整的一步。
   scroll_y_ = std::min(static_cast<float>(clamped) * line_height_cache_, max_scroll_y());
-  mark_dirty();
+  mark_scroll_dirty();
   notify_scroll(scroll_x_, before_y);
 }
 
@@ -2966,6 +2968,23 @@ void CodeEditor::on_time_advance(const RenderContext& context) {
                                  kCursorWidth + 4.0f, geometry.ink_height});
 }
 
+/// 滚动专用的标脏：**只标编辑区自身**，不惊动父链也不报整块。
+///
+/// 为何不能直接用 `mark_dirty()`（2026-12-04 实测驱动）：
+/// 基类实现按**整个 `bounds_`** 上报，而一个 984×590 的编辑器占视口 63%，
+/// 一报就过 `damage_too_large` 的 55% 阈值 ⇒ 退化成整帧。
+/// 实测（`CONVENTIONS.md`，1643 行 / 34% 汉字）：滚动一屏 **121~228ms 整帧**，
+/// 而同一画面重绘只要 30ms——多出来的全是不必要的整屏重绘。
+///
+/// 滚动只改变**编辑器内部**的可见内容：兄弟元素一个像素都不会动，
+/// 所以损坏区就是自身矩形。`record_damage_rect` 不冒泡，
+/// 兄弟与父容器不会因此重排或重绘。
+void CodeEditor::mark_scroll_dirty() {
+  dirty_ = true;
+  layout_dirty_ = false;   // 尺寸没变，不该触发重排
+  record_damage_rect(bounds_);
+}
+
 void CodeEditor::mark_layout_dirty() {
   // **不向上冒泡**：本组件的几何只取决于自身 `bounds_` 与**解析后的字号**（行高/最大行宽
   // 都是惰性重算的），父容器不需要重新 measure/arrange 它。
@@ -3514,6 +3533,7 @@ auto CodeEditor::get_property(std::string_view name) const -> std::optional<std:
   // 而 `full_ok` 判据写错（恒真）会让每次键入都清空重扫，正是实测踩到的缺陷。
   // 回归测试用这个计数的**增量**判定（正常键入应为 0）。
   if (name == "highlight_full_rebuilds") return std::to_string(full_rebuilds_);
+
   if (name == "highlight_progress") {
     const std::size_t total = line_spans_.empty() ? 0U : line_spans_.size();
     std::size_t done = 0;

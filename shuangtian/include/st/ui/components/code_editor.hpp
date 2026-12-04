@@ -681,6 +681,8 @@ class CodeEditor : public Element {
   /// 冒泡的代价实测极大：根一变脏 → `UiRoot::layout()` → `pending_full_ = true`
   /// → 每次编辑都整帧重绘（1280×800 下 11.5 ms），增量重绘完全失效。
   void mark_layout_dirty() override;
+  /// 滚动专用的标脏：只报编辑区自身，不惊动父链（见实现处说明）。
+  void mark_scroll_dirty();
   /// 覆写基类：帧首推进光标闪烁并上报损坏区（见基类 `on_time_advance` 的说明）。
   void on_time_advance(const RenderContext& context) override;
   void insert_newline();

@@ -640,6 +640,9 @@ struct TextRenderer::Cache {
   /// 周期性"全清 → 全部重栅格化"造成帧尖峰。真 LRU 后淘汰是增量的。
   std::list<std::uint64_t> lru_order{};
   std::size_t glyph_bytes{0};
+  /// 字形位图的命中/未命计数（可观测性：缓存策略是否正确只能用命中率证）。
+  mutable std::size_t glyph_hits{0};
+  mutable std::size_t glyph_misses{0};
   std::unordered_map<std::uint64_t, float> widths{};  ///< 文本宽度缓存（键：文本 + 字号档）
   /// `widths` 的 LRU 顺序（front = 最近使用）+ 反向索引（key → 它在链中的位置）。
   ///
@@ -1054,6 +1057,16 @@ auto TextRenderer::measure_width(std::string_view utf8, float size, FontRole rol
   return width;
 }
 
+auto TextRenderer::glyph_cache_stats() const -> std::pair<std::size_t, std::size_t> {
+  const std::scoped_lock lock(cache_->mutex);
+  return {cache_->glyph_hits, cache_->glyph_misses};
+}
+
+auto TextRenderer::glyph_cache_entries() const -> std::size_t {
+  const std::scoped_lock lock(cache_->mutex);
+  return cache_->glyphs.size();
+}
+
 auto TextRenderer::width_cache_stats() const -> std::pair<std::size_t, std::size_t> {
   const std::scoped_lock lock(cache_->mutex);
   return {cache_->width_hits, cache_->width_misses};
@@ -1260,10 +1273,15 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
       // 命中：提到 LRU 头部（真 LRU——被复用的字形永远不会被"周期性全清"波及）
       cache_->lru_order.splice(cache_->lru_order.begin(), cache_->lru_order,
                                iterator->second.lru);
+      ++cache_->glyph_hits;
       return iterator->second.bitmap;
     }
   }
 
+  {
+    const std::scoped_lock lock(cache_->mutex);
+    ++cache_->glyph_misses;
+  }
   const FontMetrics& metrics = face.metrics();
   const float units = metrics.units_per_em > 0.0f ? metrics.units_per_em : 1000.0f;
   const float effective_size = static_cast<float>(size_bucket) / 4.0f;

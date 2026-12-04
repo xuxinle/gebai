@@ -226,6 +226,18 @@ class TextRenderer {
   ///
   /// 返回 `(hits, misses)`。
   [[nodiscard]] auto width_cache_stats() const -> std::pair<std::size_t, std::size_t>;
+
+  /// **字形位图缓存**的命中/未命统计（自构造起到现在）。
+  ///
+  /// 为何单独暴露它（2026-12-04 实测驱动）：排查「中文文档滚动 130~230ms」时，
+  /// `draw` 内耗时占 93%，但**无法判断是"位图没命中、每帧重栅格化"还是
+  /// "命中率高但单次本来就贵"**——两种根因的修法完全相反（前者调缓存，
+  /// 后者优化栅格化）。加了这个统计一次就分清。
+  ///
+  /// 返回 `(hits, misses)`。
+  [[nodiscard]] auto glyph_cache_stats() const -> std::pair<std::size_t, std::size_t>;
+  /// 当前字形位图条目数（诊断：与 `glyph_cache_stats` 合看能判断是否被 LRU 挤压）。
+  [[nodiscard]] auto glyph_cache_entries() const -> std::size_t;
   [[nodiscard]] auto line_height(float size) const -> float;
   /// 基线相对行顶的偏移（逻辑单位）。
   [[nodiscard]] auto ascent(float size) const -> float;

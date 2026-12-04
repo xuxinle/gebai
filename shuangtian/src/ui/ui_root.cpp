@@ -2209,10 +2209,23 @@ auto UiRoot::paint_frame(raster::Surface& canvas) -> bool {
   // 与空帧分支同样报 `last_frame_presentable_ = false`（本帧没产生新像素，
   // present 是纯浪费）。
   // 全量条件：显式整帧标记 / 画布不支持局部 / 损坏区为空（无可裁剪的区，
-  // 通常是“只有定时唤醒到期”的帧）/ 损坏区过大（超过视口 55% 时整帧更划算
-  // ——跳过裁剪开销与小块拼接）。
+  // 通常是“只有定时唤醒到期”的帧）/ 损坏区过大。
+  //
+  // ⚠ “损坏区过大”的判据不能只看面积比（2026-12-04 实测驱动）：
+  // 旧实现是 `damage_area > viewport * 0.55`，理由是“整帧更划算——跳过裁剪开销
+  // 与小块拼接”。但那理由只在**多块**时成立（每块一次 `push_clip/pop` + 一次
+  // 整树遍历）；**一块**时裁剪只做一次，而整帧会多画“损坏区以外”的像素。
+  //
+  // 实测（`CONVENTIONS.md` 1643 行 / 34% 汉字）：滚动一屏时编辑器报自身整块
+  // （984×590 = 63% 视口），旧判据直接退化成整帧（**121~228ms**）；
+  // 而同一画面强制重绘只需 30ms——多出来的全是不必要的整屏重绘。
+  //
+  // 因此：**单块且占比 < 90%** 时仍走局部帧（省下那部分像素，且无拼接成本）。
+  const bool single_block_near_full =
+      damage_list.size() == 1 && damage_area <= viewport_area * 0.90f;
   const bool use_full = full_flag || !canvas.supports_partial_repaint() ||
-                        damage_list.empty() || damage_area > viewport_area * 0.55f;
+                        damage_list.empty() ||
+                        (!single_block_near_full && damage_area > viewport_area * 0.55f);
   // 记录整帧成因（可观测性）：六条路修法完全不同，不记就等于丢掉了“为什么”。
   if (use_full) {
     if (!canvas.supports_partial_repaint()) {
