@@ -28,7 +28,13 @@ ST_TEST(memory_budget_defaults_match_historical_limits) {
   // 常态档必须与改造前**逐位一致**——否则这次"集中化"就顺手改了行为。
   if (st::memory::budget() == st::memory::Budget::Low) return;   // 显式设了 low 的环境跳过
   ST_CHECK_EQ(st::memory::budget_name(), std::string("normal"));
-  ST_CHECK_EQ(st::memory::glyph_cache_bytes(), static_cast<std::size_t>(24U * 1024U * 1024U));
+  // 字形位图缓存：**2026-12-04 有意上调 24 → 128 MiB**（不是"顺手改的"，有实测依据）。
+  //
+  // 旧值 24 MiB 装不下一个中文文档的字形位图：`CONVENTIONS.md`（1038 个唯一汉字）
+  // 滚过 5 个屏位就已达 4800 条目 / 23 MB，LRU 开始淘汰刚用过的字形。
+  // 实测（滚 5 个位置两轮）：24 MiB 时第二轮/第一轮 = **1.00**（预热完全无效），
+  // 96 MiB 时 = **0.39**（生效）。依据与完整对照见 `memory_budget.hpp` 的注释。
+  ST_CHECK_EQ(st::memory::glyph_cache_bytes(), static_cast<std::size_t>(128U * 1024U * 1024U));
   ST_CHECK_EQ(st::memory::shaped_cache_bytes(), static_cast<std::size_t>(16U * 1024U * 1024U));
   ST_CHECK_EQ(st::memory::svg_cache_bytes(), static_cast<std::size_t>(16U * 1024U * 1024U));
   ST_CHECK_EQ(st::memory::scale_entry_limit(32768U), static_cast<std::size_t>(32768U));
@@ -42,7 +48,7 @@ ST_TEST(memory_budget_scale_never_goes_below_floor) {
   // 所以这里必须按档位分开断言——第一版写成了不分档的 "tiny >= 1 MiB"，
   // 在常态档下当场变红（`scale_cache_limit(64 KiB)` 原样返回 64 KiB）。
   constexpr std::size_t kFloor = 1U * 1024U * 1024U;
-  constexpr std::size_t kNormalGlyph = 24U * 1024U * 1024U;
+  constexpr std::size_t kNormalGlyph = 128U * 1024U * 1024U;
   const std::size_t normal = st::memory::scale_cache_limit(kNormalGlyph);
   if (st::memory::budget() == st::memory::Budget::Low) {
     // 低档：必须**真的**小于常态档，且不低于地板
