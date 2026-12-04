@@ -757,7 +757,17 @@ class CodeEditor : public Element {
   // **分两层**：行索引（`line_spans_`）只随文本变、一趟扫描即可；高亮 token 还要看语言规则，
   // 贵一个数量级。分开后"取行号/算列"这类高频操作不会触发高亮重算（否则批量编辑退化为 O(n²)）。
   mutable bool spans_dirty_{true};
-mutable bool tokens_dirty_{true};
+  mutable bool tokens_dirty_{true};
+  /// “续扫起点”的字节偏移：被单帧时间预算截断后记在这里，下一帧接着扫。
+  ///
+  /// `kNoResume` = 不在续扫中（常态）。用它而不是 `dirty_from_byte_` 判
+  /// “是否续扫”：后者的 0 值同时是“从开头扫”的合法偏移，两者会混淆。
+  ///
+  /// **不能把它当成普通编辑的起点**：普通键入只应扫几行（`kMaxRescanLines`），
+  /// 而续扫属于“一轮全量重建”，该走时间预算。实测把两者混在一起时，
+  /// 40000 行文件单次键入变成 **122ms**（每次按键都烧满 8ms 预算）。
+  static constexpr std::size_t kNoResume = static_cast<std::size_t>(-1);
+  mutable std::size_t highlight_resume_byte_{kNoResume};
 /// “token 缓存已不可增量修正，必须全量重建”（换语言/换文件/开关高亮/行数变了且无法对齐全触发）。
 ///
 /// 与 `tokens_dirty_` 的区别：后者只说“需要重算”，本字段说“**不能增量**”。

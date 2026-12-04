@@ -613,7 +613,10 @@ void CodeEditor::rebuild_tokens() const {
   rebuild_spans();
   if (!tokens_dirty_) return;
   const auto spec = highlight_enabled_ ? current_spec() : nullptr;
-  const bool full_ok = token_full_dirty_ || line_states_.size() != line_spans_.size();
+  // 续扫中（上次被时间预算截断）：本轮仍然属于同一轮批量重建。
+  const bool resuming = highlight_resume_byte_ != kNoResume;
+  const bool full_ok =
+      token_full_dirty_ || resuming || line_states_.size() != line_spans_.size();
   tokens_dirty_ = false;
   token_full_dirty_ = false;
   if (!spec || text_.empty()) {
@@ -621,6 +624,7 @@ void CodeEditor::rebuild_tokens() const {
     line_tokens_.assign(line_spans_.size(), LineTokens{});
     line_states_.assign(line_spans_.size() + 1, text::HighlightState{});
     language_state_ = {};
+    highlight_resume_byte_ = kNoResume;
     return;
   }
 
@@ -637,23 +641,18 @@ void CodeEditor::rebuild_tokens() const {
   auto& language_state = language_state_;
   std::size_t rescan_from = 0;
   if (full_ok) {
-    // 全量：清空缓存，从第 0 行开始、无入口状态。
-    //
-    // ⚠ **只在真正该重头扫时清**（2026-12-04）：时间预算截断后的续扫
-    // 仍然是“全量模式”（`token_full_dirty_` 为假但扫得很大），
-    // 如果每帧都 `assign` 一次，续扫位置永远归零——实测大文件就死在
-    // “每帧都扫前 2000 行”上。判据用 `dirty_from_byte_`：它在一轮全量
-    // 开始时为 0（`set_text` 归零），续扫时指向上次停下的行首。
-    const bool restart = dirty_from_byte_ == 0;
-    if (restart) {
+    // 全量/续扫：清空缓存（首轮）或从上次停下的行接着扫（续扫）。
+    if (!resuming) {
       line_tokens_.assign(line_spans_.size(), LineTokens{});
       line_states_.assign(line_spans_.size() + 1, text::HighlightState{});
       language_state = {};
+      rescan_from = 0;
     } else {
-      // 续扫：缓存与状态表已经在位，入口状态从 `dirty_from_byte_` 那行取。
+      // 续扫：缓存与状态表已在位，入口状态取上次停下那行的。
+      const std::size_t resume_at = highlight_resume_byte_;
       rescan_from = static_cast<std::size_t>(std::distance(
           line_spans_.begin(),
-          std::upper_bound(line_spans_.begin(), line_spans_.end(), dirty_from_byte_,
+          std::upper_bound(line_spans_.begin(), line_spans_.end(), resume_at,
                            [](std::size_t at, const auto& span) { return at < span.first; })));
       if (rescan_from > 0) --rescan_from;
       if (rescan_from < line_states_.size()) language_state = line_states_[rescan_from];
@@ -706,7 +705,10 @@ void CodeEditor::rebuild_tokens() const {
   // 4 万行文件在 ~0.3 秒内上齐，而单帧最多占 8ms（不拖帧率）。
   //
   // 这是设计原则的直接应用：**数据可以慢慢算，但每帧要给渲染留够时间**。
-  const bool bulk_rescan = full_ok || (total - rescan_from) > kMaxRescanLines;
+  // **只有全量重建才走时间预算**：增量编辑（键入一个字符）的波及范围本来就只有几行，
+  // 用 `kMaxRescanLines` 封顶更准——否则 `rescan_from` 小的时候 `(total - rescan_from) > 48`
+  // 对普通键入也为真，于是每次按键都烧满 8ms 预算（实测 40000 行文件输入 122ms）。
+  const bool bulk_rescan = full_ok;
   if (bulk_rescan) hard_limit = total;   // 上限交给时间预算
   const std::int64_t deadline = bulk_rescan
                                     ? ::st::time::now_ns() +
@@ -746,9 +748,9 @@ void CodeEditor::rebuild_tokens() const {
   //
   // 这正是框架的设计原则：**数据可以分批算，画面先实时渲染可见的**——
   // 未上色的行按纯文本画（完全可读），后台/后续帧把 token 补上再重绘。
-  if (cursor_line < total) {
+  if (cursor_line < total && bulk_rescan) {
     // 下次从 `cursor_line` 接着扫（`line_states_[cursor_line]` 已经是可信入口状态）。
-    dirty_from_byte_ = line_spans_[cursor_line].first;
+    highlight_resume_byte_ = line_spans_[cursor_line].first;
     tokens_dirty_ = true;          // 让下一帧的 `rebuild_tokens` 继续
     token_full_dirty_ = false;     // 已不是“从零开始”的全量
     // 用 `request_animation()` 而不是 `record_damage()`：后者在绘制期登记的
@@ -762,7 +764,7 @@ void CodeEditor::rebuild_tokens() const {
     // 于是每帧都再 `request_animation()` ⇒ `followup_` 永远不灭 ⇒
     // 空帧每 500ms 拉一次整帧重绘（实测 40000 行文件稳态 52~75ms/帧）。
     // 判据改成 `rescan_from < total`：只有“本次真的扫了东西”才需要收尾帧。
-    dirty_from_byte_ = 0;          // 收尾：下次从头重算
+    highlight_resume_byte_ = kNoResume;   // 收尾：下次从头重算
     request_animation();
   }
 }
