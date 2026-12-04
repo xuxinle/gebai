@@ -1,5 +1,6 @@
 #include "syntax_boost.hpp"
 
+#include <optional>
 #include <string>
 
 #if __has_include("st/treesitter/treesitter.hpp")
@@ -107,6 +108,45 @@ auto syntax_spans(std::string_view editor_language, std::string_view text)
   (void)text;
 #endif
   return tokens;
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// SyntaxRefresher —— 把连续编辑合并成停手后的一次解析
+// ─────────────────────────────────────────────────────────────────────
+
+void SyntaxRefresher::notify_edit(std::string_view text) {
+  // 存副本：编辑器传的 view 指向它自己的缓冲，下一帧可能就失效了。
+  // 这里不解析——正是"合并在停手后"的关键：解析只发生一次。
+  text_.assign(text);
+  dirty_ = true;
+  last_edit_ = std::chrono::steady_clock::now();
+}
+
+void SyntaxRefresher::notify_language(std::string_view language) {
+  language_.assign(language);
+  // 切语言时**把待处理的编辑一并吃掉**：旧语言的重解结果对新语言毫无意义。
+  // 不这么做的话，切完语言会先被上一次编辑的旧结果覆盖一次（看起来像"高亮闪一下"）。
+  dirty_ = true;
+  last_edit_ = std::chrono::steady_clock::now();
+}
+
+auto SyntaxRefresher::poll() -> std::optional<std::vector<st::text::Token>> {
+  if (!dirty_) return std::nullopt;
+  if (std::chrono::steady_clock::now() - last_edit_ < kIdleDelay) return std::nullopt;
+
+  dirty_ = false;
+
+  // 行数超限：**返回空 vector**（明确表示"该清掉了"），而不是 nullopt。
+  // 二者语义不同——nullopt 是"我没意见，别动"，空 vector 是"我查过了，没有"。
+  // 超限时若返回 nullopt，上一次大文件的覆盖会一直留在画面上。
+  std::size_t lines = 1;
+  for (const char ch : text_) {
+    if (ch == '\n') ++lines;
+  }
+  if (lines > kMaxLines) return std::vector<st::text::Token>{};
+  if (language_.empty()) return std::vector<st::text::Token>{};
+
+  return syntax_spans(language_, text_);
 }
 
 }  // namespace gbcode

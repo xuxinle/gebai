@@ -56,7 +56,13 @@ namespace gbcode_ui {
   /// 收起面板已改走 `SplitView::set_second_hidden`（终端常驻子树、只隐藏），
   /// `terminal_ptr` 不再有悬垂窗口——旧的"关最后一个会话 → 收面板"延迟路径
   ///（`bottom_close_pending_` + 拆树时清指针）随拆树方案一起删除。
-  void CodeEditorPage::update_terminal() { pump_terminal(); pump_language_service(); }
+  void CodeEditorPage::update_terminal() {
+    pump_terminal();
+    pump_language_service();
+    // 结构高亮：这里只做"已完成重解时套用"。真正起解由 `SyntaxRefresher` 自己
+    // 判停手时限控制——没到时限它返回 `nullopt`，本调用几十纳秒。
+    pump_syntax_highlight();
+  }
 
 
   /// 每帧泵语言服务：搬消息、把诊断推给编辑器与问题列表。
@@ -785,12 +791,13 @@ struct CodeEditorPage::MdLayoutTarget final : st::ui::SlowLayoutTarget {
 
   /// 用语法解析结果刷新编辑器的**结构高亮**（可选增强，没有 tree-sitter 时静默无操作）。
   ///
-  /// ## 为何在这里而不是每次按键
+  /// ## 为何不当场解
   ///
-  /// 语法解析是**全量重解**（几百行无感，几万行就有感了），而词法高亮是增量的。
-  /// 本轮的定位是“先让结构信息真正用起来”，刷新时机挂在**会改变全文的场合**：
-  /// 切语言、打开文件。后续要接实时编辑，应该做**延迟 + 局部重解**，
-  /// 而不是在按键路径上直接解全量。
+  /// `lexical_spans` 是**全量解析**。 release 档实测（`tools/syntax_parse_bench.cpp`）：
+  /// 2000 行 11 ms、5000 行 29 ms、40000 行 241 ms（约 6 µs/行）。
+  /// 把这个代价放到按键路径上，用户感知为"打字发粘"。
+  ///
+  /// 所以刷新全走 `SyntaxRefresher`：**只记“变了”，帧泵里停手 150ms 后解一次**。
   void CodeEditorPage::refresh_syntax_highlight() {
     if (editor == nullptr) return;
     if (!gbcode::syntax_available()) return;          // 依赖不在：保持词法器结论
@@ -799,16 +806,19 @@ struct CodeEditorPage::MdLayoutTarget final : st::ui::SlowLayoutTarget {
     if (gbcode::syntax_language_for(language).empty()) {
       // 这个语言没有语法包：**清掉外部结果**（不是“什么都不做”）——
       // 否则切到没支持的语言后，上一门语言的覆盖会留在画面上。
+      syntax_refresher_.notify_language({});
       editor->set_external_highlight({});
       return;
     }
-    const std::string text = editor->text();
-    auto spans = gbcode::syntax_spans(language, text);
-    if (spans.empty()) {
-      editor->set_external_highlight({});
-      return;
-    }
-    editor->set_external_highlight(std::move(spans));
+    syntax_refresher_.notify_language(language);
+  }
+
+  /// 帧泵：有待处理的结构刷新就做（由 `SyntaxRefresher` 自己判停手时限）。
+  void CodeEditorPage::pump_syntax_highlight() {
+    if (editor == nullptr) return;
+    auto spans = syntax_refresher_.poll();
+    if (!spans.has_value()) return;      // 没结论：别动编辑器现有状态
+    editor->set_external_highlight(std::move(*spans));
   }
 
 
@@ -1408,6 +1418,14 @@ struct CodeEditorPage::MdLayoutTarget final : st::ui::SlowLayoutTarget {
           editor->set_cursor_index(index);
           on_cursor_moved();
           goto_definition();
+        };
+        // **结构高亮：只记"变了"，不在这里解析**。
+        //
+        // `on_change` 的调用频率 = 每个键入字符一次。若在这里直接调
+        // `syntax_spans`（全量解析，实测 2000 行 11ms），打字会发粘。
+        // 所以只把文本交给节流器，真正的解析在帧泵里停手 150ms 后发生一次。
+        ed.on_change = [this](std::string_view text) {
+          syntax_refresher_.notify_edit(text);
         };
         editor = &ed;
       }, {.grow = true, .id = "editor-host"});

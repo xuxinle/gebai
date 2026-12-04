@@ -96,9 +96,10 @@
   ],
   "tests": [
     "tests/*_test.cpp",
-    "apps/gbcode/git_refs.cpp"
+    "apps/gbcode/git_refs.cpp",
+    "apps/gbcode/syntax_boost.cpp"
   ],
-  "//tests": "用例源 + 应用侧纯数据层的**独立编译单元**。\n\n为何需要显式列 `apps/gbcode/git_refs.cpp`：`gbcode_branches_test` 要直接测它（分类纯函数），\n而它不在 `tests/*_test.cpp` 里；这里列出才能被当作“用例直传”而不是归档（归档成员未被引用就不加载）。\n⚠ 不能把 `git_service.cpp` 列进来：它已被 gbcode 目标编译，且它要的子进程/写操作不适合在测试二进制里跑。\n\n泳道图/提交分页已搬到框架（`src/git/*.cpp`）：测试直接链接框架，不再需要应用侧源直传。",
+  "//tests": "用例源 + 应用侧纯数据层的**独立编译单元**。\n\n为何显式列 `apps/gbcode/*.cpp`：`gbcode_branches_test` 要直接测 git_refs 的分类纯函数、\n`gbcode_syntax_refresher_test` 要直接测 syntax_boost 的节流逻辑，而它们都在\nexecutable 目标的 sources 里（测试只收 library 目标），不列就不被编进来——\n症状是链接期一片 `undefined symbol: gbcode::...`。\n\n⚠ 不能把 `git_service.cpp` 列进来：它已被 gbcode 目标编译，且它要的子进程/写操作\n不适合在测试二进制里跑。",
   "flags": [
     "-fno-strict-aliasing",
     "-Wall",

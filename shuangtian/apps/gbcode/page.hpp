@@ -28,6 +28,7 @@
 #include "lsp_bridge.hpp"
 #include "page_data.hpp"
 #include "session_store.hpp"
+#include "syntax_boost.hpp"   // SyntaxRefresher（结构高亮的节流器）
 #include "st/core/async.hpp"  // Tasks（慢内容异步排版的调度器）
 #include "st/core/time.hpp"   // `now_ms`（性能日志的时间基准）
 #include "st/search/search.hpp"  // 工作区文件枚举/内容搜索基础库
@@ -282,6 +283,11 @@ struct CodeEditorPage : Component {
 
   // —— 非状态引用（逃生舱的强类型句柄；每次 build 重新取得）——
   CodeEditor* editor{nullptr};
+  /// 结构高亮的节流器：把连续编辑合并成停手后的一次解析。
+  ///
+  /// 生命周期与页面同（不是每次 build 重建）：它的状态是“上次编辑时间 + 待处理文本”，
+  /// 重建会丢掉“刚才那一次还没处理”这个事实——那会让最后一次编辑的结果永远上不去。
+  gbcode::SyntaxRefresher syntax_refresher_{};
   /// 编辑器是否已套用初始配置（字号档位/缩进宽）。只做一次：
   /// 这些值可以随后由属性面改（设置面板/控制通道），每帧重写就把它抹了。
   bool editor_configured_{false};
@@ -1183,6 +1189,9 @@ auto open_recent(const std::string& path) -> void;
   /// 用语法解析结果刷新编辑器的**结构高亮**（可选增强；无 tree-sitter 时静默无操作）。
   /// 挂了两个时机：切语言、打开文件。
   void refresh_syntax_highlight();
+
+  /// 帧泵：套用已完成的结构重解（真正起解由 `SyntaxRefresher` 自己控节流）。
+  void pump_syntax_highlight();
 
 
   /// 当前活动缓冲是否处于 Markdown 预览形态（是 .md 且 `md_preview_` 开着）。

@@ -4111,10 +4111,11 @@ auto build(const Manifest& manifest, const BuildOptions& options) -> Result<Buil
   //
   // 目录不存在时**静默跳过**（与 `build()` 同口径）——没拉依赖的机器不会因此变红，
   // 而拉了的机器能看到真实逻辑被覆盖。
-  if (const TargetSpec* tests_target = effective.find_target("tests");
-      tests_target != nullptr) {
-    for (const auto& dir : tests_target->optional_include_dirs) {
-      // 与 `build()` 同一口径：相对路径按清单目录解析。
+  // **遍历所有目标**（不只是 `tests`）：测试二进制会把各目标的 `optional_sources`
+  // 一并编进来，若这里只收 `tests` 的 include，那些源就找不到自己的头。
+  // 与 `run_tests` 里同一段保持**完全一致**（两处口径不同会变成"构建能过、测试编不过"）。
+  for (const TargetSpec& target : effective.targets) {
+    for (const auto& dir : target.optional_include_dirs) {
       // ⚠ 这里**存绝对路径**：`include_dirs` 后续会被 `--verbose` 原样拼进命令行，
       // 而测试二进制的 cwd 不一定是根目录。
       const std::string absolute = fs::is_absolute(dir) ? dir : fs::join(manifest.directory, dir);
@@ -5687,8 +5688,6 @@ namespace {
   //
   // 为何不放在下面那个循环里：循环被 `top_level_count > 0` 提前短路——
   // 而**框架自己**（本仓）顶层就有 `src/**/*.cpp`，永远走不到那里。
-  // 但框架的 `tests` 目标需要 tree-sitter 的 C 源才能让 `syntax_kind_*` 用例
-  // 真正覆盖到有依赖的路径（否则永远走降级分支）。
   //
   // 收集口径与 `build()` 一致：相对清单目录展开，零命中不报错。
   for (const TargetSpec& target : manifest.targets) {
@@ -5753,8 +5752,13 @@ namespace {
   // 实测教训：加上可选 include 之前，`syntax_kind_*` 三条用例全部直接 return。
   //
   // 目录不存在时静默跳过（与 `build()` 同口径），所以没拉依赖的机器不会变红。
-  if (const TargetSpec* tests_target = effective.find_target("tests"); tests_target != nullptr) {
-    for (const auto& dir : tests_target->optional_include_dirs) {
+  // **遍历所有目标**（不只是 `tests`）：测试二进制会把各目标的 `optional_sources`
+  // 一并编进来（见 `collect_test_library_sources`），若这里只收 `tests` 的 include，
+  // 那些源就会因为找不到自己的头而**编译失败**。
+  // 实测：`gbcode` 的 `deps/st-treesitter/src/*.cpp` 被收进测试构建，
+  // 而它的 `st/treesitter/treesitter.hpp` 不在测试的 include 路径上。
+  for (const TargetSpec& target : effective.targets) {
+    for (const auto& dir : target.optional_include_dirs) {
       const std::string absolute = fs::is_absolute(dir) ? dir : fs::join(manifest.directory, dir);
       if (fs::exists(absolute)) effective.include_dirs.push_back(absolute);
     }
