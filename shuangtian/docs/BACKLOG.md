@@ -7646,6 +7646,28 @@ clangd 已装环境，对 gbcode 逐功能实测。下面每条都附「现象 �
 
 ## P2
 
+### 插行（回车）仍报整块损坏区：`CodeEditor` 的 `mark_dirty` 调用源未定位（2026-12-04）
+
+**现象**：40000 行文件里敲一次回车，`full_reason=damage_too_large`，
+损坏区首块是 `(286,92,994x603)`——编辑器的整块（含 margin），占视口 **65%**，
+单这一块就过 55% 阈值。当前回车 50~58ms（修复前 122ms）。
+
+**已排除**（逐项量过，别再重走）：
+
+- `mark_highlight_dirty` 走的是 `full=0` 分支（`report_line_damage`，只报 6 行）；
+  它的 `full` 来自 `token_full_dirty_`，插行路径已在 `notify_change` 里置假。
+- `apply_theme` 有内容快照守卫（`ThemeSnapshot::of`），插行不走。
+- `CodeEditor` 里四个 `mark_dirty()` 调用点（`set_indent_guides`、
+  `set_line_decorations`、`clear_line_decorations`、`apply_theme` 末尾）都不在插行路径上。
+- `report_line_damage` 的上/下夹取用的是同一基准，不会算出跨屏区间。
+
+**最可能的方向**：声明式重建——每次编辑 `text_version_` 变，宿主 `build()` 重跑，
+`mount` 重建元素时整块标脏。那属于“数据变化该不该触发整块重绘”的声明式层议题
+（运行时策略：数据可以变，但只该重绘真正变的可见部分）。
+
+**定位方法建议**：在 `Element::mark_dirty` 里用 `__builtin_return_address(0)`
+配合 `addr2line` 取真实调用点（本轮因为只在四处打了标记而漏掉）。
+
 ### `Style` 拆三块（`LayoutStyle`/`PaintStyle`/`TextStyle`）：只值 -8%，不建议做（2026-11-23 量化）
 
 **现状**：渐变槽改为间接持有后（`Style::background_gradient`，见 `DESIGN.md`

@@ -19,7 +19,7 @@ auto w = std::make_unique<st::ui::CodeEditor>();
 
 ## 属性面（控制通道 `get` / `set`）
 
-**可读写**：`text` · `language` · `cursor` · `line` · `column` · `lines` · `selection` · `selected_text` · `read_only` · `highlight` · `show_line_numbers` · `tab_width` · `indent_guides` · `auto_pairs` · `scroll_beyond_last_line` · `font_size` · `font_scale` · `scroll` · `first_visible_line` · `visible_lines` · `goto_line` · `find_needle` · `find_matches` · `find_active` · `find_case` · `find_word` · `line_height` · `text_offset` · `caret_top` · `ink_height` · `baseline` · `caret_blink` · `diagnostics` · `diagnostic_errors` · `hover_diagnostic` · `end_annotations`
+**可读写**：`text` · `language` · `cursor` · `line` · `column` · `lines` · `selection` · `selected_text` · `read_only` · `highlight` · `show_line_numbers` · `tab_width` · `indent_guides` · `auto_pairs` · `scroll_beyond_last_line` · `font_size` · `font_scale` · `scroll` · `first_visible_line` · `visible_lines` · `goto_line` · `find_needle` · `find_matches` · `find_active` · `find_case` · `find_word` · `line_height` · `text_offset` · `caret_top` · `ink_height` · `baseline` · `caret_blink` · `highlight_progress` · `highlight_full_rebuilds` · `diagnostics` · `diagnostic_errors` · `hover_diagnostic` · `end_annotations`
 
 > 只列组件自己声明的属性；`id` / `visible` / `x` / `width` / `background` 这类**通用属性**由 `Element` 统一提供，任何组件都能读写（见 `overview/properties.md`）。
 

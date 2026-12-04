@@ -19,7 +19,7 @@ auto w = std::make_unique<st::ui::SceneView>();
 
 ## 属性面（控制通道 `get` / `set`）
 
-**可读写**：`shape` · `spin` · `spin_speed` · `scene_frames` · `scene_ready` · `mesh_vertices`
+**可读写**：`shape` · `spin` · `spin_speed` · `render_scale` · `render_size` · `scene_frames` · `scene_ready` · `mesh_vertices`
 
 > 只列组件自己声明的属性；`id` / `visible` / `x` / `width` / `background` 这类**通用属性**由 `Element` 统一提供，任何组件都能读写（见 `overview/properties.md`）。
 
