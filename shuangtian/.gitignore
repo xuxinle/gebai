@@ -97,3 +97,10 @@ apps/caiyun/mtfilm/qa/*.log
 profile/
 # three 的 IIFE bundle（由 bun build 现场生成）
 tools/parity/three_browser.js
+
+# 动态拉取的三方依赖（见 deps/README.md）
+#
+# 只留 README：依赖本身按需拉取、不入库（体量大、只服务个别应用、可重新获取）。
+# 注意 deps/* 而不是 deps/——后者会让 README 也进不来。
+deps/*
+!deps/README.md

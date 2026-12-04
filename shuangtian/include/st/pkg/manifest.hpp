@@ -55,6 +55,15 @@ struct SourceSpec {
 struct DependencySpec {
   std::string name{};
   std::string version_req{"*"};  ///< 版本约束文本（见 `st::pkg::VersionReq`；前缀 `?` 表示可选依赖）
+  /// **可选依赖**（`version_req` 以 `?` 开头，或对象里写 `"optional": true`）。
+  ///
+  /// 语义：拉取失败 / 目录缺失时**不报错**，跳过该依赖（连带它的头目录与源码）。
+  /// 让应用能「有就用、没有就降级」——例如 tree-sitter 只服务语法高亮，
+  /// 没拉到就退回内置词法器，不应该因此**整个工程编不过**。
+  ///
+  /// ⚠ 之前 `?` 前缀只在校验版本时被 trim 掉，**没有任何实际效果**（见
+  /// `validate_version_req`）：写 `?` 与不写在行为上完全一样。这里把它变成真语义。
+  bool optional{false};
   SourceSpec source{};
 };
 

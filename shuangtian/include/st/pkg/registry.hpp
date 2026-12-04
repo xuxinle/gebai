@@ -62,6 +62,11 @@ struct ResolvedPackage {
   SourceSpec source{};
   std::string sha256{};
   std::vector<std::string> dependencies{};  ///< 直接依赖名（已选定者）
+  /// **可选依赖**（清单里写了 `?` 前缀或 `"optional": true`）。
+  ///
+  /// 求解后仍保留这个标志，因为"跳不跳"只能在**拉取时**决定（目录不存在/网络不通）。
+  /// 拉取失败时 `fetch_all` 对它降级为"跳过"而不是整体失败。
+  bool optional{false};
 };
 
 /// 求解结果（拓扑序：依赖在前）。

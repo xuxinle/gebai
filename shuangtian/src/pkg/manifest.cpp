@@ -130,6 +130,20 @@ inline constexpr std::array<std::string_view, 24> known_keys{
   }
   if (spec.name.empty()) return unexpected(ErrorCode::Parse, "依赖项缺少 name");
   if (spec.version_req.empty()) spec.version_req = "*";
+  // **`?` 前缀 = 可选依赖**（从版本约束里取出来，存成布尔）。
+  //
+  // 之前它只在校验时被 trim 掉、**不产生任何行为差异**（写不写一样）。
+  // 现在它决定"拉取/目录缺失时是否允许跳过"（见 `DependencySpec::optional`）。
+  {
+    const std::string_view trimmed = st::trim(spec.version_req);
+    if (!trimmed.empty() && trimmed.front() == '?') {
+      spec.optional = true;
+      spec.version_req = std::string(st::trim(trimmed.substr(1)));
+      if (spec.version_req.empty()) spec.version_req = "*";
+    }
+  }
+  // 对象形态也允许显式写 `"optional": true`（比 `?` 前缀好读，两种都支持）。
+  if (json.is_object() && st::json_get_bool(json, "optional", false)) spec.optional = true;
   if (const Status valid = validate_version_req(spec.version_req, spec.name); !valid) {
     return forward_error(valid.error());
   }
@@ -527,6 +541,7 @@ if (!target.optional_embed.empty()) entry["optional_embed"] = to_array(target.op
     st::Json entry = st::Json::object();
     entry["name"] = dependency.name;
     entry["version"] = dependency.version_req;
+    if (dependency.optional) entry["optional"] = true;
     entry["source"] = source_to_json(dependency.source);
     source_deps.push_back(entry);
   }

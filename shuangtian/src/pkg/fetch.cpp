@@ -12,6 +12,7 @@
 #include "pkg_internal.hpp"
 #include "st/core/error.hpp"
 #include "st/core/fs.hpp"
+#include "st/core/log.hpp"
 #include "st/core/hash.hpp"
 #include "st/core/json.hpp"
 #include "st/core/string.hpp"
@@ -330,6 +331,16 @@ auto fetch_all(const ResolvedGraph& graph, const FetchOptions& options)
   for (const auto& package : graph.packages) {
     const auto item = fetch_package(package, options);
     if (!item) {
+      // **可选依赖：拉取失败就跳过**（不中断构建）。
+      //
+      // 为何必须有这条：可选依赖的典型场景是"本地有就用、没有就降级"
+      // （tree-sitter 只服务语法高亮，拉不到就退回内置词法器）。
+      // 若在这里整体失败，一个**没插上电源**的可选能力会把**整个工程**编不过——
+      // 那就把"可选"变成了"必需"。
+      if (package.optional) {
+        ST_LOG_INFO("可选依赖 {} 不可用，已跳过：{}", package.name, item.error().message);
+        continue;
+      }
       return unexpected(item.error().code,
                         std::format("获取依赖 {} 失败：{}", package.name, item.error().message));
     }

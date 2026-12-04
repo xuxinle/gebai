@@ -68,18 +68,29 @@ struct Choice {
   Version version{};
   SourceSpec source{};
   std::string sha256{};
+  /// 该包是否**只被可选需求指向**（没有必需需求要求它）。
+  ///
+  /// 判定必须等全部约束到齐后才能定（见 `all_optional`）——所以它在"定稿"时回填，
+  /// 而不是在 `try_candidate` 里当年就写。拉取阶段据此决定"失败是否可跳过"。
+  bool optional{false};
   std::vector<std::string> dependencies{};  ///< 直接依赖名（去重，按清单顺序）
   std::vector<std::string> reactivated{};   ///< 被本选择重新纳入求解的（原 skipped）包
   std::vector<std::pair<std::string, std::size_t>> added{};       ///< 本选择新增的需求位置
   std::vector<std::pair<std::string, std::size_t>> suppressed{};  ///< 本选择抑制的可选需求位置
 };
 
-/// 依赖文本 → 需求（剥离可选前缀 `?`）。错误：`Parse`（区间非法）。
+/// 依赖文本 → 需求。错误：`Parse`（区间非法）。
+///
+/// 可选标志来自 `DependencySpec::optional`（已由 `parse_dependency` 从 `?` 前缀/
+/// `"optional"` 字段解析出来）。这里不再从 `version_req` 里剥离 `?`——
+/// 两处都剥会造成"看起来对、实际两份真相"。
 [[nodiscard]] auto make_requirement(const DependencySpec& spec, std::string_view from)
     -> Result<Requirement> {
   Requirement requirement;
+  requirement.optional = spec.optional;
   std::string_view body = st::trim(spec.version_req);
   if (!body.empty() && body.front() == '?') {
+    // 兼容旧清单：`version_req` 里仍带 `?`（直接构造 DependencySpec 而未经解析器的场景）。
     requirement.optional = true;
     body = st::trim(body.substr(1));
   }
@@ -461,6 +472,10 @@ class Solver {
       package.version = found->second.version;
       package.source = found->second.source;
       package.sha256 = found->second.sha256;
+      // **"整个包是否可选"只能在这里定**：需要看全部约束都到齐后，
+      // 是否**没有任何必需需求**指向它（`all_optional`）。
+      // 拉取阶段据此决定"失败能不能跳过"。
+      package.optional = all_optional(name);
       for (const auto& dependency : found->second.dependencies) {
         if (dependency == name) continue;
         if (chosen_.count(dependency) == 0) continue;
