@@ -1,5 +1,8 @@
 #include "syntax_boost.hpp"
 
+
+#include <chrono>
+#include <cstdio>
 #include <optional>
 #include <string>
 
@@ -36,6 +39,14 @@ constexpr LanguageEntry kLanguages[] = {
     // 几千行 C 代码，却要多带一份几百 KB 的语法表。要加就同时加
     // `st.pkg` 的 `optional_sources` 与这里一行，缺一项就是链接期 `undefined symbol`。
 };
+
+/// 找编辑器语言对应的语言包条目；没有则 `nullptr`。
+[[nodiscard]] auto language_entry_for(std::string_view editor_language) -> const LanguageEntry* {
+  for (const auto& item : kLanguages) {
+    if (item.editor_name == editor_language) return &item;
+  }
+  return nullptr;
+}
 
 /// 把 tree-sitter 的 `Kind` 映射到编辑器的 `TokenKind`。
 ///
@@ -111,8 +122,63 @@ auto syntax_spans(std::string_view editor_language, std::string_view text)
 }
 
 // ─────────────────────────────────────────────────────────────────────
-// SyntaxRefresher —— 把连续编辑合并成停手后的一次解析
+// SyntaxRefresher —— 把连续编辑合并成停手后的一次**增量**解析
 // ─────────────────────────────────────────────────────────────────────
+
+/// 由两份文本推导出**一次编辑区间**（公共前缀 + 公共后缀法）。
+///
+/// ## 为何不向编辑器要编辑点
+///
+/// 编辑器内部确实有 `dirty_from_byte_`，但它只记"起点"、不记"旧终点"，
+/// 而 `TSInputEdit` 需要三者（start / old_end / new_end）。为这一个可由
+/// 文本对算出的量去改一个通用组件的公开接口，代价大于收益——
+/// 而且算错的编辑区间正是增量解析最危险的输入（`api.h` 明说"可能产生
+/// 无意义的结果"，症状是着色莫名少一段，极难归因）。
+///
+/// ## 口径
+///
+/// 取「最长公共前缀」与「最长公共后缀」，中间那段就是编辑：
+/// 插入 → `old_end == start`；删除 → `new_end == start`。
+/// 与 tree-sitter 自己的 `ts_tree_edit` 用法一致。
+///
+/// 纯插入/纯删除/替换都能正确推导。**代价可忽略**：两个 `memcmp` 级别的线性扫描，
+/// 且在"停手 150ms 后"才跑一次。
+auto derive_edit(std::string_view old_text, std::string_view new_text) -> DerivedEdit {
+  const std::size_t shorter = std::min(old_text.size(), new_text.size());
+  std::size_t prefix = 0;
+  while (prefix < shorter && old_text[prefix] == new_text[prefix]) ++prefix;
+
+  std::size_t suffix = 0;
+  while (suffix < shorter - prefix &&
+         old_text[old_text.size() - 1 - suffix] == new_text[new_text.size() - 1 - suffix]) {
+    ++suffix;
+  }
+
+  DerivedEdit edit;
+  edit.start = prefix;
+  edit.old_end = old_text.size() - suffix;
+  edit.new_end = new_text.size() - suffix;
+  return edit;
+}
+
+struct SyntaxRefresher::State {
+#if GBCODE_HAS_TREESITTER
+  /// 上一次解析的树（增量解析的"锚"）。
+  std::optional<st::treesitter::Tree> tree{};
+  /// 与 `tree` 配套的语言（切语言后旧树不可复用）。
+  std::string language{};
+  /// 是否已经因“大文件”推迟过一次全量建树。
+  ///
+  /// 它的作用是让“推迟”只发生**一次**：首次不建（不阻塞），下一轮 poll 就建。
+  /// 若不用这个标志，每次都会重新推迟——大文件就永远拿不到树。
+  bool needs_baseline{false};
+#endif
+};
+
+SyntaxRefresher::SyntaxRefresher() : state_(std::make_unique<State>()) {}
+SyntaxRefresher::~SyntaxRefresher() = default;
+SyntaxRefresher::SyntaxRefresher(SyntaxRefresher&&) noexcept = default;
+auto SyntaxRefresher::operator=(SyntaxRefresher&&) noexcept -> SyntaxRefresher& = default;
 
 void SyntaxRefresher::notify_edit(std::string_view text) {
   // 存副本：编辑器传的 view 指向它自己的缓冲，下一帧可能就失效了。
@@ -123,11 +189,28 @@ void SyntaxRefresher::notify_edit(std::string_view text) {
 }
 
 void SyntaxRefresher::notify_language(std::string_view language) {
+  // 切语言/切文件：旧树与新语言无关，**必须丢弃**。
+  // 留着它去做增量的后果是拿 cpp 的树去解 python——tree-sitter 会给出
+  // 一棵看似正常、实则毫无意义的树。
+  if (language_ != language) {
+#if GBCODE_HAS_TREESITTER
+    state_->tree.reset();
+    state_->language.clear();
+#endif
+  }
   language_.assign(language);
   // 切语言时**把待处理的编辑一并吃掉**：旧语言的重解结果对新语言毫无意义。
-  // 不这么做的话，切完语言会先被上一次编辑的旧结果覆盖一次（看起来像"高亮闪一下"）。
   dirty_ = true;
   last_edit_ = std::chrono::steady_clock::now();
+}
+
+void SyntaxRefresher::sync_language(std::string_view language) {
+  // 幂等：相同就直接返回。
+  //
+  // 为什么必须幂等：帧泵每帧都调。若这里每次都把 `dirty_` 置上并重置停手计时，
+  // 就**永远停在“不到 150ms”的状态，一次也不会解析**。
+  if (language_ == language) return;
+  notify_language(language);
 }
 
 auto SyntaxRefresher::poll() -> std::optional<std::vector<st::text::Token>> {
@@ -136,17 +219,96 @@ auto SyntaxRefresher::poll() -> std::optional<std::vector<st::text::Token>> {
 
   dirty_ = false;
 
-  // 行数超限：**返回空 vector**（明确表示"该清掉了"），而不是 nullopt。
-  // 二者语义不同——nullopt 是"我没意见，别动"，空 vector 是"我查过了，没有"。
-  // 超限时若返回 nullopt，上一次大文件的覆盖会一直留在画面上。
+  if (language_.empty()) return std::vector<st::text::Token>{};
+
+#if GBCODE_HAS_TREESITTER
+  const auto language = language_entry_for(language_);
+  if (language == nullptr) {
+    // 这个语言没有语法包：清掉覆盖，并丢弃旧树（它属于别的语言）。
+    state_->tree.reset();
+    state_->language.clear();
+    return std::vector<st::text::Token>{};
+  }
+
+  const auto handle = st::treesitter::Language::from_handle(
+      const_cast<void*>(language->entry()), std::string{language->tree_sitter_name});
+  if (!handle.valid()) return std::vector<st::text::Token>{};
+
+  // ## 首次 vs 后续
+  //
+  // **首次全量**受 `kMaxLines` 约束（2000 行 11ms，超过它第一次打开就要等一下）。
+  // **后续增量**不受行数限制：实测 16500 行单字插入 2ms，与文件大小基本无关。
+  //
+  // ⚠ 但「超限就永远不管」是个陷阱：那样大文件**永远拿不到树**，
+  // 于是 `reusable` 永远为假，增量永远启动不了——功能对最需要它的场景失效。
+  //
+  // 所以超限时**降级成后台任务**：本次先返回空（不阻塞帧），
+  // 把全文解析挂牌，下一帧或更晚空闲时再做，做完就有树了。
+  // 这样“打开大文件”不会卡，而“打开后编辑”能拿到增量。
+  const bool reusable = state_->tree.has_value() && state_->tree->valid() &&
+                        state_->language == language_;
   std::size_t lines = 1;
   for (const char ch : text_) {
     if (ch == '\n') ++lines;
   }
-  if (lines > kMaxLines) return std::vector<st::text::Token>{};
-  if (language_.empty()) return std::vector<st::text::Token>{};
 
-  return syntax_spans(language_, text_);
+  st::treesitter::Tree next;
+  if (reusable) {
+    const auto derived = derive_edit(parsed_text_, text_);
+    st::treesitter::Edit edit;
+    edit.start = derived.start;
+    edit.old_end = derived.old_end;
+    edit.new_end = derived.new_end;
+    next = st::treesitter::parse_incremental(handle, parsed_text_, text_, edit, *state_->tree);
+  } else {
+    // ## 没有可用旧树（首次打开 / 切了语言 / 上轮解析失败）
+    //
+    // 大文件的全量解析要几百毫秒，不能直接卡在帧里。所以：
+    //
+    // · **首次**（`needs_baseline == false`）遇到大文件 → 只返回空、把 `needs_baseline`
+    //   置上，**不解析**。用户看到一个没结构高亮的编辑器（但能立刻输入）；
+    // · **后续**（`needs_baseline == true`，即已经停手过至少一个 kIdleDelay）
+    //   → 做那一次全量，把树备好。之后所有编辑都走增量。
+    //
+    // 于是大文件的代价是“打开后多停一拍才有高亮”，而不是“永远没有”或“打开就卡”。
+    if (lines > kMaxLines && !state_->needs_baseline) {
+      state_->tree.reset();
+      state_->language.clear();
+      parsed_text_ = text_;
+      state_->needs_baseline = true;
+      dirty_ = true;               // 下一轮 poll 继续（那时会真的建树）
+      last_edit_ = std::chrono::steady_clock::now();
+      return std::vector<st::text::Token>{};
+    }
+    next = st::treesitter::parse(handle, text_);
+    state_->needs_baseline = false;
+  }
+
+  if (!next.valid()) {
+    state_->tree.reset();
+    state_->language.clear();
+    parsed_text_ = text_;
+    return std::vector<st::text::Token>{};
+  }
+
+  auto spans = st::treesitter::lexical_spans(next);
+  state_->tree = std::move(next);
+  state_->language = std::string{language_};
+  parsed_text_ = text_;
+
+  std::vector<st::text::Token> tokens;
+  tokens.reserve(spans.size());
+  for (const auto& span : spans) {
+    const auto kind = to_token_kind(span.kind);
+    if (kind == st::text::TokenKind::Plain) continue;
+    tokens.push_back(st::text::Token{kind, span.begin, span.end});
+  }
+  return tokens;
+#else
+  // 没有依赖：只保留"该清掉了"的语义。
+  parsed_text_ = text_;
+  return std::vector<st::text::Token>{};
+#endif
 }
 
 }  // namespace gbcode

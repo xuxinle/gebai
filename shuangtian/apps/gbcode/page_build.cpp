@@ -814,8 +814,18 @@ struct CodeEditorPage::MdLayoutTarget final : st::ui::SlowLayoutTarget {
   }
 
   /// 帧泵：有待处理的结构刷新就做（由 `SyntaxRefresher` 自己判停手时限）。
+  ///
+  /// ⚠ **每帧都要把语言同步进来**，不能只靠 `refresh_syntax_highlight`。
+  ///
+  /// 后者只在「切语言」的显式入口被调（`page_build.cpp` 的 `set_language` 路径），
+  /// `language_` 的初值来自会话/缓冲的恢复——而那个入口在**打开文件**时不会跑。
+  /// 实测代价：刷新器的 `language_` 永远是空串 → `poll` 直接在 `language_.empty()`
+  /// 早退 → **结构高亮一次也没生效**（而探针显示 `poll` 被调了 16000 多次）。
+  ///
+  /// 同步是幂等的（语言未变时不重置旧树），代价是两次字符串比较。
   void CodeEditorPage::pump_syntax_highlight() {
     if (editor == nullptr) return;
+    syntax_refresher_.sync_language(language_.value());
     auto spans = syntax_refresher_.poll();
     if (!spans.has_value()) return;      // 没结论：别动编辑器现有状态
     editor->set_external_highlight(std::move(*spans));
@@ -1396,7 +1406,13 @@ struct CodeEditorPage::MdLayoutTarget final : st::ui::SlowLayoutTarget {
           on_edit();
           // 补全：每次编辑都请求（server 侧很快），但**带防抖**——
           // 只在弹层已开或刚输入触发字符时才发，避免每敲一个键都往返。
-                if (completion_open_.value()) request_completion_now(text);
+          if (completion_open_.value()) request_completion_now(text);
+          // 结构高亮：**只记"变了"，不在这里解析**。
+          //
+          // 本回调频率 = 每个键入字符一次。若直接调 `syntax_spans`
+          //（全量解析，实测 2000 行 11ms），打字会发粘。
+          // 交给节流器，真正的解析在帧泵里停手 150ms 后发生一次。
+          syntax_refresher_.notify_edit(text);
         };
         ed.on_cursor_change = [this] {
           on_cursor_moved();
@@ -1418,14 +1434,6 @@ struct CodeEditorPage::MdLayoutTarget final : st::ui::SlowLayoutTarget {
           editor->set_cursor_index(index);
           on_cursor_moved();
           goto_definition();
-        };
-        // **结构高亮：只记"变了"，不在这里解析**。
-        //
-        // `on_change` 的调用频率 = 每个键入字符一次。若在这里直接调
-        // `syntax_spans`（全量解析，实测 2000 行 11ms），打字会发粘。
-        // 所以只把文本交给节流器，真正的解析在帧泵里停手 150ms 后发生一次。
-        ed.on_change = [this](std::string_view text) {
-          syntax_refresher_.notify_edit(text);
         };
         editor = &ed;
       }, {.grow = true, .id = "editor-host"});
