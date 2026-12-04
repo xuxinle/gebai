@@ -43,7 +43,8 @@ class RendererTextPort final : public ui::TextPort {
   }
   void draw(raster::Surface& canvas, std::string_view utf8, math::Point origin, float size,
             math::Color color, text::FontRole role = text::FontRole::Proportional,
-            float embolden = 0.0f, bool bold = false) const override;
+            float embolden = 0.0f, bool bold = false,
+            ui::TextDrawOptions options = ui::TextDrawOptions{}) const override;
   [[nodiscard]] auto ellipsize(std::string_view utf8, float size, float max_width) const
       -> std::string override;
   [[nodiscard]] auto ellipsize_middle(std::string_view utf8, float size,
@@ -118,8 +119,9 @@ class OffscreenTextPort final : public ui::TextPort {
   [[nodiscard]] auto has_real_bold() const -> bool override { return port_.has_real_bold(); }
   void draw(raster::Surface& canvas, std::string_view utf8, math::Point origin, float size,
             math::Color color, text::FontRole role = text::FontRole::Proportional,
-            float embolden = 0.0f, bool bold = false) const override {
-    port_.draw(canvas, utf8, origin, size, color, role, embolden, bold);
+            float embolden = 0.0f, bool bold = false,
+            ui::TextDrawOptions options = ui::TextDrawOptions{}) const override {
+    port_.draw(canvas, utf8, origin, size, color, role, embolden, bold, options);
   }
   [[nodiscard]] auto ellipsize(std::string_view utf8, float size, float max_width) const
       -> std::string override {

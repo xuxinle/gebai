@@ -158,11 +158,12 @@ auto NullTextPort::ascent(float size) const -> float { return size * 1.16f; }
 auto NullTextPort::descent(float size) const -> float { return size * 0.29f; }
 
 void NullTextPort::draw(raster::Surface& canvas, std::string_view utf8, math::Point origin, float size,
-                        math::Color color, text::FontRole role, float embolden,
-                        bool bold) const {
+                        math::Color color, text::FontRole role, float embolden, bool bold,
+                        TextDrawOptions options) const {
   (void)role;  // 无字体环境：角色与字重都无意义
   (void)embolden;
   (void)bold;
+  (void)options;
   (void)canvas;
   (void)utf8;
   (void)origin;

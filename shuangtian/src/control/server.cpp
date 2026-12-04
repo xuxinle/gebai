@@ -17,6 +17,7 @@
 #include "st/core/process.hpp"
 #include "st/core/string.hpp"
 #include "st/core/time.hpp"
+#include "st/text/text.hpp"
 #include "st/codec/png.hpp"
 #include "st/ui/actions.hpp"
 #include "st/ui/dsl.hpp"
@@ -2092,6 +2093,17 @@ result["nodes"] = static_cast<std::uint64_t>(metrics.nodes);
   // 六条成因的修法完全不同（改画布/改阈值/改标脏时机/改布局），看不到成因就只能反复改代码重编。
   result["full_reason"] = host.root().last_full_reason();
   result["full_culprit"] = host.root().last_full_culprit();
+  // **字形 CPU 栅格化耗时**（自上次读数起累计，读后清零）。
+  //
+  // 为何要它：`paint_ms` 把"CPU 栅格化字形 / GPU 提交绘制 / 纹理更新"三类成本
+  // 混成一个数，而三者的修法完全不同（优化轮廓 / 减绘制调用 / 改纹理上传策略）。
+  // 有了这个数就能一次分清"这一帧贵在哪一层"。
+  // 实测（`CONVENTIONS.md` / 真窗口 GPU / 滚到新一屏）：
+  //   paint 270ms 中，CPU 栅格化约 200ms（~500 个新汉字），其余是绘制与上传。
+  result["glyph_raster_ms"] = static_cast<double>(st::text::g_raster_ns) / 1e6;
+  result["glyph_raster_count"] = static_cast<std::uint64_t>(st::text::g_raster_count);
+  st::text::g_raster_ns = 0;
+  st::text::g_raster_count = 0;
   // 悬停提示的**计时诊断**：延时到底有没有生效只能看这两个数——
   // “推进了几次、每次多少 ms”直接回答“等够没有”，而“气泡何时出现”是间接观测量
   //（会被帧率、鼠标事件间隔混在一起）。排查提示不弹/弹太快时先看这里。

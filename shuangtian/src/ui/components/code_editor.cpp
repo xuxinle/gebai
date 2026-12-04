@@ -2595,8 +2595,11 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
         canvas.push_clip_rect(math::Rect{gutter_right, bounds_.y,
                                          bounds_.right() - gutter_right, bounds_.height});
       }
+      // `PixelSnap::On`：等宽正文吸附到物理像素整数倍——同行字符相位恒定，
+      // 每个字形只需一份位图（详见 `TextPort::DrawOptions` 的说明）。
       port.draw(canvas, slice, math::Point{pen, row_top + text_offset}, font_size(), color,
-                text::FontRole::Monospace);
+                text::FontRole::Monospace, 0.0f, false,
+                TextDrawOptions{.pixel_snap = TextDrawOptions::PixelSnap::On});
       if (clip_text) canvas.pop_clip();
       pen += port.measure_width(slice, font_size(), text::FontRole::Monospace);
     };
@@ -2673,7 +2676,8 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
                         annotation_left + width <= hard_right && annotation_left >= bounds_.x;
       if (fits) {
         port.draw(canvas, decoration->end_text, math::Point{annotation_left, row_top + text_offset},
-                  font_sm, colors.text_faint);
+                  font_sm, colors.text_faint, text::FontRole::Monospace, 0.0f, false,
+                  TextDrawOptions{.pixel_snap = TextDrawOptions::PixelSnap::On});
       }
     }
 
@@ -2728,10 +2732,13 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
       const float number_width = port.measure_width(number, font_size(), text::FontRole::Monospace);
               const math::Color number_color =
           line == current ? syntax.plain : syntax.line_number;
+      // 行号也是等宽格子：必须与正文同一套像素吸附，否则列对齐在
+      // "行号宽度 + 正文起点"处累积 0.5px 级误差（长文件滚到后面会看出错位）。
       port.draw(canvas, number,
                 math::Point{bounds_.x + gutter_cache_ - kGutterPadding - number_width,
                             row_top + text_offset},
-                font_size(), number_color, text::FontRole::Monospace);
+                font_size(), number_color, text::FontRole::Monospace, 0.0f, false,
+                TextDrawOptions{.pixel_snap = TextDrawOptions::PixelSnap::On});
       // 行号槽诊断标记：该行有诊断时在槽**最左侧**画一个圆点（VSCode 同款位置）。
       // 为什么不用波浪线替代：波浪线在长行上只覆盖出错的那一段，而"文件里哪几行有问题"
       // 需要一眼看全——槽标记是给"扫一眼"的，波浪线是给"看具体哪里"的。
@@ -2756,7 +2763,8 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
       const float row_top = origin_y + static_cast<float>(line) * height;
       const float x = x_for_index(context, cursor_);
       port.draw(canvas, preedit_, math::Point{x, row_top + text_offset}, font_size(),
-                colors.primary, text::FontRole::Monospace);
+                colors.primary, text::FontRole::Monospace, 0.0f, false,
+                TextDrawOptions{.pixel_snap = TextDrawOptions::PixelSnap::On});
       const float width = port.measure_width(preedit_, font_size(), text::FontRole::Monospace);
       canvas.fill_rect(math::Rect{x, row_top + height - 2.0f, width, 1.0f},
                        raster::Paint::solid(colors.primary), 0.0f);
@@ -2878,7 +2886,8 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
     for (const auto& text : lines) {
       port.draw(canvas, text, math::Point{box_x + box_pad, text_y}, metrics.font_sm,
                 (!source.empty() && text == source) ? ink : colors.text,
-                text::FontRole::Monospace);
+                text::FontRole::Monospace, 0.0f, false,
+                TextDrawOptions{.pixel_snap = TextDrawOptions::PixelSnap::On});
       text_y += line_h;
     }
   }

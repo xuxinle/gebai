@@ -12,6 +12,10 @@
 #include "st/core/fs.hpp"
 #include "st/core/font_platform.hpp"
 #include "st/core/hash.hpp"
+#include <map>
+#include <set>
+#include <chrono>
+
 #include "st/core/log.hpp"
 #include "st/core/memory_budget.hpp"
 #include "st/core/print.hpp"
@@ -35,6 +39,11 @@
 #endif
 
 namespace st::text {
+
+/// 诊断计数器：字形位图**未命中路径**（CPU 栅格化）的累计纳秒。
+/// 只在设置了 `ST_RASTER_DBG` 的进程里被读；自增本身无分支开销。
+std::int64_t g_raster_ns = 0;
+std::int64_t g_raster_count = 0;
 namespace {
 
 /// 无限宽哨兵（与 `ui::kUnbounded` 同值；text 层不依赖 ui 层）。
@@ -1282,6 +1291,7 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
     const std::scoped_lock lock(cache_->mutex);
     ++cache_->glyph_misses;
   }
+  const auto t_bitmap0 = std::chrono::steady_clock::now();
   const FontMetrics& metrics = face.metrics();
   const float units = metrics.units_per_em > 0.0f ? metrics.units_per_em : 1000.0f;
   const float effective_size = static_cast<float>(size_bucket) / 4.0f;
@@ -1519,6 +1529,10 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
   cache_->lru_order.push_front(key);
   cache_->glyph_bytes += entry_bytes;
   cache_->glyphs.emplace(key, Cache::GlyphEntry{bitmap, entry_bytes, cache_->lru_order.begin()});
+  g_raster_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(
+                     std::chrono::steady_clock::now() - t_bitmap0)
+                     .count();
+  ++g_raster_count;
   return bitmap;
 }
 
@@ -1553,8 +1567,8 @@ auto TextRenderer::color_layers_of(char32_t codepoint, float pixel_size, FontRol
 }
 
 auto TextRenderer::draw(raster::Surface& surface, std::string_view utf8, math::Point origin,
-                        float size, math::Color color, FontRole role, float embolden,
-                        bool bold) const
+                        float size, math::Color color, FontRole role, float embolden, bool bold,
+                        PixelSnap pixel_snap) const
     -> Status {
   if (stack_->empty() || utf8.empty() || size <= 0.0f || color.a == 0U) return ok();
   // 文本是跨模块的绘制路径（字形位图直接按覆盖率行混合），在画布上单独记一笔：
@@ -1627,11 +1641,29 @@ auto TextRenderer::draw(raster::Surface& surface, std::string_view utf8, math::P
     // 后果是“字距很怪”：字宽没变，但逐个字在像素网格上来回跳（跳幅 1.2px，
     // 比不加相位时的 0.95px 还差），并整行系统性右移。
     // 量尺：`tools/glyph_phase_probe.cpp`（看“字距误差”与“字形被取整挪动的平均量”）。
-    const float phys_x = (origin.x + run.x) * device_scale;
+    // **等宽像素吸附**（`PixelSnap::On`）：把落点吸附到物理像素整数倍。
+    //
+    // 为何在这里而不是 `shape_uncached`：量化必须以**物理像素**为单位，而 `device_scale`
+    // 只有绘制路径知道（同一份整形结果会用于多档 DPI 的自检，整形层不能烧死一个 DPI）。
+    //
+    // 为何由调用方逐次决定而不是渲染器全局：见 `PixelSnap` 的注释（同一界面里
+    // 代码与排版文本并存，全局必然误伤）。
+    float pen_x = origin.x + run.x;
+    if (pixel_snap == PixelSnap::On) {
+      pen_x = std::round(pen_x * device_scale) / device_scale;
+    }
+    const float phys_x = pen_x * device_scale;
     // 纵向笔位就是基线（**物理像素**）：`baseline` 在上面已经乘过 `device_scale`，
     // 这里不能再乘（旧代码写作 `baseline * device_scale`，在 1.5x DPI 上多乘了一次；
     // 当时落点又用 `lround(baseline)` 未乘，两错相消才没暴露出位置错误）。
-    const float phys_y = baseline;
+    //
+    // **纵向也要吸附**（`PixelSnap::On`）：行高非整数时（实测 `font_size 13.95` × DPI 1.5
+    // 下每行基线的小数部分逐行不同），纵向相位同样逐行漂移，同一个汉字在**不同行**
+    // 又是新位图。只做横向吸附时实测仍有 786 字形 → 2093 份位图（2.7 倍）；
+    // 补齐纵向后降到 1.0 倍（每字形一份）。
+    const float phys_y = pixel_snap == PixelSnap::On
+                             ? std::round(baseline)
+                             : baseline;
     // `kSubpixelRound = 1 / (1 << (kSubPixelPosLen + 1))` = 1/8（2 bit 相位）。
     // 量化逻辑在头文件里（`place_glyph`）：绘制与用例**共用同一份定义**，
     // 否则“测试在用例里自己复刻一份”就是测了看不出变化（内置检查的一条逆向验证就此阵亡）。

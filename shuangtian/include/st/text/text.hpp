@@ -25,6 +25,10 @@
 
 namespace st::text {
 
+/// 诊断：字形位图未命中（CPU 栅格化）的累计纳秒与次数。
+extern std::int64_t g_raster_ns;
+extern std::int64_t g_raster_count;
+
 /// 字形类：**覆盖率分档**的维度。
 ///
 /// 为什么需要它（2026-10-06 实测）：全量逐字形与真窗口浏览器比对后发现——在
@@ -281,9 +285,37 @@ class TextRenderer {
   /// `bold=true` 时**优先用真粗体字体面**（见 `FontStack::find_face(…, bold)`）——
   /// 实测比合成加粗锐 36~37%，并把英文字间离散从 14.1% 降到 **0%**；
   /// 探不到真粗体面时自动回退常规面（此时 `embolden` 仍可按需叠加）。
+  /// 等宽文本的**像素吸附**策略（`draw` 的最后一个参数）。
+  ///
+  /// 为什么需要它（2026-12-04 实测驱动）：字形位图缓存键含亚像素相位（4×4）。
+  /// 等宽字体字符 advance 恒定，但那个常量在物理像素上通常不是整数——实测
+  /// `font_size 13.95 × DPI 1.5` 时字符宽 **12.8769 px**（小数 0.8769），
+  /// 相位每字符漂 0.8769、周期约 8 字符，于是**同一个汉字在一行里要建 5~8 份位图**：
+  /// `CONVENTIONS.md` 的 795 个唯一字形产生 **3858 份**位图，一屏未命中 1177 次，
+  /// 首访 270 ms 里 93% 是重复栅格化。
+  ///
+  /// 吸附后同行相位恒定 ⇒ 每字形只需一份。实测（同文件滚 5 屏）：
+  /// | | 墙钟 | 栅格化 | 位图数 |
+  /// |---|---|---|---|
+  /// | 关（相位漂移） | 1377 ms | 1129 ms | 4820 |
+  /// | 开（像素吸附） | **498 ms** | **333 ms** | **1193** |
+  ///
+  /// 代价：字符间距吸附到整数物理像素，整行累计宽度最多偏离 ~0.5 px/字符。
+  /// 等宽场景（代码/终端）这反而**更规整**（列对齐是硬需求）；比例字体**不能用**
+  /// （逐字符宽度本来不同，量化会破坏字距）。
+  ///
+  /// 为何是**逐调用**参数而不是渲染器的全局开关：同一份界面里常常同时有代码与
+  /// 排版文本（Markdown 预览的代码块与正文、裁云的字幕脚本与 UI），
+  /// 全局开关必然误伤；而组件粒度也表达不了"同一组件内两种文本"。
+  enum class PixelSnap : std::uint8_t {
+    Off,  ///< 不吸附（缺省；比例字体与普通界面文本走这里）
+    On,   ///< 落点吸附到物理像素整数倍（等宽文本专用）
+  };
+
   auto draw(raster::Surface& canvas, std::string_view utf8, math::Point origin, float size,
             math::Color color, FontRole role = FontRole::Proportional,
-            float embolden = 0.0f, bool bold = false) const -> Status;
+            float embolden = 0.0f, bool bold = false,
+            PixelSnap pixel_snap = PixelSnap::Off) const -> Status;
 
   /// 折行（按空格与 CJK 断点；返回各行原文区间）。
   [[nodiscard]] auto wrap(std::string_view utf8, float size, float max_width) const

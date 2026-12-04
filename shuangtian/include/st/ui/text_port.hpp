@@ -18,6 +18,40 @@
 
 namespace st::ui {
 
+/// 单次绘制的**逐调用选项**（默认值 = 沿用渲染器的全局策略，所以不传即旧行为）。
+///
+/// 为什么是"逐调用"而不是"逐组件"或"全局"：
+///
+/// · **不能全局**：同一份界面里常常同时有代码与排版文本（Markdown 预览的代码块
+///   与正文、裁云的字幕脚本与 UI）。全局打开会把不该量化的也量化。
+/// · **逐组件也不够**：`markdown_view` 一个组件里既有正文（比例）又有代码块（等宽），
+///   而 `code_editor` 的正文与行号栏是同一个策略——组件粒度表达不了。
+/// · 而 `role` 已经区分了"等宽 / 比例"，所以**真正需要逐调用决定的只有一个维度**：
+///   等宽文本要不要把落点吸附到物理像素整数倍。
+///
+/// 为什么要吸附（2026-12-04 实测驱动）：字形位图缓存键含亚像素相位（4×4）。
+/// 等宽字体字符 advance 恒定，但那个常量在物理像素上通常不是整数——实测
+/// `font_size 13.95 × DPI 1.5` 时字符宽 **12.8769 px**，相位每字符漂 0.8769，
+/// 周期约 8 字符，于是**同一个汉字在一行里要建 5~8 份位图**：`CONVENTIONS.md`
+/// 的 795 个唯一字形产生 **3858 份**位图，一屏未命中 1177 次，首访 270 ms 中
+/// 93% 是重复栅格化。吸附后同行相位恒定，每字形只需一份。
+///
+/// 实测（同文件滚 5 屏）：墙钟 1377 → **498 ms**，栅格化 1129 → **333 ms**，
+/// 位图数 4820 → **1193**。
+///
+/// 代价：字符间距被吸附到整数物理像素，整行累计宽度最多偏离 ~0.5 px/字符。
+/// 等宽场景下这反而更规整（列对齐/表格线严格对齐），但**比例字体不能用**
+/// （逐字符宽度本来不同，量化会破坏字距）——所以缺省是 `Off`。
+struct TextDrawOptions {
+  enum class PixelSnap : std::uint8_t {
+    Off,  ///< 不吸附（缺省；比例字体与普通界面文本走这里）
+    On,   ///< 落点吸附到物理像素整数倍（等宽文本专用，见下）
+  };
+  PixelSnap pixel_snap{PixelSnap::Off};
+};
+
+
+
 class TextPort {
  public:
   virtual ~TextPort() = default;
@@ -91,7 +125,8 @@ class TextPort {
   /// 那是渲染器自己的状态；端口只转递物理口径的语义量（半径由 `embolden_radius` 给出）。
   virtual void draw(raster::Surface& canvas, std::string_view utf8, math::Point origin, float size,
                     math::Color color, text::FontRole role = text::FontRole::Proportional,
-                    float embolden = 0.0f, bool bold = false) const = 0;
+                    float embolden = 0.0f, bool bold = false,
+                    TextDrawOptions options = TextDrawOptions{}) const = 0;
   /// 字体栈是否提供**真粗体面**（没有时调用方仍可用合成加粗补足；默认无）。
   [[nodiscard]] virtual auto has_real_bold() const -> bool { return false; }
   /// 尾部省略：保留**头部**，尾端接“…”（适用于句子、标题）。
@@ -140,7 +175,8 @@ class NullTextPort final : public TextPort {
   /// 此时合成加粗不要叠加（叠了会把已加粗的字再撑开，字腔粘住）。
   void draw(raster::Surface& canvas, std::string_view utf8, math::Point origin, float size,
             math::Color color, text::FontRole role = text::FontRole::Proportional,
-            float embolden = 0.0f, bool bold = false) const override;
+            float embolden = 0.0f, bool bold = false,
+            TextDrawOptions options = TextDrawOptions{}) const override;
   [[nodiscard]] auto ellipsize(std::string_view utf8, float size, float max_width) const
       -> std::string override;
   [[nodiscard]] auto ellipsize_middle(std::string_view utf8, float size, float max_width) const

@@ -44,10 +44,17 @@ auto RendererTextPort::ink_metrics(std::string_view utf8, float size, text::Font
 
 void RendererTextPort::draw(raster::Surface& canvas, std::string_view utf8, math::Point origin,
                             float size, math::Color color, text::FontRole role,
-                            float embolden, bool bold) const {
+                            float embolden, bool bold, ui::TextDrawOptions options) const {
   // 字重已由 `Element::paint_text` 换算成**物理像素半径**，采样格步数由渲染器
   // 按自己的模式换算（端口无从得知采样格）——此处只负责转发。
-  (void)renderer_.draw(canvas, utf8, origin, size, color, role, embolden, bold);
+  //
+  // 像素吸附是**逐调用**决定的：`Inherit` 交给渲染器的全局策略，
+  // `On`/`Off` 覆盖它。覆盖用 `Snapshot` 在本次调用结束后自动还原，
+  // 因此它不会泄漏到同一帧里的其它文本（那不是"改状态"，是"本次绘制的一种参数"）。
+  (void)renderer_.draw(canvas, utf8, origin, size, color, role, embolden, bold,
+                       (options.pixel_snap == ui::TextDrawOptions::PixelSnap::On
+                            ? text::TextRenderer::PixelSnap::On
+                            : text::TextRenderer::PixelSnap::Off));
 }
 
 auto RendererTextPort::ellipsize(std::string_view utf8, float size, float max_width) const
