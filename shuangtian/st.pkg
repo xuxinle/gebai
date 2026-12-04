@@ -50,6 +50,7 @@
     "src/net/*.cpp",
     "src/pkg/*.cpp",
     "src/ext/*.cpp",
+    "src/syntax/*.cpp",
     "src/edit/*.cpp",
     "src/lsp/*.cpp",
     "src/perf/*.cpp",
