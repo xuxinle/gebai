@@ -66,6 +66,7 @@ inline constexpr std::array<std::string_view, 24> known_keys{
   target.include_sources = json_get_string_array(json, "include_sources");
   target.include_third_party_sources =
       json_get_string_array(json, "include_third_party_sources");
+  target.include_dirs = json_get_string_array(json, "include_dirs");
   target.embed = json_get_string_array(json, "embed");
   target.optional_embed = json_get_string_array(json, "optional_embed");
   target.libraries = json_get_string_array(json, "libraries");
@@ -481,6 +482,7 @@ auto Manifest::to_json() const -> st::Json {
     if (!target.include_third_party_sources.empty()) {
       entry["include_third_party_sources"] = to_array(target.include_third_party_sources);
     }
+    if (!target.include_dirs.empty()) entry["include_dirs"] = to_array(target.include_dirs);
     if (!target.embed.empty()) entry["embed"] = to_array(target.embed);
 // 可选嵌入也回写：丢这一行会让 `st add` 类工具重写清单时**静默丢掉**降级声明，
 // 于是下一台机器上构建又变成硬失败（而症状是“以前能编、现在不行”）。

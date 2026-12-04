@@ -76,6 +76,15 @@ struct CompileUnit {
   /// 为什么需要"按单元"而不是全局 `-I`：编译期嵌入生成的 `battery/embed.hpp` 是**按目标隔离**的
   /// （不同目标嵌入不同资源，声明集合不同），无法放进工程的公共包含路径。
   std::vector<std::string> extra_include_dirs{};
+  /// 该单元专属的**额外编译标志**（来自 `TargetSpec::flags`）。
+  ///
+  /// ⚠ 原先 `TargetSpec::flags` 会被解析、会被序列化，**但构建时从未传给编译器**
+  /// （2016-12-04 启用：grep `target.flags` 在 build.cpp 里零命中）。
+  /// 也就是说写进清单的 target 级 `flags` 一直是**静默无效**的。
+  ///
+  /// 追加在常规标志**之后**：这样 target 级能覆盖工程级的同名开关
+  /// （如工程开了 `-Werror` 而某个目标要 `-Wno-error=...`）。
+  std::vector<std::string> extra_flags{};
 };
 
 /// 检查模式的增量状态：`build/<profile>/.check_state`。
@@ -1365,6 +1374,10 @@ const PchContext* pch_ptr = pch.has_value() ? &*pch : nullptr;
     // 其他单元保持默认（SSE2 基线）。
     if (!is_c && unit.source.contains("simd.cpp")) {
       chosen.emplace_back("-mavx2");
+    }
+    // 目标级额外标志（`TargetSpec::flags`）——追加在最后，可覆盖前面的同名开关。
+    if (!unit.extra_flags.empty()) {
+      chosen.insert(chosen.end(), unit.extra_flags.begin(), unit.extra_flags.end());
     }
     return chosen;
   };
@@ -4903,6 +4916,34 @@ if (target->kind == "group") {
     }
     target_units =
         make_units(effective, target_sources, object_dir, target_third_party, unit_includes);
+    // **目标级 include 目录**（`TargetSpec::include_dirs`）只追加给本目标的单元。
+    //
+    // 为何走 `extra_include_dirs` 而不是工程级 `-I`：工程级对所有目标生效，
+    // 而可选依赖（如 tree-sitter）只应被**声明它的那个目标**看见——
+    // 否则框架的每个单元都能 include 它，“可选依赖”就变成了“构建依赖”。
+    //
+    // `extra_include_dirs` 已经贯通了编译命令、编译指纹与 PCH 判定
+    //（见 `include_dirs_material` / `unit_flags_for`），无需再改传递链。
+    if (target != nullptr && !target->include_dirs.empty()) {
+      std::vector<std::string> resolved;
+      resolved.reserve(target->include_dirs.size());
+      for (const auto& dir : target->include_dirs) {
+        resolved.push_back(fs::is_absolute(dir) ? dir : fs::join(manifest.directory, dir));
+      }
+      for (auto& unit : target_units) {
+        unit.extra_include_dirs.insert(unit.extra_include_dirs.end(), resolved.begin(),
+                                       resolved.end());
+      }
+      ST_LOG_INFO("目标 {}：追加 {} 个目标级 include 目录", options.target, resolved.size());
+    }
+    // **目标级编译标志**（`TargetSpec::flags`）。
+    //
+    // 之前这个字段**解析了但从未生效**（见 `CompileUnit::extra_flags` 的注释）。
+    // 现按目标注入，追加在常规标志之后，所以可用它覆盖工程级开关。
+    if (target != nullptr && !target->flags.empty()) {
+      for (auto& unit : target_units) unit.extra_flags = target->flags;
+      ST_LOG_INFO("目标 {}：追加 {} 个目标级编译标志", options.target, target->flags.size());
+    }
     std::size_t target_rebuilt = 0;
     const std::int64_t target_compile_start = time::now_ns();
     auto target_compiled =
