@@ -117,25 +117,6 @@ struct LanguageSpec {
   bool function_call{true};      ///< 标识符后随 `(` 视为函数名
   bool case_insensitive{false};  ///< 关键字/类型/内建匹配是否忽略大小写（SQL/HTML）
   bool key_value_keys{false};    ///< 标识符后随 `:`（或 `=`）视为对象键 → `Key`
-  /// **首字母大写的未收录标识符 → `Type`**（C/C++/Rust/Java 这类静态语言）。
-  ///
-  /// 为何需要它：`types` 表只能列出**内置**类型（`int`/`uint32_t`/`bool`），
-  /// 而用户代码里到处都是**自己定义的**类型（`CommonOptions`/`Application`/`Status`）。
-  /// 不分类时它们与变量同色（Plain），整篇看起来"没有类型概念"——
-  /// 实测（`tools/cpp_token_dump_probe.cpp`）`struct CommonOptions` 与
-  /// 参数 `CommonOptions& options` 全为 Plain，而 VSCode 里是 `entity.name.type` 那个色。
-  ///
-  /// 用命名约定而不是语义分析：本引擎是**单行词法器**，不做符号表；
-  /// 而主流语言的类型名本来就大写开头（Go/C#/Java/C++ 类名），一行的观感足够了。
-  bool capitalized_types{false};
-  /// **小写开头的未收录标识符 → `Key`**（变量/参数名，VSCode 的 `variable` 色）。
-  ///
-  /// 与 `capitalized_types` 同一动机：变量占了代码符号的绝大多数，全留 Plain
-  /// 就等于没有着色。配合 `capitalized_types` 形成"类型 vs 变量"两层区分。
-  ///
-  /// 仅在**已知是声明/表达式上下文**时才用（见实现里对上一 token 的判定），
-  /// 否则会把成员访问（`obj.field`）的字段名也当变量、把宏名染成变量色。
-  bool plain_variables{false};
   bool css_like{false};          ///< CSS 风格：选择器/属性名/`#hex` 颜色按 `Key`/`Number` 处理
   bool markdown_like{false};     ///< Markdown 风格：行首 `#`/`>`/`-`/`*`/``` 与强调标记着色
   bool diff_like{false};         ///< Diff 风格：`+`/`-`/`@@` 行整体着色

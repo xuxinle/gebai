@@ -335,16 +335,6 @@
         "src/pkg/*"
       ]
     },
-    "cpp_token_dump_probe": {
-      "//note": "词法分类量尺：打印一段 C++ 源码的逐 token 分类。\n\n为何需要它：\"语法元素够不够细\"是观感问题，而词法器只输出 kind，\n看不到实际分类就只能读代码猜。这个探针把真实片段的分类直接列出，\n与 VSCode 里同一行的观感逐段对照（一次性量尺，不进任何交付物）。",
-      "kind": "executable",
-      "sources": [
-        "tools/cpp_token_dump_probe.cpp"
-      ],
-      "exclude_sources": [
-        "src/pkg/*"
-      ]
-    },
     "tls_probe": {
       "//note": "TLS/HTTPS/WSS 真实链路探针。",
       "kind": "executable",
