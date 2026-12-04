@@ -617,6 +617,8 @@ class CodeEditor : public Element {
   void rebuild_spans() const;
   /// 重建**高亮 token 缓存**（依赖文本与语言规则，较贵；只在绘制/需要时做）。
   void rebuild_tokens() const;
+  /// 行数变化后把 `line_states_` **平移**对齐到新行数（而不是重扫全表）。
+  void align_line_states() const;
   /// 滚动位置变化时往外报（并列视图同步用）；无变化不调。
   void notify_scroll(float before_x, float before_y);
   /// 重建行装饰的按行索引（`set_line_decorations` 与**文本变化**后都要调，见 `notify_change`）。

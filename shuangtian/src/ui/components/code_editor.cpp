@@ -609,6 +609,34 @@ void CodeEditor::set_highlight_budget_ms_for_test(double value) {
   g_highlight_budget_override_ms = value;
 }
 
+/// 行数变化后把 `line_states_` 对齐到新行数（**平移而不是重扫**）。
+///
+/// `line_states_[i]` 是“第 i 行开头的词法状态”。插/删行只让**行号**整体位移，
+/// 状态本身还成立——除了紧靠编辑点的那几行（它们的内容真的变了，由后续
+/// 增量重扫覆盖）。所以这里只做长度对齐与位移，**不碰内容**。
+///
+/// 对齐后 `line_states_.size() == line_spans_.size() + 1`，“需要全量”的判据
+/// 就不会误报——这是“敲回车 122ms”的真正治理点。
+void CodeEditor::align_line_states() const {
+  const std::size_t wanted = line_spans_.size() + 1;
+  const std::size_t have = line_states_.size();
+  if (have == wanted) return;
+  // 编辑点（行号）：插入/删除都在这一行附近发生，它之后的行号整体位移。
+  const std::size_t at = std::min(dirty_from_line_, std::min(have, wanted));
+  std::vector<text::HighlightState> aligned(wanted);
+  // 编辑点之前：原样搬（这些行的内容与行号都没变）。
+  for (std::size_t line = 0; line < at && line < have; ++line) aligned[line] = line_states_[line];
+  // 编辑点之后：按位移搬（插行为正、删行为负）。
+  const std::ptrdiff_t shift = static_cast<std::ptrdiff_t>(wanted) - static_cast<std::ptrdiff_t>(have);
+  for (std::size_t line = at; line < have; ++line) {
+    const std::ptrdiff_t target = static_cast<std::ptrdiff_t>(line) + shift;
+    if (target >= 0 && static_cast<std::size_t>(target) < wanted && line < wanted) {
+      aligned[static_cast<std::size_t>(target)] = line_states_[line];
+    }
+  }
+  line_states_ = std::move(aligned);
+}
+
 void CodeEditor::rebuild_tokens() const {
   rebuild_spans();
   if (!tokens_dirty_) return;
@@ -620,6 +648,14 @@ void CodeEditor::rebuild_tokens() const {
   // ⚠ 判据必须是 `size != spans + 1`。原来写的是 `!= spans`——而它**永远为真**，
   // 于是每次键入都被判成“全量重建”，再叠加时间预算就成了每键 ~120ms
   //（实测 40000 行：`rebuild_tokens` 连续 6 次 × 8ms + 收尾帧）。
+  //
+  // **行数变化不等于缓存失效**（2026-12-04）：插/删行（敲回车）后状态表长度与行数
+  // 不再匹配，但它仍然有效——只是行号从编辑点起整体位移了。与 `line_widths_` 同一
+  // 思路：按位移**平移**即可（O(行数) 的 memmove，微秒级），不能因此整表重扫
+  //（实测敲一次回车 122ms，全在那里）。
+  if (!resuming && !token_full_dirty_ && line_states_.size() != line_spans_.size() + 1) {
+    align_line_states();
+  }
   const bool full_ok =
       token_full_dirty_ || resuming || line_states_.size() != line_spans_.size() + 1;
   if (full_ok) ++full_rebuilds_;

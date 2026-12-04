@@ -334,3 +334,39 @@ ST_TEST(code_editor_single_key_types_do_not_rebuild_all_highlights) {
   expect(total_after >= total, "行数不该减少");
   expect(done_after + 2 >= total_after, "键入后高亮应当仍然完整");
 }
+
+ST_TEST(code_editor_enter_does_not_rebuild_all_highlights) {
+  // **本条守的是「插行（回车）不该整表重扫高亮」**。
+  //
+  // 缺陷本相：插/删行后 `line_states_.size()`（= 旧行数+1）与新行数不再匹配，
+  // 而“需要全量重建”的判据就是比这两个数 —— 于是**敲一次回车就等于重扫全表**。
+  // 但状态表并没有失效：行号只是从编辑点起整体位移，状态本身还成立。
+  //
+  // 实测（40000 行文件）：回车帧 **122ms**；按位移平移状态表后 **48~55ms**，
+  // 且 `highlight_full_rebuilds` 不再增长。
+  //
+  // 判据用计数器的**增量**（与机器速度无关）。
+  Fixture fixture;
+  fixture.editor->set_language("cpp");
+  std::string text;
+  for (int line = 0; line < 60; ++line) {
+    text += std::format("int value_{} = {};\n", line, line);
+  }
+  fixture.editor->set_text(text);
+  fixture.draw(0.0);
+  fixture.draw(0.0);   // 让首屏上色与收尾帧都跑完
+
+  auto rebuilds = [&]() -> std::size_t {
+    return std::stoull(fixture.editor->get_property("highlight_full_rebuilds").value_or("0"));
+  };
+  const std::size_t before = rebuilds();
+
+  // 在中间插一个换行（真实编辑路径）。
+  fixture.editor->set_cursor_index(text.size() / 2);
+  fixture.editor->insert_text("\n");
+  fixture.draw(0.0);
+  expect(rebuilds() == before,
+         std::format("插一个换行触发了 {} 次全量高亮重建（应为 0）——"
+                     "行数变化被当成了“缓存失效”，而它只需按位移平移状态表",
+                     rebuilds() - before));
+}
