@@ -7686,25 +7686,6 @@ clangd 已装环境，对 gbcode 逐功能实测。下面每条都附「现象 �
 改完**必须出图对比**——吸附会改字距，`markdown_view` 的代码块与正文混排处
 最容易看出"代码块比正文紧/松了一点"。
 
-### 既有失败：`code_editor_large_text_highlights_incrementally`（2026-12-04 发现）
-
-**现象**：断言「首帧只扫了一部分（预算截断）」红，`highlight_progress` 一帧就 601/601。
-
-**已确认与本轮改动无关**：`git stash` 掉全部改动（含 ViewState、预热能力）后
-仍然红。是更早的改动引入的。
-
-**排查起点**：该用例设 `set_highlight_budget_ms_for_test(0.15)`，然后 `draw(0.0)`
-应只扫几行。可能的原因方向：
-
-- `rebuild_tokens` 里 `bulk_rescan`（`full_ok`）的分支把 `hard_limit = total`，
-  而时间预算只在 `bulk_rescan` 为真时生效——若 `deadline` 计算或循环条件变了，
-  预算就会被绕过；
-- 或者 `set_highlight_budget_ms_for_test(0)` 的"恢复"语义与测试的期望不符
-  （0 表示"用默认 8ms"还是"无预算"）。
-
-修的时候注意：这条用例是**逆向验证过的**（历史上它抓出过 `needs_frame()` 判据恒绿），
-别为了让它变绿而放宽判据。
-
 ### GPU 画布不支持局部重绘：每个脏帧都是整屏（2026-12-04）
 
 **现状**：`D3d11Canvas::supports_partial_repaint()` 返回 `false`，于是
