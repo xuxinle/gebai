@@ -114,6 +114,19 @@ class CodeEditor : public Element {
   /// 只在测试里调；产品路径不碰。
   static void set_highlight_budget_ms_for_test(double value);
 
+  /// **仅测试**：走一遍高亮重建（等价于绘制路径里那一步）。
+  ///
+  /// 生产代码不要调它——正常路径是 `paint_content` → `rebuild_line_geometry`。
+  void rebuild_line_geometry_for_test() const;
+
+  /// **仅测试**：有多少行的 token **非空**。
+  ///
+  /// 为什么需要它：`highlight_progress` 报的是"已扫到第几行"的推进量，
+  /// **空 token 也计入**——于是"全篇 token 都没了"这种缺陷在那上面看不出来
+  ///（实测：切语言回来后画面全 plain，而进度照样满）。这条提供的是
+  /// "真的有多少行带上了语法类别"的正交量。
+  [[nodiscard]] auto token_line_count_for_test() const -> std::size_t;
+
   // —— 内容与外观 ——
 
   /// 设定全文；光标与选择会夹取到合法位置，撤销栈清空。
@@ -647,9 +660,7 @@ class CodeEditor : public Element {
   /// 重建**纯文本行索引**（一趟扫描，便宜）。
   void rebuild_spans() const;
   /// 重建**高亮 token 缓存**（依赖文本与语言规则，较贵；只在绘制/需要时做）。
-  /// `frame_time` = 本帧的 `RenderContext::time_seconds`（帧内护栏用；
-  /// 传负值表示"未知帧"——此时不拦，每次调用都正常推进）。
-  void rebuild_tokens(double frame_time) const;
+  void rebuild_tokens() const;
   /// 行数变化后把 `line_states_` **平移**对齐到新行数（而不是重扫全表）。
   void align_line_states() const;
   /// 滚动位置变化时往外报（并列视图同步用）；无变化不调。
@@ -831,23 +842,20 @@ mutable bool geometry_dirty_{true};
   /// 只用于可观测性：判"预算截断后有没有续扫推进"必须有一个与 token 内容无关的
   /// 量——不能去数"连续非空 token 的行"（Markdown 的空行/纯文本行本来就没 token）。
   mutable std::size_t highlight_scanned_lines_{0};
-  /// **本帧已扫过一轮**（时间预算按帧算，不按调用次数算）。
+  /// **本轮批量重扫已经花掉的预算（纳秒）**。
   ///
-  /// 为什么必须有（2026-12-04 实测）：`rebuild_line_geometry` 在一次绘制里有
-  /// **13 个调用点**（`paint_content`/`cursor_rect`/`hit_test`/…），每个都会走到
-  /// `rebuild_tokens`。而时间预算是在**单次调用**里算的——于是"一帧"里连着跑
-  /// 十几轮，每轮各花一个预算 ⇒ 预算形同失效（实测 601 行全量在**一帧**内扫完，
-  /// `code_editor_large_text_highlights_incrementally` 因此变红）。
+  /// 为什么需要它：`rebuild_line_geometry` 在一次绘制里有 13 个调用点，每个都
+  /// 走到 `rebuild_tokens`。而时间预算原本按**单次调用**算（每次都重新
+  /// `now + 8ms`）⇒ 一帧连跑十几轮、每轮各花一个预算 ⇒ 预算形同失效
+  /// （实测 601 行在**一帧**内全扫完）。
   ///
-  /// 现在改成：**帧内第一轮负责推进，后续调用只读不扫**（保留 `tokens_dirty_`
-  /// 为真，下一帧继续）。帧判据用 `RenderContext::time_seconds`——同一帧内它不变，
-  /// 而跨帧必然变（`UiRoot` 每帧推进时间轴；测试的 `draw(seconds)` 也是逐帧给值）。
-  ///
-  /// 用时间而不是"帧号"的原因：`RenderContext` 没有帧号字段，而它是**聚合体**，
-  /// 新增字段会静默改变既有初始化式的字段对应关系（见 `reduced_motion` 那里的
-  /// 实测记录）。`time_seconds` 是同一件事的现成入口。
-  mutable double highlight_frame_marker_{-1.0};
-  mutable bool highlight_frame_scanned_{false};
+  /// 改成跨调用累计后，"一帧 13 轮"合计只花一个预算；扫完清零、下次重新开始。
+  /// **刻意不引入"帧"概念**：前两版分别用「`paint_content` 复位旗标」与
+  /// 「比较 `time_seconds` 是否换帧」当闸门，各自撞上
+  /// ①"每帧都会绘制"不成立（视口剔除的帧不进 `paint_content` ⇒ 旗标卡死、
+  ///   所有批量重扫被静默吞掉，画面全 plain 而属性面全"正常"）；
+  /// ②测试的 `draw(0.0)` 连画几百帧同一个时间值（⇒ 永远"同一帧"、续扫死锁）。
+  mutable std::int64_t highlight_budget_spent_ns_{0};
 /// `line_states_[i]` = **第 i 行开头**的词法状态（跨行结构入口：块注释/多行串）。
 ///
 /// 尺寸 = 行数 + 1（末项是文件尾的状态）。增量重扫靠它判“从哪行重扫”与

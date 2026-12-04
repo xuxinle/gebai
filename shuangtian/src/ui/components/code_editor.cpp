@@ -44,6 +44,8 @@ namespace {
 // 未上色的行按纯文本画（完全可读），颜色随后补上。
 constexpr double kHighlightBudgetMs = 8.0;
 
+
+
 /// 测试用预算覆盖（静态成员函数在头里声明，定义在这里）。
 double g_highlight_budget_override_ms = 0.0;
 
@@ -399,15 +401,34 @@ void CodeEditor::restore_view_state(ViewState state) {
 void CodeEditor::mark_highlight_dirty() {
   spans_dirty_ = true;
   tokens_dirty_ = true;
-  // **默认全量**：本函数的调用方无法告诉“改的是哪一行”（换语言/换文件/开关高亮…），
-  // 这些都是“全部重算”的语义。**真正的单行编辑走 `notify_change()`**，
+  // **默认全量**：本函数的调用方无法告诉"改的是哪一行"（换语言/换文件/开关高亮…），
+  // 这些都是"全部重算"的语义。**真正的单行编辑走 `notify_change()`**，
   // 那里会在调用本函数**之前**把 `token_full_dirty_` 置假并给出 `dirty_from_line_`。
   //
   // ⚠ 顺序很关键：旧写法先无条件 `token_full_dirty_ = true`，于是哪怕
-  // `notify_change` 随后又置假，下面的行宽缓存已经按“全量”清了——
+  // `notify_change` 随后又置假，下面的行宽缓存已经按"全量"清了——
   // 每次键入都重扫全部行（40000 行 / 4MB 实测 → 单帧 1.4 秒）。
-  const bool full = token_full_dirty_;
-  if (full) token_full_dirty_ = true;
+  //
+  // ⚠ **这里曾有一个"读了旧值当判据"的缺陷（2026-12-04，用户报「切标签后
+  // 语法高亮全没了」）**：
+  //
+  // ```cpp
+  // const bool full = token_full_dirty_;    // ← 读的是**进来之前**的值
+  // if (full) token_full_dirty_ = true;     // ← 之前是 false 就永远保持 false
+  // ```
+  //
+  // `set_language()` / `set_text()` 进来时 `token_full_dirty_` 通常是 false
+  //（上一轮已经扫完并清掉了）⇒ `full` 恒为假 ⇒ 既没置 `token_full_dirty_`、
+  // 也只走"只标脏编辑行"的旁路 ⇒ 后续 `rebuild_tokens` 判成**增量**，
+  // 只重扫 `dirty_from_byte_` 那一小段，**其余行的 token 保持上一轮的空值**
+  // ⇒ 画面全 plain，而属性面 `language=cpp`、`progress` 全满（因为"已扫"计数
+  // 是按行推进的，空 token 也计入进度）。
+  //
+  // 正确语义：**全量入口就是全量**。`notify_change()`（单点编辑）在**本函数返回
+  // 之后**再置假来区分——它确实这么做（见那里的 `token_full_dirty_ = false`），
+  // 所以这里无条件置真不会误伤编辑路径。
+  const bool full = true;
+  token_full_dirty_ = true;
   geometry_dirty_ = true;
   // 文本变了 ⇒ 行宽缓存要失效。
   //
@@ -674,7 +695,7 @@ void CodeEditor::align_line_states() const {
   line_states_ = std::move(aligned);
 }
 
-void CodeEditor::rebuild_tokens(double frame_time) const {
+void CodeEditor::rebuild_tokens() const {
   rebuild_spans();
   if (!tokens_dirty_) return;
 
@@ -682,28 +703,40 @@ void CodeEditor::rebuild_tokens(double frame_time) const {
   // 续扫中（上次被时间预算截断）：本轮仍然属于同一轮批量重建。
   const bool resuming = highlight_resume_byte_ != kNoResume;
 
-  // **时间预算按帧算，不按调用次数算**（2026-12-04 实测驱动）。
+  // **时间预算按「帧」算，不按「调用次数」算**——但闸门**不能依赖绘制发生**。
   //
   // `rebuild_line_geometry` 在一次绘制里有 13 个调用点（`paint_content`、
   // `cursor_rect`、`hit_test`、`scroll_metrics`…），每个都会走到这里。而预算是
   // 在**单次调用**里算的 ⇒ "一帧"里连着跑十几轮、每轮各花一个预算
-  // ⇒ 预算形同失效：实测 601 行在**一帧**内全扫完（续扫日志 32→96→184→280→368…），
-  // `code_editor_large_text_highlights_incrementally` 因此变红。
+  // ⇒ 预算形同失效：实测 601 行在**一帧**内全扫完（续扫日志 32→96→184→280→368…）。
   //
-  // 现在：**每帧只允许推进一轮批量重扫**，旗标由 `paint_content` 在帧首清掉
-  //（那是每帧唯一的绘制入口）。`frame_time < 0` 表示调用方不知道帧
-  //（测试直调/离屏），此时不拦——否则单测只有第一轮能跑。
+  // ⚠ **踩过的坑（2026-12-04，造成「切标签后高亮全没了」的回归）**：
+  // 第一版闸门是「每帧只扫一轮 + 旗标由 `paint_content` 复位」。它假设
+  // "每帧都会被绘制"——**该假设不成立**：编辑器在某些帧根本不进 `paint_content`
+  // （视口剔除、本帧无需重绘、`bounds_` 尚空）。那时旗标一旦置真就再也没人复位，
+  // 之后**所有**批量重扫被无声 `return` 掉，`tokens_dirty_` 永远为真而 token 永远
+  // 为空 ⇒ 画面上全是一片 plain 色，而属性面（`language=cpp`、`progress=13/13`）
+  // 全部"正常"。复现：把 `language` 切去 `plain` 再切回 `cpp`，画面不再恢复。
   //
-  // ⚠ **只拦批量（全量/续扫），不拦增量编辑**（2026-12-04 逆向验证抓到）：
-  // 键入一个字符走增量路径（`full_ok` 为假），波及范围本来就只有几行、一次调用
-  // 就扫完。若把它也拦掉，编辑点之后的 token 会**等下一帧才补上**
-  // ⇒ `code_editor_single_key_types_do_not_rebuild_all_highlights` 报
-  // "键入后高亮应当仍然完整"（它只在 `draw()` 之后读一次进度）。
-  const bool bulk_before = token_full_dirty_ || resuming;
-  if (frame_time >= 0.0 && bulk_before) {
-    if (highlight_frame_scanned_) return;
-    highlight_frame_scanned_ = true;
-  }
+  // **不要以"帧"为闸门**——这是两轮返工换来的结论（2026-12-04）。
+  //
+  // 想解决的问题：`rebuild_line_geometry` 在一次绘制里有 13 个调用点
+  // （`paint_content`/`cursor_rect`/`hit_test`/`scroll_metrics`…），每个都走到
+  // `rebuild_tokens`，而时间预算按**单次调用**算 ⇒ 一帧里连跑十几轮、每轮各花
+  // 一个预算 ⇒ 预算形同失效（实测 601 行在**一帧**内扫完）。
+  //
+  // 两条"以帧为闸门"的做法都失败了：
+  //   ① 旗标由 `paint_content` 复位 ⇒ "每帧都会绘制"不成立（视口剔除/无需重绘
+  //      的帧不进 `paint_content`），旗标一旦卡住，**所有**批量重扫被静默吞掉
+  //      —— 用户看到的「切标签后高亮全没了」，而属性面 `language=cpp`、
+  //      `progress=13/13` 全都"正常"。
+  //   ② 用 `RenderContext::time_seconds` 识别帧 ⇒ 测试的 `draw(0.0)` 连画几百帧
+  //      同一个值，"同一帧"永远成立，续扫被永久挡住（"500 帧后只扫了 96/601"）。
+  //
+  // **正确做法是不需要"帧"这个概念**：预算按**实际耗时**累计——同一批重扫里
+  // 把已经花掉的时间带进下一次调用，累加到 `kHighlightBudgetMs` 就停。
+  // 这样"一帧 13 轮"自然只花一个预算（每轮各自很快、累加很快触顶），
+  // 而"时间不推进的调用方"也照样按耗时收敛。没有任何外部状态要复位。
   // `line_states_[i]` = “第 i 行**开头**的状态”，所以它比行数多一格（末尾出口状态）。
   //
   // ⚠ 判据必须是 `size != spans + 1`。原来写的是 `!= spans`——而它**永远为真**，
@@ -817,10 +850,25 @@ void CodeEditor::rebuild_tokens(double frame_time) const {
   // 对普通键入也为真，于是每次按键都烧满 8ms 预算（实测 40000 行文件输入 122ms）。
   const bool bulk_rescan = full_ok;
   if (bulk_rescan) hard_limit = total;   // 上限交给时间预算
-  const std::int64_t deadline = bulk_rescan
-                                    ? ::st::time::now_ns() +
-                                          static_cast<std::int64_t>(highlight_budget_ms() * 1'000'000.0)
-                                    : 0;
+  // **预算跨调用累计**（2026-12-04，两轮返工后的结论）。
+  //
+  // `rebuild_line_geometry` 在一帧里有 13 个调用点，每个都走到这里。若每次都
+  // 重新算 `deadline = now + 8ms`，那一帧就会花掉 13 × 8 = 104ms——预算形同虚设
+  // （实测 601 行在**一帧**内扫完）。
+  //
+  // 现在把「本轮批量重扫已经花了多久」记在 `highlight_budget_spent_ms_` 里，
+  // 它只在一轮批量重扫**真正收尾**时清零：
+  //   · 一帧 13 轮 ⇒ 第 1 轮花掉 8ms，第 2..13 轮看到已超预算、立刻返回
+  //     （各花几十微秒），合计仍是一个预算；
+  //   · 续扫（下一帧/下一次调用）同理，直到扫完才清零；
+  //   · **不需要任何"帧"概念**，也就没有"旗标卡住"那类回归——
+  //     这正是前两版（`paint_content` 复位旗标 / `time_seconds` 比帧）失败的地方。
+  const std::int64_t started_at = ::st::time::now_ns();
+  const std::int64_t budget_ns =
+      static_cast<std::int64_t>(highlight_budget_ms() * 1'000'000.0);
+  const std::int64_t deadline =
+      bulk_rescan ? started_at + static_cast<std::int64_t>(budget_ns - highlight_budget_spent_ns_)
+                  : 0;
   while (cursor_line < hard_limit) {
     // 本块大小：一次扫一块（块内共享一次 `highlight_lines` 调用，减少拼接开销），
     // 但每块结束都检查“状态是否已回到旧记录”——回去就停。
@@ -846,6 +894,10 @@ void CodeEditor::rebuild_tokens(double frame_time) const {
   // 把重扫区间的出口状态逐行补齐（提前停时尾部不再变，但它们已经正确）。
   exit_state_slot = state;
   dirty_from_line_ = 0;
+  // 本轮花了多久，累加进批量预算（见 `deadline` 处的说明）。
+  if (bulk_rescan) {
+    highlight_budget_spent_ns_ += ::st::time::now_ns() - started_at;
+  }
   // **未扫完就续帧**（2026-12-04）：全量/大跨度重扫被 `kMaxRescanLines` 截断时，
   // 后面的行**还没 token**（会以纯文本上色）。
   //
@@ -892,9 +944,12 @@ void CodeEditor::rebuild_tokens(double frame_time) const {
     // `resuming` 才是“上一帧没扫完、本帧接上”的真值：只有那种情况下
     // 前面几帧还有“未上色 → 已上色”的变化需要一次收尾重绘。
     highlight_resume_byte_ = kNoResume;   // 收尾：下次从头重算
+    highlight_budget_spent_ns_ = 0;       // 本轮批量重扫结束：预算还回去
     report_line_range_damage(rescan_from, cursor_line);
     request_animation();
   }
+  // 扫满（没进上面任何续扫分支）也说明本轮结束。
+  if (cursor_line >= total) highlight_budget_spent_ns_ = 0;
 }
 
 auto CodeEditor::line_count() const -> std::size_t {
@@ -1680,6 +1735,18 @@ auto CodeEditor::cursor_at(math::Point point) const noexcept -> MouseCursor {
   return MouseCursor::Text;
 }
 
+void CodeEditor::rebuild_line_geometry_for_test() const {
+  rebuild_tokens();
+}
+
+auto CodeEditor::token_line_count_for_test() const -> std::size_t {
+  std::size_t count = 0;
+  for (const auto& tokens : line_tokens_) {
+    if (!tokens.empty()) ++count;
+  }
+  return count;
+}
+
 auto CodeEditor::rebuild_line_geometry(const RenderContext& context) const -> void {
   // 恢复视图状态后的**一次性**夹取：`restore_view_state` 在帧首泵里跑，
   // 那时行几何还没算（`max_scroll_y` 依赖行高与视口高），所以只能在这里做。
@@ -1694,7 +1761,7 @@ auto CodeEditor::rebuild_line_geometry(const RenderContext& context) const -> vo
   // `rebuild_tokens` 可能还有“上次没扫完、本次接着扫”的活要干（时间预算截断）。
   // 旧写法的短路会把续扫永远阻断——实测大文件只在首帧扫了 2000 行就不动了。
   if (!geometry_dirty_ && !tokens_dirty_) return;
-  rebuild_tokens(context.time_seconds);
+  rebuild_tokens();
   line_height_cache_ = text_port_of(context).line_height(font_size()) * line_spacing_;
   // **一行的几何从框架拿**（`ui::layout_text_line`）：墨迹落位、墨迹带范围
   // 全部由它给出，组件不再自己算偏移。
@@ -2347,11 +2414,6 @@ void CodeEditor::set_hover_diagnostic(const DiagnosticMark* mark) {
 }
 
 void CodeEditor::paint_content(const RenderContext& context, raster::Surface& canvas) const {
-  // **帧首**：放开"本帧已扫过高亮"的旗标（见 `rebuild_tokens` 的帧内护栏）。
-  //
-  // 这里是每帧**唯一**的绘制入口，所以它就是"新的一帧开始了"的可靠信号
-  //（比帧号靠谱：测试的 `draw(seconds)` 可以让 `time_seconds` 连续两帧同值）。
-  highlight_frame_scanned_ = false;
   if (bounds_.is_empty()) return;
   if (std::getenv("ST_SKIP_EDITOR_PAINT") != nullptr) return;   // 二分探针
   const SyntaxPalette& syntax = context.theme.syntax();
