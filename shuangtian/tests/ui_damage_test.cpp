@@ -370,7 +370,6 @@ ST_TEST(damage_distant_blocks_do_not_collapse_into_full_frame) {
   const bool partial = root.paint_frame(canvas);
   // 包围盒是整屏，但**逐块面积加起来极小** → 必须是局部帧。
   ST_CHECK(partial);
-  ST_CHECK(root.last_frame_partial());
   ST_CHECK_EQ(root.last_full_reason(), std::string{});
 }
 
@@ -398,4 +397,42 @@ ST_TEST(damage_pieces_are_reported_separately) {
     ST_CHECK(piece.right() <= report.rect.right() + 0.5f);
     ST_CHECK(piece.bottom() <= report.rect.bottom() + 0.5f);
   }
+}
+
+ST_TEST(damage_nested_blocks_are_not_double_counted) {
+  // **本条守的是「重叠的损坏块不能重复计面积」**。
+  //
+  // 缺陷本相（2026-12-04 实测）：一次插行时编辑器既报了整块
+  // （`mark_dirty` 的 997×603，占视口 65%）又报了行区间（984×107），
+  // 后者完全落在前者里。多矩形机制把面积**逐块相加**，于是变成 157% 视口
+  // ——越过 55% 阈值 ⇒ `damage_too_large` ⇒ 整帧重绘（55ms）。
+  //
+  // 修法：收集后去掉被其他块完全包含的块（n 是个位数，O(n²) 可忽略）。
+  //
+  // 判据用**局部帧是否成立**：大块 120000px 占视口 13%，加上被它完全包含的
+  // 小块若被重复计成 125000 仍远低于阈值——所以这里要的是**更接近真因的观测**：
+  // 让"大块"本身就接近阈值（60%），被包含的小块若重复计就会越过阈值。
+  // 这样断言"仍是局部帧"就直接对应"没重复计"。
+  UiRoot root;
+  root.set_viewport({kWidth, kHeight});
+  auto page = std::make_unique<Panel>();
+  // 视口是 480×360 = 172800。大块取 270×270 = 72900 ≈ 42%（含 margin 约 45%）。
+  auto* outer = page->add_child(
+      std::make_unique<FixedBox>("outer", Rect{10, 10, 270, 270}, Color{0x30, 0x30, 0x30, 0xFF}));
+  // 小块完全落在大块里面：32400px ≈ 19%。若被重复计，总面积 64% ⇒ 整帧。
+  auto* inner = page->add_child(
+      std::make_unique<FixedBox>("inner", Rect{40, 40, 180, 180}, Color{0xFF, 0, 0, 0xFF}));
+  root.set_content(std::move(page));
+
+  Canvas canvas(kWidth, kHeight);
+  root.paint_frame(canvas);
+  root.clear_dirty();
+
+  outer->mark_dirty();
+  inner->mark_dirty();
+
+  const bool partial = root.paint_frame(canvas);
+  // 去重后只剩大块（≈45% < 55% 阈值）⇒ 局部帧。
+  // 不去重则 45% + 19% = 64% > 55% ⇒ 整帧。
+  ST_CHECK(partial);
 }

@@ -352,11 +352,13 @@ void CodeEditor::report_line_damage(std::size_t line) const {
   // ——每次敲键都退化成整帧（实测 gbcode 单字符输入 50~60ms）。
   // 实际受影响的只是编辑行及其后几行（行宽/词法状态变化只会从编辑行往下传）。
   constexpr std::size_t kDamageLines = 6;
-  const float top = std::max(bounds_.y, row_top);
-  const float bottom =
-      std::min(bounds_.bottom(), row_top + height * static_cast<float>(kDamageLines));
-  if (bottom <= top) return;
-  record_damage_rect(math::Rect{bounds_.x, top, bounds_.width, bottom - top});
+  // 行区间夹到视口内：**上下用同一基准**，否则 `row_top` 在视口外时会算出一个
+  // 跨整屏的区间（实测插行时报出 603px 高、占视口 65% 的块 → `damage_too_large`）。
+  const float band_top = std::max(bounds_.y, row_top);
+  const float band_bottom = row_top + height * static_cast<float>(kDamageLines);
+  const float bottom = std::min(bounds_.bottom(), band_bottom);
+  if (bottom <= band_top) return;
+  record_damage_rect(math::Rect{bounds_.x, band_top, bounds_.width, bottom - band_top});
 }
 
 void CodeEditor::mark_highlight_dirty() {

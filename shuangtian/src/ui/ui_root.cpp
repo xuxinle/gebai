@@ -2070,6 +2070,40 @@ auto UiRoot::paint_frame(raster::Surface& canvas) -> bool {
       std::max(1.0f, viewport_rect.width * viewport_rect.height);
   // **面积按逐块相加**（不是包围盒面积）：几个相距很远的小块，
   // 各自都很小，相加才是它们真实的绘制成本。用包围盒面积就回到“整屏”。
+  //
+  // ⚠ 但**重叠的块不能重复计面积**（2026-12-04 实测）：一次插行时编辑器
+  // 既报了整块（`mark_dirty` 的 997×603）又报了行区间（984×107），
+  // 后者完全落在前者里——相加就成 157% 视口，直接越 55% 阈值退化成整帧。
+  // 而实际只需画一次（重叠处重画是幂等的，但**面积统计不能重复**）。
+  //
+  // 做法：先**去掉被其他块完全包含的块**（O(n²)，n 是个位数）。
+  // 这不是单纯为了算面积好看：绘制时也少走一遍整树遍历。
+  std::vector<math::Rect> merged;
+  merged.reserve(damage_list.size());
+  for (std::size_t index = 0; index < damage_list.size(); ++index) {
+    const math::Rect& candidate = damage_list[index];
+    bool covered = false;
+    for (std::size_t other = 0; other < damage_list.size(); ++other) {
+      if (other == index) continue;
+      const math::Rect& container = damage_list[other];
+      // 相等时只保留**下标最小**的那个，避免同尺寸互删。
+      const bool same = candidate.x == container.x && candidate.y == container.y &&
+                        candidate.width == container.width &&
+                        candidate.height == container.height;
+      // 用**四边比较**而不是“交集尺寸相等”：后者要浮点相等，边界差 0.01 就不成立。
+      constexpr float kEps = 0.01f;
+      const bool inside = candidate.x + kEps >= container.x &&
+                          candidate.y + kEps >= container.y &&
+                          candidate.x + candidate.width <= container.x + container.width + kEps &&
+                          candidate.y + candidate.height <= container.y + container.height + kEps;
+      if (inside && (!same || other < index)) {
+        covered = true;
+        break;
+      }
+    }
+    if (!covered) merged.push_back(candidate);
+  }
+  damage_list = std::move(merged);
   float damage_area = 0.0f;
   for (math::Rect& piece : damage_list) {
     piece = piece.intersect(viewport_rect);
@@ -2172,9 +2206,6 @@ auto UiRoot::paint_frame(raster::Surface& canvas) -> bool {
     //
     // 多个矩形逐个画（而不是合并包围盒）：相距很远的几块合并后就是整屏。
     // 重叠部分重画两遍也无害——重画是幂等的（同源同管线的同一批像素）。
-    if (std::getenv("ST_DBG_PIECES") != nullptr) {
-      ST_LOG_INFO("[pieces] n={}", damage_list.size());
-    }
     for (const math::Rect& piece : damage_list) {
       canvas.push_clip_rect(piece);
       canvas.fill_rect(piece, raster::Paint::solid(theme_.colors().bg), 0.0f,
