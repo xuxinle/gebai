@@ -111,7 +111,9 @@ using WordList = std::initializer_list<std::string_view>;
       WordList{"as", "async", "await", "break", "const", "continue", "crate", "dyn", "else",
                "enum", "extern", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod",
                "move", "mut", "pub", "ref", "return", "self", "static", "struct", "super",
-               "trait", "type", "unsafe", "use", "where", "while", "union"},
+               "trait", "type", "unsafe", "use", "where", "while", "union",
+               // `macro_rules!` 宏定义与 `macro`（2024 edition）是保留字。
+               "macro", "macro_rules"},
       WordList{"bool", "char", "f32", "f64", "i8", "i16", "i32", "i64", "i128", "isize", "str",
                "u8", "u16", "u32", "u64", "u128", "usize", "String", "Vec", "Option", "Result",
                "Box", "Rc", "Arc", "HashMap", "HashSet", "BTreeMap"},
@@ -149,7 +151,10 @@ using WordList = std::initializer_list<std::string_view>;
                "debugger", "default", "delete", "do", "else", "export", "extends", "finally",
                "for", "function", "if", "import", "in", "instanceof", "let", "new", "of",
                "return", "static", "super", "switch", "this", "throw", "try", "typeof", "var",
-               "void", "while", "with", "yield"},
+               "void", "while", "with", "yield",
+               // ES6+ 的对象字面量访问器与 import/export 引导词：
+               // `get`/`set` 是真实关键字（`get x() {}`），不是普通标识符。
+               "get", "set", "from"},
       WordList{"Array", "Boolean", "Date", "Error", "Function", "JSON", "Map", "Math", "Number",
                "Object", "Promise", "RegExp", "Set", "String", "Symbol", "WeakMap", "BigInt",
                "Infinity", "NaN"},
@@ -218,7 +223,9 @@ using WordList = std::initializer_list<std::string_view>;
                "protected", "public", "readonly", "record", "ref", "return", "sealed", "set",
                "sizeof", "stackalloc", "static", "struct", "switch", "this", "throw", "try",
                "typeof", "unchecked", "unsafe", "using", "var", "virtual", "volatile", "when",
-               "where", "while", "yield"},
+               "where", "while", "yield",
+               // `required`（C# 11 必填成员）与 `nint`（原生整数，正式保留字）
+               "required", "nint"},
       WordList{"bool", "byte", "char", "decimal", "double", "dynamic", "float", "int", "long",
                "object", "sbyte", "short", "string", "uint", "ulong", "ushort", "void", "Task",
                "List", "Dictionary", "IEnumerable"},
@@ -262,7 +269,9 @@ using WordList = std::initializer_list<std::string_view>;
                "init", "inout", "internal", "is", "lazy", "let", "mutating", "nonisolated", "open",
                "operator", "override", "private", "protocol", "public", "repeat", "required",
                "rethrows", "return", "self", "some", "static", "struct", "subscript", "switch",
-               "throw", "throws", "try", "typealias", "var", "where", "while"},
+               "throw", "throws", "try", "typealias", "var", "where", "while",
+               // `Self` 是类型层面的保留字（大写，与 `self` 不同）：`-> Self`、`Self { x }`
+               "Self"},
       WordList{"Any", "AnyObject", "Array", "Bool", "Character", "Dictionary", "Double", "Float",
                "Int", "Never", "Optional", "Set", "String", "Void"},
       WordList{"false", "nil", "print", "super", "true", "assert", "fatalError", "precondition"});
@@ -280,7 +289,9 @@ using WordList = std::initializer_list<std::string_view>;
       WordList{"alias", "and", "begin", "break", "case", "class", "def", "defined?", "do",
                "else", "elsif", "end", "ensure", "for", "if", "in", "module", "next", "not", "or",
                "redo", "rescue", "retry", "return", "self", "super", "then", "undef", "unless",
-               "until", "when", "while", "yield"},
+               "until", "when", "while", "yield",
+               // `BEGIN`/`END` 是 Ruby 的全局块关键字（全大写形态，不是常量）。
+               "BEGIN", "END", "raise"},
       WordList{"Array", "Comparable", "Enumerable", "Float", "Hash", "Integer", "Numeric",
                "Object", "Range", "String", "Struct", "Symbol"},
       WordList{"false", "nil", "puts", "require", "attr_accessor", "attr_reader", "attr_writer",
@@ -303,7 +314,9 @@ using WordList = std::initializer_list<std::string_view>;
                "goto", "if", "implements", "include", "include_once", "instanceof", "insteadof",
                "interface", "isset", "list", "match", "namespace", "new", "or", "print", "private",
                "protected", "public", "readonly", "require", "require_once", "return", "static",
-               "switch", "throw", "trait", "try", "unset", "use", "var", "while", "xor", "yield"},
+               "switch", "throw", "trait", "try", "unset", "use", "var", "while", "xor", "yield",
+               // 语言构造（不是函数）：`eval`/`exit`/`die`/`isset` 这类不能当普通函数调用者。
+               "eval", "exit", "die", "list"},
       WordList{"bool", "float", "int", "iterable", "mixed", "never", "object", "string", "void"},
       WordList{"false", "null", "true", "self", "parent", "this", "__construct", "count",
                "printf", "strlen", "array_map"});
@@ -428,7 +441,11 @@ using WordList = std::initializer_list<std::string_view>;
   LanguageSpec spec = spec_of(
       "shell", {"bash", "sh", "zsh", "ksh", "console"},
       WordList{"case", "do", "done", "elif", "else", "esac", "fi", "for", "function", "if",
-               "in", "local", "return", "select", "then", "time", "until", "while"},
+               "in", "local", "return", "select", "then", "time", "until", "while",
+               // 循环控制与声明内建：它们是**语言保留字**（不能当变量名），
+               // 放在关键字表而不是 builtins 表。之前缺这四个，`break`/`continue`
+               // 在脚本里一直落 Plain。
+               "break", "continue", "declare", "typeset"},
       WordList{},
       WordList{"alias", "bg", "cd", "echo", "eval", "exec", "exit", "export", "false", "fg",
                "grep", "kill", "printf", "pwd", "read", "readonly", "sed", "set", "shift", "source",
@@ -530,7 +547,9 @@ using WordList = std::initializer_list<std::string_view>;
                "index", "inner", "insert", "intersect", "into", "is", "join", "key", "left",
                "like", "limit", "not", "null", "offset", "on", "or", "order", "outer", "primary",
                "references", "returning", "right", "rollback", "select", "set", "table", "then",
-               "top", "union", "unique", "update", "values", "view", "when", "where", "with"},
+               "top", "union", "unique", "update", "values", "view", "when", "where", "with",
+               // 存储过程/命令类语句（T-SQL / Oracle / MySQL 都很常用）。
+               "procedure", "truncate", "exec", "execute"},
       WordList{"bigint", "blob", "boolean", "char", "date", "decimal", "double", "float",
                "int", "integer", "json", "numeric", "real", "smallint", "text", "time",
                "timestamp", "uuid", "varchar"},
