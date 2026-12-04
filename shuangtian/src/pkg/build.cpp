@@ -2362,6 +2362,32 @@ struct FrameworkLibraryRequest {
       framework_manifest, framework_includes, framework_manifest.c_flags, profile_flags_list,
       capability_defines, toolchain);
 
+  // ## 可选包含目录（框架库路径）
+  //
+  // 为何需要这一段：框架库走的是**另一条**编译入口（不经 `build_target` 里
+  // “目标级 include”那段注入），于是清单里任何 `optional_include_dirs`
+  // 都不会被拼进命令行——**编译会过**（`__has_include` 为假 → 降级分支），
+  // 而产物是个“永远什么都不做”的库。
+  //
+  // 实测代价（把本仓当独立包首发时）：`st-treesitter` 的 `src/treesitter.cpp`
+  // 用 `__has_include("tree_sitter/api.h")` 探测依赖，而框架库路径不给这个 -I，
+  // 于是 `available()` 恒为假；它的 example 仍然跑、“一致”仍然输出、
+  // 退出码仍然 0（两边都空 → 空 == 空）。**假绿得很难看**。
+  //
+  // 收集口径与 `build_target` 一致：目录不存在就跳过（没拉依赖不报错）。
+  for (const auto& target : framework_manifest.targets) {
+    for (const auto& dir : target.optional_include_dirs) {
+      const std::string absolute =
+          fs::is_absolute(dir) ? dir : fs::join(framework_manifest.directory, dir);
+      if (!fs::is_directory(absolute)) continue;
+      for (auto& unit : units) {
+        if (std::ranges::find(unit.extra_include_dirs, absolute) == unit.extra_include_dirs.end()) {
+          unit.extra_include_dirs.push_back(absolute);
+        }
+      }
+    }
+  }
+
   // 框架作用域的构建选项：**抹掉一切引用方相关的东西**（见本节的机制说明）。
   // 保留的只有档位/并发/强制/verbose——它们语义上是“这次构建怎么跑”，不是“给谁编”。
   BuildOptions scoped = options;
