@@ -95,6 +95,9 @@ using WordList = std::initializer_list<std::string_view>;
                "super", "print", "len", "range", "enumerate", "zip", "open", "isinstance",
                "sorted", "reversed", "min", "max", "sum", "abs"});
   spec.definition_keywords = {"def", "class"};
+  // 装饰器：`@decorator` 是 Python 的固定语法（不是先解析名字再当变量），
+  // 之前漏了这行 ⇒ `@decorator` 里的 `@` 落 Operator、`decorator` 落 Plain。
+  spec.attribute_prefix = "@";
   spec.string_prefixes = {"f\"", "b\"", "r\"", "rb\"", "u\"", "f'", "b'", "r'", "rb'", "u'"};
   with_line_comment(spec, "#");
   spec.triple_quote = true;

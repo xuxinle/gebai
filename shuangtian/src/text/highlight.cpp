@@ -399,9 +399,44 @@ class Lexer {
   }
 
   /// 属性/装饰器：前缀符（`@`）起，其后标识符按 `Attribute` 着色。
+  ///
+  /// 两种形态都要支持（用户可稳定判定的语法，不需要猜测）：
+  ///   · `@decorator`（Java/Python/TypeScript）：前缀后**直接**跟名字；
+  ///   · `#[derive]`（Rust）：前缀后跟一个**方括号包裹**的名字列表。
+  ///     旧实现只把 `#` 当成 Operator 发出去，`derive` 本体 **保持 Plain**——
+  ///     代码注释里已经写了"如 Rust 的 `#[derive]`"，但没真的给它着色。
   void attribute() {
     const std::size_t begin = pos_;
     pos_ += spec_.attribute_prefix.size();
+    // `#[…]`：把方括号内的名字列表都当属性（括号本身走标点色）。
+    if (pos_ < code_.size() && code_[pos_] == '[') {
+      emit(TokenKind::Operator, begin, pos_);   // 前缀符号
+      emit(TokenKind::Punctuation, pos_, pos_ + 1);
+      ++pos_;
+      const std::size_t inner_begin = pos_;
+      while (pos_ < code_.size() && code_[pos_] != ']' && code_[pos_] != '\n') {
+        // 名字之间可能夹着 `(` 参数（`#[cfg(target_os = "linux")]`）：
+        // 名字本身照常着，括号/字串/等号交给各自的分支。
+        if (is_ident_start(code_[pos_])) {
+          const std::size_t name_begin = pos_;
+          while (pos_ < code_.size() && (is_ident_continue(code_[pos_]) || code_[pos_] == ':')) {
+            ++pos_;
+          }
+          emit(TokenKind::Attribute, name_begin, pos_);
+        } else if (code_[pos_] == '"') {
+          quoted_string('"');
+        } else {
+          const std::size_t mark = pos_;
+          ++pos_;
+          emit(TokenKind::Operator, mark, pos_);
+        }
+      }
+      if (pos_ > inner_begin && pos_ < code_.size() && code_[pos_] == ']') {
+        emit(TokenKind::Punctuation, pos_, pos_ + 1);
+        ++pos_;
+      }
+      return;
+    }
     // 属性名允许带命名空间点与连字符（`@kotlin.jvm.JvmStatic`、`@data-test`）
     const std::size_t name_begin = pos_;
     while (pos_ < code_.size() && (is_ident_continue(code_[pos_]) || code_[pos_] == '.' ||
@@ -409,7 +444,7 @@ class Lexer {
       ++pos_;
     }
     if (pos_ == name_begin) {
-      // 前缀后不是名字（如 Rust 的 `#[derive]`）：只把前缀按运算符着色，别把后面的结构吞掉
+      // 前缀后什么都没有：只把前缀按运算符着色，别把后面的结构吞掉。
       emit(TokenKind::Operator, begin, pos_);
       return;
     }
@@ -478,23 +513,45 @@ class Lexer {
       last_keyword_end_ = pos_;
       return;
     }
-    last_keyword_ = {};
     if (in_table(spec_.types, word, fold)) {
       emit(TokenKind::Type, begin, pos_);
+      last_keyword_ = {};
       return;
     }
     if (in_table(spec_.builtins, word, fold)) {
       emit(TokenKind::Builtin, begin, pos_);
+      last_keyword_ = {};
+      return;
+    }
+    // **定义关键字之后的名字**（`class Foo` / `struct Point` / `fn run`）——
+    // 这是**语法事实**（不需要符号表），因此可靠。
+    //
+    // ⚠ 这里踩过一个"永远不生效"的坑（2026-12-04）：旧代码在**进本函数之后立刻**
+    // `last_keyword_ = {}`（为了"未命中就清掉"），结果等到这一行判断时
+    // `last_keyword_` **已经被自己清空** ⇒ `follows_definition_keyword` 恒为假。
+    // 实测：`struct Point` 的 `Point`、`class Widget` 的 `Widget` 全是 Plain。
+    //
+    // 修法：把清空推到"已确定不是定义关键字之后"的每个返回分支里。
+    //
+    // 分类规则（同样是语法事实，不是猜）：
+    //   · 名后紧跟 `(` ⇒ **函数定义**（`def method(`、`fn run(`、`func helper(`）；
+    //   · 否则 ⇒ **类型定义**（`class Foo`、`struct Point`、`trait Display`）。
+    if (follows_definition_keyword(begin)) {
+      emit(next_is_paren() ? TokenKind::Function : TokenKind::Type, begin, pos_);
+      last_keyword_ = {};
       return;
     }
     if (spec_.key_value_keys && next_is_key_separator()) {
       emit(TokenKind::Key, begin, pos_);
+      last_keyword_ = {};
       return;
     }
-    if (spec_.function_call && (next_is_paren() || follows_definition_keyword(begin))) {
+    if (spec_.function_call && next_is_paren()) {
       emit(TokenKind::Function, begin, pos_);
+      last_keyword_ = {};
       return;
     }
+    last_keyword_ = {};   // 未命中任何规则：下一个标识符不再与旧关键字关联
     // 到这就结束了：**未收录的标识符保持 `Plain`，不猜**。
     //
     // 曾经加过两条按命名约定的启发式（首字母大写 → Type、小写开头 → Key），
