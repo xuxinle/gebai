@@ -74,6 +74,13 @@ class CodeEditor : public Element {
   [[nodiscard]] auto type() const noexcept -> std::string_view override { return "CodeEditor"; }
   [[nodiscard]] auto role() const noexcept -> Role override { return Role::Code; }
 
+  /// **测试用**：临时改大文件上色的单帧时间预算（毫秒；传 0 恢复默认）。
+  ///
+  /// 为何需要这个接口：默认预算（8ms）下，测试环境 12000 行 < 7ms 就扫完了，
+  /// “跨帧续扫”那条路径在测试里根本走不到——不把预算调小，回归测试就是恒绿。
+  /// 只在测试里调；产品路径不碰。
+  static void set_highlight_budget_ms_for_test(double value);
+
   // —— 内容与外观 ——
 
   /// 设定全文；光标与选择会夹取到合法位置，撤销栈清空。
@@ -783,7 +790,7 @@ mutable text::HighlightState language_state_{};
 /// （例如在文件开头敲 `/` 开了一个永不闭合的注释），那时重扫会一直跑到文件尾——
 /// 等于退回全量。封顶后至少保证单次代价可预期；超出部分留给下一次编辑继续。
 /// 48 行 ≈ 一屏多一点（实测单行词法 ≈ 6µs，48 行 ≈ 0.3ms）。
-static constexpr std::size_t kMaxRescanLines = 48U;
+  static constexpr std::size_t kMaxRescanLines = 48U;
 /// 增量重扫的**分块大小**：每扫完一块就检查“状态是否已回到旧记录”，回去就停。
 /// 取 8：常见编辑的波及范围就是本行 + 下一行，块太大就白扫。
 static constexpr std::size_t kRescanChunkLines = 8U;

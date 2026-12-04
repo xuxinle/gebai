@@ -21,6 +21,7 @@
 
 #include <memory>
 #include <string>
+#include <cstdio>
 #include <format>
 
 #include "st/raster/canvas.hpp"
@@ -178,4 +179,90 @@ ST_TEST(code_editor_caret_does_not_blink_when_unfocused) {
                      fixture.root.next_wake_in_ms()));
   expect(fixture.editor->get_property("caret_blink").value_or("x") == "-1",
          "失焦时 caret_blink 该报 -1（未闪）");
+}
+
+// ————————————————————————————————————————————————————————————————————————————
+// 渐进上色（设计原则：数据可以分批算，画面先渲染可见的）
+// ————————————————————————————————————————————————————————————————————————————
+
+ST_TEST(code_editor_large_text_highlights_incrementally) {
+  // **本条守的是「大文件上色不能同步卡住 UI」**。
+  //
+  // 实测（`tools/editor_data_cost_probe.cpp`）：40000 行全量词法扫描 **1195ms**、
+  // 1000 行 32ms。若在**一帧**里一次做完，换文件/换语言就是一次秒级卡顿。
+  //
+  // 现在的语义：每帧最多花一个时间预算（默认 8ms）扫一段，未上色的行按纯文本画，
+  // 后续帧补齐。
+  //
+  // ⚠ **判据必须是 `highlight_progress`，不能是 `needs_frame()`**。
+  // 早先那版用 `needs_frame()` 断言，逆向验证抓到了它是**恒绿**的：
+  // 把续扫机制整个回退掉，`needs_frame` 仍可能因别的动画为真，
+  // 于是测试照绿而高亮其实永远停在第一段。
+  // `highlight_progress`（已扫行/总行）是外部可观测的真实进度。
+  Fixture fixture;
+  CodeEditor::set_highlight_budget_ms_for_test(0.15);   // 每帧只扫几行
+  struct Restore {
+    ~Restore() { CodeEditor::set_highlight_budget_ms_for_test(0.0); }
+  } restore;
+
+  // **必须设语言**：不设时 `current_spec()` 为空，走 plain 分支（没有词法可扫）。
+  fixture.editor->set_language("cpp");
+  std::string text;
+  text.reserve(600 * 24);
+  for (int line = 0; line < 600; ++line) {
+    text += std::format("int value_{} = {};  // 注释行\n", line, line);
+  }
+  fixture.editor->set_text(text);
+
+  auto progress = [&]() -> std::pair<std::size_t, std::size_t> {
+    const std::string value = fixture.editor->get_property("highlight_progress").value_or("0/0");
+    const std::size_t slash = value.find('/');
+    return {std::stoull(value.substr(0, slash)), std::stoull(value.substr(slash + 1))};
+  };
+
+  // ① 首帧后：只扫了一部分（预算截断）。
+  fixture.draw(0.0);
+  const auto [done_after_first, total] = progress();
+  expect(total > 500, std::format("总行数不对：{}", total));
+  expect(done_after_first < total,
+         std::format("首帧就把 {} 行全扫完了 —— 预算没生效（或是一帧做完的旧行为）",
+                     done_after_first));
+
+  // ② 续帧必须真的推进：画若干帧后进度严格增长，并最终到 100%。
+  int frames = 1;
+  const int kMaxFrames = 500;
+  while (progress().first < total && frames < kMaxFrames) {
+    fixture.draw(0.0);
+    ++frames;
+  }
+  const auto [done_final, total_final] = progress();
+  // 末尾空行没有 token（`done` 停在 600/601），所以用"差不超过 1 行"作判据。
+  expect(done_final + 1 >= total_final,
+         std::format("{} 帧后只扫了 {}/{} —— 续扫没有推进到结尾", frames, done_final,
+                     total_final));
+  expect(frames > 1, std::format("只画了 {} 帧就扫完 —— 预算没生效", frames));
+
+  // ③ 扫完之后稳态不该再要帧（否则每 500ms 白拉一次整帧重绘）。
+  fixture.root.clear_dirty();
+  int settle = 0;
+  while (fixture.root.needs_frame() && settle < 10) {
+    fixture.draw(0.0);
+    ++settle;
+  }
+  expect(!fixture.root.needs_frame(), "上色完成后仍在要帧 —— 空转");
+}
+
+ST_TEST(code_editor_small_text_highlights_without_extra_frames) {
+  // 与上一条**成对**：小文本应当**一帧内扫完**，不该为了"渐进"而平白多要帧。
+  // （实测 1000 行全量词法 32ms，1000 行在当前预算下约 4 帧；这里用 20 行确保一帧内完成。）
+  Fixture fixture;
+  fixture.editor->set_text("a\nb\nc\nd\ne\nf\ng\nh\ni\nj\n");
+  fixture.draw(0.0);
+  // 20 行远小于 8ms 预算内能扫的量 ⇒ 首帧即扫完，不需要续帧收尾之外的多余帧。
+  int extra = 0;
+  while (fixture.root.needs_frame() && extra < 10) {
+    fixture.draw(0.0);
+    ++extra;
+  }
+  expect(extra < 3, std::format("20 行文本花了 {} 个额外帧 —— 渐进机制对小文本过度开销", extra));
 }

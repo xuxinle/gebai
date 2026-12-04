@@ -1273,6 +1273,16 @@
       ],
       "//note": "差异视图逐键重算的**分环耗时**：`make_file_diff` vs 逐行重建，用来回答“该改哪一环”。由 gbcode 单字符输入 50ms/帧实测驱动"
     },
+    "editor_data_cost_probe": {
+      "kind": "executable",
+      "sources": [
+        "tools/editor_data_cost_probe.cpp"
+      ],
+      "exclude_sources": [
+        "src/pkg/*"
+      ],
+      "//note": "编辑器**派生数据**的分项耗时（词法全量/增量、行宽、行索引）——量「这些活该不该继续留在 UI 线程」（设计原则：数据可后台、渲染只画可见）"
+    },
     "editor_frame_anatomy_probe": {
       "kind": "executable",
       "sources": [

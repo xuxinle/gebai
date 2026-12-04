@@ -30,6 +30,26 @@ using components_internal::text_port_of;
 
 namespace {
 
+// —— 词法重扫的单帧时间预算（**值放 .cpp 不放头**，L22 口径）——
+//
+// 为何需要它（2026-12-04 实测）：固定 48 行/帧对 40000 行文件要 **833 帧**
+//（~14 秒）才上完色，而 UI 线程在这些帧里一直在扫——等于把"一次卡顿"
+// 换成了"持续卡顿"。改成时间预算后：
+// · 1000 行文件：一两帧就完（全量词法实测 32ms）；
+// · 40000 行文件（全量 1195ms）：约 0.3 秒内上齐，而**单帧最多占 8ms**。
+//
+// 这是框架设计原则的直接应用：**数据可以慢慢算，但每帧要给渲染留够时间**。
+// 未上色的行按纯文本画（完全可读），颜色随后补上。
+constexpr double kHighlightBudgetMs = 8.0;
+
+/// 测试用预算覆盖（静态成员函数在头里声明，定义在这里）。
+double g_highlight_budget_override_ms = 0.0;
+
+[[nodiscard]] auto highlight_budget_ms() -> double {
+  return g_highlight_budget_override_ms > 0.0 ? g_highlight_budget_override_ms
+                                              : kHighlightBudgetMs;
+}
+
 // `utf8_prev` / `utf8_next` 现由骨架层提供（`st/core/string.hpp`）：与本文件原副本逐值等价，
 // 收敛后与 `Input`/`TextArea` 共用同一份语义（旧 `Input` 副本在文末光标下有缺陷）。
 
@@ -585,6 +605,10 @@ void CodeEditor::rebuild_spans() const {
   spans_dirty_ = false;
 }
 
+void CodeEditor::set_highlight_budget_ms_for_test(double value) {
+  g_highlight_budget_override_ms = value;
+}
+
 void CodeEditor::rebuild_tokens() const {
   rebuild_spans();
   if (!tokens_dirty_) return;
@@ -614,11 +638,31 @@ void CodeEditor::rebuild_tokens() const {
   std::size_t rescan_from = 0;
   if (full_ok) {
     // 全量：清空缓存，从第 0 行开始、无入口状态。
-    line_tokens_.assign(line_spans_.size(), LineTokens{});
-    line_states_.assign(line_spans_.size() + 1, text::HighlightState{});
-    language_state = {};
+    //
+    // ⚠ **只在真正该重头扫时清**（2026-12-04）：时间预算截断后的续扫
+    // 仍然是“全量模式”（`token_full_dirty_` 为假但扫得很大），
+    // 如果每帧都 `assign` 一次，续扫位置永远归零——实测大文件就死在
+    // “每帧都扫前 2000 行”上。判据用 `dirty_from_byte_`：它在一轮全量
+    // 开始时为 0（`set_text` 归零），续扫时指向上次停下的行首。
+    const bool restart = dirty_from_byte_ == 0;
+    if (restart) {
+      line_tokens_.assign(line_spans_.size(), LineTokens{});
+      line_states_.assign(line_spans_.size() + 1, text::HighlightState{});
+      language_state = {};
+    } else {
+      // 续扫：缓存与状态表已经在位，入口状态从 `dirty_from_byte_` 那行取。
+      rescan_from = static_cast<std::size_t>(std::distance(
+          line_spans_.begin(),
+          std::upper_bound(line_spans_.begin(), line_spans_.end(), dirty_from_byte_,
+                           [](std::size_t at, const auto& span) { return at < span.first; })));
+      if (rescan_from > 0) --rescan_from;
+      if (rescan_from < line_states_.size()) language_state = line_states_[rescan_from];
+    }
   } else {
     // 编辑点所在行：把 `notify_change` 记下的**字节偏移**换算成新行号（二分）。
+    //
+    // 也处理**上一帧没扫完**的情形：那时 `dirty_from_byte_` 指的是“下次该从哪行接”，
+    // 同一个换算公式直接用。
     rescan_from = static_cast<std::size_t>(std::distance(
         line_spans_.begin(),
         std::upper_bound(line_spans_.begin(), line_spans_.end(), dirty_from_byte_,
@@ -653,7 +697,21 @@ void CodeEditor::rebuild_tokens() const {
   auto& exit_state_slot = language_state_;
   std::size_t cursor_line = rescan_from;
   text::HighlightState state = entry;
-  const std::size_t hard_limit = std::min(total, rescan_from + kMaxRescanLines);
+  std::size_t hard_limit = std::min(total, rescan_from + kMaxRescanLines);
+  // **全量/大跨度重扫走时间预算，而不是固定行数**（2026-12-04）。
+  //
+  // 为何：固定 48 行/帧对 40000 行文件需要 **833 帧**（~14 秒）才上完色，
+  // 而 UI 线程在那些帧里一直忙着扫——等于把一次卡顿改成了持续卡顿。
+  // 改成“每帧最多花 `kHighlightBudgetMs`”：常用的 1000 行文件一两帧就完了，
+  // 4 万行文件在 ~0.3 秒内上齐，而单帧最多占 8ms（不拖帧率）。
+  //
+  // 这是设计原则的直接应用：**数据可以慢慢算，但每帧要给渲染留够时间**。
+  const bool bulk_rescan = full_ok || (total - rescan_from) > kMaxRescanLines;
+  if (bulk_rescan) hard_limit = total;   // 上限交给时间预算
+  const std::int64_t deadline = bulk_rescan
+                                    ? ::st::time::now_ns() +
+                                          static_cast<std::int64_t>(highlight_budget_ms() * 1'000'000.0)
+                                    : 0;
   while (cursor_line < hard_limit) {
     // 本块大小：一次扫一块（块内共享一次 `highlight_lines` 调用，减少拼接开销），
     // 但每块结束都检查“状态是否已回到旧记录”——回去就停。
@@ -669,12 +727,44 @@ void CodeEditor::rebuild_tokens() const {
     }
     state = scan.exit_state;
     cursor_line = chunk_end;
-    if (cursor_line < line_states_.size() && line_states_[cursor_line] == state) break;
+    // 提前停：增量模式下“状态回到旧值”就停；批量模式下再看时间预算。
+    if (!bulk_rescan && cursor_line < line_states_.size() && line_states_[cursor_line] == state) {
+      break;
+    }
     if (cursor_line + 1 < line_states_.size()) line_states_[cursor_line] = state;
+    if (bulk_rescan && ::st::time::now_ns() >= deadline) break;   // 本帧预算用完，下次接
   }
   // 把重扫区间的出口状态逐行补齐（提前停时尾部不再变，但它们已经正确）。
   exit_state_slot = state;
   dirty_from_line_ = 0;
+  // **未扫完就续帧**（2026-12-04）：全量/大跨度重扫被 `kMaxRescanLines` 截断时，
+  // 后面的行**还没 token**（会以纯文本上色）。
+  //
+  // 为何必须显式续帧：旧实现直接 `return`，于是大文件打开后只有前 48 行有高亮，
+  // 其余**永远不会再扫**（除非用户改到那里）——实测 40000 行文件全量词法需 1195ms，
+  // 而一帧只扫 48 行。
+  //
+  // 这正是框架的设计原则：**数据可以分批算，画面先实时渲染可见的**——
+  // 未上色的行按纯文本画（完全可读），后台/后续帧把 token 补上再重绘。
+  if (cursor_line < total) {
+    // 下次从 `cursor_line` 接着扫（`line_states_[cursor_line]` 已经是可信入口状态）。
+    dirty_from_byte_ = line_spans_[cursor_line].first;
+    tokens_dirty_ = true;          // 让下一帧的 `rebuild_tokens` 继续
+    token_full_dirty_ = false;     // 已不是“从零开始”的全量
+    // 用 `request_animation()` 而不是 `record_damage()`：后者在绘制期登记的
+    // 损坏区会被帧尾的 `take_root_damage` 清掉（那帧已经画了它）；
+    // 前者走 `followup_` 汇总链，能真正保证“下一帧还会来”。
+    request_animation();
+  } else if (rescan_from < total) {
+    // 刚扫完：**只请求这一帧**把颜色上齐，然后停下。
+    //
+    // ⚠ 原来写的是 `else if (full_ok)`——而 `full_ok` 在扫完后仍为真，
+    // 于是每帧都再 `request_animation()` ⇒ `followup_` 永远不灭 ⇒
+    // 空帧每 500ms 拉一次整帧重绘（实测 40000 行文件稳态 52~75ms/帧）。
+    // 判据改成 `rescan_from < total`：只有“本次真的扫了东西”才需要收尾帧。
+    dirty_from_byte_ = 0;          // 收尾：下次从头重算
+    request_animation();
+  }
 }
 
 auto CodeEditor::line_count() const -> std::size_t {
@@ -1461,7 +1551,12 @@ auto CodeEditor::cursor_at(math::Point point) const noexcept -> MouseCursor {
 }
 
 auto CodeEditor::rebuild_line_geometry(const RenderContext& context) const -> void {
-  if (!geometry_dirty_) return;
+  // **未扫完的高亮也必须进来**（2026-12-04）：
+  //
+  // 几何本身没变时这个函数是空操作（`geometry_dirty_` 短路），但
+  // `rebuild_tokens` 可能还有“上次没扫完、本次接着扫”的活要干（时间预算截断）。
+  // 旧写法的短路会把续扫永远阻断——实测大文件只在首帧扫了 2000 行就不动了。
+  if (!geometry_dirty_ && !tokens_dirty_) return;
   rebuild_tokens();
   line_height_cache_ = text_port_of(context).line_height(font_size()) * line_spacing_;
   // **一行的几何从框架拿**（`ui::layout_text_line`）：墨迹落位、墨迹带范围
@@ -3300,6 +3395,19 @@ auto CodeEditor::get_property(std::string_view name) const -> std::optional<std:
   // 很容易恰好跨过翻转点而“看不到动”（实测：连拍 10 张全一样）。而“它在不在闪”
   // 是行为契约，不该只能靠肉眼盯屏确认。
   if (name == "caret_blink") return std::to_string(caret_blink_.last_visible());
+  // 高亮覆盖面（已扫行数 / 总行数）：
+  //
+  // 为何上属性面：大文件上色走**渐进**（每帧一个时间预算），于是“扫完了没有”
+  // 是一个真实的外部可观测状态——测试靠 `needs_frame()` 断言它**不可靠**
+  //（实测：回退掉续扫机制后，`needs_frame` 仍可能因别的动画为真，测试恒绿）。
+  // 有了这个值，回归测试可以直接钉住“扫完 / 没扫完”。
+  if (name == "highlight_progress") {
+    const std::size_t total = line_spans_.empty() ? 0U : line_spans_.size();
+    std::size_t done = 0;
+    // 已扫 = 从头部起连续有 token 的行数（`line_states_` 跟着 token 一起推进）。
+    while (done < total && done < line_tokens_.size() && !line_tokens_[done].empty()) ++done;
+    return std::format("{}/{}", done, total);
+  }
   if (name == "ink_height") return std::format("{:.2f}", line_geometry_cache_.ink_height);
   if (name == "baseline") return std::format("{:.2f}", line_geometry_cache_.baseline);
   if (name == "find_needle") return find_needle_;
@@ -3457,8 +3565,8 @@ auto CodeEditor::property_names() const -> std::vector<std::string_view> {
           "font_scale", "scroll",
           "first_visible_line", "visible_lines", "goto_line", "find_needle", "find_matches",
               "find_active", "find_case",  "find_word", "line_height", "text_offset", "caret_top",
-    "ink_height", "baseline", "caret_blink", "diagnostics", "diagnostic_errors",
-    "hover_diagnostic", "end_annotations"});
+    "ink_height", "baseline", "caret_blink", "highlight_progress", "diagnostics",
+    "diagnostic_errors", "hover_diagnostic", "end_annotations"});
 }
 
 auto CodeEditor::property_schema() const -> std::span<const PropertyDesc> {
