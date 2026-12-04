@@ -38,6 +38,16 @@ inline constexpr std::size_t npos = std::string_view::npos;
   return is_ident_start(raw) || is_digit(raw);
 }
 
+/// 标识符首字符是否大写（用于"首字母大写 = 类型名"的命名约定启发式）。
+[[nodiscard]] constexpr auto is_upper(char raw) noexcept -> bool {
+  return raw >= 'A' && raw <= 'Z';
+}
+
+/// 首字符是否小写（用于"小写开头 = 变量名"的启发式）。
+[[nodiscard]] constexpr auto is_lower(char raw) noexcept -> bool {
+  return raw >= 'a' && raw <= 'z';
+}
+
 [[nodiscard]] constexpr auto is_operator_char(char raw) noexcept -> bool {
   switch (raw) {
     case '+': case '-': case '*': case '/': case '%': case '=': case '<': case '>':
@@ -495,6 +505,90 @@ class Lexer {
       emit(TokenKind::Function, begin, pos_);
       return;
     }
+    // `[[attribute]]` / `#[attr]` 里的标识符 → `Attribute`。
+    //
+    // 为何需要：`[[nodiscard]]` 目前被启发式归为 `Key`（小写变量色），
+    // 而 VSCode 里它是 `entity.other.attribute-name`（浅蓝但与变量不同层）。
+    if (inside_attribute_brackets()) {
+      emit(TokenKind::Attribute, begin, pos_);
+      return;
+    }
+    // —— 通用启发式：把"未收录的标识符"按命名约定分到 Type / Key ——
+    //
+    // 为何需要（2026-12-04，用户报"语法元素不够细"）：`types` 表只能列内置类型，
+    // 而用户代码里绝大多数标识符是**自己定义的类型与变量**——实测 `CommonOptions`、
+    // `Application`、`Status`、`app`、`max_frames` 全部落在 Plain，整篇只剩
+    // 关键字一种颜色。VSCode 用的是 semantic token（有符号表），本引擎是
+    // **单行词法器**，所以只能用命名约定 + 局部上下文做近似。
+    if (spec_.capitalized_types && is_upper(word.front())) {
+      emit(TokenKind::Type, begin, pos_);
+      return;
+    }
+    if (spec_.plain_variables && is_lower(word.front()) && in_expression_context()) {
+      emit(TokenKind::Key, begin, pos_);
+      return;
+    }
+  }
+
+  /// 当前标识符是否在 `[[ … ]]`（C++ 属性）或 `#[…]`（Rust）包裹内。
+  ///
+  /// 从当前位置**往回配平方括号**：遇到 `]]` 就进了一层；遇到单个 `]` 就退一层。
+  /// 只有"回到起点时仍在层内"才算属性。
+  ///
+  /// ⚠ 第一版只判"左侧某处有 `]]`"，结果 `[[nodiscard]] auto f(int argc)` 里的
+  /// `argc`/`argv`/`CommonOptions` 全被染成 Attribute——**已关闭的属性块不能
+  /// 再往后传染**。配平才能把"在们内"与"曾经在们内"区分开。
+  ///
+  /// 只看**同行**（属性不跨行，不需要跨行状态）。
+  [[nodiscard]] auto inside_attribute_brackets() const -> bool {
+    // **往回扫的配平方向**（这里踩过一次，写清楚）：
+    //   从当前位置向左，先遇到的是"右侧闭符号"。
+    //   看到 `]` ≈ 进入了一个区间（从此往左都被它包住）⇒ depth++；
+    //   看到 `[` ≈ 离开了那个区间 ⇒ depth--，归零即"已经到属性外"。
+    //   当前位置在属性内 ⟺ 扫到开括号时 depth 仍 > 0。
+    //
+    // 第一版把方向写反（`]` 减、`[` 加），实测两个症状：
+    //   · `[[nodiscard]]` 里的 `nodiscard` 被判为**不在**属性内；
+    //   · 属性块**之后的** `argc`/`argv` 一直保持在 depth=1，被判为在属性内。
+    int depth = 0;
+    std::ptrdiff_t index = static_cast<std::ptrdiff_t>(pos_) - 1;
+    while (index >= 0) {
+      const char ch = code_[static_cast<std::size_t>(index)];
+      // 同行内才可能是同一个属性；语句边界一律停。
+      if (ch == '\n' || ch == ';' || ch == '{' || ch == '}') return false;
+      if (ch == ']') {
+        ++depth;
+      } else if (ch == '[') {
+        if (depth == 0) return true;   // 这个 `[` 把当前位置包住了
+        --depth;
+      }
+      --index;
+    }
+    return false;
+  }
+
+  /// 当前 token 是否处在"旁边就是代码"的上下文（排除成员访问与宏）。
+  ///
+  /// 判据：跳过空白后，**前一个非空白字符**不是 `.` / `->` / `#`。
+  ///   · `.` / `->` 之后是成员名（VSCode 按 property 着色，本引擎不区分，
+  ///     但绝不能当成变量——那会让 `options.value` 的 `value` 与局部变量同色，
+  ///     反而削弱层次）；
+  ///   · `#` 之后是宏名（预处理行已整体归为 Preprocessor，这道只是保险）。
+  [[nodiscard]] auto in_expression_context() const -> bool {
+    // 往左扫过空白（不跨行：行首标识符交给声明场景，通常前面是类型）。
+    std::ptrdiff_t index = static_cast<std::ptrdiff_t>(pos_) - 1;
+    while (index >= 0 && (code_[static_cast<std::size_t>(index)] == ' ' ||
+                          code_[static_cast<std::size_t>(index)] == '\t')) {
+      --index;
+    }
+    if (index < 0) return true;
+    const char before = code_[static_cast<std::size_t>(index)];
+    if (before == '#') return false;
+    if (before == '.') return false;
+    if (before == '>' && index >= 1 && code_[static_cast<std::size_t>(index - 1)] == '-') {
+      return false;
+    }
+    return true;
   }
 
   [[nodiscard]] auto next_is_paren() const -> bool {

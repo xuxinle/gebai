@@ -75,6 +75,12 @@ using WordList = std::initializer_list<std::string_view>;
                "vector", "void", "wchar_t"},
       WordList{"EOF", "NULL", "false", "stderr", "stdin", "stdout", "std", "true"});
   spec.definition_keywords = {"class", "struct", "enum", "namespace", "concept"};
+  // 用户自定义类型与变量名：本引擎是单行词法器（无语义符号表），
+  // 靠命名约定区分两层——首字母大写当类型名、小写当变量名。
+  // 不开这两个开关时 `CommonOptions`/`Application`/`app` 全落 Plain，
+  // 整篇只剩关键字一种颜色（实测见 `tools/cpp_token_dump_probe.cpp`）。
+  spec.capitalized_types = true;
+  spec.plain_variables = true;
   spec.string_prefixes = {"R\"(", "u8\"", "L\""};
   with_c_comments(spec);
   spec.preprocessor = true;
@@ -115,6 +121,9 @@ using WordList = std::initializer_list<std::string_view>;
       WordList{"false", "None", "Ok", "Err", "Some", "true", "self", "Self", "println",
                "print", "format", "vec", "panic", "assert", "unwrap"});
   spec.definition_keywords = {"fn", "struct", "enum", "trait", "impl", "mod", "type"};
+  // 同 C++：类型名大写、变量名小写（Rust 的命名约定正好一致）。
+  spec.capitalized_types = true;
+  spec.plain_variables = true;
   spec.attribute_prefix = "#";
   spec.string_prefixes = {"r#\"", "b\"", "r\""};
   with_c_comments(spec);
