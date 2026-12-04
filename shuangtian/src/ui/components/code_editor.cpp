@@ -3305,8 +3305,22 @@ auto CodeEditor::handle_key(const RenderContext& context, const Event& event) ->
   } else {
     return false;  // 未认识的裸键：放行冒泡（全局快捷键/焦点环）
   }
+  // —— 尾部收尾（所有分支共用）——
+  //
+  // ⚠ **不能在这里 `mark_dirty()`**（2026-12-04 定位到：40000 行文件敲回车
+  // 56ms、`full_reason=damage_too_large`）。
+  //
+  // 基类 `mark_dirty()` 按**整个 `bounds_`** 上报，而一个大编辑器（984×590）
+  // 占视口 63%，一报就过 55% 阈值 ⇒ 整帧——把上面各分支
+  // （`insert_newline` / `erase_backward` 走 `notify_change` → `report_line_damage`，
+  // 实测只报编辑行 107px）的增量上报**全部覆盖掉**。
+  //
+  // 但也不能直接删：`move_horizontal` / `move_vertical` / `smart_home` /
+  // `move_to_edge` 这几个**自己不标脏**（纯光标移动），靠这里触发重绘。
+  // 所以改成**按光标行**上报（与编辑行同一度量），既能覆盖光标移动，
+  // 又不会退化成整块。
   ensure_cursor_visible(context);
-  mark_dirty();
+  report_line_damage(line_of_index(cursor_));
   if (on_cursor_change) on_cursor_change();
   return true;
 }

@@ -2104,13 +2104,60 @@ auto UiRoot::paint_frame(raster::Surface& canvas) -> bool {
     if (!covered) merged.push_back(candidate);
   }
   damage_list = std::move(merged);
-  float damage_area = 0.0f;
   for (math::Rect& piece : damage_list) {
     piece = piece.intersect(viewport_rect);
-    if (piece.is_empty()) continue;
-    damage_area += piece.width * piece.height;
   }
   std::erase_if(damage_list, [](const math::Rect& piece) { return piece.is_empty(); });
+  // 面积 = 这些块的**并集**面积（不是逐块相加）。
+  //
+  // ⚠ 逐块相加会**重复计重叠部分**（2026-12-04 实测）：一次回车/退格
+  // 会上报 3 个**部分重叠**的 984×107（编辑行带 + 光标行带，彼此错开几行），
+  // 相加就成了 3×107 = 321px 高、占视口 37%；再叠上侧栏/标题栏就过 55%，
+  // 于是 `damage_too_large` 退化成整帧——而实际要画的只是**一个合并后的
+  // 连续行带**（~190px）。
+  //
+  // 绘制时重叠重画是幂等的（同源同管线），但“要画多少像素”这个判据必须用并集。
+  // 扫描线求并集：n 是个位数，代价可忽略。
+  float damage_area = 0.0f;
+  {
+    std::vector<float> cuts;
+    cuts.reserve(damage_list.size() * 2);
+    for (const math::Rect& piece : damage_list) {
+      cuts.push_back(piece.y);
+      cuts.push_back(piece.y + piece.height);
+    }
+    std::sort(cuts.begin(), cuts.end());
+    cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
+    for (std::size_t band = 0; band + 1 < cuts.size(); ++band) {
+      const float top = cuts[band];
+      const float bottom = cuts[band + 1];
+      const float thickness = bottom - top;
+      if (thickness <= 0.0f) continue;
+      // 本横带内被覆盖的 x 区间求并集。
+      std::vector<std::pair<float, float>> spans;
+      for (const math::Rect& piece : damage_list) {
+        if (piece.y <= top && piece.y + piece.height >= bottom) {
+          spans.emplace_back(piece.x, piece.x + piece.width);
+        }
+      }
+      if (spans.empty()) continue;
+      std::sort(spans.begin(), spans.end());
+      float covered = 0.0f;
+      float span_begin = spans.front().first;
+      float span_end = spans.front().second;
+      for (std::size_t index = 1; index < spans.size(); ++index) {
+        if (spans[index].first <= span_end) {
+          span_end = std::max(span_end, spans[index].second);
+        } else {
+          covered += span_end - span_begin;
+          span_begin = spans[index].first;
+          span_end = spans[index].second;
+        }
+      }
+      covered += span_end - span_begin;
+      damage_area += covered * thickness;
+    }
+  }
   // **定时唤醒到期**：本帧就是被它拉起的（光标要求翻转/Tost 到期）。
   //
   // ⚠ 这一帧**必须真的画**：元素的 `request_wake_at` 是“消费-重立”协议

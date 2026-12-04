@@ -45,18 +45,29 @@ namespace {
 /// 判据必须与**实际绘制**一致：真画出溢出量的元素才给对应外扩。
 [[nodiscard]] auto paint_margin(const RenderContext& context, const Style& style) -> float {
   const Metrics& metrics = context.theme.metrics();
-  // 判据是「这个元素**真会画出溢出**吗」，取它实际配的阴影（`Card` 在
-  // `apply_theme` 里把阴影令牌写进 `style_.shadow`，所以两者是同一个值）。
-  float margin = 2.0f;
+  // 判据是「这个元素**真会画出溢出**吗」——溢出只可能来自阴影与悬浮发光/上浮。
+  //
+  // ⚠ 这里曾无条件给 `2.0 + hover_glow_width + hover_lift`（实测 **6px**）。
+  // 后果是**每个元素标脏时都多报一圈**：一个占视口 63% 的编辑器（984×590）
+  // 膨胀成 994×603（视口 **67.8%**），单这一块就过 `damage_too_large` 的 55% 阈值
+  // ⇒ 退化成整帧。实测：40000 行文件敲一次回车 **50ms**，而真正变了的
+  // 只是编辑行那三个行带（107px 一块）。
+  //
+  // 而绝大多数元素（编辑器/面板/文本）**不画阴影也不画悬浮发光**，外扩应为 0。
+  // 基线 `2.0` 原意是“给描边/圆角一点余量”，但那些绘制的裁剪由画布 clip 保证，
+  // 不靠损坏区外扩。
+  float margin = 0.0f;
   const Shadow& shadow = style.shadow;
-  if (shadow.blur > 0.0f || shadow.blur2 > 0.0f || shadow.offset_x != 0.0f ||
-      shadow.offset_y != 0.0f || shadow.offset2_x != 0.0f || shadow.offset2_y != 0.0f) {
-    margin = std::max(margin, std::max(shadow.blur + std::abs(shadow.offset_y),
-                                       shadow.blur2 + std::abs(shadow.offset2_y)) +
-                                  2.0f);
+  const bool has_shadow = shadow.blur > 0.0f || shadow.blur2 > 0.0f ||
+                          shadow.offset_x != 0.0f || shadow.offset_y != 0.0f ||
+                          shadow.offset2_x != 0.0f || shadow.offset2_y != 0.0f;
+  if (has_shadow) {
+    margin = std::max(shadow.blur + std::abs(shadow.offset_y),
+                      shadow.blur2 + std::abs(shadow.offset2_y)) +
+             2.0f;
+    // 悬浮发光/上浮只附在“会画影子”的元素上（它们共用 `paint_style` 的阴影体系）。
+    margin += metrics.hover_glow_width + metrics.hover_lift;
   }
-  // 悬浮发光与上浮：叠在阴影之外，统一加上。
-  margin += metrics.hover_glow_width + metrics.hover_lift;
   return margin;
 }
 
