@@ -117,7 +117,8 @@ class DrawingStubPort final : public TextPort {
   /// 把 `origin.y` 当基线会让墨迹整体上移一个 `shaped_ascent`——
   /// 实测踩到：那样量出来是 -14px 的“巨大偏差”，而实际居中是对的。
   void draw(st::raster::Surface& surface, std::string_view text, st::math::Point origin, float size,
-            Color color, st::text::FontRole role, float, bool) const override {
+            Color color, st::text::FontRole role, float, bool,
+            st::ui::TextDrawOptions = st::ui::TextDrawOptions{}) const override {
     (void)role;
     const float width = measure_width(text, size, st::text::FontRole::Proportional);
     const float baseline = origin.y + size * shaped_em;

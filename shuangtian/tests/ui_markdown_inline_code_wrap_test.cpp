@@ -88,7 +88,8 @@ class ProbePort final : public TextPort {
   }
   void draw(st::raster::Surface& canvas, std::string_view utf8, st::math::Point origin, float size,
             st::math::Color color, FontRole role = FontRole::Proportional, float embolden = 0.0f,
-            bool bold = false) const override {
+            bool bold = false,
+            st::ui::TextDrawOptions = st::ui::TextDrawOptions{}) const override {
     calls.push_back(DrawCall{std::string(utf8), origin.x, origin.y, size, role});
     inner_.draw(canvas, utf8, origin, size, color, role, embolden, bold);
   }

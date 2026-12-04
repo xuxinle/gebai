@@ -3542,6 +3542,14 @@ auto CodeEditor::get_property(std::string_view name) const -> std::optional<std:
   // 而 `full_ok` 判据写错（恒真）会让每次键入都清空重扫，正是实测踩到的缺陷。
   // 回归测试用这个计数的**增量**判定（正常键入应为 0）。
   if (name == "highlight_full_rebuilds") return std::to_string(full_rebuilds_);
+  // **高亮重建进度**（诊断）：`已扫到行/总行数`。
+  //
+  // 为何要暴露：全量重扫走时间预算（`kHighlightBudgetMs`，默认 8ms/帧），
+  // 所以「打开/切标签后要多久上齐色」= 总行数 / 每帧能扫的行数。没有这个数，
+  // 只能看到「帧一直在跑」却不知道是"还在扫"还是"扫完又反复标脏"。
+  if (name == "highlight_progress") {
+    return std::format("{}/{}", line_spans_.size(), line_count());
+  }
 
   if (name == "highlight_progress") {
     const std::size_t total = line_spans_.empty() ? 0U : line_spans_.size();

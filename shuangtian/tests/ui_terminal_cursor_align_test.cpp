@@ -66,7 +66,8 @@ class BandPort final : public st::ui::TextPort {
   [[nodiscard]] auto ascent(float) const -> float override { return kAscent; }
   [[nodiscard]] auto descent(float) const -> float override { return kLineH - kAscent; }
   void draw(st::raster::Surface& canvas, std::string_view utf8, st::math::Point origin, float,
-            st::math::Color color, st::text::FontRole, float, bool) const override {
+            st::math::Color color, st::text::FontRole, float, bool,
+            st::ui::TextDrawOptions = st::ui::TextDrawOptions{}) const override {
     draws.push_back(Draw{std::string{utf8}, origin.x, origin.y});
     canvas.fill_rect(st::math::Rect{origin.x, origin.y, width_of(utf8), kInkHeight},
                      st::raster::Paint::solid(color));

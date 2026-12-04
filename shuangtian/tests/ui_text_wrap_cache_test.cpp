@@ -63,7 +63,8 @@ class ScaledTextPort final : public st::ui::TextPort {
   [[nodiscard]] auto line_height(float size) const -> float override { return size * 1.45F; }
   void draw(st::raster::Surface&, std::string_view, Point, float, Color,
             st::text::FontRole = st::text::FontRole::Proportional, float = 0.0F,
-            bool = false) const override {}
+            bool = false,
+            st::ui::TextDrawOptions = st::ui::TextDrawOptions{}) const override {}
   [[nodiscard]] auto ellipsize(std::string_view utf8, float, float max_width) const
       -> std::string override {
     return std::string(utf8.substr(0, static_cast<std::size_t>(max_width / advance_)));

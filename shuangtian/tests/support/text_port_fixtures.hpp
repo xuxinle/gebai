@@ -71,7 +71,8 @@ class FixedAdvanceTextPort final : public ui::TextPort {
 
   void draw(raster::Surface& canvas, std::string_view utf8, math::Point origin, float size,
             math::Color color, text::FontRole role = text::FontRole::Proportional,
-            float embolden = 0.0f, bool = false) const override {
+            float embolden = 0.0f, bool = false,
+            ui::TextDrawOptions = ui::TextDrawOptions{}) const override {
     (void)role;
     (void)embolden;  // 桩不模拟字重：断言只关心布局与颜色
     (void)canvas;
@@ -181,7 +182,8 @@ class ProportionalTextPort final : public ui::TextPort {
 
   void draw(raster::Surface& canvas, std::string_view utf8, math::Point origin, float size,
             math::Color color, text::FontRole role = text::FontRole::Proportional,
-            float embolden = 0.0f, bool = false) const override {
+            float embolden = 0.0f, bool = false,
+            ui::TextDrawOptions = ui::TextDrawOptions{}) const override {
     (void)role;
     (void)embolden;  // 桩不模拟字重
     if (utf8.empty()) return;
@@ -280,11 +282,12 @@ class RecordingTextPort final : public ui::TextPort {
   }
   void draw(raster::Surface& canvas, std::string_view utf8, math::Point origin, float size,
             math::Color color, text::FontRole role = text::FontRole::Proportional,
-            float embolden = 0.0f, bool bold = false) const override {
+            float embolden = 0.0f, bool bold = false,
+            ui::TextDrawOptions options = ui::TextDrawOptions{}) const override {
     last_bold = bold;
     last_embolden = embolden;
     calls.push_back(DrawCall{std::string(utf8), size, embolden, bold, role});
-    inner_.draw(canvas, utf8, origin, size, color, role, embolden, bold);
+    inner_.draw(canvas, utf8, origin, size, color, role, embolden, bold, options);
   }
   [[nodiscard]] auto has_real_bold() const -> bool override { return inner_.has_real_bold(); }
   [[nodiscard]] auto ellipsize(std::string_view utf8, float size, float max_width) const
@@ -335,11 +338,13 @@ class RendererTextPort final : public ui::TextPort {
   }
   void draw(raster::Surface& canvas, std::string_view utf8, math::Point origin, float size,
             math::Color color, text::FontRole role = text::FontRole::Proportional,
-            float embolden = 0.0f, bool bold = false) const override {
+            float embolden = 0.0f, bool bold = false,
+            ui::TextDrawOptions options = ui::TextDrawOptions{}) const override {
     // 与三个原文件**逐字一致**：`embolden` 转给渲染器，`bold` 不转
     // （合成加粗由 `TextRenderer` 按 embolden 落位；`bold` 只影响选取真粗体面，
     //  测试里刻意不叠加，避免断言基线随机器装的字体而变）。
     (void)role;
+    (void)options;
     (void)bold;
     renderer_.draw(canvas, utf8, origin, size, color, role, embolden);
   }

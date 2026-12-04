@@ -60,7 +60,8 @@ class BlankTextPort final : public st::ui::TextPort {
   [[nodiscard]] auto ascent(float) const -> float override { return kAscent; }
   [[nodiscard]] auto descent(float) const -> float override { return kLineHeight - kAscent; }
   void draw(st::raster::Surface& canvas, std::string_view utf8, st::math::Point origin, float,
-            st::math::Color color, st::text::FontRole, float, bool) const override {
+            st::math::Color color, st::text::FontRole, float, bool,
+            st::ui::TextDrawOptions = st::ui::TextDrawOptions{}) const override {
     ++draws;
     canvas.fill_rect(st::math::Rect{origin.x, origin.y, width_of(utf8), kAscent},
                      st::raster::Paint::solid(color));

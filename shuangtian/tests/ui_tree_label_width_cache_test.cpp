@@ -74,7 +74,8 @@ class CountingTextPort final : public st::ui::TextPort {
   }
   void draw(st::raster::Surface& canvas, std::string_view utf8, st::math::Point origin, float size,
             st::math::Color color, st::text::FontRole role = st::text::FontRole::Proportional,
-            float embolden = 0.0f, bool bold = false) const override {
+            float embolden = 0.0f, bool bold = false,
+            st::ui::TextDrawOptions = st::ui::TextDrawOptions{}) const override {
     inner.draw(canvas, utf8, origin, size, color, role, embolden, bold);
   }
   [[nodiscard]] auto ellipsize(std::string_view utf8, float size, float max_width) const

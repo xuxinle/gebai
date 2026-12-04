@@ -64,7 +64,8 @@ class InkStubPort final : public TextPort {
     return InkMetrics{size * 0.729f, 0.0f};  // 大写字母：坐在基线上
   }
   void draw(st::raster::Surface&, std::string_view, st::math::Point, float, st::math::Color,
-            st::text::FontRole, float, bool) const override {}
+            st::text::FontRole, float, bool,
+            st::ui::TextDrawOptions = st::ui::TextDrawOptions{}) const override {}
   [[nodiscard]] auto ellipsize(std::string_view utf8, float, float) const -> std::string override {
     return std::string{utf8};
   }

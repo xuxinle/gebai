@@ -1536,6 +1536,71 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
   return bitmap;
 }
 
+auto TextRenderer::warm_codepoint(char32_t codepoint, float size, float device_scale,
+                                  FontRole role, bool bold, std::uint32_t text_color, int phases_x,
+                                  int phases_y) const -> std::size_t {
+  if (stack_->empty() || size <= 0.0f || device_scale <= 0.0f) return 0;
+  // **必须与 `draw` 同一口径**：`draw` 里是 `size * device_scale`（不是 supersample）。
+  const float pixel_size = size * device_scale;
+  const int before = static_cast<int>(cache_entries());
+  const int count_x = std::clamp(phases_x, 1, kSubpixelSteps);
+  const int count_y = std::clamp(phases_y, 1, kSubpixelSteps);
+  for (int phase_y = 0; phase_y < count_y; ++phase_y) {
+    for (int phase_x = 0; phase_x < count_x; ++phase_x) {
+      (void)glyph_bitmap_of_phase(codepoint, pixel_size, phase_x, phase_y, role, 0, bold,
+                                  text_color);
+    }
+  }
+  return static_cast<std::size_t>(std::max(0, static_cast<int>(cache_entries()) - before));
+}
+
+auto TextRenderer::warm_text(std::string_view utf8, float size, float device_scale, FontRole role,
+                             bool bold, std::uint32_t text_color, int phases_x, int phases_y) const
+    -> std::size_t {
+  if (utf8.empty()) return 0;
+  // 逐**码点**（不是逐字节）：UTF-8 多字节序列按字节处理会把一个汉字拆成三次查询，
+  // 每次都是无效码点 → 预热变成空转。
+  std::size_t created = 0;
+  std::size_t index = 0;
+  while (index < utf8.size()) {
+    const auto byte = static_cast<unsigned char>(utf8[index]);
+    char32_t codepoint = 0;
+    std::size_t length = 1;
+    if (byte < 0x80U) {
+      codepoint = byte;
+    } else if ((byte & 0xE0U) == 0xC0U && index + 1 < utf8.size()) {
+      codepoint = ((byte & 0x1FU) << 6U) | (static_cast<unsigned char>(utf8[index + 1]) & 0x3FU);
+      length = 2;
+    } else if ((byte & 0xF0U) == 0xE0U && index + 2 < utf8.size()) {
+      codepoint = ((byte & 0x0FU) << 12U) |
+                  ((static_cast<unsigned char>(utf8[index + 1]) & 0x3FU) << 6U) |
+                  (static_cast<unsigned char>(utf8[index + 2]) & 0x3FU);
+      length = 3;
+    } else if ((byte & 0xF8U) == 0xF0U && index + 3 < utf8.size()) {
+      codepoint = ((byte & 0x07U) << 18U) |
+                  ((static_cast<unsigned char>(utf8[index + 1]) & 0x3FU) << 12U) |
+                  ((static_cast<unsigned char>(utf8[index + 2]) & 0x3FU) << 6U) |
+                  (static_cast<unsigned char>(utf8[index + 3]) & 0x3FU);
+      length = 4;
+    } else {
+      index += 1;   // 非法字节：跳过（预热不是校验，不值得为它中断）
+      continue;
+    }
+    index += length;
+    // 空格**也要预热**。
+    //
+    // 我第一版跳过了它，理由是"空轮廓没什么可栅格化"——但 `glyph_bitmap` 对空格
+    // 同样会建条目（空覆盖率）并缓存，绘制时会查它。于是预热漏掉 N 个空格，
+    // 绘制时就多 N 次未命中：实测 `"预热字形 table 缓存 width"`（2 个空格）
+    // 预热 240 个后绘制仍新建 **2** 个，正好对上。
+    // 这个数量小但会掩盖真实命中率——预热的目的就是"绘制零新建"。
+    if (codepoint == U'\n' || codepoint == U'\r') continue;   // 换行不出字形
+    created +=
+        warm_codepoint(codepoint, size, device_scale, role, bold, text_color, phases_x, phases_y);
+  }
+  return created;
+}
+
 auto TextRenderer::color_layers_of(char32_t codepoint, float pixel_size, FontRole role,
                                     int embolden_steps, bool bold, std::uint32_t text_color) const
     -> std::vector<ColorGlyphLayer> {

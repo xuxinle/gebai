@@ -496,6 +496,53 @@ class TextRenderer {
                                            std::uint32_t text_color = 0x000000U) const
       -> std::shared_ptr<const GlyphBitmap>;
 
+  /// **预热**一段文本用到的全部字形位图（不绘制、不碰任何 `Surface`）。
+  ///
+  /// 用途：把「首次看到才栅格化」的成本从**用户可见的绘制帧**挪到**空闲时**。
+  /// 这是设计原则「数据可以后台更新，画面只实时渲染可见的」在字体这一层的直接应用。
+  ///
+  /// 实测依据（2026-12-04，真窗口 D3D11）：
+  /// · 画廊各页**全部常驻**（`set_visible` 切换），但**首次显示某页要 262~793 ms**，
+  ///   其中 `paint` 占 95%+、`layout` 只 2 ms —— 就是首次字形栅格化；
+  ///   同一页再次显示只要 **25~52 ms**（已命中缓存）。
+  /// · `gbcode` 滚到新的一屏：136 ms 里 78 ms 是栅格化。
+  ///
+  /// 做法：逐码点铺 `phases_x × phases_y` 个相位组合。
+  ///
+  /// **纵向相位为什么要铺**（实测教训，2026-12-04）：我第一版按「纵向不铺」实现，
+  /// 结果预热 60 个位图后绘制又新建了 19 个——因为 `draw` 里的 `subpixel_y` 由
+  /// **行基线的像素位置**决定（`baseline = (origin.y + ascent) × device_scale`，
+  /// 再经 `place_glyph` 量化），这个值随行变化，不是 0。
+  ///
+  /// 所以调用方要么：
+  /// · 传 `phases_y = 4`（全铺，预热成本 ×4，但最保险）；
+  /// · 或者只传**该处排版真会遇到的**纵向相位（能从行基线的 `place_glyph` 反算）。
+  ///
+  /// 对 `PixelSnap::On` 的等宽文本，纵向基线与落点都吸附到整数像素 ⇒ `subpixel_y`
+  /// 恒为 0，此时传 `phases_y = 1` 即可（`gbcode` 走这条）。
+  ///
+  /// 返回**实际新建的位图数**（命中已有缓存的不计）——调用方据此判断本轮预热
+  /// 是否还有活、要不要继续切片（避免一口气卡住主线程）。
+  ///
+  /// 线程安全：内部走 `glyph_bitmap` 的同一条加锁路径（`cache_->mutex`），
+  /// 与绘制并发是安全的；但**不要在后台线程同时操作同一个 `TextRenderer` 的
+  /// 非缓存状态**（`set_*` 系列）。见 `offline_warm` 的用法约定。
+  /// `device_scale` 必须与**绘制路径**一致（`draw` 用 `size × device_scale` 算像素尺寸）。
+  /// 传错的后果不是崩溃，而是**预热到另一个字号档的缓存里**——绘制时全部未命中，
+  /// 表现为「预热跑完了却一点没快」。这个参数不能有默认值，正是为了让调用方
+  /// 必须显式想一次「我的绘制用的是哪个 scale」。
+  [[nodiscard]] auto warm_text(std::string_view utf8, float size, float device_scale,
+                               FontRole role = FontRole::Proportional, bool bold = false,
+                               std::uint32_t text_color = 0x000000U, int phases_x = 4,
+                               int phases_y = 4) const -> std::size_t;
+
+  /// 预热**单个码点**（`warm_text` 的细分入口，便于按预算切片的调度器）。
+  /// `phases` 为要铺的横向相位数（1~4）；返回新建的位图数。
+  [[nodiscard]] auto warm_codepoint(char32_t codepoint, float size, float device_scale,
+                                    FontRole role = FontRole::Proportional, bool bold = false,
+                                    std::uint32_t text_color = 0x000000U, int phases_x = 4,
+                                    int phases_y = 4) const -> std::size_t;
+
   /// 彩色字形的一层（`COLR` v0 的层 + `CPAL` 颜色），带**已栅格化的覆盖率位图**。
   struct ColorGlyphLayer {
     std::shared_ptr<const GlyphBitmap> bitmap{};  ///< 该层的覆盖率（每层是字体里的另一个字形）

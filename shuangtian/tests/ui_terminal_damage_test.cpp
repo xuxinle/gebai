@@ -58,7 +58,8 @@ class CellPort final : public st::ui::TextPort {
   [[nodiscard]] auto ascent(float) const -> float override { return kLine * 0.75f; }
   [[nodiscard]] auto descent(float) const -> float override { return kLine * 0.25f; }
   void draw(st::raster::Surface& canvas, std::string_view utf8, st::math::Point origin, float,
-            st::math::Color color, st::text::FontRole, float, bool) const override {
+            st::math::Color color, st::text::FontRole, float, bool,
+            st::ui::TextDrawOptions = st::ui::TextDrawOptions{}) const override {
     canvas.fill_rect(st::math::Rect{origin.x, origin.y, kCell * static_cast<float>(utf8.size()),
                                     kLine * 0.7f},
                      st::raster::Paint::solid(color));
