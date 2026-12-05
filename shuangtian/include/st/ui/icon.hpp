@@ -4,6 +4,7 @@
 /// 数据结构为 `inline constexpr` 表（`CONVENTIONS.md` §3.6 允许的数据表形态）。
 
 #include <cstdint>
+#include <optional>
 #include <memory>
 #include <string_view>
 #include <vector>
@@ -35,6 +36,21 @@ class Icon {
   /// 按 `color` 绘制到画布（描边式；`stroke_width` 默认 2px）。
   static void draw(raster::Surface& canvas, std::string_view name, math::Rect box, math::Color color,
                    float stroke_width = 2.0f);
+  /// 文件/语言图标的**身份色**（参考 VSCode 的 Seti/Material 图标主题）。
+  ///
+  /// ## 为何独立于主题调色板
+  ///
+  /// 这些颜色表达的是「这是什么语言」而非「界面处于什么语气」：
+  /// C++ 蓝、Python 青、Rust 橙在任何主题下都该是同一个可辨识的色。
+  /// 塞进 `Palette` 会让每套主题都要重配一遍（八套主题 × 二十余色 = 维护面爆炸），
+  /// 而且换主题时"Python 突然变成紫色"反而不利于识别。
+  ///
+  /// ## 未知名返回 `nullopt`
+  ///
+  /// 调用方据此回落到主题的 `text_faint`——即"没配色的图标保持原样"，
+  /// 不会因为查表失败变成黑块或透明。
+  [[nodiscard]] static auto file_icon_color(std::string_view name) -> std::optional<math::Color>;
+
   /// 填充式绘制（`filled` 图标）。
   static void draw_filled(raster::Surface& canvas, std::string_view name, math::Rect box,
                           math::Color color);

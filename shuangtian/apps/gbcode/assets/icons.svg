@@ -100,4 +100,31 @@
     <circle cx="12" cy="12" r="10"/>
     <line x1="9" x2="15" y1="15" y2="9"/>
   </symbol>
+
+  <!-- ── 文件类型图标（资源管理器文件树用；由 icon_for_file 按扩展名选取）── -->
+  <symbol id="markdown" viewBox="0 0 24 24">
+      <path d="M15 2 H6 a2 2 0 0 0 -2 2 v16 a2 2 0 0 0 2 2 h12 a2 2 0 0 0 2 -2 V7 Z"/>
+      <path d="M14 2 v4 a2 2 0 0 0 2 2 h4"/>
+      <path d="M8 13 h8 M8 17 h5"/>
+    </symbol>
+  <symbol id="image" viewBox="0 0 24 24">
+      <rect x="3" y="3" width="18" height="18" rx="2"/>
+      <circle cx="9" cy="9" r="1.6"/>
+      <path d="m21 15 -5 -5 L5 21"/>
+    </symbol>
+  <symbol id="settings" viewBox="0 0 24 24">
+      <path d="M4 6 h16 M4 12 h16 M4 18 h16"/>
+      <circle cx="9" cy="6" r="2"/>
+      <circle cx="15" cy="12" r="2"/>
+      <circle cx="8" cy="18" r="2"/>
+    </symbol>
+  <symbol id="database" viewBox="0 0 24 24">
+      <ellipse cx="12" cy="5" rx="9" ry="3"/>
+      <path d="M3 5 v14 a9 3 0 0 0 18 0 V5"/>
+      <path d="M3 12 a9 3 0 0 0 18 0"/>
+    </symbol>
+  <symbol id="file" viewBox="0 0 24 24">
+      <path d="M15 2 H6 a2 2 0 0 0 -2 2 v16 a2 2 0 0 0 2 2 h12 a2 2 0 0 0 2 -2 V7 Z"/>
+      <path d="M14 2 v4 a2 2 0 0 0 2 2 h4"/>
+    </symbol>
 </svg>

@@ -330,9 +330,19 @@ void Tree::paint_content(const RenderContext& context, raster::Surface& canvas) 
       // 下一格：行首图标（目录行在箭头之后，文件行在首格）。
       const float slot_x = row.x + indent + kTextInset + static_cast<float>(slot) * slot_advance;
       const math::Rect icon_box{slot_x, row.y + (row.height - lead) * 0.5f, lead, lead};
-      // 文件图标比目录箭头淡一档：一眼能分出“哪些是容器”，这是层级感的来源。
-      Icon::draw(canvas, node.icon, icon_box,
-                 node.is_dir ? colors.text_muted : colors.text_faint);
+      // 目录箭头比文件图标淡一档：一眼能分出“哪些是容器”，这是层级感的来源。
+      //
+      // 文件图标优先用**身份色**（语言/格式色，见 `Icon::file_icon_color`）——
+      // 这是 VSCode 那套观感的核心：C++ 蓝、Python 黄、Rust 橙一眼可辨。
+      // 查不到身份色的（如通用 `file`）才回落到淡色，保持“不抢注意力”。
+      math::Color icon_color = colors.text_faint;
+      if (node.is_dir) {
+        icon_color = colors.text_muted;
+      } else if (const auto identity = Icon::file_icon_color(node.icon);
+                 identity.has_value()) {
+        icon_color = *identity;
+      }
+      Icon::draw(canvas, node.icon, icon_box, icon_color);
       ++slot;
     }
     // 文字起点按**格数**推进（不是按“画了几格”）：目录无图标仍占两格、

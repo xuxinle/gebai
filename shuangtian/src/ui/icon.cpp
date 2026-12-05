@@ -362,7 +362,23 @@ inline constexpr auto kIcons = std::to_array<IconGlyph>({
      false},
     {"sym-boolean", "M4.5 6 L10.5 18 M10.5 6 L4.5 18 M13.5 6 L19.5 18 M19.5 6 L13.5 18", 1.7f,
      false},
+    // ── 编程语言专属图形（身份色见 `file_icon_color`）──
+    {"lang-python", "M12 3 C8.5 3 7 4.2 7 6.5 L7 9 L12 9 L12 10.5 L5.5 10.5 C3.2 10.5 2 12 2 15 C2 18 3.2 19.5 5.5 19.5 L7 19.5 L7 17 C7 14.8 8.2 13.5 10.5 13.5 L14.5 13.5 C16.6 13.5 17.5 12.4 17.5 10.5 L17.5 6.5 C17.5 4.2 15.5 3 12 3 Z", 1.7f, false},
+    {"lang-rust", "M12 6.8 A5.2 5.2 0 1 0 12 17.2 A5.2 5.2 0 1 0 12 6.8 Z M12 9.8 A2.2 2.2 0 1 0 12 14.2 A2.2 2.2 0 1 0 12 9.8 Z M12 3.2 L12 6.8 M12 17.2 L12 20.8 M4.4 8.4 L7.5 10.2 M16.5 13.8 L19.6 15.6 M4.4 15.6 L7.5 13.8 M16.5 10.2 L19.6 8.4", 1.7f, false},
+    {"lang-go", "M3 12 L9 12 M4 15 L9 15 M5 18 L9 18 M12.5 9.5 A4 4 0 0 1 20.5 9.5 L20.5 13 A4 4 0 0 1 12.5 13 Z M15 8 L14 4 M18 8 L19 4", 1.6f, false},
+    {"lang-java", "M6 13 L18 13 L16.5 21 L7.5 21 Z M9.5 13 L9.5 10 M14.5 13 L14.5 10 M8 8 C8 6 10 5 10 3 M13 8 C13 6 15 5 15 3", 1.7f, false},
+    {"lang-js", "M6 6 L18 6 L18 18 L6 18 Z M6 13.5 L18 13.5 M10 13.5 L10 16 M14 13.5 L14 14.5 L13 14.5 L13 16", 1.7f, false},
+    {"lang-csharp", "M6 6 L18 6 L18 18 L6 18 Z M8 11 L12 11 M8 14 L12 14 M16 9 L16 16 M14 12 L18 12", 1.6f, false},
+    {"lang-kotlin", "M5 4 L19 4 L12 11 L19 20 L5 20 Z", 1.7f, false},
+    {"lang-swift", "M4 6 C9 6 14 9 16 13 C17.5 16 17 19 15 19 C12 19 8 15 6 11 C5.2 9.3 4.6 7.5 4 6 Z M7 18 L16 18", 1.7f, false},
+    {"lang-shell", "M4 6 L10 12 L4 18 M12 18 L20 18", 2.0f, false},
+    {"lang-html", "M5 3 L19 3 L17.5 19 L12 21 L6.5 19 Z M8 7 L16 7 M8.5 11 L15.5 11 M9 15 L15 15", 1.6f, false},
+    {"lang-css", "M5 3 L19 3 L17.5 19 L12 21 L6.5 19 Z M8 7 L16 7 M9 7 L10 17 M15 7 L14 17", 1.6f, false},
+    // ── C / C++ 专属（字母字形几何化：C 为开口弧，C++ 为弧 + 两个加号）──
+    {"lang-c", "M17.5 6.5 C15 4 12 3 9.5 3 C5 3 2 6.5 2 12 C2 17.5 5 21 9.5 21 C12 21 15 20 17.5 17.5", 2.2f, false},
+    {"lang-cpp", "M15 7.5 C13.2 6.2 11.4 5.5 9.5 5.5 C5.5 5.5 3 8.3 3 12 C3 15.7 5.5 18.5 9.5 18.5 C11 18.5 12.4 18.2 13.8 17.5 M17 13.5 L21 13.5 M19 11.5 L19 15.5", 2.1f, false},
 });
+
 
 struct Cursor {
   std::string_view text;
@@ -758,6 +774,75 @@ void Icon::draw(raster::Surface& canvas, std::string_view name, math::Rect box, 
   // 与这里选圆角/尖角是两件事：`join` 只决定补出来的形状。
   static constexpr raster::StrokeStyle kIconStroke{raster::LineCap::Round, raster::LineJoin::Round};
   canvas.stroke_path(path, raster::Paint::solid(color), width, kIconStroke);
+}
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 文件/语言图标的身份色
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// 见 `icon.hpp` 的 `file_icon_color`：这些是**语言身份色**，不属于主题调色板。
+// 色相参考 VSCode Seti 图标主题（认知度最高的一套），明度按深色背景补偿过——
+// Seti 原色为浅色底设计，原样搬到深色主题上会发脏。
+//
+// 表里没有的名字返回 `nullopt`，调用方回落到 `text_faint`（保持原有观感）。
+namespace {
+
+struct FileIconColor {
+  std::string_view name;
+  std::uint32_t rgba;
+};
+
+// 命名口径与 gbcode 的 `icon_for_file` 返回值一致（改那边记得同步这里）。
+// `from_rgba_hex` 收 `0xRRGGBBAA`。
+constexpr FileIconColor kFileIconColors[] = {
+    // —— 代码：按语言 ——
+    {"lang-c", 0x599EFFFF},        // C —— 亮钢蓝
+    {"lang-cpp", 0x00599CFFU},     // C++ —— 深钢蓝（官方品牌色）
+    {"code", 0x519ABAFFU},         // C 家族兜底 —— 钢蓝（Seti 招牌色）
+    {"lang-python", 0xFFD43BFFU},         // Python —— 明黄
+    {"lang-rust", 0xDEA584FFU},        // Rust —— 锈橙
+    {"lang-go", 0x00ADD8FFU},      // Go —— 天青
+    {"lang-js", 0xCB9F4CFFU},      // JS/TS —— 金褐
+    {"lang-java", 0xCC3E44FFU},      // Java/Kotlin/Swift/C# —— 朱红
+    {"lang-shell", 0x89E051FFU},    // shell —— 终端绿
+    {"lang-html", 0xE37933FFU},        // HTML/CSS —— 橙
+    {"database", 0xF5C242FFU},    // SQL/DB —— 数据库黄
+
+    // —— 文档 ——
+    {"markdown", 0x519ABAFFU},    // Markdown —— 与 C 同蓝族（Seti 同款）
+    {"list", 0xA9B7C6FFU},        // 纯文本/日志 —— 中性浅灰蓝
+    {"bookmark", 0xE06C75FFU},    // PDF/Office —— 柔红
+
+    // —— 配置 ——
+    {"settings", 0x6D8086FFU},    // JSON/YAML/TOML/ini —— 石板灰
+    {"layers", 0x8BD5CAFFU},      // Docker/Make —— 青瓷
+    {"lock", 0xD4B181FFU},        // 锁文件 —— 沙金
+    {"key", 0xC678DDFFU},         // 密钥/证书 —— 紫
+
+    // —— 资源 ——
+    {"image", 0xA074C4FFU},       // 图片 —— 紫（Seti 同款）
+    {"play", 0x56B6C2FFU},        // 音视频 —— 青
+
+    // —— 产物 ——
+    {"package", 0xD19A66FFU},     // 可执行/归档 —— 褐
+
+    // —— 元信息 ——
+    {"shield", 0x98C379FFU},      // LICENSE —— 草绿
+    {"git-branch", 0xE06C75FFU},  // .gitignore 等 —— 柔红
+
+    // 通用 `file` 刻意不配色：它是"什么都不是"的兜底，
+    // 给显眼色反而让无关文件抢注意力。
+};
+
+}  // namespace
+
+auto Icon::file_icon_color(std::string_view name) -> std::optional<math::Color> {
+  for (const auto& entry : kFileIconColors) {
+    if (entry.name != name) continue;
+    return math::Color::from_rgba_hex(entry.rgba);
+  }
+  return std::nullopt;
 }
 
 }  // namespace st::ui

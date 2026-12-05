@@ -907,31 +907,108 @@ void CodeEditorPage::load_active_text() {
     return nodes;
   }
 
-  /// 文件名 → 行首图标名。
+  /// 文件名 → 行首图标名（图标几何在 `src/ui/icon.cpp` 的 `kIcons` 表）。
   ///
-  /// 映射克制：**只分到“需要一眼分出的粒度”**——代码 / 文档 / 配置 / 图片 /
-  /// 构建产物 / 其余。把每种扩展名都配一枚图标看着很丰富，实际上图标越多
-  /// 区分度越低（都变成“花的”），而且会增加维护面。
+  /// ## 粒度口径
+  ///
+  /// 分到「一眼需要分出」为止，不追求每种扩展名一枚：图标越多区分度越低
+  /// （全变成"花的"），维护面也越大。但旧版**过于粗**——所有代码文件共用一个
+  /// 图标，混合语言仓库里 `.py`/`.rs`/`.cpp` 长得一模一样，等于没区分。
+  ///
+  /// 所以按两条线分：① **语言**（代码文件的主体，看图标就知道项目由什么构成）；
+  /// ② **用途**（文档 / 配置 / 资源 / 产物 / 密钥）。
+  ///
+  /// ⚠ 右侧每个名字都必须在 `kIcons` 里存在，否则回落成通用 `file` 且
+  /// **没有任何报错**。新增映射前先核对那张表（`scripts` 里没有运行期校验，
+  /// 拼错只能靠肉眼在文件树里发现）。
   [[nodiscard]] auto CodeEditorPage::icon_for_file(const std::string& name) -> std::string {
     const auto dot = name.rfind('.');
     std::string ext = dot == std::string::npos ? std::string{} : name.substr(dot + 1);
-    std::ranges::transform(ext, ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (ext == "md" || ext == "markdown") return "markdown";
-    if (ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "gif" || ext == "webp" ||
-        ext == "svg" || ext == "ico")
-      return "image";
-    if (ext == "c" || ext == "cc" || ext == "cpp" || ext == "cxx" || ext == "h" || ext == "hpp" ||
-        ext == "rs" || ext == "go" || ext == "py" || ext == "js" || ext == "ts" || ext == "tsx" ||
-        ext == "java" || ext == "sh")
-      return "code";
-    if (ext == "json" || ext == "toml" || ext == "yaml" || ext == "yml" || ext == "ini" ||
-        ext == "pkg" || ext == "cfg")
+    std::ranges::transform(ext, ext.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+    // 小写化全名：`Makefile` / `LICENSE` / `.gitignore` 这类没有扩展名或靠全名判的。
+    std::string lower = name;
+    std::ranges::transform(lower, lower.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+    // —— 全名优先（无扩展名 / 点开头 / 特例）——
+    if (lower == "makefile" || lower == "gnumakefile" || lower == "cmakelists.txt") return "settings";
+    if (lower == "dockerfile" || lower == "containerfile" || lower == "docker-compose.yml")
+      return "layers";
+    if (lower == "license" || lower == "licence" || lower == "copying" ||
+        lower.rfind("license.", 0) == 0)
+      return "shield";
+    if (lower == ".gitignore" || lower == ".gitattributes" || lower == ".gitmodules")
+      return "git-branch";
+    if (lower.rfind(".env", 0) == 0 || lower == ".npmrc" || lower == ".editorconfig")
       return "settings";
-    if (ext == "exe" || ext == "dll" || ext == "so" || ext == "o" || ext == "a") return "package";
-    if (ext == "db" || ext == "sqlite") return "database";
-    if (ext == "ttf" || ext == "otf") return "file";
+
+    // —— 文档 ——
+    if (ext == "md" || ext == "markdown" || ext == "mdx" || ext == "mkd") return "markdown";
+    if (ext == "txt" || ext == "log" || ext == "rst" || ext == "adoc") return "list";
+    if (ext == "pdf" || ext == "doc" || ext == "docx" || ext == "odt" || ext == "rtf" ||
+        ext == "epub" || ext == "ppt" || ext == "pptx" || ext == "xls" || ext == "xlsx")
+      return "bookmark";
+
+    // —— 代码：按语言 ——
+    // C++：字母 C + 两个加号（VSCode 同款思路：能认出是 C++ 而不只是"某种代码"）
+    if (ext == "cpp" || ext == "cc" || ext == "cxx" || ext == "c++" || ext == "hpp" ||
+        ext == "hh" || ext == "hxx" || ext == "h++" || ext == "inl" || ext == "ipp")
+      return "lang-cpp";
+    // C：开口弧（`.h` 归 C——纯 C 头在实践中更常见，C++ 头多用 `.hpp` 族）
+    if (ext == "c" || ext == "h") return "lang-c";
+    // 其余 C 家族（Objective-C / CUDA）：量与辨识需求都不高，共用通用代码图标
+    if (ext == "m" || ext == "mm" || ext == "cu" || ext == "cuh") return "code";
+    if (ext == "py" || ext == "pyi" || ext == "pyw") return "lang-python";
+    if (ext == "rs") return "lang-rust";
+    if (ext == "go") return "lang-go";
+    if (ext == "js" || ext == "mjs" || ext == "cjs" || ext == "jsx" || ext == "ts" ||
+        ext == "tsx" || ext == "mts" || ext == "cts")
+      return "lang-js";
+    if (ext == "java" || ext == "scala" || ext == "groovy") return "lang-java";
+    if (ext == "cs" || ext == "csx") return "lang-csharp";
+    if (ext == "kt" || ext == "kts") return "lang-kotlin";
+    if (ext == "swift") return "lang-swift";
+    if (ext == "sh" || ext == "bash" || ext == "zsh" || ext == "fish" || ext == "ps1" ||
+        ext == "bat" || ext == "cmd")
+      return "lang-shell";
+    if (ext == "html" || ext == "htm" || ext == "vue" || ext == "svelte") return "lang-html";
+    if (ext == "css" || ext == "scss" || ext == "sass" || ext == "less") return "lang-css";
+    if (ext == "sql" || ext == "db" || ext == "sqlite" || ext == "sqlite3") return "database";
+
+    // —— 配置 ——
+    if (ext == "json" || ext == "jsonc" || ext == "toml" || ext == "yaml" || ext == "yml" ||
+        ext == "ini" || ext == "cfg" || ext == "conf" || ext == "pkg" || ext == "properties" ||
+        ext == "xml" || ext == "plist")
+      return "settings";
+    if (ext == "lock" || lower == "cargo.lock" || lower == "package-lock.json" ||
+        lower == "pnpm-lock.yaml" || lower == "yarn.lock")
+      return "lock";
+    if (ext == "pem" || ext == "key" || ext == "crt" || ext == "cer" || ext == "p12" ||
+        ext == "pfx")
+      return "key";
+
+    // —— 资源 ——
+    if (ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "gif" || ext == "webp" ||
+        ext == "bmp" || ext == "svg" || ext == "ico" || ext == "tga" || ext == "avif")
+      return "image";
+    if (ext == "ttf" || ext == "otf" || ext == "woff" || ext == "woff2" || ext == "eot")
+      return "lang-js";
+    if (ext == "mp3" || ext == "wav" || ext == "flac" || ext == "ogg" || ext == "m4a" ||
+        ext == "mp4" || ext == "mkv" || ext == "avi" || ext == "mov" || ext == "webm")
+      return "play";
+
+    // —— 产物与归档 ——
+    if (ext == "exe" || ext == "dll" || ext == "so" || ext == "dylib" || ext == "o" ||
+        ext == "obj" || ext == "a" || ext == "lib" || ext == "pdb" || ext == "zip" ||
+        ext == "tar" || ext == "gz" || ext == "xz" || ext == "zst" || ext == "7z" ||
+        ext == "rar")
+      return "package";
+
     return "file";
   }
+
 
   void CodeEditorPage::on_tree_toggle(const std::string& key, bool expanded) {
     if (workspace_.empty() || key.rfind("dir:", 0) != 0) return;
