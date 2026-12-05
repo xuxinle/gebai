@@ -524,3 +524,99 @@ ST_TEST(ui_icon_ink_size_matches_what_is_drawn) {
             static_cast<double>(worst));
   ST_CHECK(checked >= 8U);
 }
+
+/// **内置图标表里的每一个图标都必须能被完整解析**。
+///
+/// 这是"解析器能力"对"图标表数据"的反向护栏：若某条指令不被支持，
+/// 该图标会缺一块（或整块消失）而不报错。这条测试让缺指令立刻变红——
+/// 无论未来新增哪种指令写法的图标。
+ST_TEST(ui_icon_every_builtin_glyph_parses_completely) {
+  const auto names = Icon::names();
+  ST_CHECK(names.size() >= 70U);
+
+  // 用 `svg::parse_path` 直接解析每个图标的数据：失败即说明该图标用了
+  // 解析器还不认识的指令（`Icon::path` 此时会静默返回残缺路径）。
+  std::size_t checked = 0;
+  for (const auto& name : names) {
+    const Path path = Icon::path(name, Rect{0.0f, 0.0f, 24.0f, 24.0f}, 2.0f);
+    // 每个内置图标都必须画得出东西（空路径 = 数据无效或解析失败）
+    ST_CHECK(!path.is_empty());
+    ++checked;
+  }
+  // 至少覆盖到本次新增的圆弧字形
+  ST_CHECK(checked >= 70U);
+  ST_CHECK(Icon::has("lang-c"));
+  ST_CHECK(Icon::has("lang-cpp"));
+}
+
+/// C 与 C++ 的地标必须真的不同：两者都是"带缺口的环"，但 C++ 多两个加号。
+///
+/// 若有人把它们指到同一图标名，功能上不会报错，只是画面上分不出来——
+/// 而这正是用户最初报的问题（C++ 没有专属图标）。
+ST_TEST(ui_icon_c_and_cpp_are_distinct) {
+  const Path c_path = Icon::path("lang-c", Rect{0.0f, 0.0f, 24.0f, 24.0f}, 2.0f);
+  const Path cpp_path = Icon::path("lang-cpp", Rect{0.0f, 0.0f, 24.0f, 24.0f}, 2.0f);
+  ST_CHECK(!c_path.is_empty());
+  ST_CHECK(!cpp_path.is_empty());
+  // C++ 是两个加号（各 2 条子路径）+ C 主体 = 至少 5 条子路径；
+  // C 只有一条（一个环形轮廓）。
+  const auto c_lines = c_path.flatten(0.2f);
+  const auto cpp_lines = cpp_path.flatten(0.2f);
+  ST_CHECK(cpp_lines.size() > c_lines.size());
+  ST_CHECK(c_lines.size() >= 1U);
+  ST_CHECK(cpp_lines.size() >= 5U);
+}
+
+/// **`Icon::path` 必须把图标数据里的圆弧与曲线完整还原**。
+///
+/// ## 为何要这条测试（实测代价）
+///
+/// `Icon::path` 曾自己维护一份手写解析循环，**只认 `M/L/C/Z`**，其余指令落进
+/// `default: break` **静默跳过**。给图标表加 C/C++ 的圆弧字形（`A` 命令）时，
+/// C 的轮廓完全缺失、画面上只剩两个加号——而且**没有任何报错**，
+/// 看上去像"路径数据写错了"。
+///
+/// 修法：让 `Icon::path` / `Icon::view_bounds` 复用 `svg::parse_path`
+/// （该模块支持 M/L/H/V/C/S/Q/T/A/Z + 相对坐标 + 隐式重复）。
+///
+/// ## 为何判据必须落在 `Icon::path` 上，而不是 `svg::parse_path`
+///
+/// 第一版测试直接调 `svg::parse_path`——**回退修复后依然全绿**
+/// （实测：把 `CubicTo`/`QuadTo` 从 `Icon::path` 的循环里删掉，测试照样通过）。
+/// 原因很简单：坏掉的从来不是 `svg::parse_path`，而是**`Icon::path` 有没有用它**。
+/// 测一个没坏的函数，等于什么都没测。
+///
+/// ## 判据
+///
+/// `lang-c` 的数据是一个 `A` 圆弧围成的环（开口朝右）。若 `A` 被丢弃，
+/// 路径只剩 `M...L...Z` 那几个折点 → 折线点数会**骤减**且形状塌成多边形。
+/// 所以断言"折线点数足够多"，它同时钉住"圆弧被还原成曲线"这件事。
+ST_TEST(ui_icon_path_restores_arcs_from_glyph_data) {
+  // `lang-c` 用 A 命令画环。圆弧会被细分成多段，点数必然远多于折点。
+  const auto polylines = flatten("lang-c");
+  ST_CHECK(!polylines.empty());
+
+  // 圆弧细分数取决于 flatten 容差（0.25）。实测：修复后 **43 个点**，
+  // 退化（丢弃 A）后 **3 个点**——门槛取 20 两边都分得开。
+  const std::size_t point_count = polylines[0].points.size();
+  ST_CHECK(point_count >= 20U);
+
+  // 环形是**一条**闭合轮廓（外弧 → 连接 → 内弧 → Z），不是两条：
+  // 描边式图标靠 `fill-rule` 挖孔，而不是靠两条独立子路径。
+  ST_CHECK(polylines[0].closed);
+
+  st::log::out("[icon-arc] lang-c 折线 {} 条 · 首条 {} 个点\n", polylines.size(), point_count);
+}
+
+/// **C++ 图标必须真的有两个加号**（用户报"C++ 没特色图标"的那件事）。
+///
+/// 判据用**子路径条数**：C 主体 1 条 + 每个加号 2 条（横竖各一）= 5 条。
+/// 若加号丢失（`A` 之外的指令出问题），条数会掉到 3；若整个图标塌了，只剩 1。
+ST_TEST(ui_icon_cpp_glyph_has_c_body_and_two_plus_signs) {
+  const auto polylines = flatten("lang-cpp");
+  ST_CHECK(polylines.size() >= 5U);
+
+  // C 与 C++ 必须都画得出东西，且 C++ 更复杂（多了两个加号）
+  const auto c_lines = flatten("lang-c");
+  ST_CHECK(polylines.size() > c_lines.size());
+}

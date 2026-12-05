@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <optional>
+
+#include "st/ui/svg.hpp"
 
 namespace st::ui {
 namespace {
@@ -375,102 +378,10 @@ inline constexpr auto kIcons = std::to_array<IconGlyph>({
     {"lang-html", "M5 3 L19 3 L17.5 19 L12 21 L6.5 19 Z M8 7 L16 7 M8.5 11 L15.5 11 M9 15 L15 15", 1.6f, false},
     {"lang-css", "M5 3 L19 3 L17.5 19 L12 21 L6.5 19 Z M8 7 L16 7 M9 7 L10 17 M15 7 L14 17", 1.6f, false},
     // ── C / C++ 专属（字母字形几何化：C 为开口弧，C++ 为弧 + 两个加号）──
-    {"lang-c", "M17.5 6.5 C15 4 12 3 9.5 3 C5 3 2 6.5 2 12 C2 17.5 5 21 9.5 21 C12 21 15 20 17.5 17.5", 2.2f, false},
-    {"lang-cpp", "M15 7.5 C13.2 6.2 11.4 5.5 9.5 5.5 C5.5 5.5 3 8.3 3 12 C3 15.7 5.5 18.5 9.5 18.5 C11 18.5 12.4 18.2 13.8 17.5 M17 13.5 L21 13.5 M19 11.5 L19 15.5", 2.1f, false},
+    {"lang-c", "M18.69 5.98 A9 9 0 1 0 18.69 18.02 L15.42 15.08 A4.6 4.6 0 1 1 15.42 8.92 Z", 1.0f, true},
+    {"lang-cpp", "M15.70 7.05 A7.4 7.4 0 1 0 15.70 16.95 L12.95 14.57 A3.9 3.9 0 1 1 12.95 9.43 Z M14.0 11.35 L17.5 11.35 L17.5 12.65 L14.0 12.65 Z M15.25 10.10 L16.25 10.10 L16.25 13.90 L15.25 13.90 Z M18.3 11.35 L21.8 11.35 L21.8 12.65 L18.3 12.65 Z M19.55 10.10 L20.55 10.10 L20.55 13.90 L19.55 13.90 Z", 1.0f, true},
 });
 
-
-struct Cursor {
-  std::string_view text;
-  std::size_t index{0};
-};
-
-void skip_spaces(Cursor& cursor) {
-  while (cursor.index < cursor.text.size() && cursor.text[cursor.index] == ' ') ++cursor.index;
-}
-
-[[nodiscard]] auto next_number(Cursor& cursor) -> float {
-  skip_spaces(cursor);
-  std::size_t end = cursor.index;
-  while (end < cursor.text.size() && cursor.text[end] != ' ') ++end;
-  const std::string_view token = cursor.text.substr(cursor.index, end - cursor.index);
-  cursor.index = end;
-  float value = 0.0f;
-  bool negative = false;
-  std::size_t position = 0;
-  if (!token.empty() && (token[0] == '-' || token[0] == '+')) {
-    negative = token[0] == '-';
-    position = 1;
-  }
-  bool fraction = false;
-  float divisor = 1.0f;
-  for (; position < token.size(); ++position) {
-    const char raw = token[position];
-    if (raw == '.') {
-      fraction = true;
-      continue;
-    }
-    if (raw < '0' || raw > '9') break;
-    const float digit = static_cast<float>(raw - '0');
-    if (fraction) {
-      divisor *= 10.0f;
-      value += digit / divisor;
-    } else {
-      value = value * 10.0f + digit;
-    }
-  }
-  return negative ? -value : value;
-}
-
-/// 解析 `M/L/C/Z` 指令序列（绝对坐标）；返回视图框内的点集合供包围盒计算。
-[[nodiscard]] auto parse_path(std::string_view data, std::vector<math::Point>& out_points) -> bool {
-  Cursor cursor{data, 0};
-  bool has_current = false;
-  math::Point current{};
-  bool closed = false;
-  while (cursor.index < data.size()) {
-    skip_spaces(cursor);
-    if (cursor.index >= data.size()) break;
-    const char command = data[cursor.index];
-    ++cursor.index;
-    switch (command) {
-      case 'M':
-      case 'L': {
-        const float x = next_number(cursor);
-        const float y = next_number(cursor);
-        current = math::Point{x, y};
-        out_points.push_back(current);
-        has_current = true;
-        closed = false;
-        break;
-      }
-      case 'C': {
-        const float x1 = next_number(cursor);
-        const float y1 = next_number(cursor);
-        const float x2 = next_number(cursor);
-        const float y2 = next_number(cursor);
-        const float x = next_number(cursor);
-        const float y = next_number(cursor);
-        out_points.push_back(math::Point{x1, y1});
-        out_points.push_back(math::Point{x2, y2});
-        out_points.push_back(math::Point{x, y});
-        current = math::Point{x, y};
-        has_current = true;
-        closed = false;
-        break;
-      }
-      case 'Z': {
-        closed = true;
-        break;
-      }
-      default:
-        return false;
-    }
-  }
-  (void)has_current;
-  (void)closed;
-  return !out_points.empty();
-}
 
 }  // namespace
 
@@ -491,8 +402,19 @@ auto Icon::find(std::string_view name) noexcept -> const IconGlyph* {
 auto Icon::view_bounds(std::string_view name) -> math::Rect {
   const IconGlyph* glyph = find(name);
   if (glyph == nullptr) return math::Rect{0.0f, 0.0f, 24.0f, 24.0f};
-  std::vector<math::Point> points;
-  if (!parse_path(glyph->data, points)) return math::Rect{0.0f, 0.0f, 24.0f, 24.0f};
+  // **与 `Icon::path` 走同一个解析器**（`svg::parse_path`）。
+  //
+  // 两处各用一份解析的话，“画多大”（绘制）与“占多宽”（排版）会静默脱钩：
+  // 本函数给出错误的墨迹范围 → `optical_fit` 算错缩放 → 图标被画到 box 外。
+  // 早先这里用的是只认 `M/L/C/Z` 的手写循环，带 `A` 的图标一旦出现，
+  // 包围盒会直接回退成“整个 24 视框”，于是圆弧字形被当成满尺寸对齐。
+  const auto parsed = svg::parse_path(glyph->data);
+  if (!parsed.has_value()) return math::Rect{0.0f, 0.0f, 24.0f, 24.0f};
+  // `raw_points()` 按命令流展开：MoveTo→1 点、LineTo→1 点、QuadTo→2 点、
+  // CubicTo→3 点（含控制点，包围盒偏大无妨——它是凸包，包含真实墨迹）。
+  // 圆弧已由解析器转成贝塞尔，因此也覆盖在内。
+  const auto points = parsed->raw_points();
+  if (points.empty()) return math::Rect{0.0f, 0.0f, 24.0f, 24.0f};
   float min_x = points.front().x;
   float min_y = points.front().y;
   float max_x = min_x;
@@ -594,64 +516,37 @@ auto Icon::path(std::string_view name, math::Rect box, float stroke_width) -> ma
     return math::Point{box_cx + (x * scale - ink_cx) * fit, box_cy + (y * scale - ink_cy) * fit};
   };
 
-  Cursor cursor{glyph->data, 0};
-  bool has_subpath = false;
-  math::Point subpath_start{};
-
-  // ⚠️ **每个 `next_number` 必须单独成句**——不要写成
-  // `map(next_number(cursor), next_number(cursor))`。C++ **没有规定函数实参的求值顺序**，
-  // 而 MSVC 是从右往左求值：那样写会把两个数颠倒着取，于是 x/y 被交换。
+  // —— 解析 ——
   //
-  // 这个缺陷的后果很隐蔽：所有图标都画得出来，只是“转了个方向”——
-  // `check` 交换后仍像对钩、`search` 仍像放大镜，只有把**图形与名字并排看**
-  // （图标全集）才发现 `chevron-down` 指向右、`home` 变成 `<E`；
-  // 而且 GCC/Clang 通常从左往右求值，**Linux 上完全正常**（只在 Windows 上现形）。
-  const auto read_point = [&cursor, &map]() -> math::Point {
-    const float x = next_number(cursor);
-    const float y = next_number(cursor);
-    return map(x, y);
-  };
+  // **复用 `svg::parse_path`**（单一事实源）：它支持全指令
+  // M/L/H/V/C/S/Q/T/A/Z + 大小写（相对坐标）+ 隐式重复 + 科学计数法，
+  // 而本文件早先那段手写循环只认 `M/L/C/Z`——其余指令落进 `default: break`
+  // **静默跳过**，于是任何带 `A`（圆弧）或相对坐标的图标都画成残废。
+  //
+  // 实测代价：给图标表加 C/C++ 的圆弧字形时，`A` 被跳过，C 的轮廓完全缺失，
+  // 画面上只剩两个加号——而且**没有任何报错**，看上去像“路径写错了”。
+  const auto parsed = svg::parse_path(glyph->data);
+  if (!parsed.has_value()) return path;
 
-  while (cursor.index < glyph->data.size()) {
-    skip_spaces(cursor);
-    if (cursor.index >= glyph->data.size()) break;
-    const char command = glyph->data[cursor.index];
-    ++cursor.index;
-    switch (command) {
-      case 'M': {
-        const math::Point point = read_point();
-        path.move_to(point);
-        subpath_start = point;
-        has_subpath = true;
+  // 把 viewBox 空间的路径点按光学归一化的 `map` 变换到目标 box：
+  // 逐命令重建（`Path` 只接受构造式写入，没有原地改点的公开入口）。
+  for (const auto& command : parsed->commands()) {
+    const math::Point p1 = map(command.p1.x, command.p1.y);
+    switch (command.kind) {
+      case math::PathCommand::Kind::MoveTo:
+        path.move_to(p1);
         break;
-      }
-      case 'L': {
-        const math::Point point = read_point();
-        if (!has_subpath) {
-          path.move_to(point);
-          has_subpath = true;
-        } else {
-          path.line_to(point);
-        }
+      case math::PathCommand::Kind::LineTo:
+        path.line_to(p1);
         break;
-      }
-      case 'C': {
-        const math::Point control1 = read_point();
-        const math::Point control2 = read_point();
-        const math::Point end = read_point();
-        if (!has_subpath) {
-          path.move_to(control1);
-          has_subpath = true;
-        }
-        path.cubic_to(control1, control2, end);
+      case math::PathCommand::Kind::QuadTo:
+        path.quad_to(p1, map(command.p3.x, command.p3.y));
         break;
-      }
-      case 'Z': {
-        if (has_subpath) path.close();
-        (void)subpath_start;
+      case math::PathCommand::Kind::CubicTo:
+        path.cubic_to(p1, map(command.p2.x, command.p2.y), map(command.p3.x, command.p3.y));
         break;
-      }
-      default:
+      case math::PathCommand::Kind::Close:
+        path.close();
         break;
     }
   }
@@ -797,8 +692,8 @@ struct FileIconColor {
 // `from_rgba_hex` 收 `0xRRGGBBAA`。
 constexpr FileIconColor kFileIconColors[] = {
     // —— 代码：按语言 ——
-    {"lang-c", 0x599EFFFF},        // C —— 亮钢蓝
-    {"lang-cpp", 0x00599CFFU},     // C++ —— 深钢蓝（官方品牌色）
+    {"lang-c", 0x5C6BC0FFU},       // C —— 靛蓝（与 C++ 的紫区分）
+    {"lang-cpp", 0x9068B0FFU},     // C++ —— 紫（对齐 VSCode Material 图标主题）
     {"code", 0x519ABAFFU},         // C 家族兜底 —— 钢蓝（Seti 招牌色）
     {"lang-python", 0xFFD43BFFU},         // Python —— 明黄
     {"lang-rust", 0xDEA584FFU},        // Rust —— 锈橙
