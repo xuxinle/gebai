@@ -50,14 +50,36 @@ constexpr LanguageEntry kLanguages[] = {
 
 /// 把 tree-sitter 的 `Kind` 映射到编辑器的 `TokenKind`。
 ///
-/// 只映射**本模块负责的那几类**；其余返回 `Plain` 表示"不表态"
-/// （调用方会保留词法器给它的结论）。
+/// ## 为何要映射这么多
+///
+/// `semantic_spans` 输出的是**全语义类别**。只映射字符串/注释/数字的话，
+/// 函数名、类型名、命名空间名就会被丢掉，于是一堆位置退回词法器的猜测——
+/// 而词法器恰好在这些点上只能靠字符形态猜：
+///
+/// | 位置 | 词法器看到 | 实际语义 |
+/// |---|---|---|
+/// | `namespace st::app` 的 `app` | 一个标识符 | 命名空间名 |
+/// | `-> Status` 的 `Status` | 一个标识符 | 返回类型 |
+/// | `<string>` | 一个 `<` 号 | 头文件名 |
+///
+/// 所以**每一类有能力表达的都要输出**。`Identifier`/`Other` 不输出：
+/// 前者默认就是前景色（输出了也看不出差别），后者拿不到类型名。
 auto to_token_kind(st::treesitter::Kind kind) -> st::text::TokenKind {
   switch (kind) {
     case st::treesitter::Kind::Comment: return st::text::TokenKind::Comment;
     case st::treesitter::Kind::String: return st::text::TokenKind::String;
     case st::treesitter::Kind::Char: return st::text::TokenKind::String;
     case st::treesitter::Kind::Number: return st::text::TokenKind::Number;
+    case st::treesitter::Kind::Keyword: return st::text::TokenKind::Keyword;
+    case st::treesitter::Kind::Type: return st::text::TokenKind::Type;
+    case st::treesitter::Kind::Function: return st::text::TokenKind::Function;
+    case st::treesitter::Kind::Call: return st::text::TokenKind::Function;
+    case st::treesitter::Kind::Class: return st::text::TokenKind::Type;
+    case st::treesitter::Kind::Namespace: return st::text::TokenKind::Type;
+    case st::treesitter::Kind::Preprocessor: return st::text::TokenKind::Preprocessor;
+    case st::treesitter::Kind::Operator: return st::text::TokenKind::Operator;
+    case st::treesitter::Kind::Punctuation: return st::text::TokenKind::Punctuation;
+    case st::treesitter::Kind::Constant: return st::text::TokenKind::Builtin;
     default: return st::text::TokenKind::Plain;
   }
 }
@@ -82,43 +104,6 @@ auto syntax_language_for(std::string_view editor_language) -> std::string_view {
   (void)editor_language;
 #endif
   return {};
-}
-
-auto syntax_spans(std::string_view editor_language, std::string_view text)
-    -> std::vector<st::text::Token> {
-  std::vector<st::text::Token> tokens;
-#if GBCODE_HAS_TREESITTER
-  if (!st::treesitter::available()) return tokens;
-  if (text.empty()) return tokens;
-
-  // 找语言包入口。找不到就是"本编辑器语言没有语法包"——返回空，调用方退词法器。
-  const void* (*entry)() = nullptr;
-  std::string_view tree_sitter_name;
-  for (const auto& item : kLanguages) {
-    if (item.editor_name == editor_language) {
-      entry = item.entry;
-      tree_sitter_name = item.tree_sitter_name;
-      break;
-    }
-  }
-  if (entry == nullptr) return tokens;
-
-  const auto language = st::treesitter::Language::from_handle(
-      const_cast<void*>(entry()), tree_sitter_name);
-  if (!language.valid()) return tokens;
-
-  const auto spans = st::treesitter::lexical_spans(language, text);
-  tokens.reserve(spans.size());
-  for (const auto& span : spans) {
-    const auto kind = to_token_kind(span.kind);
-    if (kind == st::text::TokenKind::Plain) continue;   // 不表态的类别不输出
-    tokens.push_back(st::text::Token{kind, span.begin, span.end});
-  }
-#else
-  (void)editor_language;
-  (void)text;
-#endif
-  return tokens;
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -219,7 +204,9 @@ auto SyntaxRefresher::poll() -> std::optional<std::vector<st::text::Token>> {
 
   dirty_ = false;
 
-  if (language_.empty()) return std::vector<st::text::Token>{};
+  if (language_.empty()) {
+    return std::vector<st::text::Token>{};
+  }
 
 #if GBCODE_HAS_TREESITTER
   const auto language = language_entry_for(language_);
@@ -232,7 +219,9 @@ auto SyntaxRefresher::poll() -> std::optional<std::vector<st::text::Token>> {
 
   const auto handle = st::treesitter::Language::from_handle(
       const_cast<void*>(language->entry()), std::string{language->tree_sitter_name});
-  if (!handle.valid()) return std::vector<st::text::Token>{};
+  if (!handle.valid()) {
+    return std::vector<st::text::Token>{};
+  }
 
   // ## 首次 vs 后续
   //
@@ -291,7 +280,20 @@ auto SyntaxRefresher::poll() -> std::optional<std::vector<st::text::Token>> {
     return std::vector<st::text::Token>{};
   }
 
-  auto spans = st::treesitter::lexical_spans(next);
+  // ## 用语义着色，但**不接管关键字**
+  //
+  // `semantic_spans` 给的是全语义类别。直接全部交给编辑器有一个真实问题：
+  //
+  // tree-sitter 只暴露**命名节点**，`namespace`/`struct`/`auto`/`if` 这些
+  // **匿名节点不在 `named_children()` 里**——它们**永远**不会出现在结果中。
+  // 而编辑器的“外部高亮覆盖”是**按区间**的，不覆盖就等于词法器继续说。
+  // 两者正好互补：关键字交给词法器，其余语义点交给解析器。
+  //
+  // 唯一的例外是 `Preprocessor`：词法器把它**整行**染成一个颜色
+  //（`line_of(TokenKind::Preprocessor, true)`），于是 `#include <string>` 里的
+  // `<string>` 拿不到自己的颜色。而解析器只把它染到 `#include` 这 8 个字节，
+  // 行内其余部分交给内层节点——这是 VSCode 的样子。
+  auto spans = st::treesitter::semantic_spans(next);
   state_->tree = std::move(next);
   state_->language = std::string{language_};
   parsed_text_ = text_;

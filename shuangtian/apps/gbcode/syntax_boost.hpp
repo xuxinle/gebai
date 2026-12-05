@@ -77,18 +77,6 @@ struct DerivedEdit {
 /// 没有对应语言包时返回空串。
 [[nodiscard]] auto syntax_language_for(std::string_view editor_language) -> std::string_view;
 
-/// 取结构高亮片段，**直接是编辑器要的 `Token` 口径**（字节半开区间）。
-///
-/// 只返回有信心的那几类（注释/字符串/数字/字符）；关键字与标识符仍交给词法器——
-/// 那部分词法器做得又快又对，走语法解析是浪费。
-///
-/// 返回空 vector = "本模块没有可用意见"，调用方应完整退回词法器。
-///
-/// ⚠ 这是**同步全量解析**（代价见文件头表格）。不要在键入路径上直接调，
-/// 走 `SyntaxRefresher`。
-[[nodiscard]] auto syntax_spans(std::string_view editor_language, std::string_view text)
-    -> std::vector<st::text::Token>;
-
 /// 结构刷新的节流器：把连续的编辑合并成**停手后的一次**解析。
 ///
 /// ## 为什么需要它（实测依据见文件头）

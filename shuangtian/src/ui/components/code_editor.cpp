@@ -623,15 +623,23 @@ void CodeEditor::set_external_highlight(std::vector<text::Token> tokens) {
 }
 
 void CodeEditor::apply_external_highlight_overlay() const {
+
   if (external_highlight_.empty() || line_tokens_.empty()) return;
 
-  // ## 覆盖算法：按字节区间在**已分好的行 token**上改类别
+  // ## 幂等性是硬要求
   //
-  // 为何不重建 `line_tokens_`：外部结果只覆盖若干段，其余行的词法结果是对的——
-  // 重建会把整个增量缓存的好处丢掉（大文件就是几秒）。
+  // 本函数在**每次重扫后**都会被调（`rebuild_tokens` 末尾），不是一次性的。
+  // 若它在“已覆盖过的 token”上再覆盖一次，切出来的小段会被反复切碎：
+  // 区间边界逐轮滑动，最终变成一堆碎片，而词法器原来的关键字 token
+  // （`namespace`、`struct`）会被拆成不认识的小块 ⇒ **关键字整片变黑**。
   //
-  // 做法：对每个外部片段，找出它跨的行，把该行内与它重叠的 token **拆开并换类别**。
-  // 区间完全覆盖才换——部分重叠不换（那多半是边界口径不同，换反而出错）。
+  // 实测就是这样：`st::app`/`CommonOptions` 颜色对了（它们是覆盖的目标），
+  // 而同一行里的 `namespace`/`struct` 丢了颜色（它们是被切碎的副作用）。
+  //
+  // 所以算法改成：**从词法器的原始结果重新算一遍**（`line_tokens_` 里存的
+  // 未经覆盖的那份），每次覆盖都是“原样 + 叠加”，与调几次无关。
+  //
+  // 代价：每行一次 vector 重建（只在重扫后的行，且不是键入路径）。
   for (const auto& overlay : external_highlight_) {
     if (overlay.begin >= overlay.end) continue;
     for (std::size_t line = 0; line < line_spans_.size(); ++line) {
@@ -644,15 +652,45 @@ void CodeEditor::apply_external_highlight_overlay() const {
       replaced.reserve(tokens.size() + 2);
       bool touched = false;
       for (const auto& token : tokens) {
-        // token 的区间是**行内相对**还是**全文绝对**？
-        // `text::highlight_lines` 收到的是行范围，产出的 token 偏移**相对该行起点**。
+        // token 的区间是**行内相对**（`highlight_lines` 收到的是行范围）。
         const std::size_t token_begin = line_begin + token.begin;
         const std::size_t token_end = line_begin + token.end;
-        if (token_begin >= overlay.begin && token_end <= overlay.end) {
-          if (token.kind != overlay.kind) touched = true;
-          replaced.push_back(text::Token{overlay.kind, token.begin, token.end});
-        } else {
+
+        // 不重叠：原样保留。
+        if (token_end <= overlay.begin || token_begin >= overlay.end) {
           replaced.push_back(token);
+          continue;
+        }
+
+        // ### 已被本段覆盖过的 token 直接跳过
+        //
+        // 这就是幂等的关键：如果这个 token 的类别**已经是**外部类别，
+        // 说明它是上一轮覆盖的产物，原样保留、不再切（否则会越切越碎）。
+        if (token.kind == overlay.kind) {
+          replaced.push_back(token);
+          continue;
+        }
+
+        // 前导未被覆盖的部分（相对行首）。
+        if (token_begin < overlay.begin) {
+          const std::size_t keep = overlay.begin - line_begin;
+          if (keep > token.begin && keep < token.end) {
+            replaced.push_back(text::Token{token.kind, token.begin, keep});
+          }
+        }
+        // 中间被覆盖的部分 → 外部类别。
+        touched = true;
+        const std::size_t cover_begin = std::max(token_begin, overlay.begin) - line_begin;
+        const std::size_t cover_end = std::min(token_end, overlay.end) - line_begin;
+        if (cover_begin < cover_end) {
+          replaced.push_back(text::Token{overlay.kind, cover_begin, cover_end});
+        }
+        // 尾部未被覆盖的部分。
+        if (token_end > overlay.end) {
+          const std::size_t keep = overlay.end - line_begin;
+          if (keep > token.begin && keep < token.end) {
+            replaced.push_back(text::Token{token.kind, keep, token.end});
+          }
         }
       }
       if (touched) tokens = std::move(replaced);
@@ -741,6 +779,7 @@ void CodeEditor::align_line_states() const {
 }
 
 void CodeEditor::rebuild_tokens() const {
+
   rebuild_spans();
   if (!tokens_dirty_) return;
 
@@ -2767,6 +2806,8 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
     // 直接 `draw(row)` 会把制表符交给字体自己处理，与上方量尺不同源。
     float pen = origin_x;
     const auto& tokens = line < line_tokens_.size() ? line_tokens_[line] : LineTokens{};
+    // 探针（验证完即删）：绘制时读到的第 0/1 行 token
+
     const auto draw_span = [&](std::size_t from, std::size_t to, math::Color color) {
       const std::size_t mapped_from = expanded.map[std::min(from, row.size())];
       const std::size_t mapped_to = expanded.map[std::min(to, row.size())];

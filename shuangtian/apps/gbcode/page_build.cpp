@@ -826,9 +826,26 @@ struct CodeEditorPage::MdLayoutTarget final : st::ui::SlowLayoutTarget {
   void CodeEditorPage::pump_syntax_highlight() {
     if (editor == nullptr) return;
     syntax_refresher_.sync_language(language_.value());
-    auto spans = syntax_refresher_.poll();
-    if (!spans.has_value()) return;      // 没结论：别动编辑器现有状态
-    editor->set_external_highlight(std::move(*spans));
+    if (auto spans = syntax_refresher_.poll(); spans.has_value()) {
+      editor->set_external_highlight(std::move(*spans));
+      return;
+    }
+    // ## 没到停下时限：**必须让主循环再给一帧**
+    //
+    // 这是本功能能不能生效的关键。主循环空闲时**不持续出帧**：
+    // `Application::pace_loop` 在无事可做时睡到“最近的定时唤醒点”，
+    // 没有登记就一睡不起。
+    //
+    // 不续帧会怎样（实测）：节流器要等 150ms，而主循环的最后一帧停在
+    // `idle=132ms`，之后**再也没有下一帧** ⇒ `poll` 再也不会被调到，
+    // 高亮永远不刷新。而 `dirty_` 还挂着——屏幕无事、日志无错。
+    //
+    // 用 `request_animation()` 而不是 `request_wake_at()`：
+    // 后者要传**应用帧时间轴上的绝对秒**（`UiRoot::set_time` 推进的那个，
+    // 基准是应用启动时刻），而应用层手里只有 `st::time::now_ms()`——两者基准不同，
+    // 差一个启动偏移，直接传会得到一个遥远的未来时刻（等价于不登记）。
+    // 续帧的代价可控：它是待处理状态，解析出结论后就不再请求。
+    if (syntax_refresher_.pending()) editor->request_animation();
   }
 
 
