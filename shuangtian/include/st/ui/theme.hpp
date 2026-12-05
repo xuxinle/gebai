@@ -501,4 +501,19 @@ class Theme {
 /// 直接写它不会重算字号阶梯——要整体缩放字号用 `Metrics::scale_fonts`。
 [[nodiscard]] auto set_metric_token(Metrics& metrics, std::string_view name, float value) -> bool;
 
+/// 语法色板令牌名（keyword/type/string …）。
+///
+/// 与 palette_token_names() 同一套约定：主题 JSON 的 syntax 键、控制通道
+/// theme 的 set 键、以及报错提示必须是**同一套拼写**。
+///
+/// 为何要单独一张表：语法色属于 SyntaxPalette 而不是 Palette，
+/// 但价值完全一样——调一档颜色不该重编。
+[[nodiscard]] auto syntax_token_names() -> const std::vector<std::string_view>&;
+/// 按名取语法色；未知名返回 nullopt。
+[[nodiscard]] auto syntax_token(const SyntaxPalette& palette, std::string_view name)
+    -> std::optional<math::Color>;
+/// 按名写语法色；未知名返回 false（且不碰 palette）。
+[[nodiscard]] auto set_syntax_token(SyntaxPalette& palette, std::string_view name,
+                                    math::Color color) -> bool;
+
 }  // namespace st::ui

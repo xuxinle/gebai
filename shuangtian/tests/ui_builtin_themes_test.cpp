@@ -1,3 +1,4 @@
+#include <cctype>
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -267,3 +268,53 @@ ST_TEST(builtin_themes_meet_contrast_floor) {
 }
 
 }  // namespace
+
+/// 语法色板必须**随主题 JSON 生效**。
+///
+/// 由来（2026-12-05 实测）：给八套主题补了 `syntax` 段之后，
+/// 编辑器背景跟着主题变了（`code_bg` 走 `colors`），
+/// 而**语法色仍是内置 dark 那一套**——`auto` 还是 VSCode 的橙红、
+/// `Status` 还是 VSCode 的青绿。原因是 `syntax` 段当时只进了 JSON、
+/// 没进 `theme_from_json` 的解析分支，于是整段被静默丢弃
+///（顶层白名单会拒未知键，但这个键在白名单里，所以既不报错也不生效）。
+///
+/// 断言方式：每套主题的 `syntax.keyword` 都必须**不同于**内置 dark 的值，
+/// 且与它自己的 JSON 里写的值一致。只比 keyword 就够——若整段被丢弃，
+/// 所有字段会一起退回默认值。
+ST_TEST(builtin_themes_syntax_palette_applied) {
+  struct Expectation {
+    std::string_view name;
+    std::string_view keyword;   ///< JSON 里写的值（小写，不带 #）
+  };
+  static const std::array<Expectation, 8> expected{{
+      {"cny", "e8474f"},
+      {"cyberpunk", "ff2d78"},
+      {"ink", "b03a2e"},
+      {"matrix", "00ff41"},
+      {"nebula", "8b5cf6"},
+      {"qinhan", "c2452f"},
+      {"synthwave", "ff6ec7"},
+      {"tokyo-night", "bb9af7"},
+  }};
+
+  const st::ui::Theme base = st::ui::Theme::by_mode(st::ui::ThemeMode::Dark);
+  const std::uint32_t base_keyword = base.syntax().keyword.to_hex();
+
+  for (const auto& item : expected) {
+    const auto theme = builtin_theme(item.name);
+    ST_CHECK(theme.has_value());
+    if (!theme.has_value()) continue;
+
+    // `to_hex()` 给 `0xRRGGBBAA`；比对 RGB 三位。
+    const std::uint32_t got = theme->syntax().keyword.to_hex() >> 8U;
+    const std::uint32_t want =
+        (static_cast<std::uint32_t>(std::stoul(std::string(item.keyword), nullptr, 16)));
+    if (got != want) {
+      st::log::out("[syntax] {} 的 keyword 是 {:06X}，JSON 里写的是 {:06X}（语法色板没生效）\n",
+                   item.name, got, want);
+      ST_CHECK(false);
+    }
+    // 与内置 dark 不同：防止"解析成功但字段全是默认值"。
+    ST_CHECK(got != (base_keyword >> 8U));
+  }
+}

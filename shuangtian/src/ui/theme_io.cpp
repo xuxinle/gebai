@@ -304,6 +304,39 @@ auto apply_theme_overrides(Theme& theme, const Json& json) -> Status {
     }
   }
 
+
+  // ── syntax 段：编辑器语法色板 ──
+  //
+  // 为何必须让它进 JSON（2026-12-05）：
+  // 语法色板原先只由 `Theme::light()`/`Theme::dark()` 硬编码成 VSCode 一套，
+  // 于是八套命名主题（cny / matrix / ink / cyberpunk / …）**代码区全是同一套
+  // VSCode 配色**，与各自的红金 / 墨黑 / 霓虹基调完全脱节——主题只换了外壳，
+  // 一进编辑器就露馅。
+  //
+  // 键名与 `SyntaxPalette` 的字段一一对应（`operator_` 在 JSON 里写作 `operator`，
+  // 因为下划线是 C++ 的标识符避让，不该泄漏到数据格式里）。
+  if (const auto* syntax = json_find(json, "syntax"); syntax != nullptr) {
+    if (!syntax->is_object()) {
+      return unexpected(ErrorCode::Invalid, "syntax 必须是对象");
+    }
+    for (auto it = syntax->begin(); it != syntax->end(); ++it) {
+      const std::string& name = it.key();
+      const Json& value = it.value();
+      if (!value.is_string()) {
+        return unexpected(ErrorCode::Invalid,
+                          std::format("syntax.{} 必须是颜色字符串", name));
+      }
+      math::Color parsed_color{};
+      if (!parse_color(json_as_string(value, ""), parsed_color)) {
+        return unexpected(ErrorCode::Invalid,
+                          std::format("syntax.{} 不是合法颜色", name));
+      }
+      if (!set_syntax_token(theme.syntax(), name, parsed_color)) {
+        note_unknown(std::format("syntax.{}", name));
+      }
+    }
+  }
+
   if (const auto* metrics = json_find(json, "metrics"); metrics != nullptr) {
     if (!metrics->is_object()) return unexpected(ErrorCode::Invalid, "metrics 必须是对象");
     reject_unknown(*metrics, "metrics", metric_token_names());
@@ -388,7 +421,7 @@ auto apply_theme_overrides(Theme& theme, const Json& json) -> Status {
   for (auto it = json.begin(); it != json.end(); ++it) {
     const std::string& key = it.key();
     if (key != "name" && key != "base" && key != "colors" && key != "metrics" &&
-        key != "backdrop_gradient" && key != "font_family") {
+        key != "syntax" && key != "backdrop_gradient" && key != "font_family") {
       return unexpected(ErrorCode::Invalid,
                         std::format("未知主题字段：{}（可用：name / base / colors / metrics / "
                                     "backdrop_gradient / font_family）",

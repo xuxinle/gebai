@@ -759,6 +759,44 @@ auto set_palette_token(Palette& palette, std::string_view name, math::Color colo
   return false;
 }
 
+/// 语法色板的 token 表（名字 ↔ `SyntaxPalette` 字段）。
+///
+/// 表的**唯一用途**是让 JSON 与属性面都能按名字改色——没有它的话，
+/// 这套色板就只能靠改 C++ 重编，而调一档颜色一轮要 20~30 秒。
+///
+/// 名字规则：与结构体字段一致，唯一例外是 `operator_` 写作 `operator`
+///（下划线是 C++ 关键字避让，不该泄漏到数据格式里）。
+struct SyntaxToken {
+  std::string_view name;
+  math::Color SyntaxPalette::*member;
+};
+
+constexpr SyntaxToken kSyntaxTokens[] = {
+    {"plain", &SyntaxPalette::plain},
+    {"keyword", &SyntaxPalette::keyword},
+    {"type", &SyntaxPalette::type},
+    {"string", &SyntaxPalette::string},
+    {"number", &SyntaxPalette::number},
+    {"comment", &SyntaxPalette::comment},
+    {"function", &SyntaxPalette::function},
+    {"operator", &SyntaxPalette::operator_},
+    {"punctuation", &SyntaxPalette::punctuation},
+    {"preprocessor", &SyntaxPalette::preprocessor},
+    {"builtin", &SyntaxPalette::builtin},
+    {"attribute", &SyntaxPalette::attribute},
+    {"key", &SyntaxPalette::key},
+    {"tag", &SyntaxPalette::tag},
+    {"inserted", &SyntaxPalette::inserted},
+    {"deleted", &SyntaxPalette::deleted},
+    {"line_number", &SyntaxPalette::line_number},
+    {"current_line", &SyntaxPalette::current_line},
+    {"selection", &SyntaxPalette::selection},
+    {"cursor", &SyntaxPalette::cursor},
+    {"matching_bracket", &SyntaxPalette::matching_bracket},
+    {"find_highlight", &SyntaxPalette::find_highlight},
+    {"find_active", &SyntaxPalette::find_active},
+};
+
 auto metric_token_names() -> const std::vector<std::string_view>& {
   static const std::vector<std::string_view> names = [] {
     std::vector<std::string_view> out;
@@ -776,6 +814,34 @@ auto metric_token(const Metrics& metrics, std::string_view name) -> std::optiona
   }
   if (name == kHoverDuration) return static_cast<float>(metrics.*kHoverDurationMember);
   return std::nullopt;
+}
+
+auto syntax_token_names() -> const std::vector<std::string_view>& {
+  static const std::vector<std::string_view> names = [] {
+    std::vector<std::string_view> out;
+    out.reserve(std::size(kSyntaxTokens));
+    for (const SyntaxToken& token : kSyntaxTokens) out.push_back(token.name);
+    return out;
+  }();
+  return names;
+}
+
+auto syntax_token(const SyntaxPalette& palette, std::string_view name)
+    -> std::optional<math::Color> {
+  for (const SyntaxToken& token : kSyntaxTokens) {
+    if (token.name == name) return palette.*(token.member);
+  }
+  return std::nullopt;
+}
+
+auto set_syntax_token(SyntaxPalette& palette, std::string_view name, math::Color color) -> bool {
+  for (const SyntaxToken& token : kSyntaxTokens) {
+    if (token.name == name) {
+      palette.*(token.member) = color;
+      return true;
+    }
+  }
+  return false;
 }
 
 auto set_metric_token(Metrics& metrics, std::string_view name, float value) -> bool {
