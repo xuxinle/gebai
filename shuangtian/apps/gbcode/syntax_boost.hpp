@@ -77,6 +77,24 @@ struct DerivedEdit {
 /// 没有对应语言包时返回空串。
 [[nodiscard]] auto syntax_language_for(std::string_view editor_language) -> std::string_view;
 
+/// **当前应该用哪门语言做结构高亮**（单一事实源）。
+///
+/// 真值源是**当前活动缓冲的语言**，而不是页面级 `language_`——后者只在
+/// 手动切语言（`set_language()`）里写，**打开文件不碰它**，于是它记的是
+/// 「上一次手动切的那门语言」。拿它解当前文件会让 432 行的 `README.md`
+/// 按 C++ 解：实测 `parse + semantic_spans` 从 **16.5ms 涨到 905ms**
+///（用户报「切进切出都很卡」）。
+///
+/// 参数取「语言列表 + 活动索引」而不是 `std::vector<OpenBuffer>`：
+/// 本模块不依赖页面数据结构（`page_data.hpp` 在另一个命名空间），
+/// 只靠语言字符串就能表达完这条判据。
+///
+/// 回退到 `page_language` 的两种情形，都是“缓冲给不出答案”：
+/// ① 没有任何缓冲（空工作区首帧）；② 缓冲的语言是空串（扩展名不认识）。
+[[nodiscard]] auto pick_highlight_language(std::string_view page_language,
+                                          const std::vector<std::string>& buffer_languages,
+                                          std::size_t active) -> std::string;
+
 /// 结构刷新的节流器：把连续的编辑合并成**停手后的一次**解析。
 ///
 /// ## 为什么需要它（实测依据见文件头）

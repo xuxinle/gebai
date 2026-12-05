@@ -1176,6 +1176,17 @@ auto open_recent(const std::string& path) -> void;
   /// 挂了两个时机：切语言、打开文件。
   void refresh_syntax_highlight();
 
+  /// **当前该用哪门语言做结构高亮**（单一事实源：`refresh_*` 与 `pump_*` 共用）。
+  ///
+  /// 真值源是**当前活动缓冲的 `language`**，而不是页面级 `language_`——
+  /// 后者只在 `set_language()`（手动切语言）里写，**打开文件不碰它**，
+  /// 于是它记的是「上一次手动切的那门语言」。拿它解当前文件会让
+  /// 432 行 `README.md` 按 C++ 解：实测 `parse+spans` 从 **16.5ms 涨到 905ms**
+  ///（用户报「切进切出都很卡」）。
+  ///
+  /// 抽成独立函数是为了让测试能直接钉住这条判据（不必启动整个应用）。
+  [[nodiscard]] auto highlight_language() const -> std::string;
+
   /// 帧泵：套用已完成的结构重解（真正起解由 `SyntaxRefresher` 自己控节流）。
   void pump_syntax_highlight();
 

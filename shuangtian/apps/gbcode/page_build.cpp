@@ -760,11 +760,21 @@ struct CodeEditorPage::MdLayoutTarget final : st::ui::SlowLayoutTarget {
   /// 把这个代价放到按键路径上，用户感知为"打字发粘"。
   ///
   /// 所以刷新全走 `SyntaxRefresher`：**只记“变了”，帧泵里停手 150ms 后解一次**。
+  auto CodeEditorPage::highlight_language() const -> std::string {
+    // 以**当前活动缓冲**的语言为准（真值源，由 `open_path` / `activate` 写入）。
+    // 具体判据与回退规则见 `gbcode::pick_highlight_language`（单一事实源）。
+    const auto list = buffers_.value();
+    std::vector<std::string> languages;
+    languages.reserve(list.size());
+    for (const auto& buffer : list) languages.push_back(buffer.language);
+    return gbcode::pick_highlight_language(language_.value(), languages, active_.value());
+  }
+
   void CodeEditorPage::refresh_syntax_highlight() {
     if (editor == nullptr) return;
     if (!gbcode::syntax_available()) return;          // 依赖不在：保持词法器结论
 
-    const std::string language = language_.value();
+    const std::string language = highlight_language();
     if (gbcode::syntax_language_for(language).empty()) {
       // 这个语言没有语法包：**清掉外部结果**（不是“什么都不做”）——
       // 否则切到没支持的语言后，上一门语言的覆盖会留在画面上。
@@ -779,15 +789,27 @@ struct CodeEditorPage::MdLayoutTarget final : st::ui::SlowLayoutTarget {
   ///
   /// ⚠ **每帧都要把语言同步进来**，不能只靠 `refresh_syntax_highlight`。
   ///
-  /// 后者只在「切语言」的显式入口被调（`page_build.cpp` 的 `set_language` 路径），
+  /// 后者只在「切语言」的显式入口被调（`set_language` 路径），
   /// `language_` 的初值来自会话/缓冲的恢复——而那个入口在**打开文件**时不会跑。
   /// 实测代价：刷新器的 `language_` 永远是空串 → `poll` 直接在 `language_.empty()`
   /// 早退 → **结构高亮一次也没生效**（而探针显示 `poll` 被调了 16000 多次）。
   ///
-  /// 同步是幂等的（语言未变时不重置旧树），代价是两次字符串比较。
+  /// ## 为什么不能直接用页面级 `language_`（2026-12-05 修）
+  ///
+  /// `language_` 只在 `set_language()`（手动切语言）里写，**打开文件时不更新**。
+  /// 于是它记的是「上一次手动切的那门语言」，而不是「当前标签实际的语言」。
+  /// 后果是拿**错的语法**去解当前文件：实测把 432 行的 `README.md`
+  /// （已打开、编辑器语言确实是 `markdown`）按 **C++** 语法解，
+  /// `parse+spans` 从 **17ms 涨到 905ms**——用户感知就是「切进切出都卡」。
+  ///
+  /// 真值源是**当前活动缓冲的 `language` 字段**（与编辑器一致，由打开文件写入）。
+  /// `language_` 仅作为没缓冲时的兜底（空工作区首帧）。
   void CodeEditorPage::pump_syntax_highlight() {
     if (editor == nullptr) return;
-    syntax_refresher_.sync_language(language_.value());
+    // 走 `highlight_language()`（单一事实源）——**不能直接用页面级 `language_`**，
+    // 它只在手动切语言时更新、打开文件时不碰，拿它解码当前文件会让
+    // 432 行 README 按 C++ 解（实测 16.5ms → 905ms，用户感知为“切进切出都卡”）。
+    syntax_refresher_.sync_language(highlight_language());
     if (auto spans = syntax_refresher_.poll(); spans.has_value()) {
       editor->set_external_highlight(std::move(*spans));
       return;

@@ -138,6 +138,21 @@ auto syntax_available() -> bool {
 #endif
 }
 
+auto pick_highlight_language(std::string_view page_language,
+                            const std::vector<std::string>& buffer_languages,
+                            std::size_t active) -> std::string {
+  // 真值源 = 当前活动缓冲的语言（由 `open_path` / `activate` 写入）。
+  //
+  // 用 `language_`（页面级）的后果（实测）：那个字段只在 `set_language()`
+  // 里写，打开文件不碰它——于是它会停在「上一次手动切的那门语言」。
+  // 432 行 README 被当 C++ 解：`parse + semantic_spans` **16.5ms → 905ms**。
+  if (active < buffer_languages.size() && !buffer_languages[active].empty()) {
+    return buffer_languages[active];
+  }
+  // 缓冲给不出答案时（无缓冲 / 扩展名不认识）才回退到页面级语言。
+  return std::string(page_language);
+}
+
 auto syntax_language_for(std::string_view editor_language) -> std::string_view {
 #if GBCODE_HAS_TREESITTER
   for (const auto& item : kLanguages) {
@@ -368,13 +383,6 @@ auto SyntaxRefresher::compute() -> std::vector<st::text::Token> {
   tokens.reserve(spans.size());
   for (const auto& span : spans) {
     const auto kind = to_token_kind(span.kind);
-    // PROBE：把每一个 span 的原始类别打到日志（用于核对 int 的真实 Kind）
-    {
-      const std::string piece(text_.substr(span.begin, span.end - span.begin));
-      static int probe_count = 0;
-      if (probe_count++ < 40) {
-      }
-    }
     if (kind == st::text::TokenKind::Plain) continue;
     tokens.push_back(st::text::Token{kind, span.begin, span.end});
   }

@@ -133,8 +133,13 @@ ST_TEST(syntax_refresher_skips_oversized_text_but_clears) {
 ST_TEST(syntax_refresher_downgrades_cleanly_without_language_pack) {
   gbcode::SyntaxRefresher refresher;
   // 没有语法包的语言：必须给"空"结论（清掉旧覆盖），而不是一直挂 nullopt。
-  refresher.notify_language("python");
-  refresher.notify_edit("def f():\n    pass\n");
+  //
+  // ⚠ 取样语言必须是真的**没有语法包**的。旧版用的 `"python"` 在那个版本
+  // 确实没有包，但 21 语言扩展（提交 11493ffc）加了 python 语法包——
+  // 于是本用例变成了“测 python 能解出东西”，与它想钉的降级行为无关，
+  // 一直红着。改用一种确实没接的语言（`Makefile` 这类不在 kLanguages 里的名字）。
+  refresher.notify_language("no-such-language");
+  refresher.notify_edit("whatever text\n");
 
   const bool produced = wait_until(
       [&] {
@@ -145,4 +150,49 @@ ST_TEST(syntax_refresher_downgrades_cleanly_without_language_pack) {
       },
       std::chrono::milliseconds(1500));
   ST_CHECK(produced);
+}
+
+/// **结构高亮必须按「当前标签自己的语言」解析，不能沿用上一次的语言**。
+///
+/// ## 缺陷（用户报「切换 README.md，切入和切出都很卡」）
+///
+/// `pump_syntax_highlight` 每帧拿**页面级 `language_`** 去 `sync_language`，
+/// 而这个字段**只在手动切语言时写**（`set_language()`），**打开文件不碰它**。
+/// 于是它停在「上一次手动切的那门语言」，拿错的语法去解当前文件。
+///
+/// 实测代价（真机探针，README.md = 432 行 / 59KB）：
+///
+/// | 解析语言 | parse + semantic_spans |
+/// |---|---|
+/// | markdown（正确） | **16.5 ms** |
+/// | cpp（残留值） | **905 ms** |
+///
+/// 差 **55 倍**——用户感知就是「切进切出都卡一下」。
+///
+/// ## 判据落点
+///
+/// 生产逻辑抽在 `gbcode::pick_highlight_language()`（单一事实源，
+/// `refresh_syntax_highlight` 与 `pump_syntax_highlight` 都走它）。
+/// 这里直接调它——**不在测试里复写一份等价逻辑**：
+/// 复写只能证明「我写的这段对」，证明不了「生产代码用的是它」。
+ST_TEST(gbcode_pick_highlight_language_follows_active_buffer) {
+  using gbcode::pick_highlight_language;
+
+  // ① 核心：页面级语言残留为 cpp（模拟「上次手动切过 cpp」），
+  //    当前标签是 markdown ⇒ 必须给出 markdown。
+  //    若实现退回 `return page_language`，这里立刻变红。
+  ST_CHECK_EQ(pick_highlight_language("cpp", {"cpp", "markdown"}, 1), std::string("markdown"));
+
+  // ② 反向也要成立：当前标签是 cpp 时给出 cpp。
+  ST_CHECK_EQ(pick_highlight_language("markdown", {"cpp", "markdown"}, 0), std::string("cpp"));
+
+  // ③ 没有任何缓冲 → 回退到页面级语言（空工作区首帧）。
+  ST_CHECK_EQ(pick_highlight_language("markdown", {}, 0), std::string("markdown"));
+
+  // ④ 缓冲语言是空串（扩展名不认识）→ 同样回退，不能返回空串
+  //    （返回空串会让 `sync_language("")` 把高亮整个关掉）。
+  ST_CHECK_EQ(pick_highlight_language("json", {""}, 0), std::string("json"));
+
+  // ⑤ 越界索引（活动项暂时超出缓冲表）→ 回退而不是崩。
+  ST_CHECK_EQ(pick_highlight_language("markdown", {"cpp"}, 9), std::string("markdown"));
 }
