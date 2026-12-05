@@ -420,10 +420,10 @@ auto Theme::dark() -> Theme {
   theme.syntax_.comment = hex(0x8B949EFFU);       // 2026: comment
   theme.syntax_.function = hex(0xD2A8FFFFU);      // 2026: entity.name.function
   theme.syntax_.operator_ = hex(0xD4D4D4FFU);     // dark_vs: keyword.operator
-  theme.syntax_.punctuation = hex(0x8B949EFFU);   // 2026: brackethighlighter
-  theme.syntax_.preprocessor = hex(0xFF7B72FFU);  // 2026: keyword（与浅色同理，实测紫/红）
+  theme.syntax_.punctuation = hex(0x808080FFU);   // dark_vs: punctuation.definition.tag
+  theme.syntax_.preprocessor = hex(0xC586C0FFU);  // dark_plus: keyword.control（实测粉紫）
   theme.syntax_.builtin = hex(0x569CD6FFU);       // dark_vs: constant.language
-  theme.syntax_.attribute = hex(0x4EC9B0FFU);     // dark_plus: entity.name.type
+  theme.syntax_.attribute = hex(0xFFA657FFU);     // 2026: entity.name（实测 [[nodiscard]] 橙）
   theme.syntax_.key = hex(0x9CDCFEFFU);           // dark_plus: meta.object-literal.key
   theme.syntax_.tag = hex(0x7EE787FFU);           // 2026: entity.name.tag
   theme.syntax_.inserted = hex(0x7EE787FFU);      // 2026: markup.inserted

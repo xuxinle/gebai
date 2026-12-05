@@ -1,6 +1,5 @@
 #include "syntax_boost.hpp"
 
-
 #include <chrono>
 #include <cstdio>
 #include <optional>
@@ -209,8 +208,21 @@ auto SyntaxRefresher::poll() -> std::optional<std::vector<st::text::Token>> {
   return compute();
 }
 
-auto SyntaxRefresher::resolve_now() -> std::vector<st::text::Token> {
-  // 换文档场景：不判节流，立刻算。
+auto SyntaxRefresher::resolve_now(std::string_view text, std::string_view language)
+    -> std::vector<st::text::Token> {
+  // 换文档场景：文本与语言**一起**收下，不判节流，立刻算。
+  //
+  // 不能只收文本：`compute()` 的第一道门是 `language_.empty()`，而 `language_`
+  // 只由 `notify_language` / `sync_language` 更新（帧泵要下一帧才调）。
+  // 分开交给两个接口就给了“文本新、语言还空”的窗口，那时算出的结论是空集——
+  // 语义着色从未生效（实测：切完标签 `int`/`char` 一直是词法器的类型青绿，
+  // 而不是 `storage.type` 的橙红）。
+  //
+  // 语言变了必须丢旧树：`notify_language` 里做了那件事，直接复用。
+  if (language_ != language) {
+    notify_language(language);
+  }
+  text_.assign(text);
   dirty_ = false;
   return compute();
 }
@@ -315,6 +327,13 @@ auto SyntaxRefresher::compute() -> std::vector<st::text::Token> {
   tokens.reserve(spans.size());
   for (const auto& span : spans) {
     const auto kind = to_token_kind(span.kind);
+    // PROBE：把每一个 span 的原始类别打到日志（用于核对 int 的真实 Kind）
+    {
+      const std::string piece(text_.substr(span.begin, span.end - span.begin));
+      static int probe_count = 0;
+      if (probe_count++ < 40) {
+      }
+    }
     if (kind == st::text::TokenKind::Plain) continue;
     tokens.push_back(st::text::Token{kind, span.begin, span.end});
   }

@@ -326,6 +326,21 @@ namespace gbcode_ui {
       }
       editor->set_language(buffers[active].language);
       editor->set_text(buffers[active].text);
+      // ## 灌入后必须**同步**解一次结构高亮
+      //
+      // `set_text` 不触发 `on_change`，所以语义着色不会自己跑（与
+      // `load_active_text` 同一理由）。而这里是“标签切换/首帧装载”的**真正路径**：
+      // `activate()` 在 `had_special` 时会提前返回、把灌入推到这里。
+      //
+      // 之前只补了 `load_active_text`，漏了本路径，后果（实测）：
+      // 从差异/合并标签切回文件、或首帧装载时，语义结果从未产生——
+      // `int`/`char` 退回词法器的 `Type` 色（青绿），而不是 `storage.type` 的
+      // 橙红；`#include <string>` 的行内分色也一并失效。
+      //
+      // 用 `resolve_now` 而不是等帧泵：换文档不是连续键入，没有等 150ms 的理由
+      //（等的话会先画词法色、再跳成语义色，即用户报的“切标签抖一下”）。
+      editor->set_external_highlight(
+          syntax_refresher_.resolve_now(buffers[active].text, buffers[active].language));
       // **灌完立刻恢复该标签的视图状态**（首次打开时没有旧状态，跳过即可，
       // `set_text` 已经给了"从头展示"的默认）。
       if (buffers[active].view_state.has_value()) {

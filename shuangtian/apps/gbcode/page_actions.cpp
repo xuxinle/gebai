@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include "st/core/log.hpp"
 #include <filesystem>
 #include <format>
 #include <functional>
@@ -151,13 +152,9 @@ namespace gbcode_ui {
     }
   }
 
-
-
-
   /// `--open <path>` 的待办：**不在构造期打开**（那会在构建期写 State，见 `main` 的注释），
   /// 而由帧首泵在首帧之后就打开一次。
   void CodeEditorPage::set_pending_open_path(std::string path) { pending_open_path_ = std::move(path); }
-
 
   /// 帧首泵：把待打开的路径真的打开（一次）。
   void CodeEditorPage::flush_pending_open() {
@@ -166,7 +163,6 @@ namespace gbcode_ui {
     pending_open_path_.clear();
     open_path(path);
   }
-
 
   /// 打开真实文件（资源树 / 搜索命中 / 快速打开 / 对话框单选与多选共用）。
   auto CodeEditorPage::open_path(const std::string& path) -> void {
@@ -211,8 +207,6 @@ namespace gbcode_ui {
     status_.set("已打开 " + path);
   }
 
-
-
   /// 关闭一个标签（按 key——索引会随增删漂移，key 才是业务身份）。
   auto CodeEditorPage::close(std::string_view key) -> void {
     auto list = buffers_.value();
@@ -230,14 +224,13 @@ namespace gbcode_ui {
       // 同 `activate`：`set_text` 不触发 `on_change`，结构高亮得单独通知。
       // 用 `resolve_now` 而不是等帧泵：换文件不是“连续键入”，没有等停手的理由；
       // 等 150ms 会先画词法色、再跳成语义色（用户看到的“颜色抖一下”）。
-      syntax_refresher_.notify_edit(list[active_.value()].text);
-      editor->set_external_highlight(syntax_refresher_.resolve_now());
+      editor->set_external_highlight(syntax_refresher_.resolve_now(
+          list[active_.value()].text, list[active_.value()].language));
     }
     loaded_key_ = list.empty() ? std::string{} : list[active_.value()].key;
     refresh_problems();
     status_.set("已关闭 " + std::string(key));
   }
-
 
   /// 关闭当前标签（**走确认路径**：脏标签会先弹对话框）。
   ///
@@ -263,7 +256,6 @@ namespace gbcode_ui {
     if (list.empty()) return;
     request_close(list[active_.value()].key);
   }
-
 
   /// 保存当前标签：真实文件走 `fs::write_text`；未命名的缓冲区走“另存为”。
   auto CodeEditorPage::save() -> void {
@@ -297,7 +289,6 @@ namespace gbcode_ui {
                             st::utf8_length(buffer.text)));
     buffers_.set(std::move(list));
   }
-
 
   /// **保存全部**（Ctrl+Alt+S / 文件菜单）：把所有脏标签写盘。
   ///
@@ -346,7 +337,6 @@ namespace gbcode_ui {
     status_.set(message);
   }
 
-
   /// 编辑器被编辑：标脏 + 重跑轻量检查（问题面板与状态栏计数同源）。
   auto CodeEditorPage::on_edit() -> void {
     // ⚠ **不在这里 `stash_active_text`**（2026-12-03 实测驱动）。
@@ -371,7 +361,6 @@ namespace gbcode_ui {
     refresh_problems();
   }
 
-
   /// 光标/选区变化 → 状态栏文案。
   auto CodeEditorPage::on_cursor_moved() -> void {
     if (editor == nullptr) return;
@@ -385,7 +374,6 @@ namespace gbcode_ui {
     // 真正缺数据时由帧首 `ensure_blame` 补（它按"视口 ∪ 光标行"取）。
     refresh_blame_for_cursor();
   }
-
 
   /// 重跑当前编辑器的轻量检查（问题列表与状态栏计数**同一份数据**）。
   ///
@@ -450,9 +438,6 @@ namespace gbcode_ui {
     problems_ = lint_text(buffer.text);
   }
 
-
-
-
   /// 一次性接线语言服务的回调（在首次启用时挂）。
   void CodeEditorPage::wire_language_callbacks() {
     if (language_callbacks_wired_) return;
@@ -491,7 +476,6 @@ namespace gbcode_ui {
     };
   }
 
-
   /// 把当前文件告知语言服务（首次会懒启动对应 server）。
   ///
   /// 启动失败（程序不在 PATH / 起进程失败 / 握手超时）要把原因说给用户——
@@ -512,7 +496,6 @@ namespace gbcode_ui {
     lsp_.sync_document(buffer.path, buffer.text);
     refresh_document_symbols();   // 切文件：大纲跟着换
   }
-
 
   [[nodiscard]] auto CodeEditorPage::error_count() const -> std::size_t {
     return static_cast<std::size_t>(std::count_if(
@@ -548,7 +531,6 @@ namespace gbcode_ui {
 
  // —— 内部工具 ——
 
-
   /// 把排队的 shell 命令投递给终端（终端实例就绪后）。
   ///
   /// 为何要排队：写操作在设计上“交终端执行”，而 `terminal_ptr` 只在**终端面板
@@ -563,7 +545,6 @@ namespace gbcode_ui {
     }
     pending_shell_commands_.clear();
   }
-
 
   /// 让终端面板可见并排入一条命令（真正投递在 `flush_terminal_commands`）。
   void CodeEditorPage::queue_terminal_command(std::string command) {
@@ -583,9 +564,9 @@ namespace gbcode_ui {
     }
   }
 
-
   /// 切到某个标签（先存回旧文本，再灌新文本）。
   void CodeEditorPage::activate(std::vector<OpenBuffer>& list, std::size_t index) {
+
     stash_active_text(list);
     // 切到文件标签 = 当前要看的是编辑器：三个特殊标签（差异/合并/对比）全部让位。
     //
@@ -616,7 +597,6 @@ namespace gbcode_ui {
     }
     load_active_text();
   }
-
 
   /// 把当前标签的文本灌进编辑器（切标签/打开文件的唯一入口）。
 void CodeEditorPage::load_active_text() {
@@ -655,8 +635,8 @@ void CodeEditorPage::load_active_text() {
   // 期间画面按词法结果绘制，之后才换成语义色——两次绘制之间颜色突变，
   // 而文字宽度随颜色所在的字重而变，用户看到的就是“切标签时一行横向抖一下”。
   // 同步取值后只有一次绘制。
-  syntax_refresher_.notify_edit(list[active_.value()].text);
-  editor->set_external_highlight(syntax_refresher_.resolve_now());
+  editor->set_external_highlight(syntax_refresher_.resolve_now(
+      list[active_.value()].text, list[active_.value()].language));
   // 恢复该标签上次的**完整视图状态**（`set_text` 已把它们全部归零，这里写回）。
   //
   // 用 `restore_view_state` 而不是逐个 `set_*`：它同时恢复撤销/重做栈，
@@ -669,8 +649,6 @@ void CodeEditorPage::load_active_text() {
   }
   refresh_problems();
 }
-
-
 
   void CodeEditorPage::switch_tab(std::size_t index) {
     const auto list = buffers_.value();
@@ -692,7 +670,6 @@ void CodeEditorPage::load_active_text() {
     status_.set("已切到 " + list[index].label);
   }
 
-
   /// 跳到“某文件某行”（问题面板跨文件跳转的统一入口）。
   ///
   /// 为何不是直接 `editor->goto_line`：面板是**跨文件**的，而编辑器只装当前标签。
@@ -713,7 +690,6 @@ void CodeEditorPage::load_active_text() {
     status_.set(std::format("已跳到第 {} 行", line));
   }
 
-
   void CodeEditorPage::jump_to_problem(std::size_t index) {
     if (index >= problems_.size() || editor == nullptr) return;
     editor->goto_line(problems_[index].line);
@@ -721,9 +697,7 @@ void CodeEditorPage::load_active_text() {
     status_.set(std::format("已跳到第 {} 行", problems_[index].line));
   }
 
-
   // —— 标签关闭策略：脏标签先确认（VSCode 的保存/不保存/取消三选）——
-
 
   /// 关闭差异/合并/对比这类**特殊标签**的公共收尾。
   ///
@@ -763,7 +737,6 @@ void CodeEditorPage::load_active_text() {
     status_.set("已关闭差异视图");
   }
 
-
   /// 关闭入口（快捷键/×/菜单都走这里）：脏标签弹确认，干净标签直接关。
   void CodeEditorPage::request_close(std::string_view key) {
     // 差异/合并标签（key 是 `diff:…` / `merge:…`，与文件 key 天然不撞）：直接关，
@@ -795,7 +768,6 @@ void CodeEditorPage::load_active_text() {
     close(key);
   }
 
-
   /// 确认对话框的第一个按钮：保存并关闭。
   void CodeEditorPage::confirm_close_save() {
     save();
@@ -814,14 +786,12 @@ void CodeEditorPage::load_active_text() {
     status_.set("已取消关闭");
   }
 
-
   void CodeEditorPage::finalize_pending_close() {
     auto action = pending_close_;
     pending_close_ = {};
     pending_close_label_.clear();
     if (action) action();
   }
-
 
   /// 关闭全部标签（脏的先确认——这里只处理当前活动那个，其余交回逐次关闭）。
   void CodeEditorPage::close_all() {
@@ -841,7 +811,6 @@ void CodeEditorPage::load_active_text() {
     status_.set("已关闭全部编辑器");
   }
 
-
   /// 关闭当前标签**右侧**的全部（脏的按同样规则拦截）。
   void CodeEditorPage::close_to_right() {
     auto list = buffers_.value();
@@ -858,7 +827,6 @@ void CodeEditorPage::load_active_text() {
     buffers_.set(std::move(list));
     status_.set("已关闭右侧标签");
   }
-
 
   /// 关闭除当前标签以外的全部（脏的同样拦截，**并指出是哪个**）。
   void CodeEditorPage::close_others() {
@@ -884,7 +852,6 @@ void CodeEditorPage::load_active_text() {
     status_.set("已关闭其他编辑器");
   }
 
-
   [[nodiscard]] auto CodeEditorPage::index_of_key(std::string_view key) const -> std::size_t {
     const auto& list = buffers_.value();
     for (std::size_t index = 0; index < list.size(); ++index) {
@@ -892,7 +859,6 @@ void CodeEditorPage::load_active_text() {
     }
     return 0;
   }
-
 
   void CodeEditorPage::update_find_counter() {
     if (editor == nullptr) return;
@@ -905,18 +871,15 @@ void CodeEditorPage::load_active_text() {
                                                total));
   }
 
-
   void CodeEditorPage::step_find(bool backward) {
     if (editor == nullptr) return;
     editor->find_next(backward);
     update_find_counter();
   }
 
-
   [[nodiscard]] auto CodeEditorPage::replacement_text() const -> std::string {
     return find_replace_input != nullptr ? find_replace_input->value() : std::string{};
   }
-
 
   void CodeEditorPage::replace_one() {
     if (editor == nullptr) return;
@@ -924,13 +887,11 @@ void CodeEditorPage::load_active_text() {
     update_find_counter();
   }
 
-
   void CodeEditorPage::replace_all() {
     if (editor == nullptr) return;
     status_.set(std::format("已替换 {} 处", editor->replace_all(replacement_text())));
     update_find_counter();
   }
-
 
   void CodeEditorPage::close_find() {
     if (editor != nullptr) editor->clear_find();
@@ -997,7 +958,6 @@ void CodeEditorPage::load_active_text() {
  /// 跳到第 index 处问题（入口快捷键用）。
  auto CodeEditorPage::jump_to_problem_request(std::size_t index) -> void { jump_to_problem(index); }
 
-
   /// 扫描工作区内某层目录（`rel` 为相对根的路径；空 = 根），带缓存。
   [[nodiscard]] auto CodeEditorPage::list_workspace_dir(const std::string& rel) const
       -> const std::vector<DirEntryLite>& {
@@ -1009,7 +969,6 @@ void CodeEditorPage::load_active_text() {
     (void)inserted;
     return slot->second;
   }
-
 
   /// 工作区树：根 + 已展开目录的子项（展开状态由 `dir_expanded_` 表达）。
   ///
@@ -1052,7 +1011,6 @@ void CodeEditorPage::load_active_text() {
     return nodes;
   }
 
-
   /// 文件名 → 行首图标名。
   ///
   /// 映射克制：**只分到“需要一眼分出的粒度”**——代码 / 文档 / 配置 / 图片 /
@@ -1079,7 +1037,6 @@ void CodeEditorPage::load_active_text() {
     return "file";
   }
 
-
   void CodeEditorPage::on_tree_toggle(const std::string& key, bool expanded) {
     if (workspace_.empty() || key.rfind("dir:", 0) != 0) return;
     const std::string name = key.substr(4);
@@ -1099,7 +1056,6 @@ void CodeEditorPage::load_active_text() {
     dir_expanded_.set(std::move(list));
   }
 
-
   /// 递归搜工作区；结果写进 `search_hits_`。
   ///
   /// 改自原先的“只找一个词”：新增 glob 过滤与大小写/全词/正则三个开关，
@@ -1108,7 +1064,6 @@ void CodeEditorPage::load_active_text() {
   void CodeEditorPage::run_search(const std::string& query) {
     apply_search(query);
   }
-
 
   /// 真正执行搜索（UI 里的入口与终端 `find` 共用）。
   ///
@@ -1169,7 +1124,6 @@ void CodeEditorPage::load_active_text() {
     search_hits_.set(std::move(hits));
   }
 
-
   [[nodiscard]] auto CodeEditorPage::to_lower(std::string_view text) -> std::string {
     std::string out(text);
     std::ranges::transform(out, out.begin(), [](unsigned char c) {
@@ -1181,7 +1135,6 @@ void CodeEditorPage::load_active_text() {
   [[nodiscard]] auto CodeEditorPage::is_word_char(char c) -> bool {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
   }
-
 
   /// 小型正则匹配器（支持子集见 `apply_search` 的说明）；返回首个匹配的**起始列**。
   ///
@@ -1252,7 +1205,6 @@ void CodeEditorPage::load_active_text() {
     }
     return std::nullopt;
   }
-
 
   // —— Git：真调 `git` 子进程（只读子命令）——
   //
@@ -1429,7 +1381,6 @@ void CodeEditorPage::load_active_text() {
 
   // —— 行尾 blame 注解（B5）——
 
-
   /// 开关切一下：开→下一帧取数；关→清掉装饰（界面立刻回到干净态）。
   void CodeEditorPage::toggle_blame() {
     const bool next = !blame_on_.value();
@@ -1451,9 +1402,7 @@ void CodeEditorPage::load_active_text() {
     ensure_blame();
   }
 
-
   // —— 单文件历史（B6）——
-
 
   /// 打开“当前文件的历史”弹窗（`read_file_history` = `git log --follow`，跨重命名）。
   ///
@@ -1473,7 +1422,6 @@ void CodeEditorPage::load_active_text() {
     history_open_.set(true);
   }
 
-
   /// 帧首泵：取历史（与 `ensure_diff` 同一理由：渲染期起子进程会崩）。
   void CodeEditorPage::ensure_file_history() {
     if (!history_wanted_) return;
@@ -1491,7 +1439,6 @@ void CodeEditorPage::load_active_text() {
     status_.set(count == 0 ? "该文件没有历史（未跟踪 / 不在仓库里）"
                            : std::format("文件历史：{} 条", count));
   }
-
 
   /// 拉取视口行的 blame（帧首泵做：`git blame` 是子进程，渲染期起会崩）。
   ///
@@ -1551,7 +1498,6 @@ void CodeEditorPage::load_active_text() {
     apply_blame_decorations();
   }
 
-
   /// 把已拿到的 blame 拼进编辑器装饰。
   ///
   /// 装饰是**整体替换**语义，所以这里只回答“当前该长什么样”。
@@ -1583,7 +1529,6 @@ void CodeEditorPage::load_active_text() {
     editor->set_line_decorations(std::move(marks));
   }
 
-
   /// 光标移动后刷新 blame 注解（只重画那一行，不重取数据）。
   ///
   /// 快路径：光标新行已经在 `blame_lines_` 里 ⇒ 只换装饰；不在 ⇒ 交给帧首
@@ -1600,7 +1545,6 @@ void CodeEditorPage::load_active_text() {
       blame_fetched_.clear();   // 清掉"已取过"的记录，允许重新按新区间取
     }
   }
-
 
   /// Git 工具窗的数据读取（帧首泵做——渲染期起子进程会崩，见 build_git_view 注释）。
   void CodeEditorPage::ensure_git_log() {
@@ -1702,7 +1646,6 @@ void CodeEditorPage::load_active_text() {
     adopt_git_log(std::move(snapshot));
   }
 
-
   /// 比较视图的数据读取（已随比较视图下线，2026-10-13；无调用点，保留函数体
   /// 以免散落在 git_service 里的 read_compare 能力被连坐删除——将来恢复比较入口
   /// 时直接接回这里即可）。
@@ -1727,7 +1670,6 @@ void CodeEditorPage::load_active_text() {
                               compare_result_.additions, compare_result_.deletions));
     }
   }
-
 
   /// 并列差异的数据读取（帧首泵）：读**两侧文本**后用 `text::diff` 在本地算结构。
   ///
@@ -1801,7 +1743,6 @@ void CodeEditorPage::load_active_text() {
                             file.hunks.size(), file.additions, file.deletions));
   }
 
-
   /// 右栏被编辑后重算差异（新侧 = 编辑器里的当前文本）。
   ///
   /// 与 `ensure_diff` 的分工：那条路会两边都重读（开标签/换文件时该如此），
@@ -1828,7 +1769,6 @@ void CodeEditorPage::load_active_text() {
     status_.set(std::format("自动对比：{} · {} 处改动 · +{} −{}", diff_pending_path_,
                             file.hunks.size(), file.additions, file.deletions));
   }
-
 
   /// 打开一个**并列差异**标签（`options` 描述两端；`path` 是文件）。
   ///
@@ -1864,7 +1804,6 @@ void CodeEditorPage::load_active_text() {
                             plan.segments.size(), plan.conflicts));
   }
 
-
   /// 帧首落盘：合并选择变了就把结果写回文件（见 `merge_write_pending_` 的说明）。
   ///
   /// ⚠ 必须从**当前帧的视图实例**取结果（`merge_view_ptr`）——它带着用户刚做的选择；
@@ -1875,7 +1814,6 @@ void CodeEditorPage::load_active_text() {
     if (merge_view_ptr == nullptr) return;
     apply_merge_result(merge_view_ptr->result());
   }
-
 
   void CodeEditorPage::open_diff(std::string title, const gbcode::CompareOptions& options, std::string path) {
     // **同文件重开**：双击变更项会走两次 `open_git_diff`（Click + DoubleClick 都触发
@@ -1915,7 +1853,6 @@ void CodeEditorPage::load_active_text() {
     diff_focus_seq_.set(diff_focus_seq_.value() + 1);
   }
 
-
   /// 上一个/下一个**有差异的文件**（Alt+F7 / Alt+Shift+F7）。
   ///
   /// 清单来源：变更面板的当前快照（`git_.changes`，与 UI 分组同一份顺序），
@@ -1951,7 +1888,6 @@ void CodeEditorPage::load_active_text() {
     return true;
   }
 
-
   /// 打开一个**三方合并**标签（`base/ours/theirs` 三栏 + 逐段取舍）。
   ///
   /// 与差异视图并列、同样住在编辑区（见 `build` 里的互斥顺序）。
@@ -1968,7 +1904,6 @@ void CodeEditorPage::load_active_text() {
     merge_loaded_ = false;
     merge_wanted_ = true;
   }
-
 
   /// 打开一个**空白差异对比**标签：两侧都是空文本，用户自己粘。
   ///
@@ -1993,7 +1928,6 @@ void CodeEditorPage::load_active_text() {
     status_.set("已打开空白差异对比：两侧各粘一段文本（或直接在该面板里输入）");
   }
 
-
   /// 交换空白对比的左右两侧。
   ///
   /// 为何需要：“哪边旧、哪边新”几乎总是粘完才看出来，而重粘一遍容易粘错。
@@ -2004,14 +1938,12 @@ void CodeEditorPage::load_active_text() {
     status_.set("已交换两侧文本");
   }
 
-
   /// 清空空白对比的两侧（保留标签位，接着粘另一对）。
   void CodeEditorPage::clear_compare_sides() {
     compare_left_text_.clear();
     compare_right_text_.clear();
     status_.set("已清空两侧文本");
   }
-
 
   /// 空白对比：两侧文本就存在 `compare_left_text_/compare_right_text_`，
   /// 由视图的编辑回调实时维护（见 `on_left_text_edit`/`on_text_edit`）——
@@ -2020,7 +1952,6 @@ void CodeEditorPage::load_active_text() {
   /// 保留函数是为了调用处的语义（“该把当前内容定下来了吧”）：
   /// 唯一还需要它的是「交换两侧」，而那两个成员本来就已是最新值。
   void CodeEditorPage::pull_compare_texts() {}
-
 
   /// 把冲突文件的合结果写回磁盘（经撤销栈与行尾保持——见 `CodeEditor` 的写盘路径）。
   ///
@@ -2042,7 +1973,6 @@ void CodeEditorPage::load_active_text() {
     git_refresh_pending_ = true;
     merge_loaded_ = false;
   }
-
 
   /// —— 写操作的**唯一入口** ——
   ///
@@ -2083,7 +2013,6 @@ void CodeEditorPage::load_active_text() {
     return true;
   }
 
-
   /// 暂存/取消暂存**整个分组**（分组级批量：未暂存/未跟踪 → 暂存；已暂存 → 取消）。
   ///
   /// 为什么按分组而不管目录树：目录树要按“选中路径集”逐个发命令，
@@ -2102,13 +2031,11 @@ void CodeEditorPage::load_active_text() {
     for (const std::string& path : paths) git_stage(path, stage);
   }
 
-
   /// 放弃**全部**未暂存改动（危险：要确认，且会自动建备份分支）。
   void CodeEditorPage::ask_discard_all() {
     ask_write({.op = gbcode::WriteOp::DiscardAll}, "放弃全部未暂存改动",
               "工作区里所有未暂存修改会回到已暂存/已提交的状态。");
   }
-
 
   /// 提交并推送。
   ///
@@ -2133,14 +2060,12 @@ void CodeEditorPage::load_active_text() {
     status_.set("已提交并推送");
   }
 
-
   /// 暂存/取消暂存一个文件（写操作：交终端作业通道——输出实时回流、可中止）。
   void CodeEditorPage::git_stage(const std::string& path, bool stage) {
     (void)run_write({.op = stage ? gbcode::WriteOp::Stage : gbcode::WriteOp::Unstage,
                      .path = path},
                     stage ? "stage" : "unstage");
   }
-
 
   /// 放弃一个文件的更改（危险操作：先确认——`git restore`/`checkout` 不可恢复）。
   void CodeEditorPage::git_discard(const gbcode::GitChange& change) {
@@ -2168,7 +2093,6 @@ void CodeEditorPage::load_active_text() {
     };
     git_confirm_open_.set(true);
   }
-
 
   /// 提交（提交框 Enter）。
   ///
@@ -2206,7 +2130,6 @@ void CodeEditorPage::load_active_text() {
                             std::string(st::trim(message)).substr(0, 40)));
   }
 
-
   /// 展开一个变更文件：与 HEAD 的差异**跑进终端**（只读 `git diff`）。
   ///
   /// 为何不再开一个“输出面板”：差异是**命令的输出**，而命令的输出去处只有一个。
@@ -2227,13 +2150,11 @@ void CodeEditorPage::load_active_text() {
     }
   }
 
-
   /// 枚举运行时已注册的语言（扩展视图）。
   void CodeEditorPage::refresh_languages() {
     languages_ = CodeEditor::available_languages();
     status_.set(std::format("已注册 {} 种语言", languages_.size()));
   }
-
 
   /// 重新扫描工作区树（资源管理器的刷新按钮）。
   void CodeEditorPage::refresh_tree() {
@@ -2242,7 +2163,6 @@ void CodeEditorPage::load_active_text() {
     dir_expanded_.set(dir_expanded_.value());   // 触发一次重组，树数据本就每帧重扫
     status_.set(workspace_.empty() ? "未打开工作区" : "已刷新工作区树");
   }
-
 
   /// **换工作区**（「打开文件夹…」的落地动作）。
   ///
@@ -2307,9 +2227,6 @@ void CodeEditorPage::load_active_text() {
     push_title();   // 标题栏跟着换（窗口标题是“当前在哪”的第一指示）
   }
 
-
-
-
   /// 新建文件：有工作区时开文件对话框选路径；无工作区时开一份内存缓冲（`untitled-N`）。
   ///
   /// 为何内存缓冲这一档要保留：它是**真实功能**而不是演示占位——VSCode/IDEA 同样
@@ -2336,7 +2253,6 @@ void CodeEditorPage::load_active_text() {
     new_file_open_.set(true);
   }
 
-
   // —— 资源管理器的文件操作（右键菜单）：新建文件 / 新建文件夹 / 重命名 / 删除 ——
   //
   // 全部走 `st::fs`（UTF-8 路径统一入口），**全部要确认**（删除）或**全部可撤销**
@@ -2344,7 +2260,6 @@ void CodeEditorPage::load_active_text() {
   //
   // 右键菜单的目标行由 `Tree::on_context_menu` 给出（**不改选中**）；
   // 空 key = 点在空白处，作用域回退到工作区根 / 当前选中项。
-
 
   /// 把树里的 key 换成磁盘绝对路径。
   ///
@@ -2363,7 +2278,6 @@ void CodeEditorPage::load_active_text() {
     return st::fs::join(workspace_, rel);
   }
 
-
   /// 新建条目的目标目录：目录行取它自己，文件行取它的父目录，空 key 取工作区根。
   [[nodiscard]] auto CodeEditorPage::context_directory() const -> std::string {
     const std::string key = context_key_.value();
@@ -2373,7 +2287,6 @@ void CodeEditorPage::load_active_text() {
     if (key.rfind("dir:", 0) == 0) return path;
     return st::fs::parent(path);
   }
-
 
   /// 在“右键处的目录”下新建一个条目（文件或目录），命名用浮层输入。
   void CodeEditorPage::explorer_create(bool directory) {
@@ -2388,7 +2301,6 @@ void CodeEditorPage::load_active_text() {
     fs_focus_pending_ = true;
   }
 
-
   /// 重命名右键那一行（文件或目录）。
   void CodeEditorPage::explorer_rename() {
     const std::string path = tree_key_to_path(context_key_.value());
@@ -2402,7 +2314,6 @@ void CodeEditorPage::load_active_text() {
     fs_focus_pending_ = true;
   }
 
-
   /// 删除右键那一行（**不可恢复**，先确认）。
   void CodeEditorPage::explorer_delete() {
     const std::string path = tree_key_to_path(context_key_.value());
@@ -2414,7 +2325,6 @@ void CodeEditorPage::load_active_text() {
     fs_action_target_.set(path);
     fs_action_open_.set(true);
   }
-
 
   /// 执行已确认的文件系统动作（浮层提交/确认后调用）。
   ///
@@ -2495,7 +2405,6 @@ void CodeEditorPage::load_active_text() {
     if (action == FsAction::NewFile) open_path(path);
   }
 
-
   // —— 搜索命中的跳转（打开文件 + 选中命中）——
   /// 点搜索命中 → 打开文件并跳到那一行 + 选中命中词。
   void CodeEditorPage::activate_search_hit(std::size_t index) {
@@ -2511,7 +2420,6 @@ void CodeEditorPage::load_active_text() {
     }
   }
 
-
   void CodeEditorPage::apply_jump(std::size_t line, std::size_t column) {
     if (editor == nullptr) return;
     editor->goto_line(line);
@@ -2521,32 +2429,26 @@ void CodeEditorPage::load_active_text() {
     status_.set(std::format("已跳到第 {} 行", line));
   }
 
-
   // ════════════════════════════════════════════════════════════════════════
   // 终端：内置命令 + 白名单外部命令（长命令在工作线程上跑，输出逐块回流）
   // ════════════════════════════════════════════════════════════════════════
-
 
   /// 每帧泵一次终端（应用主循环调；见 `pump()`）。
   void CodeEditorPage::pump_terminal() {
     if (terminal_ptr != nullptr) terminal_ptr->pump();
   }
 
-
   /// 退出前收尾：中止还在跑的会话（否则子进程会变成孤儿）。
   void CodeEditorPage::shutdown_terminal() {
     if (terminal_ptr != nullptr && terminal_ptr->any_busy()) terminal_ptr->send_stop();
   }
 
-
   /// 退出前收尾：关掉语言服务器（否则 clangd 会变成孤儿进程，占着索引缓存）。
   void CodeEditorPage::shutdown_language_service() { lsp_.shutdown(1500); }
-
 
   // ————————————————————————————————————————————————————————————————————————
   // 补全（LSP 阶段 4）
   // ————————————————————————————————————————————————————————————————————————
-
 
   /// 手动触发补全（Ctrl+Space）。
   void CodeEditorPage::trigger_completion() {
@@ -2565,7 +2467,6 @@ void CodeEditorPage::load_active_text() {
     request_completion_now(editor->text());
   }
 
-
   /// 发补全请求（`text` 用于算"光标前的词"作为兜底替换区间）。
   void CodeEditorPage::request_completion_now(std::string_view text) {
     if (editor == nullptr || !lsp_.active()) return;
@@ -2583,13 +2484,11 @@ void CodeEditorPage::load_active_text() {
                                                   static_cast<std::uint32_t>(position->character));
   }
 
-
   /// 更新弹层锚点（光标矩形；弹层贴它下方）。
   void CodeEditorPage::update_completion_anchor() {
     if (editor == nullptr) return;
     completion_anchor_ = editor->caret_screen_rect();
   }
-
 
   /// 接受补全：用 `insert` 替换光标前的词（或已输入前缀）。
   void CodeEditorPage::accept_completion(const std::string& insert) {
@@ -2605,7 +2504,6 @@ void CodeEditorPage::load_active_text() {
     status_.set("已补全：" + insert);
   }
 
-
   /// 补全响应处理（挂在 `lsp_.on_completion`）。
   void CodeEditorPage::on_completion_response(std::int64_t request_id,
                               const std::vector<st::lsp::CompletionEntry>& entries, bool) {
@@ -2620,7 +2518,6 @@ void CodeEditorPage::load_active_text() {
     completion_open_.set(true);
   }
 
-
   /// 补全详情响应。
   void CodeEditorPage::on_completion_detail_response(std::int64_t, const std::string& detail) {
     if (detail.empty()) return;
@@ -2631,12 +2528,9 @@ void CodeEditorPage::load_active_text() {
     }
   }
 
-
-
   // ————————————————————————————————————————————————————————————————————————
   // 导航（LSP 阶段 5）：定义 / 引用 / 悬停 / 大纲
   // ————————————————————————————————————————————————————————————————————————
-
 
   /// 当前活动文件的可读信息（路径 + 光标位置）。无则返回 false。
   auto CodeEditorPage::current_document(std::string* path, st::lsp::Position* position) -> bool {
@@ -2652,14 +2546,12 @@ void CodeEditorPage::load_active_text() {
     return true;
   }
 
-
   /// 是否处于"可跳转"状态（供状态栏/命令面板判断可用性）。
   [[nodiscard]] auto CodeEditorPage::navigation_ready() const -> bool {
     if (editor == nullptr || !lsp_.active()) return false;
     const auto list = buffers_.value();
     return active_.value() < list.size() && !list[active_.value()].path.empty();
   }
-
 
   /// F12：跳到定义。
   void CodeEditorPage::goto_definition() {
@@ -2674,7 +2566,6 @@ void CodeEditorPage::load_active_text() {
       status_.set("定义请求未发出");
     }
   }
-
 
   /// 导航族通用发射器：声明 / 类型定义 / 实现（与 F12 同一套前置校验）。
   ///
@@ -2697,7 +2588,6 @@ void CodeEditorPage::load_active_text() {
     if (sent == 0) status_.set(std::format("{}请求未发出", label));
   }
 
-
   /// 跳到声明（C/C++：.cpp 用 F12 常落头文件声明；这里显式请求声明族）。
   void CodeEditorPage::goto_declaration() { goto_navigation_family("declaration", "跳到声明"); }
 
@@ -2706,7 +2596,6 @@ void CodeEditorPage::load_active_text() {
 
   /// 跳到实现（Ctrl+F12；接口→实现）。
   void CodeEditorPage::goto_implementation() { goto_navigation_family("implementation", "跳到实现"); }
-
 
   /// Shift+F12：找引用。
   void CodeEditorPage::find_references() {
@@ -2723,7 +2612,6 @@ void CodeEditorPage::load_active_text() {
                                   static_cast<std::uint32_t>(position.character), false);
   }
 
-
   /// 切换亮/暗主题（命令面板 `view.toggle-theme` 与主题入口共用）。
   ///
   /// 真值源只有一个：宿主的主题（`theme_mode` 读、`theme_setter` 写，两者都指向
@@ -2738,7 +2626,6 @@ void CodeEditorPage::load_active_text() {
     theme_setter(next);
     status_.set(next == ThemeMode::Dark ? "主题：暗色" : "主题：亮色");
   }
-
 
   /// 页面缩放（查看菜单 / Ctrl+= · Ctrl+- · Ctrl+0）。
   ///
@@ -2785,8 +2672,6 @@ void CodeEditorPage::load_active_text() {
     status_.set(std::format("页面缩放 {:.0f}%", target * 100.0f));
   }
 
-
-
   /// 文档大纲：把符号列表放进 `symbols_`（供面板/命令面板显示）。
   void CodeEditorPage::refresh_document_symbols() {
     const auto list = buffers_.value();
@@ -2804,7 +2689,6 @@ void CodeEditorPage::load_active_text() {
     outline_fetch_pending_ = true;
     pump_outline_fetch();
   }
-
 
   /// LSP 就绪后补拉大纲（每帧泵调用；未就绪时什么也不做）。
   void CodeEditorPage::pump_outline_fetch() {
@@ -2832,13 +2716,11 @@ void CodeEditorPage::load_active_text() {
     outline_request_ = lsp_.request_document_symbols(buffer.path);
   }
 
-
   /// 工作区符号搜索（命令面板输入时调）。
   void CodeEditorPage::search_workspace_symbols(const std::string& query) {
     if (!lsp_.active()) return;
     (void)lsp_.request_workspace_symbols(query);
   }
-
 
   /// 跳到某个位置（定义/引用结果共用）：必要时先打开文件。
   ///
@@ -2869,7 +2751,6 @@ void CodeEditorPage::load_active_text() {
     pending_jump_pending_ = true;
   }
 
-
   /// 跳转历史回退（Alt+Left）：回到上一处跳转起点。
   void CodeEditorPage::navigate_back() {
     while (!nav_history_.empty()) {
@@ -2885,7 +2766,6 @@ void CodeEditorPage::load_active_text() {
     status_.set("没有可返回的跳转");
   }
 
-
   /// 导航结果面板里点某一条：跳过去（同一套 `jump_to_location`，历史同样入栈）。
   void CodeEditorPage::open_nav_result(std::size_t index) {
     if (index >= nav_results_.size()) return;
@@ -2893,13 +2773,11 @@ void CodeEditorPage::load_active_text() {
     status_.set(std::format("第 {}/{} 处", index + 1, nav_results_.size()));
   }
 
-
   /// 当前活动缓冲的路径（无则空）。
   [[nodiscard]] auto CodeEditorPage::current_buffer_path() const -> std::string {
     const auto list = buffers_.value();
     return active_.value() < list.size() ? list[active_.value()].path : std::string{};
   }
-
 
   /// 位置结果 → 状态栏摘要（带计数，让用户知道"找到几处"）。
   ///
@@ -2961,7 +2839,6 @@ void CodeEditorPage::load_active_text() {
                          locations.size(), family == "references" ? "引用" : ""));
   }
 
-
   /// 大纲响应。
   void CodeEditorPage::on_symbols_response(std::int64_t id, const std::vector<st::lsp::DocumentSymbol>& symbols) {
     (void)id;   // 符号请求是"最后一条为准"的语义：旧响应覆盖新响应也无害（内容同源）
@@ -2972,7 +2849,6 @@ void CodeEditorPage::load_active_text() {
     //（旧实现把它写成普通成员，异步响应到了也没人重画——大纲恒空）。
   }
 
-
   /// 工作区符号响应：填进 `workspace_symbols_`，供「转到工作区符号」面板用。
   ///
   /// 为何要开面板才能看：LSP 的响应是**异步**的（server 扫完整个工作区才回），
@@ -2982,7 +2858,6 @@ void CodeEditorPage::load_active_text() {
     workspace_symbols_ = symbols;
     symbols_kind_.set(SymbolKind::Workspace);
   }
-
 
   /// 「转到符号」面板的列表项：定义（当前文件大纲）/ 工作区符号看 `symbols_kind_`。
   ///
@@ -3014,7 +2889,6 @@ void CodeEditorPage::load_active_text() {
     return table;
   }
 
-
   /// 打开「转到符号」面板（公开面：入口在快捷键/菜单，与本页其它入口一致）。
   void CodeEditorPage::open_symbols(bool document) {
     if (document) {
@@ -3037,7 +2911,6 @@ void CodeEditorPage::load_active_text() {
     palette_query_.set({});
     palette_open_.set(true);
   }
-
 
   /// 跳到第 `index` 个符号（面板列表下标，与 `symbol_commands` 同一顺序）。
   void CodeEditorPage::jump_to_symbol(std::size_t index) {
@@ -3069,12 +2942,9 @@ void CodeEditorPage::load_active_text() {
     }
   }
 
-
-
   // ————————————————————————————————————————————————————————————————————————
   // 编辑类动作（LSP 阶段 7）：格式化 / 重命名
   // ————————————————————————————————————————————————————————————————————————
-
 
   /// 构造格式化选项（`tabSize`/`insertSpaces` 必须与编辑器显示口径一致——
   /// 否则 server 严格按我们给的参数做出来的缩进，在编辑器里看起来是错的）。
@@ -3084,7 +2954,6 @@ void CodeEditorPage::load_active_text() {
     options.insert_spaces = true;   // 我们一律插空格（编辑器显示 Tab 也按 tab_width 展开）
     return options;
   }
-
 
   /// 格式化整篇（Shift+Alt+F，VSCode 同键位）。
   void CodeEditorPage::format_document() {
@@ -3097,7 +2966,6 @@ void CodeEditorPage::load_active_text() {
     format_request_ = lsp_.request_format(path, formatting_options());
     if (format_request_ == 0) status_.set("格式化请求未发出");
   }
-
 
   /// 格式化选中区（有选区时走这条，否则整篇）。
   void CodeEditorPage::format_selection() {
@@ -3122,7 +2990,6 @@ void CodeEditorPage::load_active_text() {
         formatting_options());
   }
 
-
   /// 格式化结果落地：应用到**当前缓冲**（格式化只针对一个文件）。
   void CodeEditorPage::on_format_response(std::int64_t id, const std::vector<st::lsp::TextEdit>& edits) {
     if (id != format_request_) return;   // 旧响应丢弃
@@ -3144,8 +3011,8 @@ void CodeEditorPage::load_active_text() {
     editor->set_text(text);
     // `set_text` 不触发 `on_change`：格式化后同样要让结构高亮重解。
     // 同步取值（同 `activate` 的理由：不是连续键入，没必要节流）。
-    syntax_refresher_.notify_edit(text);
-    editor->set_external_highlight(syntax_refresher_.resolve_now());
+    editor->set_external_highlight(
+        syntax_refresher_.resolve_now(text, editor->language()));
     auto list = buffers_.value();
     const std::size_t active = active_.value();
     if (active < list.size()) {
@@ -3156,7 +3023,6 @@ void CodeEditorPage::load_active_text() {
     refresh_problems();
     status_.set(std::format("已格式化（{} 处修改）", edits.size()));
   }
-
 
   /// 重命名符号（F2，VSCode 同键位）：先 prepareRename 拿当前名字。
   void CodeEditorPage::rename_symbol() {
@@ -3170,7 +3036,6 @@ void CodeEditorPage::load_active_text() {
     (void)lsp_.request_prepare_rename(path, static_cast<std::uint32_t>(position.line),
                                       static_cast<std::uint32_t>(position.character));
   }
-
 
   /// 预备结果回来了：打开输入浮层（预填当前名字）。
   void CodeEditorPage::on_prepare_rename_response(std::int64_t,
@@ -3200,7 +3065,6 @@ void CodeEditorPage::load_active_text() {
     status_.set(rename_prefill_.empty() ? "输入新名字" : ("重命名：" + rename_prefill_));
   }
 
-
   /// 提交重命名（输入浮层 Enter）。
   void CodeEditorPage::submit_rename() {
     const std::string new_name = rename_text_.value();
@@ -3216,7 +3080,6 @@ void CodeEditorPage::load_active_text() {
     (void)lsp_.request_rename(path, static_cast<std::uint32_t>(position.line),
                               static_cast<std::uint32_t>(position.character), new_name);
   }
-
 
   /// 重命名结果：**`WorkspaceEdit` 可能跨文件**——逐个文件应用。
   void CodeEditorPage::on_rename_response(std::int64_t, const st::lsp::WorkspaceEdit& edit) {
@@ -3289,8 +3152,8 @@ void CodeEditorPage::load_active_text() {
         editor->set_text(current[active].text);
         // `set_text` 不触发 `on_change`：撤销/恢复后同样要重解结构高亮。
         // 同步取值：撤销是单次动作，等 150ms 会看到颜色跳变。
-        syntax_refresher_.notify_edit(current[active].text);
-        editor->set_external_highlight(syntax_refresher_.resolve_now());
+        editor->set_external_highlight(syntax_refresher_.resolve_now(
+            current[active].text, current[active].language));
         lsp_.sync_document(current[active].path, current[active].text);
       }
     }
@@ -3302,8 +3165,6 @@ void CodeEditorPage::load_active_text() {
     }
   }
 
-
-
   /// 编辑区按键：补全交互（Enter 接受 / Esc 关闭 / 上下选择）优先于编辑器默认。
   /// 返回 true = 已消费。
   auto CodeEditorPage::handle_completion_key(std::string_view key) -> bool {
@@ -3314,14 +3175,10 @@ void CodeEditorPage::load_active_text() {
     return false;
   }
 
-
-
-
   /// 请求中止当前会话（面板按钮）。
   void CodeEditorPage::request_terminal_stop() {
     if (terminal_ptr != nullptr) terminal_ptr->send_stop();
   }
-
 
   // **应用不再解释命令**：真终端里输入的一切都送给 shell，由它执行
   //（`cd`、`ls`、`git` 都是 shell 自己的命令）。原先那套"内置命令 + 白名单"
@@ -3330,7 +3187,6 @@ void CodeEditorPage::load_active_text() {
   // 于是随之移除的还有：命令替换（`$last`/`$root`/`$cwd`）、只读 git 白名单、
   // 语法高亮式的 `cat`/`wc` 内建、以及"未知命令"提示——它们全都建立在
   // "应用是命令的解释者"这个前提上，而那个前提已经不成立了。
-
 
   /// 命令面板执行一条命令（id 是稳定的业务身份）。
   void CodeEditorPage::run_command(const std::string& id) {
@@ -3415,7 +3271,6 @@ void CodeEditorPage::load_active_text() {
     }
   }
 
-
   /// 全部命令表（Ctrl+Shift+P）。
   [[nodiscard]] auto CodeEditorPage::command_table() -> std::vector<CommandPalette::Command> {
     std::vector<CommandPalette::Command> table;
@@ -3465,7 +3320,6 @@ void CodeEditorPage::load_active_text() {
     add("help.about", "帮助: 关于", "歌白代码");
     return table;
   }
-
 
   /// 快速打开的文件表（Ctrl+P）：列工作区里的真实文件（递归、限量）。
   ///

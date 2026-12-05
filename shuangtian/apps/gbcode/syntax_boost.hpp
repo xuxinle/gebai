@@ -156,7 +156,20 @@ class SyntaxRefresher {
   ///
   /// 本接口一次算完，调用方可以把它和 `set_text` 放进**同一帧**，
   /// 于是只有一次绘制。
-  [[nodiscard]] auto resolve_now() -> std::vector<st::text::Token>;
+  ///
+  /// ## 为何要传 `language`（不能只传文本）
+  ///
+  /// `compute()` 的第一道门是 `if (language_.empty()) return {}`——而 `language_`
+  /// **只由 `notify_language`/`sync_language` 更新**，帧泵要到下一帧才调 `sync_language`。
+  /// 于是“换文档后立即 `resolve_now`”会拿到**空结论**：
+  /// 语义着色从未产生，`int`/`char` 退回词法器的 `Type` 色（青绿），
+  /// 而不是 `storage.type` 的橙红；`#include <string>` 的行内分色也一并失效。
+  /// 实测就踩到了这个（切标签后 `int` 一直是青绿）。
+  ///
+  /// 所以本接口把“文本 + 语言”当一个整体收下：换文档时它两是一起变的,
+  /// 分开交给两个接口反而给了“文本新、语言旧/空”的窗口。
+  [[nodiscard]] auto resolve_now(std::string_view text, std::string_view language)
+      -> std::vector<st::text::Token>;
 
   /// `poll` 与 `resolve_now` 的计算主体（不判时机，只算）。
   ///
