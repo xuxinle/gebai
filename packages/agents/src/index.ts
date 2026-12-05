@@ -140,3 +140,8 @@ export {
   XIANGQI_HOME_DIRNAME,
 } from "./agents/xiangqi/controller"
 export type { XiangqiController, CardSpec, CardAnswer, PeerSocket } from "./agents/xiangqi/controller"
+
+// 册府（cefu 子Agent 的控制器）：运行态面板的记忆段走**只读探测**（`cefuProbe`）——
+// 一次页面刷新不该把「看一眼它记了什么」变成「在桌面上开一个窗口」。
+// 从包出口暴露而非穿透 src 路径（与相期同口径）。
+export { cefuProbe, type CefuProbeResult, type CefuStats } from "./agents/cefu/controller"

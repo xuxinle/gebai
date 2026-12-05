@@ -240,6 +240,56 @@ describe("渠道监听开关", () => {
   })
 })
 
+describe("记忆（册府）：未运行不得读成空库", () => {
+  test("memory 未提供（旧服务端）→ 不渲染该段", () => {
+    const host = render(baseSnapshot())
+    expect(paneOf(host, 0).text()).not.toContain("记忆（册府）")
+  })
+
+  test("memory:null（未接册府）→ 不渲染该段", () => {
+    const host = render(baseSnapshot({ memory: null }))
+    expect(paneOf(host, 0).text()).not.toContain("记忆（册府）")
+  })
+
+  test("running:false → 说「当前没在运行」，**不出计数**（不把没启动误报成空库）", () => {
+    const host = render(baseSnapshot({ memory: { running: false, dbPath: "/data/cefu/cefu.db" } }))
+    const text = paneOf(host, 0).text()
+    expect(text).toContain("册府当前没在运行")
+    expect(text).toContain("/data/cefu/cefu.db")
+    expect(text).not.toContain("已记")
+    expect(text).toContain("未启动")
+  })
+
+  test("running:true → 显示条数/册数与置信度分布", () => {
+    const host = render(
+      baseSnapshot({
+        memory: {
+          running: true,
+          dbPath: "/data/cefu/cefu.db",
+          stats: { entries: 7, categories: 2, verified: 5, inferred: 2, stale: 1, needsReview: 0 },
+        },
+      }),
+    )
+    const text = paneOf(host, 0).text()
+    expect(text).toContain("已记 7 条 / 2 册")
+    expect(text).toContain("已验证 5")
+    expect(text).toContain("待确认 0")
+  })
+
+  test("有待确认条目 → 徽标报出来（自动学习产物堆在这里的事实要被看见）", () => {
+    const host = render(
+      baseSnapshot({
+        memory: {
+          running: true,
+          dbPath: "/d.db",
+          stats: { entries: 3, categories: 1, verified: 1, inferred: 2, stale: 0, needsReview: 2 },
+        },
+      }),
+    )
+    expect(paneOf(host, 0).text()).toContain("待确认 2")
+  })
+})
+
 describe("定时任务：启停与立即运行仍在人格页", () => {
   test("声明列出 + 「停用」按钮（控制面认得该 key 时）", () => {
     const host = render(

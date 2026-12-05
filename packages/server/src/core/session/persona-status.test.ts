@@ -303,3 +303,64 @@ describe("collectPersonaState：凭据（不吐明文）", () => {
     expect(snap.credentials).toBeNull()
   })
 })
+
+describe("collectPersonaState：记忆（只读探测）", () => {
+  const base = {
+    catalog: catalog(),
+    runtime: fakeRuntime({}),
+    drivers: new DriverRegistry({}),
+    sessionRunning: () => false,
+  }
+
+  test("未接册府 → null（不是「空库」）", async () => {
+    const snap = await collectPersonaState(base)
+    expect(snap.memory).toBeNull()
+  })
+
+  test("册府没在跑：只带 running:false + dbPath，**不带 stats**", async () => {
+    // 为何捕这条：未运行时计数是“没问过”而不是 0。
+    // 若填 0，面板会显示“已记 0 条”——把“没启动”误报成“空库”。
+    const snap = await collectPersonaState({
+      ...base,
+      memoryProbe: async () => ({ running: false, dbPath: "/data/cefu/cefu.db" }),
+    })
+    expect(snap.memory).toEqual({ running: false, dbPath: "/data/cefu/cefu.db" })
+    expect(snap.memory).not.toHaveProperty("stats")
+  })
+
+  test("册府在跑：带出计数（字段改名为面板同口径）", async () => {
+    const snap = await collectPersonaState({
+      ...base,
+      memoryProbe: async () => ({
+        running: true,
+        dbPath: "/cfg/cefu.db",
+        stats: {
+          entries: 7,
+          categories: 2,
+          verified: 5,
+          inferred: 2,
+          stale: 1,
+          needs_review: 2,
+          db_path: "/real/cefu.db",
+        },
+      }),
+    })
+    // dbPath 以**桥函数回报的真值**为准（配置推导值只是未运行时的推测）
+    expect(snap.memory).toEqual({
+      running: true,
+      dbPath: "/real/cefu.db",
+      stats: { entries: 7, categories: 2, verified: 5, inferred: 2, stale: 1, needsReview: 2 },
+    })
+  })
+
+  test("探测抛错 → null（不拖垮整个快照）", async () => {
+    const snap = await collectPersonaState({
+      ...base,
+      memoryProbe: async () => {
+        throw new Error("ctl.json 读不动")
+      },
+    })
+    expect(snap.memory).toBeNull()
+    expect(snap.personas.length).toBe(1) // 其余段照常
+  })
+})

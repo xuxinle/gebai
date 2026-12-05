@@ -90,6 +90,17 @@ export interface PersonaStateView {
     elapsedMs?: number
   }>
   credentials: { ready: boolean; state: string; message: string; remainingMs?: number; needsAuth: boolean } | null
+  /**
+   * 记忆（册府）观测。`undefined` = 旧服务端未提供该字段；`null` = 该部署未接册府。
+   *
+   * 为何要 `running`：取数是**只读探测**（不拉起进程），所以“没在跑”是常态且合法，
+   * 不能与“空库”混为一谈（未运行时根本没有计数可读）。
+   */
+  memory?: {
+    running: boolean
+    dbPath: string
+    stats?: { entries: number; categories: number; verified: number; inferred: number; stale: number; needsReview: number }
+  } | null
   /** 拟人装配失败原因（服务仍正常运行；有值 = 开关开了但坏了）。 */
   setupError?: string
   totals: { drivers: number; activeDrivers: number; running: number; queued: number; failed: number; workersRunning: number }
@@ -737,7 +748,42 @@ export function renderPersonaPanel(
   )
   personaPane.appendChild(pSec)
 
-  // ── 6. 派活（driver 派出去的独立工作会话）──
+  // ── 6. 记忆（册府）──
+  //
+  // 为何“没在跑”也要说：取数是**只读探测**（不启动进程），而册府只在真用到时
+  // （`cefu_*` 工具）才懒启动——所以刚刷新页面时看到“没在跑”是常态。
+  // 不说清楚会有两个误解：当成“记忆功能坏了”；或当成“空库”（未运行时根本没有计数）。
+  if (snapshot.memory !== undefined && snapshot.memory !== null) {
+    const m = snapshot.memory
+    const mSec = section("记忆（册府）")
+    const row = el("div", "settings-row")
+    const info = el("div", "settings-row-info")
+    if (m.running && m.stats) {
+      const s = m.stats
+      info.append(
+        el("div", "settings-row-name", `已记 ${s.entries} 条 / ${s.categories} 册`),
+        counters(["已验证", s.verified], ["推断", s.inferred], ["过期", s.stale], ["待确认", s.needsReview]),
+        el("div", "settings-row-desc", `库文件：${m.dbPath}`),
+      )
+      row.appendChild(info)
+      row.appendChild(s.needsReview > 0 ? badge(`待确认 ${s.needsReview}`, "warn") : badge("在跑", "ok"))
+    } else {
+      info.append(
+        el("div", "settings-row-name", "册府当前没在运行"),
+        el(
+          "div",
+          "settings-row-desc",
+          `用到时才启动（人格调 \`cefu_*\` 工具、或你直接打开册府）。看计数需要它先跑起来。\n库文件：${m.dbPath}`,
+        ),
+      )
+      row.appendChild(info)
+      row.appendChild(badge("未启动", "warn"))
+    }
+    mSec.appendChild(row)
+    personaPane.appendChild(mSec)
+  }
+
+  // ── 7. 派活（driver 派出去的独立工作会话）──
   // 五面里唯一原先无 UI 的一环：后端快照一直有 workers，不渲染就成了盲区——
   // 「人格说查了但没结果」时，这里能直接看到活是 running/failed/cancelled。
   const running = snapshot.workers.filter((w) => w.status === "running").length

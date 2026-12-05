@@ -36,6 +36,7 @@ import { applyModelEnvOverrides, createProvider, LEGACY_MODEL_ENV_KEYS, resolveM
 import { setVisionProviderGetter } from "@gebai/agents"
 import { takeoverProcess } from "@gebai/agents"
 import { xiangqiController } from "@gebai/agents"
+import { cefuProbe } from "@gebai/agents"
 import { scheduleGC } from "../core/session/gc"
 import { TaskManager } from "../core/schedule/tasks"
 import { UserTodoManager } from "../core/schedule/todos"
@@ -1637,24 +1638,17 @@ const inputQueue = new SessionInputQueue()
             listening: c.listening,
             ...(c.error ? { error: c.error } : {}),
           })),
-    // 册府统计（未装册府时子Agent 取不到 → 返回 null，面板不显示该段）
-    memoryStats: async () => {
-      const statsTool = subAgents.defOf("cefu")?.tools?.cefu_stats
-      if (!statsTool) return null
+    // 记忆（册府）：**只读探测**，不走工具面。
+    //
+    // 为何不能用 `cefu_stats`：那个工具经 `cefuCall → ensureCefu`，未启动时会在
+    // 桌面上拉起一个册府窗口；而这个函数挂在只读的 `GET /persona/state` 上，
+    // 浏览器一刷新就被调一次——于是“看一下状态”变成了“开一个窗口”，
+    // 而且就绪失败时还会反复接管/重拉（窗口闪来闪去）。
+    // 探测只读 ctl.json 握手，不启动、不接管、不杀进程。
+    memoryProbe: async () => {
+      if (!subAgents.defOf("cefu")) return null
       try {
-        const r = await statsTool.execute({}, {} as never)
-        const s = (r.data as { stats?: Record<string, unknown> } | undefined)?.stats
-        if (!s) return null
-        const num = (k: string): number => Number(s[k] ?? 0) || 0
-        return {
-          entries: num("entries"),
-          categories: num("categories"),
-          verified: num("verified"),
-          inferred: num("inferred"),
-          stale: num("stale"),
-          needs_review: num("needs_review"),
-          db_path: String(s.db_path ?? ""),
-        }
+        return await cefuProbe()
       } catch {
         return null
       }

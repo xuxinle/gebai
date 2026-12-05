@@ -36,6 +36,14 @@
  * - 桥函数调用走 `script` 方法的 `code` 分支：eval 表达式 `app.cefu.<fn>(args...)`
  *   （桥函数挂 JS 全局 `app` 对象下，`script {function}` 只能调全局函数名，
  *   含点号的名字解析不到——实测用 code 走 eval 是唯一通路）
+ *
+ * ## 只读探测（`cefuProbe`）：状态查询不拉进程
+ *
+ * 「看一眼它记了什么」与「我要用它」是两件事，副作用完全不同：后者该懒启动，
+ * 前者**不该启动任何东西**。运行态面板（`/api/v1/persona/state` 的记忆段）属前者，
+ * 而它会被浏览器刷新触发——若沿用 `ensureCefu`，一次刷新就在桌面上长出一个册府窗口，
+ * 只读接口变成开窗动作。所以探测单独一条路：ctl.json 能握手就问一句 `app.cefu.stats()`，
+ * 握不上如实回「没在跑」，**不 spawn、不接管、不杀谁**。
  */
 
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs"
@@ -66,8 +74,8 @@ const MAX_UP = 16
  *
  * ## 为何缺省改成 window（2026-11-11，用户报「拟人自动启动的册府不要用无头模式」）
  *
- * 人格（拟人模式）一旦声明 `agents: ["cefu"]`，面板的 `memoryStats` 与 `cefu_*`
- * 工具首次调用就会拉起册府。旧实现**写死 `--st-headless`**，于是：
+ * 人格（拟人模式）一旦声明 `agents: ["cefu"]`，`cefu_*` 工具首次调用就会拉起册府；
+ * 运行态面板的记忆段不走工具面（只读探测，见 `cefuProbe`）。旧实现**写死 `--st-headless`**，于是：
  *
  * - 用户在桌面上看不到任何窗口——一个知识库在后台默默写库，没有任何可见性；
  * - 无头形态下**三维图谱页不存在**（`main.cpp` 的 `mount_graph_view` 在
@@ -340,6 +348,121 @@ export function cefuState(): { running: boolean; pid?: number; bin?: string } {
   return { running: !runtime.proc.killed, pid: runtime.proc.pid, bin: runtime.bin }
 }
 
+// ── 只读探测（状态查询用，绝不启动进程） ───────────────────────────────────
+
+/** 册府统计（桥函数 `app.cefu.stats` 的形状）。 */
+export interface CefuStats {
+  entries: number
+  categories: number
+  verified: number
+  inferred: number
+  stale: number
+  needs_review: number
+  db_path: string
+}
+
+/** 一次只读探测的结论。 */
+export interface CefuProbeResult {
+  /** 控制通道可达（= 册府在跑）。false 时本次探测**没有启动任何进程**。 */
+  running: boolean
+  /** 库文件路径。运行中取桥函数回报的权威值；未运行取配置推导值（不保证文件存在）。 */
+  dbPath: string
+  pid?: number
+  bin?: string
+  /** 运行中才有。未运行时**留空而不是填 0**——0 会读成「空库」，而真相是「没问过」。 */
+  stats?: CefuStats
+}
+
+/** 桥函数回的 JSON → 统计形状（关键字段都没有就当读不到，不编默认值）。 */
+function coerceStats(raw: unknown): CefuStats | null {
+  if (!raw || typeof raw !== "object") return null
+  const r = raw as Record<string, unknown>
+  if (typeof r.entries !== "number" && typeof r.categories !== "number") return null
+  const num = (k: string): number => Number(r[k]) || 0
+  return {
+    entries: num("entries"),
+    categories: num("categories"),
+    verified: num("verified"),
+    inferred: num("inferred"),
+    stale: num("stale"),
+    needs_review: num("needs_review"),
+    db_path: String(r.db_path ?? ""),
+  }
+}
+
+/** 数据根三件套：`ensureCefu` 与 `cefuProbe` 共用同一份推导，避免两处漂移。 */
+function resolveCefuHome(
+  gebaiHome: string,
+  env: Record<string, string | undefined>,
+): { home: string; dbPath: string; ctlFile: string } {
+  const home = cefuHomeFor(gebaiHome, env)
+  return { home, dbPath: join(home, "cefu.db"), ctlFile: join(home, "ctl.json") }
+}
+
+/** 从已有连接读一句统计（失败返回 null，不改任何状态）。 */
+async function statsOf(rt: CefuRuntime): Promise<CefuStats | null> {
+  try {
+    return coerceStats(await rt.conn.eval("app.cefu.stats()"))
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 只读探测：册府在不在跑、跑了就顺手读一句统计。**不启动进程**。
+ *
+ * 两条路，都不动进程世界：
+ * 1. 本进程已有连接（工具之前用过）⇒ 直接问一句，连 socket 都不新建；
+ * 2. 否则读 ctl.json 握手一次（本地 TCP + hello），拿到答复就关掉——**不缓存连接**：
+ *    探测被面板每 15s 调一次，缓存会把「看一眼」变成「建会话」，还得多管一份生命期；
+ *    而握一次手只是本地两个往返。
+ *
+ * 任何失败（ctl.json 没有 / 端口已死 / token 不匹配 / 桥函数报错）都归为
+ * `running:false`——「连不上」与「没起来」对调用方是同一件事：现在没有可读的统计。
+ */
+export async function cefuProbe(opts: CefuControllerOptions = {}): Promise<CefuProbeResult> {
+  const env = opts.env ?? process.env
+  const gebaiHome = opts.gebaiHome ?? env.GEBAI_HOME ?? defaultGebaiHome(env)
+  const paths = resolveCefuHome(gebaiHome, env)
+  // ① 已有连接：问一句即可
+  const rt = runtime
+  if (rt && (rt.proc === null || rt.proc.exitCode === null)) {
+    const stats = await statsOf(rt)
+    if (stats !== null) {
+      return {
+        running: true,
+        dbPath: stats.db_path || paths.dbPath,
+        bin: rt.bin,
+        ...(rt.proc?.pid ? { pid: rt.proc.pid } : {}),
+        stats,
+      }
+    }
+    // 连接坏了：清缓存落到 ② 重探（**不杀进程**——它可能只是没响应）
+    runtime = null
+  }
+  // ② ctl.json 握手：只连本地端口
+  const ctl = readCtlFile(paths.ctlFile)
+  if (!ctl) return { running: false, dbPath: paths.dbPath }
+  let socket: { end(): void } | null = null
+  try {
+    const connect = opts.connect ?? defaultConnect
+    const opened = await connect(ctl.port)
+    socket = opened.socket
+    const conn = await CefuConnection.handshake(opened.socket, makeFrameReader(opened.socket), ctl.token)
+    const stats = coerceStats(await conn.eval("app.cefu.stats()"))
+    if (stats === null) return { running: false, dbPath: paths.dbPath }
+    return { running: true, dbPath: stats.db_path || paths.dbPath, stats }
+  } catch {
+    return { running: false, dbPath: paths.dbPath }
+  } finally {
+    try {
+      socket?.end()
+    } catch {
+      /* 已断开 */
+    }
+  }
+}
+
 /**
  * 尝试复用**已在跑的**实例（需先读到 ctl.json 且握手通过）。
  *
@@ -449,10 +572,8 @@ export async function ensureCefu(opts: CefuControllerOptions = {}): Promise<Cefu
       )
     }
     const uiDir = resolveCefuUiDir(probe.repoRoot)
-    const home = cefuHomeFor(gebaiHome, env)
+    const { home, dbPath, ctlFile } = resolveCefuHome(gebaiHome, env)
     mkdirSync(home, { recursive: true })
-    const dbPath = join(home, "cefu.db")
-    const ctlFile = join(home, "ctl.json")
     // ① 先试复用：**窗口形态下这一步是必需的**（见 `tryReuseCefu` 的说明）——
     //    旧实例可能是用户正开着的册府窗口，为了“自己起一个”而把它 kill 掉是错的。
     const reused = await tryReuseCefu(ctlFile, probe.bin, opts)
@@ -502,22 +623,40 @@ export async function ensureCefu(opts: CefuControllerOptions = {}): Promise<Cefu
       // 进程死了：清掉 runtime，下次调用自动重拉
       if (runtime?.proc === proc) runtime = null
     })
-    // 等 control-file 就绪（册府启动写 port+token，通常 <1s）
-    const deadline = Date.now() + 30_000
-    let ctl: { port: number; token: string } | null = null
-    while (Date.now() < deadline) {
-      if (proc.exitCode !== null) throw new Error(`册府进程启动即退出（exit ${proc.exitCode}）——多半是 UI 资源/参数问题`)
-      ctl = readCtlFile(ctlFile)
-      if (ctl) break
-      await new Promise((r) => setTimeout(r, 200))
+    // 就绪前失败必须收回子进程。
+    //
+    // 为何不能靠 `proc.on("exit")` 兜底：那个回调只清 runtime 引用，**不杀进程**。
+    // 而就绪失败是一个高频形态（产物不认 `--st-*` 时控制文件永不出现）——
+    // 不收回就是「请求超时→新窗口留在桌面上→下次请求再接管杀掉又拉一个」，
+    // 用户看到的是窗口反复消失重现。所以只要还没建连成功，就把刚拉起的进程杀掉。
+    try {
+      // 等 control-file 就绪（册府启动写 port+token，通常 <1s）
+      const deadline = Date.now() + 30_000
+      let ctl: { port: number; token: string } | null = null
+      while (Date.now() < deadline) {
+        if (proc.exitCode !== null) throw new Error(`册府进程启动即退出（exit ${proc.exitCode}）——多半是 UI 资源/参数问题`)
+        ctl = readCtlFile(ctlFile)
+        if (ctl) break
+        await new Promise((r) => setTimeout(r, 200))
+      }
+      if (!ctl) throw new Error(`册府控制文件未就绪（${ctlFile}，等了 30s）——进程可能启动失败`)
+      const connect = opts.connect ?? defaultConnect
+      const { socket } = await connect(ctl.port)
+      const conn = await CefuConnection.handshake(socket, makeFrameReader(socket), ctl.token)
+      runtime = { proc, conn, ctlFile, bin: probe.bin, owned: true }
+      opts.log?.info(`[cefu] 册府就绪：pid=${proc.pid} 端口 ${ctl.port}（db ${dbPath}）`)
+      return runtime
+    } catch (err) {
+      if (proc.exitCode === null) {
+        try {
+          proc.kill()
+        } catch {
+          /* 已退出 */
+        }
+        opts.log?.warn(`[cefu] 就绪失败，已收回刚拉起的进程 pid=${proc.pid}：${String((err as Error).message || err)}`)
+      }
+      throw err
     }
-    if (!ctl) throw new Error(`册府控制文件未就绪（${ctlFile}，等了 30s）——进程可能启动失败`)
-    const connect = opts.connect ?? defaultConnect
-    const { socket } = await connect(ctl.port)
-    const conn = await CefuConnection.handshake(socket, makeFrameReader(socket), ctl.token)
-    runtime = { proc, conn, ctlFile, bin: probe.bin, owned: true }
-    opts.log?.info(`[cefu] 册府就绪：pid=${proc.pid} 端口 ${ctl.port}（db ${dbPath}）`)
-    return runtime
   })()
   try {
     const rt = await starting

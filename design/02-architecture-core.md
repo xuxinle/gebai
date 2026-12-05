@@ -1959,19 +1959,27 @@ exe 探测不数相对级数（数错一次就静默失败）：`XIANGQI_BIN` �
 **接管**：拉起前先关掉已经在跑的同一 exe（`agents/core/process-takeover.ts`：按可执行文件
 **全路径精确匹配**枚举进程 → kill 进程树 → 等退出）。服务重启后旧窗口还连着已死的服务端 WS，
 不接管的话新旧并存、旧窗口全部无响应。枚举/kill 失败只记日志不阻断（接管是清理不是门槛）；
-`GEBAI_TAKEOVER_DISABLE=1` 可整体跳过（CI/无权限环境）。册府（无头）与相期共用同一接管模块。
+`GEBAI_TAKEOVER_DISABLE=1` 可整体跳过（CI/无权限环境）。册府与相期共用同一接管模块。
 
-##### 册府：TS 直接控制霜天应用（无头形态）
+##### 册府：TS 直接控制霜天应用
 
-册府（知识库）不再做独立客卿边车（`keqing/cpp/cefu` 已移除）——TS 子代理直接控制霜天册府
-应用的无头形态：`cefu.exe --st-headless --st-control-port 0 --st-control-file <ctl>` 起进程，读 ctl 拿
-port+token，经**长度前缀 JSON-RPC**（4 字节大端长度 + `{id,method,params}`）`hello` 握手后，
-用 `script {code:"app.cefu.<fn>(...)"}` 调桥函数。**一份 C++ 代码两个形态**（有头给人看、
+册府（知识库）不做独立客卿边车（`keqing/cpp/cefu` 已移除）——TS 子代理直接控制霜天册府
+应用：`cefu.exe --db <db> --seed <不存在的路径> --st-control-port 0 --st-control-file <ctl> --ui <ui>`
+起进程（**缺省带窗口**，`CEFU_HEADLESS=1` 才无头；无头形态下三维图谱页不挂载，只给无桌面环境），
+读 ctl 拿 port+token，经**长度前缀 JSON-RPC**（4 字节大端长度 + `{id,method,params}`）`hello`
+握手后，用 `script {code:"app.cefu.<fn>(...)"}` 调桥函数。**一份 C++ 代码两个形态**（有头给人看、
 无头给歌白用），数据同一个 SQLite 库（`{GEBAI_HOME}/data/cefu/cefu.db`），不会再有
 「边车版加了功能、应用版没跟上」的分叉。exe 探测 `CEFU_BIN` → `{GEBAI_HOME}/shuangtian/...`
 → 仓库树上溯 → `{GEBAI_HOME}/cefu(.exe)` → `PATH`（与相期同构）；拉起前同样接管旧实例。
 控制器（`packages/agents/src/agents/cefu/`）是**进程级单例**、工具首次调用时懒启动、
-进程崩溃自动重拉。
+进程崩溃自动重拉。就绪失败（控制文件没出现 / 握手不过）时**回收刚拉起的子进程**——
+不回收就是「请求超时→新窗口留在桌面上→下次请求接管杀掉再拉一个」的窗口闪烁。
+
+**只读探测（`cefuProbe`）：状态查询不启动进程。** 运行态面板的记忆段（`/api/v1/persona/state`
+的 `memory`）与「我要用它」是两件事：前者由浏览器刷新触发，后者才是工具调用。所以探测走独立
+一条路——本进程已有连接就问一句，否则读 ctl.json 握手一次拿到统计后立刻断开（**不缓存**：
+每 15s 一次的探测不该变成建会话），任何失败都归为 `running:false`，**不 spawn、不接管、不杀谁**。
+快照的形状因此带 `running`：未运行时**不给计数**（“没问过”不是“空库”）。
 
 两者都从同一个 `PersonaCredentialStatus` 读取，不各自判定——`authorizeUrl` 由状态惰性附带
 （拿到即可直接渲染，少一次往返）。

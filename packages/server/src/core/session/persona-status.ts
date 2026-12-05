@@ -139,19 +139,28 @@ export interface PersonaStateSnapshot {
    * - 待确认条目一直积着没人处理，知识库慢慢变成一湖未审核的推断
    *
    * `null` = 该部署未接册府（不是错误）。
+   *
+   * `running:false` 是一个**常见且正常**的状态：探测是只读的（不拉起进程），
+   * 而册府只在真用到时才被工具懒启动。所以面板要说「没在跑」而不是“读不到”，
+   * 更不能把未启动当成空库（计数此时是“没问过”，不是 0）。
    */
   memory?: {
-    /** 词条总数 / 册数。 */
-    entries: number
-    categories: number
-    /** 置信度分布。 */
-    verified: number
-    inferred: number
-    stale: number
-    /** 待人确认的条数（自动学习的产物堆在这里）。 */
-    needsReview: number
-    /** 库文件路径（排查“它写到哪了”的第一手信息）。 */
+    /** 册府此刻是否在跑（控制通道可达）。false = 本次探测没有启动任何进程。 */
+    running: boolean
+    /** 库文件路径：运行中取桥函数回报的权威值，未运行取配置推导值（不保证存在）。 */
     dbPath: string
+    /** 只有 running=true 才带（未运行时“没问过”）。 */
+    stats?: {
+      /** 词条总数 / 册数。 */
+      entries: number
+      categories: number
+      /** 置信度分布。 */
+      verified: number
+      inferred: number
+      stale: number
+      /** 待人确认的条数（自动学习的产物堆在这里）。 */
+      needsReview: number
+    }
   } | null
   /** 汇总计数（一眼看全貌）。 */
   totals: { drivers: number; activeDrivers: number; running: number; queued: number; failed: number; workersRunning: number }
@@ -175,8 +184,17 @@ export interface PersonaStatusDeps {
     error?: string
     listening?: boolean
   }>
-  /** 册府统计（未接册府时不传）。异步：要问边车进程。 */
-  memoryStats?: () => Promise<{ entries: number; categories: number; verified: number; inferred: number; stale: number; needs_review: number; db_path: string } | null>
+  /**
+   * 册府统计**只读探测**（未接册府时不传）。
+   *
+   * 契约带 `running` 而不是只给计数：探测方（控制器）刻意不拉起进程，
+   * 所以“没在跑”是个合法结果，必须能表达。“已经跑着”则顺手带回计数。
+   */
+  memoryProbe?: () => Promise<{
+    running: boolean
+    dbPath: string
+    stats?: { entries: number; categories: number; verified: number; inferred: number; stale: number; needs_review: number; db_path: string }
+  } | null>
   /** 会话是否在跑（引擎 `isRunning`）：比调度器计数更早/更准地反映「正在干活」。 */
   sessionRunning: (sessionId: string) => boolean
 }
@@ -311,20 +329,28 @@ export async function collectPersonaState(deps: PersonaStatusDeps): Promise<Pers
     channelState: deps.channelState ? safeCall(() => deps.channelState!(), []) : undefined,
     workers,
     credentials,
-    // 册府统计：异步（要问边车），失败就当未接——不能因为它拖垮整个状态快照
+    // 册府：只读探测（不拉起进程），失败就当未接——不能因为它拖垮整个状态快照
     memory: await (async () => {
-      if (!deps.memoryStats) return null
+      if (!deps.memoryProbe) return null
       try {
-        const s = await deps.memoryStats()
-        if (!s) return null
+        const p = await deps.memoryProbe()
+        if (!p) return null
+        const s = p.stats
         return {
-          entries: s.entries,
-          categories: s.categories,
-          verified: s.verified,
-          inferred: s.inferred,
-          stale: s.stale,
-          needsReview: s.needs_review,
-          dbPath: s.db_path,
+          running: p.running,
+          dbPath: s?.db_path || p.dbPath,
+          ...(s
+            ? {
+                stats: {
+                  entries: s.entries,
+                  categories: s.categories,
+                  verified: s.verified,
+                  inferred: s.inferred,
+                  stale: s.stale,
+                  needsReview: s.needs_review,
+                },
+              }
+            : {}),
         }
       } catch {
         return null

@@ -10,7 +10,7 @@
  */
 
 import type { Tool, ToolResult, ToolSet } from "@gebai/sdk"
-import { cefuCall, ensureCefu, type CefuControllerOptions } from "./controller"
+import { cefuCall, type CefuControllerOptions } from "./controller"
 
 function textResult(output: string, data?: unknown): ToolResult {
   return data === undefined ? { output } : { output, data }
@@ -265,10 +265,10 @@ export function createTools(deps: CefuControllerOptions = {}): ToolSet {
     name: "cefu_stats",
     description: "知识库概览：条目数 / 册数 / 置信度分布 / 库文件路径。",
     parameters: { type: "object", properties: {} },
-    async execute() {
-      try {
-        await ensureCefu(deps)
-        const r = (await cefuCall("stats", "", deps)) as Record<string, unknown>
+      async execute() {
+    try {
+      // 不再先 `ensureCefu` 再 `cefuCall`：后者内部就是 `ensureCefu`，那一句是多余的。
+      const r = (await cefuCall("stats", "", deps)) as Record<string, unknown>
         return textResult(
           `条目 ${r.entries} 条 / ${r.categories} 册 · 已验证 ${r.verified} / 推断 ${r.inferred} / 过期 ${r.stale}` +
             `${r.needs_review ? ` · 待确认 ${r.needs_review}` : ""}\n库文件：${r.db_path}`,

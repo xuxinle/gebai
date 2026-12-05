@@ -8,7 +8,7 @@ import { afterAll, describe, expect, test } from "bun:test"
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { CEFU_EXE_NAME, buildCefuArgs, makeFrameReader, resolveCefuBin, resolveCefuMode } from "./controller"
+import { CEFU_EXE_NAME, buildCefuArgs, cefuProbe, makeFrameReader, resetCefuForTest, resolveCefuBin, resolveCefuMode } from "./controller"
 
 const roots: string[] = []
 function tmp(tag: string): string {
@@ -171,5 +171,139 @@ describe("协议帧读写（makeFrameReader）", () => {
     listeners[0](frame.subarray(6))
     const got = await p
     expect(got.toString("utf8")).toBe('{"ok":true}')
+  })
+})
+
+describe("cefuProbe：只读探测不拉进程", () => {
+  /**
+   * 最小控制通道替身：按收到的方法回一帧。
+   *
+   * 为何不用真 cefu.exe：本组要钉的是一条**纪律**（探测不产生进程），
+   * 而真进程会把“到底是谁 spawn 的”变成不可分辨的事实。
+   */
+  function fakeSocket(reply: (method: string, params: Record<string, unknown>) => unknown) {
+    const cbs: Array<(d: Buffer) => void> = []
+    let buffer = Buffer.alloc(0)
+    const emit = (obj: unknown): void => {
+      const body = Buffer.from(JSON.stringify(obj), "utf8")
+      const frame = Buffer.alloc(4 + body.length)
+      frame.writeUInt32BE(body.length, 0)
+      body.copy(frame, 4)
+      // 异步投递：真实 socket 不会在 write 的同一次调用栈里回调
+      queueMicrotask(() => {
+        for (const cb of cbs) cb(frame)
+      })
+    }
+    return {
+      socket: {
+        write(data: Uint8Array) {
+          buffer = Buffer.concat([buffer, Buffer.from(data)])
+          while (buffer.length >= 4) {
+            const len = buffer.readUInt32BE(0)
+            if (buffer.length < 4 + len) break
+            const req = JSON.parse(buffer.subarray(4, 4 + len).toString("utf8")) as {
+              id: number
+              method: string
+              params: Record<string, unknown>
+            }
+            buffer = buffer.subarray(4 + len)
+            const result = reply(req.method, req.params)
+            if (result instanceof Error) emit({ id: req.id, ok: false, error: result.message })
+            else emit({ id: req.id, ok: true, result })
+          }
+        },
+        end() {
+          /* 关闭：无副作用 */
+        },
+        on(_: "data", cb: (d: Buffer) => void) {
+          cbs.push(cb)
+        },
+      },
+    }
+  }
+
+  const stats = { entries: 9, categories: 3, verified: 6, inferred: 3, stale: 1, needs_review: 2, db_path: "/data/cefu/cefu.db" }
+
+  test("ctl.json 不存在 → running:false，且**没有 spawn 任何进程**", async () => {
+    resetCefuForTest()
+    const home = tmp("probe-none")
+    let spawned = 0
+    const r = await cefuProbe({
+      gebaiHome: home,
+      env: { GEBAI_HOME: home },
+      spawnFn: () => {
+        spawned += 1
+        throw new Error("探测不该拉起进程")
+      },
+    })
+    expect(r.running).toBe(false)
+    expect(r.stats).toBeUndefined()
+    expect(r.dbPath.endsWith("cefu.db")).toBe(true)
+    expect(spawned).toBe(0)
+  })
+
+  test("ctl.json 在但端口连不上 → running:false（也不 spawn、不接管）", async () => {
+    resetCefuForTest()
+    const home = tmp("probe-dead")
+    fakeExists(home, ["data", "cefu", "ctl.json"])
+    let spawned = 0
+    const r = await cefuProbe({
+      gebaiHome: home,
+      env: { GEBAI_HOME: home },
+      connect: async () => {
+        throw new Error("ECONNREFUSED")
+      },
+      spawnFn: () => {
+        spawned += 1
+        throw new Error("探测不该拉起进程")
+      },
+    })
+    expect(r.running).toBe(false)
+    expect(spawned).toBe(0)
+  })
+
+  test("ctl.json 可握手 → 带回真实统计（dbPath 以桥函数回报为准）", async () => {
+    resetCefuForTest()
+    const home = tmp("probe-live")
+    fakeExists(home, ["data", "cefu", "ctl.json"])
+    writeFileSync(join(home, "data", "cefu", "ctl.json"), JSON.stringify({ port: 1234, token: "tk" }))
+    const { socket } = fakeSocket((method) => {
+      if (method === "hello") return { ok: true }
+      // `script` 的回包形状是 `{result: <eval值>, ops, memory}`（见 server.cpp 的 handle_script）
+      return { result: stats }
+    })
+    let spawned = 0
+    const r = await cefuProbe({
+      gebaiHome: home,
+      env: { GEBAI_HOME: home },
+      connect: async () => ({ socket: socket as never, port: 1234 }),
+      spawnFn: () => {
+        spawned += 1
+        throw new Error("探测不该拉起进程")
+      },
+    })
+    expect(r.running).toBe(true)
+    expect(r.stats?.entries).toBe(9)
+    expect(r.stats?.needs_review).toBe(2)
+    expect(r.dbPath).toBe("/data/cefu/cefu.db")
+    expect(spawned).toBe(0)
+  })
+
+  test("桥函数报错 → running:false（不编一个空统计出来）", async () => {
+    resetCefuForTest()
+    const home = tmp("probe-err")
+    fakeExists(home, ["data", "cefu", "ctl.json"])
+    writeFileSync(join(home, "data", "cefu", "ctl.json"), JSON.stringify({ port: 1234, token: "tk" }))
+    const { socket } = fakeSocket((method) => {
+      if (method === "hello") return { ok: true }
+      return new Error("桥函数炸了")
+    })
+    const r = await cefuProbe({
+      gebaiHome: home,
+      env: { GEBAI_HOME: home },
+      connect: async () => ({ socket: socket as never, port: 1234 }),
+    })
+    expect(r.running).toBe(false)
+    expect(r.stats).toBeUndefined()
   })
 })
