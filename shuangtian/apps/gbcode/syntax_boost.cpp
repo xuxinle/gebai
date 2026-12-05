@@ -15,7 +15,29 @@
 #if GBCODE_HAS_TREESITTER
 // 语言包导出的入口（静态链接）。按需增删——每加一种语言要同时加它的
 // 语法包源（见 `st.pkg` 的 `optional_sources`）与这里的一行。
+extern "C" const void* tree_sitter_c(void);
 extern "C" const void* tree_sitter_cpp(void);
+extern "C" const void* tree_sitter_python(void);
+extern "C" const void* tree_sitter_rust(void);
+extern "C" const void* tree_sitter_go(void);
+extern "C" const void* tree_sitter_java(void);
+extern "C" const void* tree_sitter_javascript(void);
+extern "C" const void* tree_sitter_typescript(void);
+extern "C" const void* tree_sitter_tsx(void);
+extern "C" const void* tree_sitter_json(void);
+extern "C" const void* tree_sitter_yaml(void);
+extern "C" const void* tree_sitter_markdown(void);
+extern "C" const void* tree_sitter_markdown_inline(void);
+extern "C" const void* tree_sitter_c_sharp(void);
+extern "C" const void* tree_sitter_kotlin(void);
+extern "C" const void* tree_sitter_swift(void);
+extern "C" const void* tree_sitter_ruby(void);
+extern "C" const void* tree_sitter_php(void);
+extern "C" const void* tree_sitter_lua(void);
+extern "C" const void* tree_sitter_bash(void);
+extern "C" const void* tree_sitter_html(void);
+extern "C" const void* tree_sitter_css(void);
+extern "C" const void* tree_sitter_toml(void);
 #endif
 
 namespace gbcode {
@@ -33,10 +55,29 @@ struct LanguageEntry {
 };
 
 constexpr LanguageEntry kLanguages[] = {
+    // `editor_name` 用词法层注册的主名；`tree_sitter_name` 必须与
+    // st-treesitter 的 kKindTable 语言键**逐字一致**（不一致 = 静默无着色）。
+    {"c", &tree_sitter_c, "c"},
     {"cpp", &tree_sitter_cpp, "cpp"},
-    // 注：没有 `"c"`。C 语法包（`tree-sitter-c`）没编进 gbcode——它只多覆盖
-    // 几千行 C 代码，却要多带一份几百 KB 的语法表。要加就同时加
-    // `st.pkg` 的 `optional_sources` 与这里一行，缺一项就是链接期 `undefined symbol`。
+    {"python", &tree_sitter_python, "python"},
+    {"rust", &tree_sitter_rust, "rust"},
+    {"go", &tree_sitter_go, "go"},
+    {"java", &tree_sitter_java, "java"},
+    {"javascript", &tree_sitter_javascript, "javascript"},
+    {"typescript", &tree_sitter_typescript, "typescript"},
+    {"json", &tree_sitter_json, "json"},
+    {"yaml", &tree_sitter_yaml, "yaml"},
+    {"markdown", &tree_sitter_markdown, "markdown"},
+    {"csharp", &tree_sitter_c_sharp, "c_sharp"},
+    {"kotlin", &tree_sitter_kotlin, "kotlin"},
+    {"swift", &tree_sitter_swift, "swift"},
+    {"ruby", &tree_sitter_ruby, "ruby"},
+    {"php", &tree_sitter_php, "php"},
+    {"lua", &tree_sitter_lua, "lua"},
+    {"shell", &tree_sitter_bash, "bash"},
+    {"html", &tree_sitter_html, "html"},
+    {"css", &tree_sitter_css, "css"},
+    {"toml", &tree_sitter_toml, "toml"},
 };
 
 /// 找编辑器语言对应的语言包条目；没有则 `nullptr`。
