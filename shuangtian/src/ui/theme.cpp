@@ -153,7 +153,7 @@ auto Theme::light() -> Theme {
   theme.syntax_.function = hex(0x8250DFFFU);      // 2026: entity.name.function
   theme.syntax_.operator_ = hex(0x000000FFU);     // light_vs: keyword.operator
   theme.syntax_.punctuation = hex(0x000000FFU);   // VSCode 不给标点单独上色
-  theme.syntax_.preprocessor = hex(0x0000FFFFU);  // light_vs: meta.preprocessor
+  theme.syntax_.preprocessor = hex(0xAF00DBFFU);  // light_plus: keyword.control（实测：紫）
   theme.syntax_.builtin = hex(0x0000FFFFU);       // light_vs: constant.language
   theme.syntax_.attribute = hex(0x0550AEFFU);     // 2026: entity —— [[nodiscard]] 等属性块
   theme.syntax_.key = hex(0x0451A5FFU);           // light_vs: meta.structure...key
@@ -421,7 +421,7 @@ auto Theme::dark() -> Theme {
   theme.syntax_.function = hex(0xD2A8FFFFU);      // 2026: entity.name.function
   theme.syntax_.operator_ = hex(0xD4D4D4FFU);     // dark_vs: keyword.operator
   theme.syntax_.punctuation = hex(0x8B949EFFU);   // 2026: brackethighlighter
-  theme.syntax_.preprocessor = hex(0x569CD6FFU);  // dark_vs: meta.preprocessor
+  theme.syntax_.preprocessor = hex(0xFF7B72FFU);  // 2026: keyword（与浅色同理，实测紫/红）
   theme.syntax_.builtin = hex(0x569CD6FFU);       // dark_vs: constant.language
   theme.syntax_.attribute = hex(0x79C0FFFFU);     // 2026: entity —— [[nodiscard]] 等属性块
   theme.syntax_.key = hex(0x9CDCFEFFU);           // dark_plus: meta.object-literal.key
