@@ -139,6 +139,31 @@ class SyntaxRefresher {
   /// 只在"有编辑待处理 且 已停手超过 `kIdleDelay`"时产出结论。
   [[nodiscard]] auto poll() -> std::optional<std::vector<st::text::Token>>;
 
+  /// **立即**解析并返回结论（绕过 `kIdleDelay` 节流）。
+  ///
+  /// ## 为何需要它
+  ///
+  /// 节流的目的是“把连续键入合并成停手后的一次解析”——那是**编辑**场景。
+  /// 而**换文档**（打开文件 / 切标签 / 格式化）/ 撤销）不是连续输入，
+  /// 不存在“等用户停手”的理由。
+  ///
+  /// 走节流会怎样（实测用户报的“切标签时颜色抖一下、一行横向抖”）：
+  /// 1. `set_text` 标脏 → 本帧按**词法**结果画出（关键字与标识符同色）；
+  /// 2. 150ms 后 `poll` 才产出语义结果 → 下一帧重画成**语义**色。
+  ///
+  /// 两次绘制之间颜色突变，而文字宽度随颜色所在的字重/字体而变，
+  /// 看上去就是“一行横向抖一下”。
+  ///
+  /// 本接口一次算完，调用方可以把它和 `set_text` 放进**同一帧**，
+  /// 于是只有一次绘制。
+  [[nodiscard]] auto resolve_now() -> std::vector<st::text::Token>;
+
+  /// `poll` 与 `resolve_now` 的计算主体（不判时机，只算）。
+  ///
+  /// 抽出来是为了让两条调用路径共享**同一段计算**、但不共享“该不该现在算”的判断：
+  /// 键入走节流（等停手），换文档走 `resolve_now`（立刻）。
+  [[nodiscard]] auto compute() -> std::vector<st::text::Token>;
+
   /// 是否有待处理的编辑（调试/测试用）。
   [[nodiscard]] auto pending() const noexcept -> bool { return dirty_; }
 

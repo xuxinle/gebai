@@ -206,6 +206,16 @@ auto SyntaxRefresher::poll() -> std::optional<std::vector<st::text::Token>> {
   if (std::chrono::steady_clock::now() - last_edit_ < kIdleDelay) return std::nullopt;
 
   dirty_ = false;
+  return compute();
+}
+
+auto SyntaxRefresher::resolve_now() -> std::vector<st::text::Token> {
+  // 换文档场景：不判节流，立刻算。
+  dirty_ = false;
+  return compute();
+}
+
+auto SyntaxRefresher::compute() -> std::vector<st::text::Token> {
 
   if (language_.empty()) {
     return std::vector<st::text::Token>{};

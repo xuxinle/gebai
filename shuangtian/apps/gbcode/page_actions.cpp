@@ -228,7 +228,10 @@ namespace gbcode_ui {
       editor->set_language(list[active_.value()].language);
       editor->set_text(list[active_.value()].text);
       // 同 `activate`：`set_text` 不触发 `on_change`，结构高亮得单独通知。
+      // 用 `resolve_now` 而不是等帧泵：换文件不是“连续键入”，没有等停手的理由；
+      // 等 150ms 会先画词法色、再跳成语义色（用户看到的“颜色抖一下”）。
       syntax_refresher_.notify_edit(list[active_.value()].text);
+      editor->set_external_highlight(syntax_refresher_.resolve_now());
     }
     loaded_key_ = list.empty() ? std::string{} : list[active_.value()].key;
     refresh_problems();
@@ -646,9 +649,14 @@ void CodeEditorPage::load_active_text() {
   //   `<string>` 拿不到字符串色——即“我在 headless 里看到的”与
   //   “用户实际打开文件看到的”不一致。
   //
-  // 用 `notify_language` 而不是 `notify_edit`：换文件后旧树已无意义，
-  // 直接丢弃重解（`sync_language` 会因语言未变而不动旧树）。
+  // 换文件后旧树已无意义，直接丢弃重解（`sync_language` 会因语言未变而不动旧树）。
+  //
+  // **必须 `resolve_now`（同步），不能只标脏等帧泵**：节流器要等 150ms，
+  // 期间画面按词法结果绘制，之后才换成语义色——两次绘制之间颜色突变，
+  // 而文字宽度随颜色所在的字重而变，用户看到的就是“切标签时一行横向抖一下”。
+  // 同步取值后只有一次绘制。
   syntax_refresher_.notify_edit(list[active_.value()].text);
+  editor->set_external_highlight(syntax_refresher_.resolve_now());
   // 恢复该标签上次的**完整视图状态**（`set_text` 已把它们全部归零，这里写回）。
   //
   // 用 `restore_view_state` 而不是逐个 `set_*`：它同时恢复撤销/重做栈，
@@ -3135,7 +3143,9 @@ void CodeEditorPage::load_active_text() {
     // 但编辑器目前只支持文本快照撤销；先如实把光标保留在合理位置）。
     editor->set_text(text);
     // `set_text` 不触发 `on_change`：格式化后同样要让结构高亮重解。
+    // 同步取值（同 `activate` 的理由：不是连续键入，没必要节流）。
     syntax_refresher_.notify_edit(text);
+    editor->set_external_highlight(syntax_refresher_.resolve_now());
     auto list = buffers_.value();
     const std::size_t active = active_.value();
     if (active < list.size()) {
@@ -3278,7 +3288,9 @@ void CodeEditorPage::load_active_text() {
       if (active < current.size()) {
         editor->set_text(current[active].text);
         // `set_text` 不触发 `on_change`：撤销/恢复后同样要重解结构高亮。
+        // 同步取值：撤销是单次动作，等 150ms 会看到颜色跳变。
         syntax_refresher_.notify_edit(current[active].text);
+        editor->set_external_highlight(syntax_refresher_.resolve_now());
         lsp_.sync_document(current[active].path, current[active].text);
       }
     }
