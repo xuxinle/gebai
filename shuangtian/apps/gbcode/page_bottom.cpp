@@ -72,15 +72,6 @@ namespace gbcode_ui {
           panel.set_visible(bottom_tab_.value() == slot(BottomSlot::Git));
         },
         {.grow = true, .key = "pane:git"});
-    (void)custom_container<Panel>(
-        c,
-        [&] { build_problems_view(c); },
-        [this](Panel& panel) {
-          panel.set_id("problems-panel");
-          panel.set_surface(Element::Surface::Content);
-          panel.set_visible(bottom_tab_.value() == slot(BottomSlot::Problems));
-        },
-        {.grow = true, .key = "pane:problems"});
   }
 
 
@@ -1588,86 +1579,6 @@ b.set_label(std::format("{}{}  {}  {}", tag.annotated ? "⚑" : "  ", tag.name,
     return workspace_;
   }
 
-
-  /// 问题面板（VSCode / IDEA 同位置：底部停靠槽的第三页）。
-  ///
-  /// 内容 = **两份真数据源的合并**：
-  ///   · `lsp_.all_diagnostics()`：语言服务按文件推的语义诊断（跨文件）
-  ///   · `problems_`：当前文件的**内置轻量检查**（行尾空白/Tab/TODO/超长行）
-  ///
-  /// 后者在 LSP 就绪时仍然保留——TODO 标记这类项 LSP 不会报，而它们是本仓的
-  /// 实际工作流（见 `Problem` 的注释）。两者同一行一条目，按“文件 → 行号”排；
-  /// 点行即跳（跳当前文件的直接定位，跨文件的先 `open_path` 再跳，否则光标会
-  /// 落在别的标签上）。
-  void CodeEditorPage::build_problems_view(Composer& c) {
-    build_pane_head(c, "problems-head", [this] {
-      return std::format("问题  错误 {} · 警告 {}", error_count(), warning_count());
-    }, nullptr);
-
-    struct Row {
-      std::string key{};
-      std::string path{};
-      std::size_t line{1};
-      bool warning{true};
-      std::string message{};
-      std::string source{};
-    };
-    std::vector<Row> rows;
-    for (const auto& [path, list] : lsp_.all_diagnostics()) {
-      for (const auto& problem : list) {
-        rows.push_back(Row{.key = std::format("lsp:{}:{}:{}", path, problem.line, rows.size()),
-                           .path = path,
-                           .line = problem.line,
-                           .warning = problem.warning,
-                           .message = problem.message,
-                           .source = problem.source.empty() ? std::string("lsp")
-                                                            : problem.source});
-      }
-    }
-    const std::string current = current_buffer_path();
-    for (const auto& problem : problems_) {
-      rows.push_back(Row{.key = std::format("lint:{}:{}", problem.line, rows.size()),
-                         .path = current,
-                         .line = problem.line,
-                         .warning = problem.warning,
-                         .message = problem.message,
-                         .source = "内置检查"});
-    }
-
-    if (rows.empty()) {
-      (void)text(c, [] { return std::string("当前工作区没有诊断问题。"); },
-                 {.color = Tone::Muted, .id = "problems-empty"});
-      return;
-    }
-
-    // 行**必须带业务 key**（由“来源+路径+行号+序号”拼，不含下标）——面板每帧重算，
-    // 不带 key 时元素 id 随序号漂移，“刷新后点了另一条”这类错很难查。
-    std::vector<ListItemData> items;
-    items.reserve(rows.size());
-    for (const Row& row : rows) {
-      const std::string leaf = st::fs::file_name(row.path);
-      items.push_back(ListItemData{
-          .key = row.key,
-          .label = std::format("{}:{}  {}", leaf, row.line, row.message),
-          .subtitle = std::format("{} · {}", row.path, row.source),
-          .icon = row.warning ? "warning" : "error"});
-    }
-    const auto snapshot = rows;   // 回调按快照取值（重组后 rows 会被重建）
-    (void)custom_container<ScrollView>(
-        c,
-        [&] {
-          (void)list(c, items,
-                     [this, snapshot](std::size_t index) {
-                       if (index >= snapshot.size()) return;
-                       jump_to_diagnostic(snapshot[index].path, snapshot[index].line);
-                     },
-                     // 行高 24：问题面板是“扫一眼”的清单，比常规列表紧凑。
-                     {.gap = 0.0f, .height = 24.0f, .id = "problems-list",
-                      .key = "problems-list"});
-        },
-        [](ScrollView& scroll) { scroll.set_id("problems-scroll"); },
-        {.grow = true, .id = "problems-host"});
-  }
 
 
   auto CodeEditorPage::context_items() -> std::vector<MenuItem> {

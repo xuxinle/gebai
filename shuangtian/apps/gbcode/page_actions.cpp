@@ -228,7 +228,6 @@ namespace gbcode_ui {
           list[active_.value()].text, list[active_.value()].language));
     }
     loaded_key_ = list.empty() ? std::string{} : list[active_.value()].key;
-    refresh_problems();
     status_.set("已关闭 " + std::string(key));
   }
 
@@ -356,9 +355,7 @@ namespace gbcode_ui {
       list[active_.value()].dirty = true;
       buffers_.set(std::move(list));
     }
-    // 文本版本号：`refresh_problems` 用它做指纹（O(1)），不拿全文哈希。
     text_version_.set(text_version_.value() + 1);
-    refresh_problems();
   }
 
   /// 光标/选区变化 → 状态栏文案。
@@ -375,68 +372,6 @@ namespace gbcode_ui {
     refresh_blame_for_cursor();
   }
 
-  /// 重跑当前编辑器的轻量检查（问题列表与状态栏计数**同一份数据**）。
-  ///
-  /// 带指纹早退（`refresh_problems_if_needed` 的实现体）：谁都能调，
-  /// 输入没变就是空操作——这才敢把三个刷新时机都接上（见函数尾的时机清单）。
-  auto CodeEditorPage::refresh_problems() -> void {
-    // 指纹：来源（LSP/内置）+ 活动缓冲的 key + 文本版本 + LSP 诊断条数。
-    // 「切到无问题的文件后计数从 3 掉到 1（也不对）」那类脏状态，根子都是
-    // 该刷的时机没刷——指纹把「该不该刷」从时序问题变成数据问题。
-    //
-    // ## ⚠ 不得用**全文哈希**作指纹（2026-12-03 实测驱动）
-    //
-    // 旧实现把 `fnv1a64(buffer.text)` 当指纹分量。而本函数挂在每一次按键路径上
-    // （`on_edit`），于是**每敲一个字就哈希一遍全文**：实测 40000 行 / 4MB
-    // 下这一笔加上后面的全文 lint，构成“输入一个字符要 1.4 秒”的主要开销
-    // （同一帧的绘制只有 2.7ms）。
-    //
-    // 换成 `text_version_`：它是编辑器侧的单调递增编辑计数（由 `on_edit` 递增），
-    // 与“文本真的变了”一一对应，而代价是 O(1)。
-    const auto list = buffers_.value();
-    const bool has_active = active_.value() < list.size();
-    const auto& buffer = has_active ? list[active_.value()] : kNoBuffer;
-    const bool from_lsp = !lsp_.problems().empty();
-    const std::uint64_t stamp =
-        (from_lsp ? 0x4C5350ULL << 40 : 0x4C494EULL << 40) +   // 'LSP' / 'LIN' 来源标记
-        st::hash::fnv1a64(buffer.key) * 31U +
-        (from_lsp ? lsp_.problems().size() * 1315421789ULL
-                  : static_cast<std::uint64_t>(text_version_.value()));
-    if (stamp == problems_stamp_) return;
-    problems_stamp_ = stamp;
-    // 重建了问题列表：递增快照版本——这是状态栏计数（文本 lambda 读 problems_）
-    // 得知“该重跑了”的唯一信号（problems_ 不在依赖表里，见成员声明处的注释）。
-    problems_revision_.set(problems_revision_.value() + 1);
-
-    problems_.clear();
-    if (!has_active) return;
-    // **LSP 优先**：真语义诊断比启发式检查有价值得多（"未声明的标识符"这种事
-    // lint 永远看不出来）。有 LSP 诊断时就用它，没有再退回内置 lint——
-    // 不是为了省事，而是**没有 LSP server 的语言仍要有问题提示**。
-    if (from_lsp) {
-      problems_.reserve(lsp_.problems().size());
-      for (const auto& problem : lsp_.problems()) {
-        problems_.push_back(Problem{.line = problem.line, .warning = problem.warning,
-                                    .message = problem.message});
-      }
-      return;
-    }
-    // **大文件降级**：内建 lint 是 O(文件大小)，而它挂在按键路径上。
-    //
-    // 取舍（实测支撑）：40000 行文件逐行扫一遍 ~几百毫秒，而“行尾空白/Tab 缩进”
-    // 这类提示在巨型文件里的价值远低于打字流畅度——输入卡顿是用户直接能感到的。
-    // 所以超过阈值的文件**不跑内建 lint**（问题面板为空），并在状态栏如实说明；
-    // 真语义诊断走 LSP（上面那条分支），不受这个阈值影响。
-    //
-    // 为何阈值取 1 MiB：单遍 ~4MB 已实测到数百毫秒量级；1 MiB 对应约 150ms 预算下的
-    // 可接受上限，而且它仍然覆盖了绝大多数真实源码文件。
-    constexpr std::size_t kMaxLintBytes = 1024U * 1024U;
-    if (buffer.text.size() > kMaxLintBytes) {
-      problems_.clear();
-      return;
-    }
-    problems_ = lint_text(buffer.text);
-  }
 
   /// 一次性接线语言服务的回调（在首次启用时挂）。
   void CodeEditorPage::wire_language_callbacks() {
@@ -485,7 +420,6 @@ namespace gbcode_ui {
     if (buffer.path.empty()) return;   // 内存缓冲：没有路径就没有 URI
     const bool was_started = lsp_.started();
     lsp_.set_active_path(buffer.path);
-    lsp_diagnostics_stamp_ = 0;        // 换文件：诊断指纹作废（重新推）
     if (!lsp_.ensure_started(buffer.path, buffer.language)) {
       // 只在**首次尝试启动**的那一帧报（本函数每帧/每次切文件都会走到，
       // 每帧都写会盖掉用户真正关心的别的状态）。
@@ -495,16 +429,6 @@ namespace gbcode_ui {
     wire_language_callbacks();
     lsp_.sync_document(buffer.path, buffer.text);
     refresh_document_symbols();   // 切文件：大纲跟着换
-  }
-
-  [[nodiscard]] auto CodeEditorPage::error_count() const -> std::size_t {
-    return static_cast<std::size_t>(std::count_if(
-        problems_.begin(), problems_.end(), [](const Problem& p) { return !p.warning; }));
-  }
-
-  [[nodiscard]] auto CodeEditorPage::warning_count() const -> std::size_t {
-    return static_cast<std::size_t>(std::count_if(
-        problems_.begin(), problems_.end(), [](const Problem& p) { return p.warning; }));
   }
 
   [[nodiscard]] auto CodeEditorPage::active_language() const -> std::string {
@@ -647,7 +571,6 @@ void CodeEditorPage::load_active_text() {
     // `buffers_.value()` 的拷贝），清它没有意义；真正的清理发生在
     // `stash_active_text` 下次覆盖它（`emplace` 会替换旧值）。
   }
-  refresh_problems();
 }
 
   void CodeEditorPage::switch_tab(std::size_t index) {
@@ -670,32 +593,8 @@ void CodeEditorPage::load_active_text() {
     status_.set("已切到 " + list[index].label);
   }
 
-  /// 跳到“某文件某行”（问题面板跨文件跳转的统一入口）。
-  ///
-  /// 为何不是直接 `editor->goto_line`：面板是**跨文件**的，而编辑器只装当前标签。
-  /// 直接定位到另一个文件的行号 = 光标落在无关文件的同一行上（看上去像“跳错了”）。
-  /// 已在当前标签则直接定位（`open_path` 会重读盘，得不偿失）。
-  void CodeEditorPage::jump_to_diagnostic(const std::string& path, std::size_t line) {
-    if (path.empty()) return;
-    const std::string target = st::fs::normalize(path);
-    if (target != st::fs::normalize(current_buffer_path())) {
-      open_path(target);   // 内部会切活动标签；失败时已写状态栏，如实不假成功
-    }
-    if (editor == nullptr) return;
-    editor->goto_line(line);
-    editor->scroll_to_line(line);
-    if (auto* host = editor->host(); host != nullptr) {
-      (void)host->set_keyboard_focus(editor);
-    }
-    status_.set(std::format("已跳到第 {} 行", line));
-  }
 
-  void CodeEditorPage::jump_to_problem(std::size_t index) {
-    if (index >= problems_.size() || editor == nullptr) return;
-    editor->goto_line(problems_[index].line);
-    editor->scroll_to_line(problems_[index].line);
-    status_.set(std::format("已跳到第 {} 行", problems_[index].line));
-  }
+  
 
   // —— 标签关闭策略：脏标签先确认（VSCode 的保存/不保存/取消三选）——
 
@@ -807,7 +706,6 @@ void CodeEditorPage::load_active_text() {
     buffers_.set({});
     active_.set(0);
     loaded_key_.clear();
-    refresh_problems();
     status_.set("已关闭全部编辑器");
   }
 
@@ -848,7 +746,6 @@ void CodeEditorPage::load_active_text() {
     buffers_.set({kept});
     active_.set(0);
     loaded_key_.clear();
-    refresh_problems();
     status_.set("已关闭其他编辑器");
   }
 
@@ -956,7 +853,6 @@ void CodeEditorPage::load_active_text() {
  auto CodeEditorPage::refresh_git_request() -> void { refresh_git(); }
 
  /// 跳到第 index 处问题（入口快捷键用）。
- auto CodeEditorPage::jump_to_problem_request(std::size_t index) -> void { jump_to_problem(index); }
 
   /// 扫描工作区内某层目录（`rel` 为相对根的路径；空 = 根），带缓存。
   [[nodiscard]] auto CodeEditorPage::list_workspace_dir(const std::string& rel) const
@@ -3020,7 +2916,6 @@ void CodeEditorPage::load_active_text() {
       list[active].dirty = true;   // 未保存（与手工编辑一致）
       buffers_.set(std::move(list));
     }
-    refresh_problems();
     status_.set(std::format("已格式化（{} 处修改）", edits.size()));
   }
 
@@ -3157,7 +3052,6 @@ void CodeEditorPage::load_active_text() {
         lsp_.sync_document(current[active].path, current[active].text);
       }
     }
-    refresh_problems();
     if (failed > 0) {
       status_.set(std::format("重命名：{} 处已改，{} 处失败（{}）", touched, failed, last_error));
     } else {

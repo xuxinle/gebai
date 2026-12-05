@@ -496,7 +496,7 @@ struct CodeEditorPage : Component {
   ///
   /// 用枚举而不是字面量：`build_bottom` 分成三个面板、活动栏有三个激活判据、
   /// 状态栏与快捷键也要进去——散落魔数在增删槽位时会静默指向别的面板。
-  enum class BottomSlot : std::size_t { Terminal = 0, Git = 1, Problems = 2 };
+  enum class BottomSlot : std::size_t { Terminal = 0, Git = 1 };
   [[nodiscard]] static constexpr auto slot(BottomSlot value) noexcept -> std::size_t {
     return static_cast<std::size_t>(value);
   }
@@ -704,14 +704,6 @@ struct CodeEditorPage : Component {
   /// 都不变”时（暂存一个文件正是这种情形）整个写入无失效 → 没有重组 → 面板显示旧快照。
   /// 写这个数就是“数据变了、请重组”的**唯一可靠信号**。
   State<std::size_t> git_revision_{0};
-  /// 问题列表的快照版本（与 `git_revision_` 同款）：`problems_` 是普通成员，
-  /// 不进声明式依赖表——没有它，`refresh_problems()` 算出新列表后**没有任何重组信号**，
-  /// 状态栏错误/警告计数的文本 lambda 永远不重跑（实测：LSP 诊断已到编辑器
-  /// diagnostics=2，计数仍显 0，点一下才对——那是点击顺手改了别的 State 才触发
-  /// 的重组）。每次 problems_ 实际重建时 +1。
-  State<std::size_t> problems_revision_{0};
-  /// 状态栏问题计数“轮跳”到第几处（反复点同一个计数就依次往下跳）。
-  std::size_t problem_cycle_{0};
   /// 已注册的语言清单（扩展视图用；懒加载一次）。
   std::vector<std::string> languages_{};
   /// 打开对话框的状态跟踪：`dialog_seen_` 记“上一帧对话框已在树上”——
@@ -869,7 +861,6 @@ auto open_recent(const std::string& path) -> void;
 
 
   /// 重跑当前编辑器的轻量检查（问题列表与状态栏计数**同一份数据**）。
-   auto refresh_problems() -> void;
 
 
   /// 一次性接线语言服务的回调（在首次启用时挂）。
@@ -880,9 +871,7 @@ auto open_recent(const std::string& path) -> void;
    void sync_language_document(const OpenBuffer& buffer);
 
 
-   [[nodiscard]] auto error_count() const -> std::size_t;
 
-   [[nodiscard]] auto warning_count() const -> std::size_t;
 
    [[nodiscard]] auto active_language() const -> std::string;
 
@@ -935,8 +924,6 @@ auto open_recent(const std::string& path) -> void;
    void apply_pending_navigation_jump();
 
 
-  /// 把 LSP 诊断推给编辑器（只在**内容变了**时写，见 `lsp_diagnostics_stamp_`）。
-   void push_diagnostics_to_editor();
 
 
   /// 第 `line`（0 基）行第 `column`（0 基，UTF-16 码元）列在全文里的字节偏移。
@@ -1049,7 +1036,6 @@ auto open_recent(const std::string& path) -> void;
 
 
   /// 问题按钮：切到问题面板（底部停靠槽的第三页）。
-  void toggle_problems_panel();
 
 
   /// “命令要在终端里跑给用户看”的统一入口：确保下半开着且停在终端
@@ -1243,13 +1229,9 @@ auto open_recent(const std::string& path) -> void;
   /// 而实际用法是“先看全貌：哪些文件、哪些行、什么严重级别”。没有清单就只能
   /// 靠 F8 一直按——用户无法回答“这个文件到底有多少问题”。
   ///
-  /// 多文件聚合：`lsp_` 按 URI 存诊断，`problems_` 是当前文件的内置检查。
-  /// 两者合并成“同一行一个条目”，点行即跳（跨文件会自动切标签）。
-   void build_problems_view(Composer& c);
 
 
   /// 跳到某文件某行（问题面板跨文件跳转用：必要时先开那个标签）。
-   void jump_to_diagnostic(const std::string& path, std::size_t line);
 
 
   // —— Git 工具窗（底部标签）：分支 | 日志 | 标签 | 暂存 | 远程 ——
@@ -1461,13 +1443,6 @@ auto open_recent(const std::string& path) -> void;
    void status_item(Composer& c, const char* id, const char* icon, std::function<std::string()> content, std::function<void()> on_click, std::string hint = {});
 
 
-  /// 点状态栏的问题计数：**在编辑器里定位第一处问题**。
-  ///
-  /// 为何不再“切到问题面板”：面板已删（见 `Problem` 的说明），而状态栏那个计数
-  /// 用户真正想做的事是“带我去看看”——所以直接把光标送到那一行并高亮它。
-  /// 反复点同一类计数就依次跳到下一处（比开一个列表更少一步）。
-   void show_problems(bool warnings_only);
-
 
   /// 缩进宽度循环 2 → 4 → 8（点状态栏的缩进格）。
    void cycle_tab_width();
@@ -1572,7 +1547,6 @@ auto open_recent(const std::string& path) -> void;
    void switch_tab(std::size_t index);
 
 
-   void jump_to_problem(std::size_t index);
 
 
   /// 关闭入口（快捷键/×/菜单都走这里）：脏标签弹确认，干净标签直接关。
@@ -1696,7 +1670,6 @@ auto shutdown() -> void;
    auto set_language_workspace(const std::string& path) -> void { lsp_.set_workspace(path); }
 
  /// 跳到第 index 处问题（入口快捷键用）。
-   auto jump_to_problem_request(std::size_t index) -> void;
 
 
   /// 扫描工作区内某层目录（`rel` 为相对根的路径；空 = 根），带缓存。
@@ -2465,16 +2438,6 @@ auto shutdown() -> void;
   /// 两成员都是 `mutable`：`path_root()` 是逻辑只读的查询，但首次调用要完成解析。
   mutable std::string repo_root_{};
   mutable bool repo_root_resolved_{false};
-  std::vector<Problem> problems_{};
-  /// `problems_` 的指纹（`problems_fingerprint`）：变了才真正重建问题列表。
-  /// “打开文件后计数刷不出来”的根因正是缺这个——各路径各刷各的、时机不齐，
-  /// 收敛到 `refresh_problems_if_needed()`（见其实现处的注释）后靠它早退。
-  std::uint64_t problems_stamp_{0};
-  /// 活动缓冲文本的**编辑版本号**（`on_edit` 每实际改一次 +1）。
-  ///
-  /// 为何不用全文哈希当指纹：`refresh_problems` 挂在每次按键路径上，而哈希是
-  /// O(文件大小)。实测 40000 行 / 4MB：单个字符输入 1.4s 里它是主要成分之一
-  /// （同帧绘制只 2.7ms）。版本号是 O(1)，且与“文本真的变了”一一对应。
   State<std::size_t> text_version_{0};
   /// 已同步给语言服务的 `text_version_`（避免每帧全文比较判“变没变”）。
   std::size_t lsp_synced_text_version_{static_cast<std::size_t>(-1)};
@@ -2514,7 +2477,6 @@ auto shutdown() -> void;
   /// 语言服务（LSP）：懒启动、按扩展名挑 server；无 server 的语言**如实不启用**。
   gbcode::LanguageService lsp_{};
   /// 上次推给编辑器的诊断指纹（避免每帧重设——`set_diagnostics` 会标脏整页）。
-  std::size_t lsp_diagnostics_stamp_{0};
   /// 补全弹层是否打开（声明式条件；关掉 = 本帧不声明 → 框架摘除）。
   ///
   /// ⚠ **必须是 `State`**：普通 `bool` 改了不会触发声明式重组，overlay 永远不出现

@@ -100,7 +100,7 @@ struct ShortcutSpec {
 /// ⚠ 新增/改键位的**唯一入口**是这张表：改这里 = 注册 + 帮助卡 + 对账测试三处
 /// 同步变。在 main.cpp 里另行 `register_shortcut` 会绕过对账——启动时的
 /// `log_shortcut_drift` 会把它点名出来（表外注册进卡片「其他」节兜底可见）。
-inline constexpr std::array<ShortcutSpec, 46> kShortcutSpecs{
+inline constexpr std::array<ShortcutSpec, 45> kShortcutSpecs{
     // —— 文件 ——
     ShortcutSpec{.id = "save", .key = "s", .ctrl = true,
                  .label = "Ctrl+S", .description = "保存",
@@ -199,9 +199,6 @@ inline constexpr std::array<ShortcutSpec, 46> kShortcutSpecs{
     ShortcutSpec{.id = "zoom-reset", .key = "0", .ctrl = true,
                  .label = "Ctrl+0", .description = "重置页面缩放",
                  .group = "视图"},
-    ShortcutSpec{.id = "next-problem", .key = "f8",
-                 .label = "F8", .description = "下一处问题",
-                 .group = "导航", .reg = ShortcutSpec::Reg::Consume},
     // —— 跳转（F12 家族）——
     ShortcutSpec{.id = "definition", .key = "f12",
                  .label = "F12", .description = "转到定义",

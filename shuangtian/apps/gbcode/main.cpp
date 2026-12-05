@@ -666,16 +666,6 @@ auto run_app(int argc, char** argv) -> int {
       if (count > 1) page->active_.set((page->active_.value() + 1) % count);
       return true;
     });
-    // F8：跳到当前文件的第一处问题（与 VSCode 的“下一处问题”同语义）。
-    bind("next-problem", [page] {
-      page->refresh_problems();
-      if (page->problems_.empty()) {
-        page->status_.set("没有问题可跳转");
-        return true;
-      }
-      page->jump_to_problem_request(0);
-      return true;
-    });
     // Esc 关闭查找条与转到行浮层（`Input` 不认 Esc，用根级快捷键；**只在自己
     // 可见时接管**，免得吃掉别的场景的 Esc——比如命令面板自己要用的那个）。
     //

@@ -145,7 +145,7 @@ namespace gbcode_ui {
     ensure_blame();
     // 单文件历史：同上（`git log --follow` 也是子进程）。
     ensure_file_history();
-    (void)lsp_.pump();   // 诊断到达与否只影响 push_diagnostics_to_editor 内部的指纹
+    (void)lsp_.pump();   // 泵语言服务：补全/跳转/符号的响应在这里落地
     // 大纲补拉：握手完成前拍的请求被挂起，这里每帧补试一次（见 pump_outline_fetch）。
     pump_outline_fetch();
     // 待落地的跳转（跨文件）：编辑器实例在新文件装载后才就位，所以在这里补做。
@@ -159,8 +159,6 @@ namespace gbcode_ui {
     // ② 「切到无 LSP 诊断的文件」——旧计数残留（实测：从 3 掉到 1 而非 0）。
     // 指纹把「该不该刷」变成数据比较，三个时机（装载后/编辑回调/本泵）
     // 全部收敛到这里，代价是每个几条字符串哈希。
-    refresh_problems();
-    push_diagnostics_to_editor();
   }
 
 
@@ -186,37 +184,6 @@ namespace gbcode_ui {
   }
 
 
-  /// 把 LSP 诊断推给编辑器（只在**内容变了**时写，见 `lsp_diagnostics_stamp_`）。
-  void CodeEditorPage::push_diagnostics_to_editor() {
-    if (editor == nullptr) return;
-    const auto& problems = lsp_.problems();
-    // 指纹：条数 + 首条位置/消息长度（便宜且够用——诊断集合变了基本都会变它）。
-    std::size_t stamp = problems.size() * 131U;
-    if (!problems.empty()) {
-      stamp += problems.front().line * 7U + problems.front().column + problems.front().message.size();
-    }
-    if (stamp == lsp_diagnostics_stamp_) return;
-    lsp_diagnostics_stamp_ = stamp;
-
-    std::vector<CodeEditor::DiagnosticMark> marks;
-    marks.reserve(problems.size());
-    const std::string text = editor->text();
-    for (const auto& problem : problems) {
-      CodeEditor::DiagnosticMark mark{};
-      // LSP 给的是 行/列（1 起）——转成**组件口径的字节偏移**。
-      // 用组件的行索引：第 `line-1` 行的起始字节 + 列偏移（按 UTF-16 码元数）。
-      mark.begin = CodeEditorPage::offset_for_line_column(text, problem.line - 1, problem.column - 1);
-      // 范围结束未知（我们只存了起点）：标到"该行末尾"——视觉上就是这一行的这段。
-      mark.end = CodeEditorPage::line_end_offset(text, problem.line - 1);
-      if (mark.end < mark.begin) mark.end = mark.begin;
-      mark.severity = problem.warning ? CodeEditor::DiagnosticSeverity::Warning
-                                      : CodeEditor::DiagnosticSeverity::Error;
-      mark.message = problem.message;
-      mark.source = problem.source;
-      marks.push_back(std::move(mark));
-    }
-    editor->set_diagnostics(std::move(marks));
-  }
 
 
   /// 第 `line`（0 基）行第 `column`（0 基，UTF-16 码元）列在全文里的字节偏移。
@@ -371,7 +338,6 @@ namespace gbcode_ui {
       // 新文件装载完毕：立即刷一次问题列表（指纹早退，成本可忽略）。
       // 只依赖帧首泵的话要等到下一帧，且那帧可能因「无新诊断」走不到刷新——
       // 这就是「打开文件后计数恒为 0」的第二个成因（另一个在 pump_language_service）。
-      refresh_problems();
     }
     // 当前文件内容变了就同步给 server。
     //
@@ -654,15 +620,6 @@ namespace gbcode_ui {
       // 三者都是“工具面板”（底部停靠槽的开关），与上组“导航视图”分开：
       // 上组互斥地切侧栏，下组开关底部面板（VSCode / IDEA 同分法）。
       (void)custom<Button>(c, [this](Button& b) {
-        b.set_id("activity-problems");
-        b.set_icon("error");
-        b.set_hint("问题（错误 / 警告清单）");
-        const bool on = bottom_visible_.value() && bottom_tab_.value() == slot(BottomSlot::Problems);
-        b.set_variant(on ? Button::Variant::Soft : Button::Variant::Ghost);
-        b.set_size(Button::Size::Small);
-        b.on_click = [this] { toggle_problems_panel(); };
-      }, {.width = 32.0f, .height = 32.0f, .key = "activity-problems"});
-      (void)custom<Button>(c, [this](Button& b) {
         b.set_id("activity-git");
         b.set_icon("git-branch");
         b.set_hint("Git 工具窗（分支 / 日志 / 提交内容）");
@@ -709,16 +666,6 @@ namespace gbcode_ui {
   }
 
 
-  /// 问题按钮：切到问题面板（内容每帧重算，打开即最新）。
-  void CodeEditorPage::toggle_problems_panel() {
-    const bool opening =
-        !bottom_visible_.value() || bottom_tab_.value() != slot(BottomSlot::Problems);
-    toggle_bottom_panel(slot(BottomSlot::Problems));
-    if (opening) {
-      refresh_problems();
-      status_.set(std::format("问题：错误 {} · 警告 {}", error_count(), warning_count()));
-    }
-  }
 
 
   /// 开关底部终端面板（活动栏按钮 / `` Ctrl+` `` 同一条路径）。
@@ -1764,16 +1711,6 @@ struct CodeEditorPage::MdLayoutTarget final : st::ui::SlowLayoutTarget {
         bottom_visible_.set(true);
         git_log_wanted_ = true;
       }, "当前分支 — 点一下打开 Git 工具窗");
-      // 问题计数必须读快照版本：error_count()/warning_count() 读的是普通成员
-      // problems_（不在依赖表里），不读版本的话文本 lambda 永不重跑——
-      // 「诊断到了编辑器、计数恒为 0、点一下才对」就是这么来的（实测）。
-      (void)problems_revision_.value();
-      status_item(c, "status-errors", "error",
-                  [this] { return std::to_string(error_count()); }, [this] { show_problems(false); },
-                  "错误数 — 点一下跳到第一处");
-      status_item(c, "status-warnings", "warning",
-                  [this] { return std::to_string(warning_count()); },
-                  [this] { show_problems(true); }, "警告数 — 点一下跳到第一处");
       // 状态回显放在**左组末尾**（VSCode 同位置：它回答“刚刚发生了什么”，
       // 与“我在哪个仓库”同属上下文类信息；右组是“这页是什么状态”的文件属性）。
       //
@@ -1859,23 +1796,6 @@ struct CodeEditorPage::MdLayoutTarget final : st::ui::SlowLayoutTarget {
   ///
   /// 为何不再“切到问题面板”：面板已删（见 `Problem` 的说明），而状态栏那个计数
   /// 用户真正想做的事是“带我去看看”——所以直接把光标送到那一行并高亮它。
-  /// 反复点同一类计数就依次跳到下一处（比开一个列表更少一步）。
-  void CodeEditorPage::show_problems(bool warnings_only) {
-    refresh_problems();
-    std::vector<std::size_t> targets;
-    for (std::size_t index = 0; index < problems_.size(); ++index) {
-      if (problems_[index].warning == warnings_only) targets.push_back(index);
-    }
-    if (targets.empty()) {
-      status_.set(warnings_only ? "没有警告" : "没有错误");
-      return;
-    }
-    problem_cycle_ = (problem_cycle_ + 1) % targets.size();
-    jump_to_problem(targets[problem_cycle_]);
-    status_.set(std::format("{} {}/{}：第 {} 行 {}", warnings_only ? "警告" : "错误",
-                            problem_cycle_ + 1, targets.size(), problems_[targets[problem_cycle_]].line,
-                            problems_[targets[problem_cycle_]].message));
-  }
 
 
   /// 缩进宽度循环 2 → 4 → 8（点状态栏的缩进格）。
