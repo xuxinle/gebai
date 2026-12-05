@@ -97,9 +97,10 @@
   "tests": [
     "tests/*_test.cpp",
     "apps/gbcode/git_refs.cpp",
-    "apps/gbcode/syntax_boost.cpp"
+    "apps/gbcode/syntax_boost.cpp",
+    "apps/gbcode/grammar_loader.cpp"
   ],
-  "//tests": "用例源 + 应用侧纯数据层的**独立编译单元**。\n\n为何显式列 `apps/gbcode/*.cpp`：`gbcode_branches_test` 要直接测 git_refs 的分类纯函数、\n`gbcode_syntax_refresher_test` 要直接测 syntax_boost 的节流逻辑，而它们都在\nexecutable 目标的 sources 里（测试只收 library 目标），不列就不被编进来——\n症状是链接期一片 `undefined symbol: gbcode::...`。\n\n⚠ 不能把 `git_service.cpp` 列进来：它已被 gbcode 目标编译，且它要的子进程/写操作\n不适合在测试二进制里跑。",
+  "//tests": "用例源 + 应用侧纯数据层的**独立编译单元**。\n\n为何显式列 `apps/gbcode/*.cpp`：`gbcode_branches_test` 要直接测 git_refs 的分类纯函数、\n`gbcode_syntax_refresher_test` 要直接测 syntax_boost 的节流逻辑，而它们都在\nexecutable 目标的 sources 里（测试只收 library 目标），不列就不被编进来——\n症状是链接期一片 `undefined symbol: gbcode::...`。\n\n`grammar_loader.cpp` 也得列：`syntax_boost` 现在会调 `grammar_loader()` 取插件语言指针，\n不列就是 `undefined symbol: gbcode::grammar_loader()`（实测踩到）。\n\n⚠ 不能把 `git_service.cpp` 列进来：它已被 gbcode 目标编译，且它要的子进程/写操作\n不适合在测试二进制里跑。",
   "flags": [
     "-fno-strict-aliasing",
     "-Wall",
@@ -336,6 +337,17 @@
         "src/pkg/*"
       ]
     },
+    "shared_probe": {
+      "//note": "共享库能力验证：最小 DLL，验证 kind=shared 能产出 .dll 且符号可导出。",
+      "kind": "shared",
+      "sources": [
+        "tools/shared_probe.cpp"
+      ],
+      "exclude_sources": [
+        "src/**",
+        "third_party/**"
+      ]
+    },
     "tls_probe": {
       "//note": "TLS/HTTPS/WSS 真实链路探针。",
       "kind": "executable",
@@ -364,6 +376,212 @@
       "//embed": "用通配符而不是逐项：代码里有 `embed<\"...about.txt\">` 等引用，\n逐项列举必漏（实测漏过 about.txt 直接编译失败）。`.ico` 不进 embed——\n它只给 PE 资源用，嵌进去只是白胖（它比自己那些源图大 30 倍）。",
       "embed": [
         "apps/gallery/assets/*"
+      ]
+    },
+    "grammar_csharp": {
+      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。",
+      "kind": "shared",
+      "sources": [
+        "deps/tree-sitter-c-sharp/src/parser.c",
+        "deps/tree-sitter-c-sharp/src/scanner.c"
+      ],
+      "include_dirs": [
+        "deps/tree-sitter/lib/include",
+        "deps/tree-sitter/lib/src"
+      ],
+      "exclude_sources": [
+        "src/**",
+        "third_party/**"
+      ]
+    },
+    "grammar_swift": {
+      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。",
+      "kind": "shared",
+      "sources": [
+        "deps/tree-sitter-swift/src/parser.c",
+        "deps/tree-sitter-swift/src/scanner.c"
+      ],
+      "include_dirs": [
+        "deps/tree-sitter/lib/include",
+        "deps/tree-sitter/lib/src"
+      ],
+      "exclude_sources": [
+        "src/**",
+        "third_party/**"
+      ]
+    },
+    "grammar_kotlin": {
+      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。",
+      "kind": "shared",
+      "sources": [
+        "deps/tree-sitter-kotlin/src/parser.c",
+        "deps/tree-sitter-kotlin/src/scanner.c"
+      ],
+      "include_dirs": [
+        "deps/tree-sitter/lib/include",
+        "deps/tree-sitter/lib/src"
+      ],
+      "exclude_sources": [
+        "src/**",
+        "third_party/**"
+      ]
+    },
+    "grammar_ruby": {
+      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。",
+      "kind": "shared",
+      "sources": [
+        "deps/tree-sitter-ruby/src/parser.c",
+        "deps/tree-sitter-ruby/src/scanner.c"
+      ],
+      "include_dirs": [
+        "deps/tree-sitter/lib/include",
+        "deps/tree-sitter/lib/src"
+      ],
+      "exclude_sources": [
+        "src/**",
+        "third_party/**"
+      ]
+    },
+    "grammar_bash": {
+      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。",
+      "kind": "shared",
+      "sources": [
+        "deps/tree-sitter-bash/src/parser.c",
+        "deps/tree-sitter-bash/src/scanner.c"
+      ],
+      "include_dirs": [
+        "deps/tree-sitter/lib/include",
+        "deps/tree-sitter/lib/src"
+      ],
+      "exclude_sources": [
+        "src/**",
+        "third_party/**"
+      ]
+    },
+    "grammar_php": {
+      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。",
+      "kind": "shared",
+      "sources": [
+        "deps/tree-sitter-php/php/src/parser.c",
+        "deps/tree-sitter-php/php/src/scanner.c"
+      ],
+      "include_dirs": [
+        "deps/tree-sitter/lib/include",
+        "deps/tree-sitter/lib/src"
+      ],
+      "exclude_sources": [
+        "src/**",
+        "third_party/**"
+      ]
+    },
+    "grammar_java": {
+      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。",
+      "kind": "shared",
+      "sources": [
+        "deps/tree-sitter-java/src/parser.c"
+      ],
+      "include_dirs": [
+        "deps/tree-sitter/lib/include",
+        "deps/tree-sitter/lib/src"
+      ],
+      "exclude_sources": [
+        "src/**",
+        "third_party/**"
+      ]
+    },
+    "grammar_go": {
+      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。",
+      "kind": "shared",
+      "sources": [
+        "deps/tree-sitter-go/src/parser.c"
+      ],
+      "include_dirs": [
+        "deps/tree-sitter/lib/include",
+        "deps/tree-sitter/lib/src"
+      ],
+      "exclude_sources": [
+        "src/**",
+        "third_party/**"
+      ]
+    },
+    "grammar_yaml": {
+      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。",
+      "kind": "shared",
+      "sources": [
+        "deps/tree-sitter-yaml/src/parser.c",
+        "deps/tree-sitter-yaml/src/scanner.c"
+      ],
+      "include_dirs": [
+        "deps/tree-sitter/lib/include",
+        "deps/tree-sitter/lib/src"
+      ],
+      "exclude_sources": [
+        "src/**",
+        "third_party/**"
+      ]
+    },
+    "grammar_css": {
+      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。",
+      "kind": "shared",
+      "sources": [
+        "deps/tree-sitter-css/src/parser.c",
+        "deps/tree-sitter-css/src/scanner.c"
+      ],
+      "include_dirs": [
+        "deps/tree-sitter/lib/include",
+        "deps/tree-sitter/lib/src"
+      ],
+      "exclude_sources": [
+        "src/**",
+        "third_party/**"
+      ]
+    },
+    "grammar_lua": {
+      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。",
+      "kind": "shared",
+      "sources": [
+        "deps/tree-sitter-lua/src/parser.c",
+        "deps/tree-sitter-lua/src/scanner.c"
+      ],
+      "include_dirs": [
+        "deps/tree-sitter/lib/include",
+        "deps/tree-sitter/lib/src"
+      ],
+      "exclude_sources": [
+        "src/**",
+        "third_party/**"
+      ]
+    },
+    "grammar_toml": {
+      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。",
+      "kind": "shared",
+      "sources": [
+        "deps/tree-sitter-toml/src/parser.c",
+        "deps/tree-sitter-toml/src/scanner.c"
+      ],
+      "include_dirs": [
+        "deps/tree-sitter/lib/include",
+        "deps/tree-sitter/lib/src"
+      ],
+      "exclude_sources": [
+        "src/**",
+        "third_party/**"
+      ]
+    },
+    "grammar_html": {
+      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。",
+      "kind": "shared",
+      "sources": [
+        "deps/tree-sitter-html/src/parser.c",
+        "deps/tree-sitter-html/src/scanner.c"
+      ],
+      "include_dirs": [
+        "deps/tree-sitter/lib/include",
+        "deps/tree-sitter/lib/src"
+      ],
+      "exclude_sources": [
+        "src/**",
+        "third_party/**"
       ]
     },
     "gbcode": {

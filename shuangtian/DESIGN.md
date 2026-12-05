@@ -8107,6 +8107,49 @@ Element* e = c.create_element(element_type_name<T>(), ...);   // → 运行时�
 | 不允许嵌套 group | 嵌套要额外写环检测与展开顺序，而需求只是“一批应用” |
 | 成员**串行**构建，不并行 | 每个成员内部已按 `--jobs` 并行；两个成员同时跑会共享 `build/<档位>/obj/` 与 PCH——实测相撞报 `io: rename ... .o.tmp: No such file or directory` |
 
+### 7.x 目标 kind：`executable` / `library` / `shared` / `group`
+
+四种 kind 的产物与链接方式：
+
+| kind | 产物 | 链接方式 | 用途 |
+|---|---|---|---|
+| `executable` | `.exe` / 无后缀 | 编译器驱动链接 | 应用与工具 |
+| `library` | `.a` | `ar rcs` 归档 | 静态库，链接时并入 |
+| **`shared`** | **`.dll` / `.so` / `.dylib`** | **编译器链接 + `-shared`** | **运行时按需加载的插件/可选能力** |
+| `group` | 无（不产出） | 不链接 | 把一批目标串起来依次构建 |
+
+#### `shared` 的三个实现要点
+
+1. **后缀看目标平台**（`toolchain.platform`），不看宿主：交叉编 Windows DLL 时
+   宿主要拼的仍是 `.dll`。
+2. **`-fPIC` 必须在每个翻译单元上生效**（`build()` 里注入 `extra_flags`）。
+   只在链接期给是“再给一次”的保险——一个非 PIC 对象混进去，加载时就报
+   `relocation R_X86_64_32 ... can not be used when making a shared object`。
+   走 `extra_flags` 而不是改 `unit_flags_for`：它已入编译缓存键（改值会正确重编），
+   而 `CompileUnit` 不必新增 kind 字段（那会扩散到所有构造点）。
+3. **`-fPIC` 与 `-shared` 都必须在 `full_args` 快照之前追加**（见 `link()`
+   那段“静默丢弃”的注释）。
+
+#### `shared` 的第一批用户：gbcode 的语法插件
+
+tree-sitter 的语法表是**纯只读数据**，体积与语法复杂度成正比：C# 5.2MB /
+Swift 4.1MB / Kotlin 4.0MB / Ruby 2.1MB。21 种全链进 exe 时占 **26.5MB
+（一个 35.4MB exe 的 75%）**。
+
+于是分两层：**高频 8 种静态链接**（C/C++/Rust/TS/JS/Python/Markdown/JSON，
+零延迟），**其余 13 种打成 `grammars/<语言键>.dll`**，首次真用到才 `dlopen`。
+实测 exe 从 **35.44MB → 17.57MB（−50%）**，而 13 种语言的语法表已确认
+**不在 exe 里**（按字节指纹核对）。
+
+加载层有两个新增的框架接口：
+
+- **`st::dynlib`**（`include/st/core/dynlib.hpp`）：跨平台的 `open` + `symbol`。
+  故意**不做引用计数、不做卸载**——这些场景的生命周期都是进程级，
+  而主动 `dlclose` 在有缓存指针指向库内数据时是崩溃来源。
+- 平台实现在 `src/core/platform_dynlib_{win32,posix}.cpp`（遵守 §10：
+  系统 API 只出现在 `platform_*` 里），整个文件用 `#if defined(_WIN32)` 包住
+  ——框架的 `src/**` 会把两个都编。
+
 #### 顺带修掉的一个真 bug（入口丢失）
 
 写 group 的回归测试（最小工程：库级源为空 + 目标级源一个文件）时暴露了按需链接的缺陷：

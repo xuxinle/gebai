@@ -5,6 +5,8 @@
 #include <optional>
 #include <string>
 
+#include "grammar_loader.hpp"
+
 #if __has_include("st/treesitter/treesitter.hpp")
 #include "st/treesitter/treesitter.hpp"
 #define GBCODE_HAS_TREESITTER 1
@@ -13,26 +15,23 @@
 #endif
 
 #if GBCODE_HAS_TREESITTER
-// 语言包导出的入口（静态链接）。按需增删——每加一种语言要同时加它的
-// 语法包源（见 `st.pkg` 的 `optional_sources`）与这里的一行。
+// ## 两层策略（体积治理，2026-12-05）
 //
-// ## 只保留 8 种（体积治理，2026-12-05）
+// **静态链接 8 种**（下面的 extern 声明 + `st.pkg` 的 `optional_sources`）：
+// 最高频的语言，零延迟。
 //
-// 判据：**常用 且 词法器搞不定**。语法表的体积与语法复杂度成正比，
-// release 下 21 种语言共占 **26.5MB，是一个 35.4MB exe 的 75%**。
+// **插件 13 种**（`grammars/<tree_sitter_name>.dll`）：首次真用到才 `dlopen`。
+// 它们**不在这里声明**——指针从 DLL 取（见 `resolve_language`）。
 //
-// 被移出的 13 种合计 18.2MB（占语法表的 69%），它们退回词法器着色。
-// 逐种的退化后果（改这里的清单前先读）：
-// · `bash`   —— heredoc（`<<EOF`）整段会被当普通文本
-// · `ruby`   —— heredoc、`%w[]` 字面量
-// · `csharp` —— `@"..."` 与 `$"{x}"` 内插字符串
-// · `swift`/`kotlin` —— 三引号多行字符串、字符串内插
-// · `java`   —— 文本块 `"""`
-// · `go`     —— 反引号原始字符串（**词法器只要补一条规则就能对**）
-// · `css`/`html`/`toml`/`yaml` —— 基本无退化
+// 为何这样分：21 种语法表共 26.5MB（一个 35.4MB exe 的 75%），而最大那几门
+// （C# 5.2 / Swift 4.1 / Kotlin 4.0 / Ruby 2.1）恰好最少被打开；
+// 而 C++（3.2MB）虽然也大，却是本项目的主体语言——打开任意 .cpp 的第一帧就要它，
+// 不能改成加载（首次着色会多一次 dlopen 的耗时）。
 //
-// 若要恢复某一门，加回它的 `extern "C"` 声明 + `kLanguages` 表项 +
-// `st.pkg` 的 `optional_sources` 两行（parser.c 与 scanner.c）。
+// 新增语言时的完整步骤：
+//  ① `st.pkg` 加 `optional_sources` 两行（静态）或加一个 `grammar_<名>` 共享库目标（插件）；
+//  ② 静态：加这里的 `extern "C"` + `kLanguages` 表项（`plugin = false`）；
+//     插件：只加 `kLanguages` 表项（`plugin = true`，`entry` 留空）。
 extern "C" const void* tree_sitter_c(void);
 extern "C" const void* tree_sitter_cpp(void);
 extern "C" const void* tree_sitter_python(void);
@@ -55,25 +54,50 @@ namespace {
 /// `"cpp"`（表按它匹配专属项）。语言包入口则是 C 符号 `tree_sitter_cpp`。
 struct LanguageEntry {
   std::string_view editor_name;
+  /// 静态链接的入口（高频 8 种）。**插件语言为空**。
   const void* (*entry)();
   std::string_view tree_sitter_name;
+  /// 是否来自插件（`grammars/<键>.dll`）。
+  bool plugin{false};
 };
 
 constexpr LanguageEntry kLanguages[] = {
     // `editor_name` 用词法层注册的主名；`tree_sitter_name` 必须与
     // st-treesitter 的 kKindTable 语言键**逐字一致**（不一致 = 静默无着色）。
     //
-    // 只留 8 种（体积治理）。被移出的语言**不在此表** ⇒ `language_entry_for` 返
-    // `nullptr` ⇒ `compute()` 走“没有语法包”分支，清掉外部覆盖、只用词法器。
-    // 这就是降级路径，不需要额外的开关。
-    {"c", &tree_sitter_c, "c"},
-    {"cpp", &tree_sitter_cpp, "cpp"},
-    {"python", &tree_sitter_python, "python"},
-    {"rust", &tree_sitter_rust, "rust"},
-    {"javascript", &tree_sitter_javascript, "javascript"},
-    {"typescript", &tree_sitter_typescript, "typescript"},
-    {"json", &tree_sitter_json, "json"},
-    {"markdown", &tree_sitter_markdown, "markdown"},
+    // ## 两层策略（体积治理，2026-12-05）
+    //
+    // **高频 8 种静态链接**（`plugin = false`）：它们是最常用的，零延迟最重要。
+    // **其余 13 种走插件**（`plugin = true`）：首次真用到才 `dlopen`，
+    //   exe 里不再包含它们的语法表。
+    //
+    // 为何分两层而不是全插件：C++ 的语法表 3.2MB，而打开任意 .cpp 的第一帧
+    // 就要用它——为省 3.2MB 让每个 C++ 文件的首次着色卡 5ms 不划算。
+    // 反过来 C#/Swift/Kotlin 合计 13MB，而绝大多数会话一个文件也没打开过。
+    {"c", &tree_sitter_c, "c", false},
+    {"cpp", &tree_sitter_cpp, "cpp", false},
+    {"python", &tree_sitter_python, "python", false},
+    {"rust", &tree_sitter_rust, "rust", false},
+    {"javascript", &tree_sitter_javascript, "javascript", false},
+    {"typescript", &tree_sitter_typescript, "typescript", false},
+    {"json", &tree_sitter_json, "json", false},
+    {"markdown", &tree_sitter_markdown, "markdown", false},
+
+    // —— 插件语言（`grammars/<tree_sitter_name>.dll`）——
+    // `entry` 留空，实际指针在首次加载时从 DLL 取（见 `resolve_entry`）。
+    {"csharp", nullptr, "c_sharp", true},
+    {"swift", nullptr, "swift", true},
+    {"kotlin", nullptr, "kotlin", true},
+    {"ruby", nullptr, "ruby", true},
+    {"shell", nullptr, "bash", true},
+    {"php", nullptr, "php", true},
+    {"java", nullptr, "java", true},
+    {"go", nullptr, "go", true},
+    {"yaml", nullptr, "yaml", true},
+    {"css", nullptr, "css", true},
+    {"lua", nullptr, "lua", true},
+    {"toml", nullptr, "toml", true},
+    {"html", nullptr, "html", true},
 };
 
 /// 找编辑器语言对应的语言包条目；没有则 `nullptr`。
@@ -82,6 +106,22 @@ constexpr LanguageEntry kLanguages[] = {
     if (item.editor_name == editor_language) return &item;
   }
   return nullptr;
+}
+
+/// 取条目的**语言指针**（`const TSLanguage*`，交给 `Language::from_handle`）。
+///
+/// 两条路径归一到这里：
+/// · **静态语言**：调它的 `entry()` 函数（直接链进 exe，零开销）；
+/// · **插件语言**：交给 `GrammarLoader` 去 `dlopen` + 取符号 + 调一次。
+///   找不到插件时返回 `nullptr`（**正常降级**，不是错误）。
+///
+/// 为何把两条路径合在一个函数：调用方（`compute()`）不该关心
+/// “这门语言是链进来的还是加载的”——那是实现细节，泄漏出去就是两处开关。
+[[nodiscard]] auto resolve_language(const LanguageEntry& item) -> const void* {
+  if (!item.plugin) {
+    return item.entry != nullptr ? item.entry() : nullptr;
+  }
+  return grammar_loader().load(item.tree_sitter_name);
 }
 
 /// 把 tree-sitter 的 `Kind` 映射到编辑器的 `TokenKind`。
@@ -294,8 +334,18 @@ auto SyntaxRefresher::compute() -> std::vector<st::text::Token> {
     return std::vector<st::text::Token>{};
   }
 
+  // 取语言指针：静态语言调 `entry()`，插件语言首次用时 `dlopen`。
+  //
+  // ⚠ 插件缺失时 `resolve_language` 返 `nullptr` —— 那是**正常降级**，
+  // 不是错误：清掉外部覆盖、只用词法器，用户看不出异常（只是少一些颜色）。
+  const void* language_ptr = resolve_language(*language);
+  if (language_ptr == nullptr) {
+    state_->tree.reset();
+    state_->language.clear();
+    return std::vector<st::text::Token>{};
+  }
   const auto handle = st::treesitter::Language::from_handle(
-      const_cast<void*>(language->entry()), std::string{language->tree_sitter_name});
+      const_cast<void*>(language_ptr), std::string{language->tree_sitter_name});
   if (!handle.valid()) {
     return std::vector<st::text::Token>{};
   }

@@ -2105,9 +2105,19 @@ inline constexpr std::size_t kCommandLineHeadroom = 2048;
 /// 为何库不用 `toolchain.executable_suffix`：那是 **exe** 后缀（Windows 为 `.exe`），
 /// 而归档必须叫 `.a`——它是 GNU 格式的静态库，与 MSVC 的 `.lib` 不兼容。
 /// 用 `.exe` 给库命名会让链接器把它当成可执行文件处理。
+///
+/// `shared` 三种平台后缀不同：Windows `.dll` / Linux `.so` / macOS `.dylib`。
+/// 判据看**目标平台**（`toolchain.platform`）而不是宿主：交叉编 Windows DLL 时
+/// 宿主要拼的是 `.dll`。
 [[nodiscard]] auto artifact_suffix(const TargetSpec& target, const ResolvedToolchain& toolchain)
     -> std::string {
   if (target.kind == "library") return ".a";
+  if (target.kind == "shared") {
+    // 平台名口径与 `detail_link_only_flags_for` 一致（那里用的就是 `toolchain.platform`）。
+    if (toolchain.platform == "windows") return ".dll";
+    if (toolchain.platform == "macos") return ".dylib";
+    return ".so";
+  }
   return toolchain.executable_suffix;
 }
 
@@ -2737,6 +2747,26 @@ auto verify_capability_sources(const Manifest& framework_manifest,
   }
   // 目标三元组：链接侧必须与编译侧**同一个**（否则拿 A 目标的运行库链 B 目标的对象）
   for (const auto& item : toolchain.target_args()) args.push_back(item);
+
+  // —— 共享库（kind = "shared"）——
+  //
+  // 三件事必须一起做，缺一件就会得到“一个叫 xxx.dll 的可执行文件”或“链接报错”：
+  // ① `-shared`：告诉驱动产共享对象而不是可执行文件；
+  // ② `-fPIC`：**显式再下一道**。编译单元那边也会加（见 `pic_flag_for`），
+  //    但一个共享库里只要有一个单元没编 PIC 就会报重定位错；这里再给一次是便宜保险；
+  // ③ Windows 上不能带 `-mwindows`（那是 exe 的子系统开关，DLL 没有子系统）。
+  //
+  // ⚠ 必须放在 `full_args` 快照**之前**（见下面那段“静默丢弃”的坑）。
+  if (link_target != nullptr && link_target->kind == "shared") {
+    args.emplace_back("-shared");
+    // GNU 驱动（GCC/Clang 两族都支持本层，见 `CompilerKind`）
+    args.emplace_back("-fPIC");
+    // Linux 上给一个 soname：不然后续换版本时加载器会留旧缓存。
+    // Windows 无此概念（`-Wl,-soname` 会被 mingw 的 ld 忽略，但不必试）。
+    if (toolchain.platform == "linux") {
+      args.emplace_back("-Wl,-soname," + fs::file_name(output));
+    }
+  }
 
   // ⚠ **以下所有 `args` 追加必须发生在 `full_args` 拼接之前**。
   //
@@ -5208,8 +5238,30 @@ if (target->kind == "group") {
     // 之前这个字段**解析了但从未生效**（见 `CompileUnit::extra_flags` 的注释）。
     // 现按目标注入，追加在常规标志之后，所以可用它覆盖工程级开关。
     if (target != nullptr && !target->flags.empty()) {
-      for (auto& unit : target_units) unit.extra_flags = target->flags;
+      // ⚠ 用 `insert` 追加而不是 `=`：`extra_flags` 里此时可能已经有
+      // 依赖接线/目标 include 等前面阶段写进去的东西，赋值会把它们抹掉。
+      for (auto& unit : target_units) {
+        unit.extra_flags.insert(unit.extra_flags.end(), target->flags.begin(), target->flags.end());
+      }
       ST_LOG_INFO("目标 {}：追加 {} 个目标级编译标志", options.target, target->flags.size());
+    }
+    // **共享库目标必须整库 PIC**（`kind = "shared"`）。
+    //
+    // 为何不能只靠链接期的 `-fPIC`：那是“再给一次”的保险，真正生效的是**每个翻译单元**
+    // 都按 PIC 编。一个共享库里只要有一个单元是非 PIC 的对象，加载时就会报
+    // `relocation R_X86_64_32 ... can not be used when making a shared object`。
+    //
+    // 走 `extra_flags` 而不是改 `unit_flags_for`：
+    // ① `extra_flags` 已入编译缓存键（`cache_key_for` 遍历它），改值会正确重编；
+    // ② `CompileUnit` 不需要新增 kind 字段（它不携带目标信息，加字段会扩散到所有构造点）。
+    if (target != nullptr && target->kind == "shared") {
+      for (auto& unit : target_units) {
+        // 排重：目标自己的 flags 里可能已写了一份
+        if (std::ranges::find(unit.extra_flags, "-fPIC") == unit.extra_flags.end()) {
+          unit.extra_flags.emplace_back("-fPIC");
+        }
+      }
+      ST_LOG_INFO("目标 {}：共享库 → {} 个单元加 -fPIC", options.target, target_units.size());
     }
     std::size_t target_rebuilt = 0;
     const std::int64_t target_compile_start = time::now_ns();
@@ -5324,6 +5376,9 @@ if (target->kind == "group") {
     // 静态库不分离：`objcopy --only-keep-debug` 对归档是逐成员的，语义与“产出一份
     // 独立 .debug”不同（会把每个 .o 各搞一遍），而库的调试信息本来就由使用方
     // 链接后再分离。
+    //
+    // 共享库**要**分离：它是一个独立的交付产物（随 exe 一起分发），
+    // 带着完整 DWARF 会让 `.dll` 大好几倍——而语法插件这种纯数据表根本不需要调试信息。
     if (auto stripped = separate_debug_info(output, toolchain->compiler_path,
                                             toolchain->executable_suffix, options.verbose);
         !stripped) {
@@ -5728,7 +5783,12 @@ namespace {
   }
   if (top_level_count > 0) return out;
   for (const TargetSpec& target : manifest.targets) {
-    if (target.kind != "executable" && target.kind != "library") continue;
+    // `shared` 也要收：它的源同样是“会被编译的东西”，漏收会让
+    // `st build --check` 跳过它们、变更检测也看不到。
+    if (target.kind != "executable" && target.kind != "library" &&
+        target.kind != "shared") {
+      continue;
+    }
     for (const std::string& pattern : target.sources) {
       auto expanded = fs::expand_glob(manifest.directory, pattern);
       if (!expanded) continue;   // 无效 glob：真错由 `st build` 报，这里不抢

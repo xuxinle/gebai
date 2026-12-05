@@ -55,9 +55,15 @@ inline constexpr std::array<std::string_view, 24> known_keys{
   // `st build all` = 构建清单里所有真实应用）。
   // 为何需要它：仓里有 150+ 个目标，其中 ~140 个是一次性探针（`tools/*_probe.cpp`）；
   // “把应用全编一遗”不该把所有探针也带上（那是几分钟到十几分钟的差别）。
-  if (target.kind != "executable" && target.kind != "library" && target.kind != "group") {
+  //
+  // `"shared"`（2026-12-05 新增）：**共享库**（Windows `.dll` / Linux `.so` / macOS `.dylib`）。
+  // 用途：把可选的大体积能力（如 tree-sitter 语法表）搬出 exe，按需要使用。
+  // 与 `library` 的区别：`library` 是静态归档（链接时并入产物），`shared` 是运行时加载
+  //（产物独立存在，调用方自己 `dlopen`/`LoadLibrary`）。
+  if (target.kind != "executable" && target.kind != "library" && target.kind != "group" &&
+      target.kind != "shared") {
     return unexpected(ErrorCode::Parse,
-                      std::format("目标 {} 的 kind 非法：{}（只能是 executable / library / group）",
+                      std::format("目标 {} 的 kind 非法：{}（只能是 executable / library / shared / group）",
                                   name, target.kind));
   }
   target.sources = json_get_string_array(json, "sources");
