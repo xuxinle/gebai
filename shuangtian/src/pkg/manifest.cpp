@@ -68,6 +68,7 @@ inline constexpr std::array<std::string_view, 24> known_keys{
   }
   target.sources = json_get_string_array(json, "sources");
   target.flags = json_get_string_array(json, "flags");
+  target.plugins = json_get_string_array(json, "plugins");
   target.exclude_sources = json_get_string_array(json, "exclude_sources");
   target.include_sources = json_get_string_array(json, "include_sources");
   target.include_third_party_sources =

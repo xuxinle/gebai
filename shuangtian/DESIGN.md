@@ -8141,6 +8141,31 @@ Swift 4.1MB / Kotlin 4.0MB / Ruby 2.1MB。21 种全链进 exe 时占 **26.5MB
 实测 exe 从 **35.44MB → 17.57MB（−50%）**，而 13 种语言的语法表已确认
 **不在 exe 里**（按字节指纹核对）。
 
+#### 插件随应用一起构建（`TargetSpec::plugins`）
+
+```json
+"gbcode": {
+  "kind": "executable",
+  "plugins": ["c_sharp", "swift", "kotlin", "ruby", "bash", "php",
+              "java", "go", "yaml", "css", "lua", "toml", "html"]
+}
+```
+
+构建可执行目标时，会先把这些 `kind = "shared"` 的目标建出来，再把产物拷到
+**产物旁的 `grammars/`**。分发只要整目录拷走。
+
+三项设计约束（都踩过）：
+
+1. **另开字段，不复用 `libraries`**：后者是“链接依赖”（`-L… -l…`），
+   且 `link()` 对它的判据是 `dep->kind != "library"` 就报错——
+   共享库不是链进产物的，而是运行时加载的。
+2. **目标名 = 语言键 = 产物文件名**：三者一致就少一处会静默失配的映射。
+   加载器找不到文件时**只退词法器、不报错**，所以任何隐式命名规则
+   都是“换个名字就静默失效”的温床。
+3. **链接跳过时也必须装插件**：用户清掉 `grammars/` 后再构建时，exe 本身没变
+   （链接指纹未变 → 跳过），但那批 `.dll` 确实需要重新拷。
+   这条踩过——先删目录再 `st build`，得到“构建成功” 而 `grammars/` 仍不存在。
+
 加载层有两个新增的框架接口：
 
 - **`st::dynlib`**（`include/st/core/dynlib.hpp`）：跨平台的 `open` + `symbol`。

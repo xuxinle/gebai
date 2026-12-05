@@ -378,8 +378,8 @@
         "apps/gallery/assets/*"
       ]
     },
-    "grammar_csharp": {
-      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。",
+    "c_sharp": {
+      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。目标名 = tree-sitter 语言键 = 产物文件名（三者一致，加载器按名字找）。",
       "kind": "shared",
       "sources": [
         "deps/tree-sitter-c-sharp/src/parser.c",
@@ -394,8 +394,8 @@
         "third_party/**"
       ]
     },
-    "grammar_swift": {
-      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。",
+    "swift": {
+      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。目标名 = tree-sitter 语言键 = 产物文件名（三者一致，加载器按名字找）。",
       "kind": "shared",
       "sources": [
         "deps/tree-sitter-swift/src/parser.c",
@@ -410,8 +410,8 @@
         "third_party/**"
       ]
     },
-    "grammar_kotlin": {
-      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。",
+    "kotlin": {
+      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。目标名 = tree-sitter 语言键 = 产物文件名（三者一致，加载器按名字找）。",
       "kind": "shared",
       "sources": [
         "deps/tree-sitter-kotlin/src/parser.c",
@@ -426,8 +426,8 @@
         "third_party/**"
       ]
     },
-    "grammar_ruby": {
-      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。",
+    "ruby": {
+      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。目标名 = tree-sitter 语言键 = 产物文件名（三者一致，加载器按名字找）。",
       "kind": "shared",
       "sources": [
         "deps/tree-sitter-ruby/src/parser.c",
@@ -442,8 +442,8 @@
         "third_party/**"
       ]
     },
-    "grammar_bash": {
-      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。",
+    "bash": {
+      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。目标名 = tree-sitter 语言键 = 产物文件名（三者一致，加载器按名字找）。",
       "kind": "shared",
       "sources": [
         "deps/tree-sitter-bash/src/parser.c",
@@ -458,8 +458,8 @@
         "third_party/**"
       ]
     },
-    "grammar_php": {
-      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。",
+    "php": {
+      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。目标名 = tree-sitter 语言键 = 产物文件名（三者一致，加载器按名字找）。",
       "kind": "shared",
       "sources": [
         "deps/tree-sitter-php/php/src/parser.c",
@@ -474,8 +474,8 @@
         "third_party/**"
       ]
     },
-    "grammar_java": {
-      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。",
+    "java": {
+      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。目标名 = tree-sitter 语言键 = 产物文件名（三者一致，加载器按名字找）。",
       "kind": "shared",
       "sources": [
         "deps/tree-sitter-java/src/parser.c"
@@ -489,8 +489,8 @@
         "third_party/**"
       ]
     },
-    "grammar_go": {
-      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。",
+    "go": {
+      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。目标名 = tree-sitter 语言键 = 产物文件名（三者一致，加载器按名字找）。",
       "kind": "shared",
       "sources": [
         "deps/tree-sitter-go/src/parser.c"
@@ -504,8 +504,8 @@
         "third_party/**"
       ]
     },
-    "grammar_yaml": {
-      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。",
+    "yaml": {
+      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。目标名 = tree-sitter 语言键 = 产物文件名（三者一致，加载器按名字找）。",
       "kind": "shared",
       "sources": [
         "deps/tree-sitter-yaml/src/parser.c",
@@ -520,8 +520,8 @@
         "third_party/**"
       ]
     },
-    "grammar_css": {
-      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。",
+    "css": {
+      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。目标名 = tree-sitter 语言键 = 产物文件名（三者一致，加载器按名字找）。",
       "kind": "shared",
       "sources": [
         "deps/tree-sitter-css/src/parser.c",
@@ -536,8 +536,8 @@
         "third_party/**"
       ]
     },
-    "grammar_lua": {
-      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。",
+    "lua": {
+      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。目标名 = tree-sitter 语言键 = 产物文件名（三者一致，加载器按名字找）。",
       "kind": "shared",
       "sources": [
         "deps/tree-sitter-lua/src/parser.c",
@@ -552,8 +552,8 @@
         "third_party/**"
       ]
     },
-    "grammar_toml": {
-      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。",
+    "toml": {
+      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。目标名 = tree-sitter 语言键 = 产物文件名（三者一致，加载器按名字找）。",
       "kind": "shared",
       "sources": [
         "deps/tree-sitter-toml/src/parser.c",
@@ -568,8 +568,8 @@
         "third_party/**"
       ]
     },
-    "grammar_html": {
-      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。",
+    "html": {
+      "//note": "语法插件（共享库）：gbcode 按需加载，不占 exe 体积。parse 表只读，加载一次全程复用。目标名 = tree-sitter 语言键 = 产物文件名（三者一致，加载器按名字找）。",
       "kind": "shared",
       "sources": [
         "deps/tree-sitter-html/src/parser.c",
@@ -588,6 +588,21 @@
       "kind": "executable",
       "sources": [
         "apps/gbcode/*.cpp"
+      ],
+      "plugins": [
+        "c_sharp",
+        "swift",
+        "kotlin",
+        "ruby",
+        "bash",
+        "php",
+        "java",
+        "go",
+        "yaml",
+        "css",
+        "lua",
+        "toml",
+        "html"
       ],
       "exclude_sources": [
         "src/pkg/*",

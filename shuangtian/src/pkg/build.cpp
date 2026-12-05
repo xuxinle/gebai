@@ -4134,6 +4134,76 @@ auto profile_flags(std::string_view profile) -> Result<std::vector<std::string>>
   return true;
 }
 
+/// **构建并安装本目标的共享库插件**（`TargetSpec::plugins`）。
+///
+/// 每个插件名是一个 `kind = "shared"` 的目标：递归调 `build()` 把它建出来，
+/// 再把产物拷到**宿主产物旁的 `grammars/`**。
+///
+/// ## 为何不复用 `libraries` 字段
+///
+/// `libraries` 是“链接依赖”（`-L… -l…`），且 `link()` 里对它的判据是
+/// `dep->kind != "library"` 就报错——共享库不是链进产物的，而是运行时加载的。
+/// 两个语义不能混在一个字段里。
+///
+/// ## 为何要固化成构建步骤
+///
+/// 漏装插件是**静默**的：应用照常启动，只是那些语言退回词法器着色。
+/// 用户看到“颜色不太对”，极难归因到“构建少拷了文件”。
+[[nodiscard]] auto build_plugins(const Manifest& manifest, const BuildOptions& options,
+                                 const TargetSpec& target, const std::string& artifact) -> Status {
+  const std::string plugin_dir = fs::join(fs::parent(artifact), "grammars");
+  auto created = fs::create_directories(plugin_dir);
+  if (!created) return forward_error(created.error());
+
+  for (const auto& declaration : target.plugins) {
+    // 写法：`"<目标名>"`（文件名同目标名）或 `"<目标名>:<文件名不带后缀>"`。
+    //
+    // 为何不自动剥 `grammar_` 前缀：隐式命名规则是“换个前缀就静默失效”的温床
+    //（加载器找不到文件时只退词法器，不报错）。显式写清楚不难，
+    // 而不写时“目标名 = 文件名”是最少意外的约定。
+    const auto colon = declaration.find(':');
+    const std::string plugin_name = declaration.substr(0, colon);
+    const std::string file_stem =
+        colon != std::string::npos ? declaration.substr(colon + 1) : plugin_name;
+
+    const TargetSpec* plugin = manifest.find_target(plugin_name);
+    if (plugin == nullptr) {
+      return unexpected(ErrorCode::Invalid,
+                        std::format("目标 {} 的 plugins 里 '{}' 不存在", target.name, plugin_name));
+    }
+    // 事实校验：写成 executable 也能“构建成功”，但产物不是能被加载的库。
+    if (plugin->kind != "shared") {
+      return unexpected(ErrorCode::Invalid,
+                        std::format("目标 {} 的 plugins 里 '{}' 是 {}，只能是 shared", target.name,
+                                    plugin_name, plugin->kind));
+    }
+
+    // 递归构：插件本身走同一条 build 路径（嵌套目标名切换，其余选项照旧）。
+    BuildOptions nested = options;
+    nested.target = plugin_name;
+    auto built = build(manifest, nested);
+    if (!built) {
+      return unexpected(built.error().code, std::format("插件 {} 构建失败：{}", plugin_name,
+                                                       built.error().message));
+    }
+
+    // 产物名 = 文件名主干 + 平台后缀（`.dll`/`.so`/`.dylib`）。
+    // 主干已在上面的 `declaration` 解析里定好（不带后缀）。
+    const std::string source = built->artifact;
+    const std::string destination = fs::join(plugin_dir, file_stem + fs::extension(source));
+    if (fs::normalize(source) != fs::normalize(destination)) {
+      auto copied = fs::copy_file(source, destination);
+      if (!copied) {
+        return unexpected(copied.error().code,
+                          std::format("插件 {} 拷到 {} 失败：{}", plugin_name, destination,
+                                      copied.error().message));
+      }
+    }
+    ST_LOG_INFO("插件已安装：{} → {}", fs::file_name(source), plugin_dir);
+  }
+  return {};
+}
+
 auto build(const Manifest& manifest, const BuildOptions& options) -> Result<BuildStats> {
   const std::int64_t start_ns = time::now_ns();
   // 每个构建入口先清内容哈希缓存：`st watch` 在同一个进程里反复 build，
@@ -5357,6 +5427,17 @@ if (target->kind == "group") {
       stats.link_skip_reason = "链接指纹未变（产物比参与链接的全部输入新）";
     }
     write_source_stamp();
+    // ⚠ **链接跳过时也要装插件**。
+    //
+    // 插件安装之所以不能跟“是否重链”绑定：用户清掉 `grammars/` 后再构建时，
+    // exe 本身没变（链接指纹未变 → 跳过），但那批 `.dll` 确实需要重新拷。
+    // 实测踩到：先手工删目录、再 `st build gbcode`，得到“重编 0 + 构建成功”
+    // 且 `grammars/` 仍然不存在——那是“构建成功但分发会少文件”的静默缺陷。
+    if (target->kind == "executable" && !target->plugins.empty()) {
+      if (auto installed = build_plugins(manifest, options, *target, output); !installed) {
+        return forward_error(installed.error());
+      }
+    }
     stats.artifact = output;
     stats.runs_on_host = toolchain->runs_on_host();
     stats.elapsed_ms = (time::now_ns() - start_ns) / 1'000'000;
@@ -5390,6 +5471,24 @@ if (target->kind == "group") {
   // 记下本次链接的"成分"，下次据此判断能否跳过（写失败只是下次多链一次，不影响正确性）
   (void)fs::write_text(link_stamp_path(output), link_fingerprint);
   write_source_stamp();
+
+  // ## 共享库插件：构建 + 安装到 `<bin>/grammars/`
+  //
+  // 为何需要这一步：插件是**独立产物**（`kind = "shared"`），`libraries` 字段只能
+  // 描述 `library` 目标的链接依赖（见 `link()` 里 `dep->kind != "library"` 的判据），
+  // 所以“应用依赖一批插件”在清单里无处表达。而漏装插件是**静默**的：
+  // 应用照常启动、只是那些语言退回词法器着色——用户看到的是“颜色不太对”，
+  // 极难归因到“构建少拷了文件”。
+  //
+  // 于是把它做成**应用的构建收尾步骤**：构建可执行目标时，顺带建它的插件、
+  // 拷到产物旁边的 `grammars/`。分发只要整目录拷走，不会漏。
+  if (target->kind == "executable" && !target->plugins.empty()) {
+    if (auto installed = build_plugins(manifest, options, *target, output);
+        !installed) {
+      return forward_error(installed.error());
+    }
+  }
+
   stats.artifact = output;
   stats.runs_on_host = toolchain->runs_on_host();
   stats.elapsed_ms = (time::now_ns() - start_ns) / 1'000'000;

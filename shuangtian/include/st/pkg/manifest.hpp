@@ -73,6 +73,25 @@ struct TargetSpec {
   std::string kind{"executable"};
   std::vector<std::string> sources{};
   std::vector<std::string> flags{};
+  /// **随本目标分发的共享库插件**（目标名列表）。
+  ///
+  /// 构建本目标（仅 `executable`）时，会先把这些 `kind = "shared"` 的目标建出来，
+  /// 再把产物拷到**本目标产物旁的 `grammars/` 子目录**。
+  ///
+  /// ## 为何另开一个字段，而不是复用 `libraries`
+  ///
+  /// `libraries` 的语义是“链接依赖”（`-L… -l…`），而 `link()` 里对依赖目标的
+  /// 判据是 `dep->kind != "library"` 就报错——它**不能描述共享库**，
+  /// 因为共享库不是链接进产物的，而是运行时加载的。
+  ///
+  /// ## 为何要把它做成构建步骤（而不是让分发脚本自己拷）
+  ///
+  /// 漏装插件是**静默**的：应用照常启动，只是那些语言退回词法器着色——
+  /// 用户看到“颜色不太对”，极难归因到“构建少拷了文件”。
+  ///
+  /// 插件名就是列表里的目标名；**产物文件名按目标名命名**，
+  /// 子目录固定为 `grammars/`（与 `GrammarLoader` 的搜索路径一致）。
+  std::vector<std::string> plugins{};
   /// 从库源中排除的 glob（如工具链专属的 `src/pkg/*`——应用不需要，排除后少编译若干翻译单元）。
   std::vector<std::string> exclude_sources{};
   /// **白名单**：本目标只编译这些 glob（而不是「顶层全部源减去黑名单」）。
