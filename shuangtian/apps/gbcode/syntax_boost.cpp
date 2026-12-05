@@ -15,29 +15,34 @@
 #if GBCODE_HAS_TREESITTER
 // 语言包导出的入口（静态链接）。按需增删——每加一种语言要同时加它的
 // 语法包源（见 `st.pkg` 的 `optional_sources`）与这里的一行。
+//
+// ## 只保留 8 种（体积治理，2026-12-05）
+//
+// 判据：**常用 且 词法器搞不定**。语法表的体积与语法复杂度成正比，
+// release 下 21 种语言共占 **26.5MB，是一个 35.4MB exe 的 75%**。
+//
+// 被移出的 13 种合计 18.2MB（占语法表的 69%），它们退回词法器着色。
+// 逐种的退化后果（改这里的清单前先读）：
+// · `bash`   —— heredoc（`<<EOF`）整段会被当普通文本
+// · `ruby`   —— heredoc、`%w[]` 字面量
+// · `csharp` —— `@"..."` 与 `$"{x}"` 内插字符串
+// · `swift`/`kotlin` —— 三引号多行字符串、字符串内插
+// · `java`   —— 文本块 `"""`
+// · `go`     —— 反引号原始字符串（**词法器只要补一条规则就能对**）
+// · `css`/`html`/`toml`/`yaml` —— 基本无退化
+//
+// 若要恢复某一门，加回它的 `extern "C"` 声明 + `kLanguages` 表项 +
+// `st.pkg` 的 `optional_sources` 两行（parser.c 与 scanner.c）。
 extern "C" const void* tree_sitter_c(void);
 extern "C" const void* tree_sitter_cpp(void);
 extern "C" const void* tree_sitter_python(void);
 extern "C" const void* tree_sitter_rust(void);
-extern "C" const void* tree_sitter_go(void);
-extern "C" const void* tree_sitter_java(void);
 extern "C" const void* tree_sitter_javascript(void);
 extern "C" const void* tree_sitter_typescript(void);
 extern "C" const void* tree_sitter_tsx(void);
 extern "C" const void* tree_sitter_json(void);
-extern "C" const void* tree_sitter_yaml(void);
 extern "C" const void* tree_sitter_markdown(void);
 extern "C" const void* tree_sitter_markdown_inline(void);
-extern "C" const void* tree_sitter_c_sharp(void);
-extern "C" const void* tree_sitter_kotlin(void);
-extern "C" const void* tree_sitter_swift(void);
-extern "C" const void* tree_sitter_ruby(void);
-extern "C" const void* tree_sitter_php(void);
-extern "C" const void* tree_sitter_lua(void);
-extern "C" const void* tree_sitter_bash(void);
-extern "C" const void* tree_sitter_html(void);
-extern "C" const void* tree_sitter_css(void);
-extern "C" const void* tree_sitter_toml(void);
 #endif
 
 namespace gbcode {
@@ -57,27 +62,18 @@ struct LanguageEntry {
 constexpr LanguageEntry kLanguages[] = {
     // `editor_name` 用词法层注册的主名；`tree_sitter_name` 必须与
     // st-treesitter 的 kKindTable 语言键**逐字一致**（不一致 = 静默无着色）。
+    //
+    // 只留 8 种（体积治理）。被移出的语言**不在此表** ⇒ `language_entry_for` 返
+    // `nullptr` ⇒ `compute()` 走“没有语法包”分支，清掉外部覆盖、只用词法器。
+    // 这就是降级路径，不需要额外的开关。
     {"c", &tree_sitter_c, "c"},
     {"cpp", &tree_sitter_cpp, "cpp"},
     {"python", &tree_sitter_python, "python"},
     {"rust", &tree_sitter_rust, "rust"},
-    {"go", &tree_sitter_go, "go"},
-    {"java", &tree_sitter_java, "java"},
     {"javascript", &tree_sitter_javascript, "javascript"},
     {"typescript", &tree_sitter_typescript, "typescript"},
     {"json", &tree_sitter_json, "json"},
-    {"yaml", &tree_sitter_yaml, "yaml"},
     {"markdown", &tree_sitter_markdown, "markdown"},
-    {"csharp", &tree_sitter_c_sharp, "c_sharp"},
-    {"kotlin", &tree_sitter_kotlin, "kotlin"},
-    {"swift", &tree_sitter_swift, "swift"},
-    {"ruby", &tree_sitter_ruby, "ruby"},
-    {"php", &tree_sitter_php, "php"},
-    {"lua", &tree_sitter_lua, "lua"},
-    {"shell", &tree_sitter_bash, "bash"},
-    {"html", &tree_sitter_html, "html"},
-    {"css", &tree_sitter_css, "css"},
-    {"toml", &tree_sitter_toml, "toml"},
 };
 
 /// 找编辑器语言对应的语言包条目；没有则 `nullptr`。

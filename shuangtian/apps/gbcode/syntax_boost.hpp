@@ -75,6 +75,19 @@ struct DerivedEdit {
 
 /// 把 gbcode 的语言名（`"cpp"`/`"c"`）映射到 tree-sitter 语言包；
 /// 没有对应语言包时返回空串。
+///
+/// ## 只有 8 种（体积治理，2026-12-05）
+///
+/// 保留：`c` `cpp` `rust` `javascript` `typescript` `json` `markdown` `python`。
+/// 判据是**常用 且 词法器搞不定**——语法表的体积与语法复杂度成正比，
+/// release 下 21 种共占 26.5MB（一个 35.4MB exe 的 75%）；删到 8 种后
+/// exe 从 **35.44MB 降到 17.55MB**（−50%）。
+///
+/// 被移出的 13 种（c-sharp/swift/kotlin/ruby/bash/php/java/go/yaml/
+/// css/lua/toml/html）**不会报错**——本函数返回空串，
+/// `compute()` 走“没有语法包”分支：清掉外部覆盖、只用词法器。
+/// 退化最明显的是 bash 的 heredoc 与 ruby 的 heredoc（正文会被当普通文本），
+/// `css`/`html`/`toml` 几乎无感。恢复某门语言的方法见 `syntax_boost.cpp` 头部注释。
 [[nodiscard]] auto syntax_language_for(std::string_view editor_language) -> std::string_view;
 
 /// **当前应该用哪门语言做结构高亮**（单一事实源）。
