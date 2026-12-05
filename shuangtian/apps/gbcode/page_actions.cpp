@@ -227,6 +227,8 @@ namespace gbcode_ui {
     if (editor != nullptr && !list.empty()) {
       editor->set_language(list[active_.value()].language);
       editor->set_text(list[active_.value()].text);
+      // 同 `activate`：`set_text` 不触发 `on_change`，结构高亮得单独通知。
+      syntax_refresher_.notify_edit(list[active_.value()].text);
     }
     loaded_key_ = list.empty() ? std::string{} : list[active_.value()].key;
     refresh_problems();
@@ -632,6 +634,21 @@ void CodeEditorPage::load_active_text() {
   loaded_key_ = list[active_.value()].key;   // 标记「已装载」——build() 末尾据此跳过
   editor->set_language(list[active_.value()].language);
   editor->set_text(list[active_.value()].text);
+  // ## 装载后必须显式通知结构高亮
+  //
+  // `set_text` 按设计**不触发 `on_change`**（那会把刚打开的文件误标成已修改），
+  // 而结构高亮的“文本变了”就挂在 `on_change` 上。
+  //
+  // 不在这里补这一下的后果（实测）：
+  // · 通过控制通道写 `text`（属性面）会调 `on_change` → 高亮正常；
+  // · 而**从文件打开**走本函数 → `on_change` 不触发 → 语义着色从未跑过。
+  //   于是 `#include <string>` 被词法器整行染成一个色（预处理色），
+  //   `<string>` 拿不到字符串色——即“我在 headless 里看到的”与
+  //   “用户实际打开文件看到的”不一致。
+  //
+  // 用 `notify_language` 而不是 `notify_edit`：换文件后旧树已无意义，
+  // 直接丢弃重解（`sync_language` 会因语言未变而不动旧树）。
+  syntax_refresher_.notify_edit(list[active_.value()].text);
   // 恢复该标签上次的**完整视图状态**（`set_text` 已把它们全部归零，这里写回）。
   //
   // 用 `restore_view_state` 而不是逐个 `set_*`：它同时恢复撤销/重做栈，
@@ -3117,6 +3134,8 @@ void CodeEditorPage::load_active_text() {
     // 用户按 Ctrl+Z 期望整个格式化一起撤销——理想做法是压一条自定义撤销记录，
     // 但编辑器目前只支持文本快照撤销；先如实把光标保留在合理位置）。
     editor->set_text(text);
+    // `set_text` 不触发 `on_change`：格式化后同样要让结构高亮重解。
+    syntax_refresher_.notify_edit(text);
     auto list = buffers_.value();
     const std::size_t active = active_.value();
     if (active < list.size()) {
@@ -3258,6 +3277,8 @@ void CodeEditorPage::load_active_text() {
       const auto current = buffers_.value();
       if (active < current.size()) {
         editor->set_text(current[active].text);
+        // `set_text` 不触发 `on_change`：撤销/恢复后同样要重解结构高亮。
+        syntax_refresher_.notify_edit(current[active].text);
         lsp_.sync_document(current[active].path, current[active].text);
       }
     }
