@@ -117,29 +117,44 @@ auto Theme::light() -> Theme {
   // 编辑器/内容区底（浅色）：VSCode Light Modern 的 `editor.background` 就是**纯白**。
   palette.code_bg = hex(0xFFFFFFFFU);
   palette.code_border = hex(0xE5E5E5FFU);   // VSCode `panel.border`
-  // 语法色板（浅色）：**逐项对齐 VSCode「2026 Light」默认浅色主题**。
+  // 语法色板（浅色）：**逐项对齐 VSCode 默认浅色主题的实测值**。
   //
-  // 与深色档同一套映射与同一条 include 链推导，只是换成 light 侧：
-  // `2026-light.json` → `light_modern.json` → `light_plus.json` → `light_vs.json`。
-  // 注意两处与旧主题差别很大的值：
-  //   · `plain` = `#202020`（不是纯黑）——VSCode 2026 Light 的 `editor.foreground`；
-  //   · `keyword` = `#0550ae`（深蓝，不是纯蓝 `#0000ff`，那不是用户选的这两个主题的值）。
-  theme.syntax_.plain = hex(0x202020FFU);
-  theme.syntax_.keyword = hex(0x0550AEFFU);
-  theme.syntax_.type = hex(0x267F99FFU);
-  theme.syntax_.string = hex(0x0A3069FFU);
-  theme.syntax_.number = hex(0x098658FFU);
-  theme.syntax_.comment = hex(0x6E7781FFU);
-  theme.syntax_.function = hex(0x8250DFFFU);
-  theme.syntax_.operator_ = hex(0x000000FFU);
-  theme.syntax_.punctuation = hex(0x800000FFU);
-  theme.syntax_.preprocessor = hex(0x0000FFFFU);
-  theme.syntax_.builtin = hex(0x267F99FFU);
-  theme.syntax_.attribute = hex(0xE50000FFU);
-  theme.syntax_.key = hex(0x001080FFU);
-  theme.syntax_.tag = hex(0x116329FFU);
-  theme.syntax_.inserted = hex(0x116329FFU);
-  theme.syntax_.deleted = hex(0x82071EFFU);
+  // 取值来源：顺着主题的 `include` 链拉的官方 json（不是在网页上抄的）：
+  //   `light_modern.json` → `light_plus.json` → `light_vs.json`
+  // 每一类找**真正管它的那条 scope**，继承层里没有才往下找：
+  //
+  // | 类别 | 来源 scope | 文件 |
+  // |---|---|---|
+  // | plain | `editor.foreground` | light_modern |
+  // | comment | `comment` | light_vs |
+  // | string | `string` | light_vs |
+  // | keyword | `keyword` / `storage` | light_vs |
+  // | type | `entity.name.type` 等 | light_plus |
+  // | function | `entity.name.function` | light_plus |
+  // | number | `constant.numeric` | light_vs |
+  // | builtin | `constant.language` | light_vs |
+  // | tag | `entity.name.tag` | light_vs |
+  //
+  // ⚠ 本块之前写着“逐项对齐 2026 Light”，**但注释与值都对不上**：
+  // 实测 comment 是灰（应为绿）、string 是深蓝（应为深红）、
+  // keyword 是深蓝（应为纯蓝）、function 是紫（应为棕金）。
+  // 已按上面那张表重算。
+  theme.syntax_.plain = hex(0x3B3B3BFFU);          // light_modern editor.foreground
+theme.syntax_.keyword = hex(0x0000FFFFU);       // light_vs keyword / storage
+theme.syntax_.type = hex(0x267F99FFU);          // light_plus entity.name.type
+theme.syntax_.string = hex(0xA31515FFU);        // light_vs string
+theme.syntax_.number = hex(0x098658FFU);        // light_vs constant.numeric
+theme.syntax_.comment = hex(0x008000FFU);       // light_vs comment
+theme.syntax_.function = hex(0x795E26FFU);      // light_plus entity.name.function
+theme.syntax_.operator_ = hex(0x000000FFU);     // light_vs keyword.operator
+theme.syntax_.punctuation = hex(0x000000FFU);    // VSCode 不给标点单独上色
+theme.syntax_.preprocessor = hex(0x0000FFFFU);  // light_vs meta.preprocessor
+theme.syntax_.builtin = hex(0x0000FFFFU);       // light_vs constant.language
+theme.syntax_.attribute = hex(0xE50000FFU);     // light_vs entity.other.attribute-name
+theme.syntax_.key = hex(0x0451A5FFU);           // light_vs meta.structure...key
+theme.syntax_.tag = hex(0x800000FFU);           // light_vs entity.name.tag
+theme.syntax_.inserted = hex(0x098658FFU);      // light_vs markup.inserted
+theme.syntax_.deleted = hex(0xA31515FFU);       // light_vs markup.deleted
   theme.syntax_.line_number = hex(0x606060FFU);
   theme.syntax_.current_line = hex(0xEAEAEA40U);
   theme.syntax_.selection = hex(0x0069CC40U);
@@ -368,44 +383,51 @@ auto Theme::dark() -> Theme {
   //
   // ## Scope → TokenKind 的映射（本组件没有 semantic token，只能按词法类别靠）
   //
-  // | 本组件       | VSCode scope                        | 2026 Dark |
-  // |--------------|-------------------------------------|-----------|
-  // | `plain`      | `meta.embedded` / editor.foreground | `#BBBEBF` |
-  // | `comment`    | `comment`                           | `#8b949e` |
-  // | `keyword`    | `keyword` / `storage`               | `#569cd6` |
-  // | `type`       | `entity.name.type` / `support.type`  | `#4EC9B0` |
-  // | `function`   | `entity.name.function`              | `#d2a8ff` |
-  // | `string`     | `string`                            | `#a5d6ff` |
-  // | `number`     | `constant.numeric`                  | `#b5cea8` |
-  // | `operator_`  | `keyword.operator`                  | `#d4d4d4` |
-  // | `punctuation`| `punctuation.definition.tag`        | `#808080` |
-  // | `preprocessor`| `meta.preprocessor`                | `#569cd6` |
-  // | `builtin`    | `support.type`                      | `#4EC9B0` |
-  // | `attribute`  | `entity.other.attribute-name`       | `#9cdcfe` |
-  // | `key`        | `meta.object-literal.key`           | `#9CDCFE` |
-  // | `tag`        | `entity.name.tag`                   | `#7ee787` |
-  // | `inserted`   | `markup.inserted`                   | `#7ee787` |
-  // | `deleted`    | `markup.deleted`                    | `#ffa198` |
+  // 取值来源：顺着主题的 `include` 链拉的官方 json：
+  //   `dark_modern.json` → `dark_plus.json` → `dark_vs.json`
+  //
+  // | 本组件       | VSCode scope                        | 文件 | 值 |
+  // |--------------|-------------------------------------|------|-----|
+  // | `plain`      | `editor.foreground`                 | dark_vs | `#D4D4D4` |
+  // | `comment`    | `comment`                           | dark_vs | `#6A9955` |
+  // | `keyword`    | `keyword` / `storage`               | dark_vs | `#569CD6` |
+  // | `type`       | `entity.name.type` / `support.type`  | dark_plus | `#4EC9B0` |
+  // | `function`   | `entity.name.function`              | dark_plus | `#DCDCAA` |
+  // | `string`     | `string`                            | dark_vs | `#CE9178` |
+  // | `number`     | `constant.numeric`                  | dark_vs | `#B5CEA8` |
+  // | `operator_`  | `keyword.operator`                  | dark_vs | `#D4D4D4` |
+  // | `punctuation`| `punctuation.definition.tag`        | dark_vs | `#808080` |
+  // | `preprocessor`| `meta.preprocessor`                | dark_vs | `#569CD6` |
+  // | `builtin`    | `constant.language`                 | dark_vs | `#569CD6` |
+  // | `attribute`  | `entity.other.attribute-name`       | dark_vs | `#9CDCFE` |
+  // | `key`        | `meta.object-literal.key`           | dark_plus | `#9CDCFE` |
+  // | `tag`        | `entity.name.tag`                   | dark_vs | `#569CD6` |
+  // | `inserted`   | `markup.inserted`                   | dark_vs | `#B5CEA8` |
+  // | `deleted`    | `markup.deleted`                    | dark_vs | `#CE9178` |
+  //
+  // ⚠ 本块以前引用了一个名为“2026 Dark”的主题，并据此写了 comment=灰、
+  // function=紫、string=亮蓝、tag=亮绿——**那些值在任何 VSCode 默认主题里都不存在**。
+  // 已按上面这张表重算。
   //
   // 行号/当前行/选择/光标也取同主题的 `editorLineNumber.*`、`editor.lineHighlightBackground`、
   // `editor.selectionBackground`、`editorCursor.foreground`（透明度原样保留——
   // 它们本来就是 RGBA，本组件也是 RGBA）。
-  theme.syntax_.plain = hex(0xBBBEBFFFU);
-  theme.syntax_.keyword = hex(0x569CD6FFU);
-  theme.syntax_.type = hex(0x4EC9B0FFU);
-  theme.syntax_.string = hex(0xA5D6FFFFU);
-  theme.syntax_.number = hex(0xB5CEA8FFU);
-  theme.syntax_.comment = hex(0x8B949EFFU);
-  theme.syntax_.function = hex(0xD2A8FFFFU);
-  theme.syntax_.operator_ = hex(0xD4D4D4FFU);
-  theme.syntax_.punctuation = hex(0x808080FFU);
-  theme.syntax_.preprocessor = hex(0x569CD6FFU);
-  theme.syntax_.builtin = hex(0x4EC9B0FFU);
-  theme.syntax_.attribute = hex(0x9CDCFEFFU);
-  theme.syntax_.key = hex(0x9CDCFEFFU);
-  theme.syntax_.tag = hex(0x7EE787FFU);
-  theme.syntax_.inserted = hex(0x7EE787FFU);
-  theme.syntax_.deleted = hex(0xFFA198FFU);
+  theme.syntax_.plain = hex(0xD4D4D4FFU);         // dark_vs editor.foreground
+theme.syntax_.keyword = hex(0x569CD6FFU);      // dark_vs keyword / storage
+theme.syntax_.type = hex(0x4EC9B0FFU);         // dark_plus entity.name.type
+theme.syntax_.string = hex(0xCE9178FFU);       // dark_vs string
+theme.syntax_.number = hex(0xB5CEA8FFU);       // dark_vs constant.numeric
+theme.syntax_.comment = hex(0x6A9955FFU);      // dark_vs comment
+theme.syntax_.function = hex(0xDCDCAAFFU);     // dark_plus entity.name.function
+theme.syntax_.operator_ = hex(0xD4D4D4FFU);    // dark_vs keyword.operator
+theme.syntax_.punctuation = hex(0x808080FFU);  // punctuation.definition.tag
+theme.syntax_.preprocessor = hex(0x569CD6FFU); // dark_vs meta.preprocessor
+theme.syntax_.builtin = hex(0x569CD6FFU);      // dark_vs constant.language
+theme.syntax_.attribute = hex(0x9CDCFEFFU);    // dark_vs entity.other.attribute-name
+theme.syntax_.key = hex(0x9CDCFEFFU);          // dark_vs meta.object-literal.key
+theme.syntax_.tag = hex(0x569CD6FFU);          // dark_vs entity.name.tag
+theme.syntax_.inserted = hex(0xB5CEA8FFU);     // dark_vs markup.inserted
+theme.syntax_.deleted = hex(0xCE9178FFU);      // dark_vs markup.deleted
   theme.syntax_.line_number = hex(0x858889FFU);
   theme.syntax_.current_line = hex(0x242526FFU);
   theme.syntax_.selection = hex(0x276782DDU);
