@@ -59,6 +59,7 @@
 
 #include "curved.hpp"
 #include "learners.hpp"
+#include "net_bridge.hpp"
 #include "net_view.hpp"
 #include "tasks.hpp"
 
@@ -242,6 +243,16 @@ int run_app(int argc, char** argv) {
   root->set_id("app-root");
   root->style().grow = true;
 
+  // ── 控制面：`#netlab`（0×0，不占布局）──
+  //
+  // 放在根列**第一个**：任何布局下都存在、都能被控制通道 `find id=netlab` 寻址。
+  // 它是 AI 的"实验台动作面"（训练步进/算法/超参/结构生长/参数与曲线读取），
+  // 与 `#netlab-view` 的分工：视图负责**看**（相机、命中），这里负责**算**。
+  auto bridge = std::make_unique<netlab::NetBridge>();
+  bridge->set_id("netlab");
+  auto* bridge_ptr = bridge.get();
+  root->add_child(std::move(bridge));
+
   auto bar = std::make_unique<st::ui::Panel>(st::ui::FlexDirection::Row);
   bar->set_id("toolbar");
   bar->style().gap = 8.0f;
@@ -420,170 +431,332 @@ int run_app(int argc, char** argv) {
   }
 
   // ── 回调 ──
-  bool paused = options.paused;
-  pause_ptr->on_click = [&trainer, &paused, pause_ptr, view_ptr] {
-    paused = !paused;
-    trainer.set_paused(paused);
-    view_ptr->set_flowing(!paused);
-    pause_ptr->set_label(paused ? "继续" : "暂停");
+  //
+  // 实验台动作只在**这里**实现一份（下面的 `lab` 结构），界面按钮与 AI 控制面
+  // （`#netlab` 的 set/invoke）都调用它。
+  //
+  // 为何不能各写一份：“改模型 + 刷视图 + 更新读数/曲线/日志”是一组**原子**动作，
+  // 两份实现迟早分家（症状：模型真的变了，而屏幕上的曲线还是旧的、读数说没变——
+  // 比报错难查得多）。每个方法返回**失败原因**（空 = 成功），供控制面原样回给调用方。
+  struct Lab {
+    netlab::GraphNet& network;
+    netlab::Trainer& trainer;
+    netlab::Task& task;
+    NetView* view;
+    st::ui::Sparkline* chart;
+    st::ui::Text* log;
+    st::ui::Button* pause_button;
+    st::ui::Button* learn_button;
+    std::unique_ptr<netlab::Learner>& learner;
+    bool& paused;
+    bool& use_gradient;
+    const Options& options;
+    /// 当前算法的**键名**（`gradient`/`evolution`/`annealing`/`random`）。
+    ///
+    /// 为何单独存一份而不是从 `learner->name()` 反推：那名字是中文展示名
+    ///（「进化搜索」「模拟退火」），反推需要一张字符串映射表且随文案一变就错；
+    /// 控制面要的是**协议名**，两者不该互相派生。
+    std::string learner_key{};
+
+    /// 训练一步（梯度或学习器“一次候选生成 + 评估”）。
+    void train_once() {
+      if (learner) {
+        learner->step(network, task);
+        trainer.bump_step();
+      } else {
+        trainer.step_once();
+      }
+    }
+
+    /// 训练完的统一收尾：重算**整库**指标 + 视图快照 + 损失曲线。
+    ///
+    /// ## 为何必须重算整库指标（实测）
+    ///
+    /// `Trainer::step_once()` 写的 `last_loss_/last_accuracy_` 是**那一条序列**的，
+    /// 而不是整库的。直接把它当“当前损失”读出去会出现自相矛盾的数：
+    /// 实测 `loss=0.640000`（= 0.8²，即输出恒为 0 时的单条平方误差）
+    /// 与 `accuracy=1.0000`（= 这一条恰好符号对）同时出现——两个数都对，
+    /// 但它们说的是**同一个样本**，而不是“模型现在多好”。
+    ///
+    /// 对人是可容忍的（曲线在动、他自己看得见是在训；按钮一次只走一步），
+    /// 对 AI 是致命的：它会据此判定“已学会 100%”而停手。所以控制面的读数一律整库口径，
+    /// 与 `evaluate` 同一张公式（也才能“读到的 loss ≈ evaluate 回来的值”相互印证）。
+    ///
+    /// 无梯度模式下 `refresh_metrics` 同样成立：学习器每一步都把最好解 decode 回网络，
+    /// 网络当前就是那个解。
+    void settle() {
+      trainer.refresh_metrics();
+      view->refresh();
+      chart->set_values(trainer.loss_history());
+    }
+
+    auto step(int count) -> std::string {
+      const int times = std::clamp(count, 1, 100000);
+      for (int index = 0; index < times; ++index) train_once();
+      settle();
+      return {};
+    }
+
+    auto set_paused(bool value) -> std::string {
+      paused = value;
+      trainer.set_paused(paused);
+      view->set_flowing(!paused);
+      pause_button->set_label(paused ? "继续" : "暂停");
+      return {};
+    }
+
+    /// 重建网络与任务。学习器也要跟着重建：它的参数向量与旧结构不匹配，
+    /// 留着就是“在换新网络后用旧解”（`ParameterCodec::decode` 会整体拒绝，搜索原地不动）。
+    auto reset() -> std::string {
+      network = netlab::GraphNet{};
+      network.build_feedforward(options.shape, options.knots);
+      network.set_unroll_steps(options.unroll);
+      if (task.needs_recurrence) netlab::install_recurrence(network, options.seed);
+      trainer.attach(&network, task);
+      trainer.set_learning_rate(options.learning_rate);
+      trainer.set_paused(true);
+      paused = true;
+      view->set_flowing(false);
+      pause_button->set_label("继续");
+      if (learner) learner->reset(network, task);
+      view->bind(&network);
+      settle();
+      return {};
+    }
+
+    auto switch_task(const std::string& name) -> std::string {
+      if (name != "temporal-xor" && name != "xor") {
+        return std::format("未知任务：{}（可选 temporal-xor / xor）", name);
+      }
+      task = netlab::make_task(name, options.seed);
+      const std::string error = reset();
+      if (error.empty()) {
+        log->set_content(std::format("换任务：{}（{} 条序列）", task.title,
+                                     static_cast<int>(task.sequences.size())));
+      }
+      return error;
+    }
+
+    /// 换算法：`gradient` 清掉学习器；其余按名新建并**从当前参数继续**搜。
+    auto switch_learner(const std::string& key) -> std::string {
+      if (key == "gradient" || key == "none") {
+        learner.reset();
+        use_gradient = true;
+        learner_key = "gradient";
+        learn_button->set_label("算法：梯度");
+        log->set_content("已切回梯度下降");
+        return {};
+      }
+      if (key != "evolution" && key != "annealing" && key != "random") {
+        return std::format("未知算法：{}（可选 gradient / evolution / annealing / random）", key);
+      }
+      learner = netlab::make_learner(key);
+      learner->reset(network, task);   // 从当前参数出发，不清零
+      use_gradient = false;
+      learner_key = key;
+      learn_button->set_label("算法：" + learner->name());
+      log->set_content(std::format("切到「{}」：从当前参数继续搜索", learner->name()));
+      settle();
+      return {};
+    }
+
+    auto set_sigma(float value) -> std::string {
+      if (!learner) return "步幅只对无梯度算法有效（当前是梯度下降）";
+      learner->set_sigma(std::clamp(value, 1e-4f, 2.0f));
+      log->set_content(std::format("探索步幅 = {:.4f}", static_cast<double>(learner->sigma())));
+      return {};
+    }
+
+    auto set_lr(float value) -> std::string {
+      trainer.set_learning_rate(std::clamp(value, 1e-5f, 2.0f));
+      return {};
+    }
+
+    auto set_unroll(int steps) -> std::string {
+      network.set_unroll_steps(steps);
+      view->refresh();
+      return {};
+    }
+
+    /// 加节点 + 环路（入/出边曲线恒零 ⇒ 函数不变）。
+    auto grow() -> std::string {
+      const int layers = network.layer_count();
+      if (layers < 3) return "层数不足 3，无处加隐藏节点";
+      const int hidden = layers - 2;
+      const int fresh = network.add_node(hidden, network.knotted());
+      if (fresh < 0) return "加节点失败";
+      int incoming = 0;
+      for (int index = 0; index < network.node_count(); ++index) {
+        if (network.nodes()[static_cast<std::size_t>(index)].layer == hidden - 1) {
+          network.add_edge(index, fresh, network.knotted());
+          ++incoming;
+        }
+      }
+      int outgoing = 0;
+      for (int index = 0; index < network.node_count(); ++index) {
+        if (network.nodes()[static_cast<std::size_t>(index)].layer == hidden + 1) {
+          network.add_edge(fresh, index, network.knotted());
+          ++outgoing;
+        }
+      }
+      // 结构变了：学习器带的参数向量长度与结构指纹都不对了，必须重建
+      if (learner) learner->reset(network, task);
+      view->bind(&network);
+      log->set_content(std::format("加节点 #{}：{} 条入边（恒零）+ {} 条出边（恒零）\n函数不变，曲线等训练塑形",
+                                   fresh, incoming, outgoing));
+      return {};
+    }
+
+    auto prune() -> std::string {
+      int removed = 0;
+      for (int index = network.edge_count() - 1; index >= 0; --index) {
+        if (network.remove_dead_edge(index)) ++removed;
+      }
+      if (learner) learner->reset(network, task);
+      view->bind(&network);
+      log->set_content(
+          removed > 0 ? std::format("剪掉 {} 条恒零边（函数不变）", removed)
+                      : std::string("没有恒零边可剪（所有边都在参与计算）"));
+      return {};
+    }
+
+    auto restart() -> std::string {
+      if (!learner) return "重启只对无梯度算法有效（当前是梯度下降）";
+      learner->restart(network, task);
+      settle();
+      log->set_content(
+          std::format("已重启搜索（随机新起点）· loss {:.5f}", static_cast<double>(trainer.last_loss())));
+      return {};
+    }
+
+    /// 把参数向量写进网络（长度不符整体拒绝——半新半旧的网络比不动更糟）。
+    auto set_params(const std::vector<float>& values) -> std::string {
+      if (values.empty()) return {};
+      if (!netlab::ParameterCodec::decode(network, values)) {
+        return std::format("参数长度不符：给了 {} 个，当前结构需要 {} 个",
+                           static_cast<int>(values.size()), netlab::ParameterCodec::size(network));
+      }
+      // 学习器的“最好解”随之作废：它记的是另一组参数。
+      if (learner) learner->reset(network, task);
+      trainer.refresh_metrics();
+      settle();
+      return {};
+    }
+
+    /// 评估：只做前向（**不碰梯度、不改网络**）。参数为空 = 评估当前模型。
+    auto evaluate(const std::vector<float>& values, float& loss) -> std::string {
+      if (!values.empty()) {
+        const std::string error = set_params(values);
+        if (!error.empty()) return error;
+      }
+      loss = netlab::evaluate(network, task);
+      return {};
+    }
+
+    /// 刷新给控制面看的只读快照（见 `NetStateSource`：桥不缓存副本）。
+    auto source() -> netlab::NetStateSource {
+      netlab::NetStateSource state{};
+      state.network = &network;
+      state.trainer = &trainer;
+      state.task = &task;
+      state.learner = learner.get();
+      state.learner_key = learner_key;
+      state.shape = options.shape;
+      state.knots = network.knotted();
+      state.sigma = learner ? learner->sigma() : options.sigma;
+      state.lr = trainer.learning_rate();
+      state.paused = paused;
+      return state;
+    }
+
+    /// 把按钮动作接到控制面钩子上（两边同一实现）。
+    void bind_bridge(netlab::NetBridge& bridge) {
+      netlab::NetBridge::Hooks hooks{};
+      hooks.step = [this](int count) { return step(count); };
+      hooks.set_paused = [this](bool value) { return set_paused(value); };
+      hooks.reset = [this] { return reset(); };
+      hooks.set_task = [this](const std::string& name) { return switch_task(name); };
+      hooks.set_learner = [this](const std::string& key) { return switch_learner(key); };
+      hooks.set_sigma = [this](float value) { return set_sigma(value); };
+      hooks.set_lr = [this](float value) { return set_lr(value); };
+      hooks.set_unroll = [this](int value) { return set_unroll(value); };
+      hooks.grow = [this] { return grow(); };
+      hooks.prune = [this] { return prune(); };
+      hooks.restart = [this] { return restart(); };
+      hooks.set_params = [this](const std::vector<float>& values) { return set_params(values); };
+      hooks.evaluate = [this](const std::vector<float>& values, float& loss) {
+        return evaluate(values, loss);
+      };
+      bridge.set_hooks(std::move(hooks));
+    }
   };
+
+  bool paused = options.paused;
+  Lab lab{network, trainer, task,       view_ptr,  chart_ptr, log_ptr,
+          pause_ptr, learn_label, learner, paused, use_gradient, options,
+          options.learner.empty() ? std::string{"gradient"} : options.learner};
+  lab.bind_bridge(*bridge_ptr);
+  // 启动前先抬一次状态：否则第一轮 `app.tick()` 里到达的指令会读到空网络指针。
+  bridge_ptr->set_source(lab.source());
+
+  pause_ptr->on_click = [&lab] { (void)lab.set_paused(!lab.paused); };
   view_ptr->set_flowing(!paused);
   fit_ptr->on_click = [view_ptr] { view_ptr->reset_view(); };
 
-  // ── 实验台回调 ──
-  //
-  // 每个按钮只做一件事，而且**当场生效**：改完下一次 step 就用新值。
-  // 这是“让人亲手试”的最低要求（否则得重编重启，实验节奏就断了）。
-
-  // 单步：直接跑一步（不需要先继续）
-  // 无梯度模式下“一步”= 一次候选生成 + 评估，同样能单步观察。
-  step_ptr->on_click = [&trainer, view_ptr, &learner, &network, &task] {
-    if (learner) {
-      learner->step(network, task);
-      trainer.set_metrics_from_learner(learner->best_loss(), netlab::accuracy(network, task));
-      trainer.bump_step();
-    } else {
-      trainer.step_once();
-    }
-    view_ptr->refresh();
-  };
-  step_ten_ptr->on_click = [&trainer, view_ptr, &learner, &network, &task] {
-    if (learner) {
-      for (int step = 0; step < 100; ++step) learner->step(network, task);
-      trainer.set_metrics_from_learner(learner->best_loss(), netlab::accuracy(network, task));
-    } else {
-      for (int step = 0; step < 100; ++step) trainer.step_once();
-    }
-    view_ptr->refresh();
-  };
-
-  // 重置：重新建网 + 重新建任务（“从头再来”不该需要重启进程）
-  reset_ptr->on_click = [&network, &trainer, &task, &options, view_ptr, chart_ptr] {
-    network = GraphNet{};
-    network.build_feedforward(options.shape, options.knots);
-    network.set_unroll_steps(options.unroll);
-    if (task.needs_recurrence) netlab::install_recurrence(network, options.seed);
-    trainer.attach(&network, task);
-    trainer.set_learning_rate(options.learning_rate);
-    trainer.set_paused(true);
-    view_ptr->bind(&network);
-    view_ptr->refresh();
-    chart_ptr->set_values(trainer.loss_history());
-  };
-
-  // 学习率 ±（乘性步进：0.5× / 2×，并夹在合理范围）
-  lr_down->on_click = [&trainer] { trainer.set_learning_rate(std::max(trainer.learning_rate() * 0.5f, 1e-4f)); };
-  lr_up->on_click = [&trainer] { trainer.set_learning_rate(std::min(trainer.learning_rate() * 2.0f, 2.0f)); };
-
-  // 展开步数 ±（= 环能记多长；改完下一次前向就用新值）
-  unroll_down->on_click = [&network, view_ptr] {
-    network.set_unroll_steps(network.unroll_steps() - 1);
-  };
-  unroll_up->on_click = [&network, view_ptr] {
-    network.set_unroll_steps(network.unroll_steps() + 1);
-  };
-
-  // 加节点 + 环路：在最后一层隐藏层追加一个节点，并给它接上回边。
-  // 新节点的**入边曲线恒零**，所以加节点这一步不改变函数（可用选中边验证）。
-  grow_ptr->on_click = [&network, &task, view_ptr, log_ptr] {
-    const int layers = network.layer_count();
-    if (layers < 3) return;
-    const int hidden = layers - 2;
-    const int fresh = network.add_node(hidden, network.knotted());
-    if (fresh < 0) return;
-    // 入边：从上一层每个节点接过来（曲线恒零 ⇒ 不影响当前输出）
-    int incoming = 0;
-    for (int index = 0; index < network.node_count(); ++index) {
-      const auto& node = network.nodes()[static_cast<std::size_t>(index)];
-      if (node.layer == hidden - 1) {
-        network.add_edge(index, fresh, network.knotted());
-        ++incoming;
-      }
-    }
-    // 出边：接到输出层每个节点（同样恒零）
-    int outgoing = 0;
-    for (int index = 0; index < network.node_count(); ++index) {
-      const auto& node = network.nodes()[static_cast<std::size_t>(index)];
-      if (node.layer == hidden + 1) {
-        network.add_edge(fresh, index, network.knotted());
-        ++outgoing;
-      }
-    }
-    view_ptr->bind(&network);
-    log_ptr->set_content(std::format("加节点 #{}：{} 条入边（恒零）+ {} 条出边（恒零）\n函数不变，曲线等训练塑形",
-                                     fresh, incoming, outgoing));
-  };
-
-  // 剪零边：删掉所有恒零的边（那些"加过但还没长起来"的边）
-  prune_ptr->on_click = [&network, view_ptr, log_ptr] {
-    int removed = 0;
-    for (int index = network.edge_count() - 1; index >= 0; --index) {
-      if (network.remove_dead_edge(index)) ++removed;
-    }
-    view_ptr->bind(&network);
-    log_ptr->set_content(
-        removed > 0 ? std::format("剪掉 {} 条恒零边（函数不变）", removed)
-                    : std::string("没有恒零边可剪（所有边都在参与计算）"));
-  };
+  // ── 实验台回调（全部转给 `lab`）──
+  step_ptr->on_click = [&lab] { (void)lab.step(1); };
+  step_ten_ptr->on_click = [&lab] { (void)lab.step(100); };
+  reset_ptr->on_click = [&lab] { (void)lab.reset(); };
+  lr_down->on_click = [&lab] { (void)lab.set_lr(std::max(lab.trainer.learning_rate() * 0.5f, 1e-4f)); };
+  lr_up->on_click = [&lab] { (void)lab.set_lr(std::min(lab.trainer.learning_rate() * 2.0f, 2.0f)); };
+  unroll_down->on_click = [&lab] { (void)lab.set_unroll(lab.network.unroll_steps() - 1); };
+  unroll_up->on_click = [&lab] { (void)lab.set_unroll(lab.network.unroll_steps() + 1); };
+  grow_ptr->on_click = [&lab] { (void)lab.grow(); };
+  prune_ptr->on_click = [&lab] { (void)lab.prune(); };
 
   // 算法切换：梯度 → 进化 → 退火 → 随机 → 梯度（循环）。
   //
   // 切到无梯度时**保留当前参数当初始解**（不从零开始），这样能在“梯度已经学到一半”
-  // 的基础上继续搜，也能回头对比两种方法谁更好。
-  learn_label->on_click = [&learner, &network, &task, learn_label, log_ptr, &use_gradient] {
+  // 的基础上继续搜，也能回头对比两种方法谁更好。切到哪一档仍由这里判断，
+  // 真正动手在 `lab.switch_learner`（控制面的 `invoke learner <name>` 走同一个函数）。
+  learn_label->on_click = [&lab, learn_label, log_ptr] {
     // 当前在第几档：“梯度”算 0 档
     int position = 0;
-    if (learner) {
-      const std::string now = learner->name();
+    if (lab.learner) {
+      const std::string now = lab.learner->name();
       if (now == "进化搜索") position = 1;
       else if (now == "模拟退火") position = 2;
       else position = 3;
     }
-    const int next = (position + 1) % 4;
-    if (next == 0) {
-      learner.reset();
-      use_gradient = true;
-      learn_label->set_label("算法：梯度");
-      log_ptr->set_content("已切回梯度下降");
-      return;
+    switch (position + 1 == 4 ? 0 : position + 1) {
+      case 0: (void)lab.switch_learner("gradient"); break;
+      case 1: (void)lab.switch_learner("evolution"); break;
+      case 2: (void)lab.switch_learner("annealing"); break;
+      default: (void)lab.switch_learner("random"); break;
     }
-    const char* key = next == 1 ? "evolution" : (next == 2 ? "annealing" : "random");
-    learner = netlab::make_learner(key);
-    learner->reset(network, task);   // 从当前参数出发，不清零
-    use_gradient = false;
-    learn_label->set_label("算法：" + learner->name());
-    log_ptr->set_content(std::format("切到「{}」：从当前参数继续搜索", learner->name()));
+    (void)learn_label;
+    (void)log_ptr;
   };
 
   // 探索步幅：无梯度搜索一次改多大的量。
   //
   // 太小 = 原地打转（改不动函数）；太大 = 把已经学好的拆碎。
   // 这是无梯度方法最需要手调的一个量，所以做成按钮。
-  sigma_down->on_click = [&learner, log_ptr] {
-    if (!learner) {
-      log_ptr->set_content("步幅只对无梯度算法有效（当前是梯度下降）");
+  sigma_down->on_click = [&lab] {
+    if (!lab.learner) {
+      (void)lab.set_sigma(lab.source().sigma);   // 报“只对无梯度有效”
       return;
     }
-    learner->set_sigma(std::max(learner->sigma() * 0.5f, 1e-4f));
-    log_ptr->set_content(std::format("探索步幅 = {:.4f}", static_cast<double>(learner->sigma())));
+    (void)lab.set_sigma(lab.learner->sigma() * 0.5f);
   };
-  sigma_up->on_click = [&learner, log_ptr] {
-    if (!learner) {
-      log_ptr->set_content("步幅只对无梯度算法有效（当前是梯度下降）");
+  sigma_up->on_click = [&lab] {
+    if (!lab.learner) {
+      (void)lab.set_sigma(lab.source().sigma);
       return;
     }
-    learner->set_sigma(std::min(learner->sigma() * 2.0f, 2.0f));
-    log_ptr->set_content(std::format("探索步幅 = {:.4f}", static_cast<double>(learner->sigma())));
+    (void)lab.set_sigma(lab.learner->sigma() * 2.0f);
   };
-  restart_ptr->on_click = [&learner, &network, &task, log_ptr] {
-    if (!learner) {
-      log_ptr->set_content("重启只对无梯度算法有效（当前是梯度下降）");
-      return;
-    }
-    learner->restart(network, task);
-    log_ptr->set_content(
-        std::format("已重启搜索（随机新起点）· loss {:.5f}", static_cast<double>(learner->best_loss())));
-  };
+  restart_ptr->on_click = [&lab] { (void)lab.restart(); };
 
   // 选中变化时刷新曲线读数（元素只读快照，读数在宿主拼）
   view_ptr->on_selection_changed = [curve_ptr, view_ptr, &network] {
@@ -675,11 +848,8 @@ int run_app(int argc, char** argv) {
       }
       if (steps_this_frame > 0 && ++frames_since_refresh >= 5) {
         frames_since_refresh = 0;
-        if (learner) {
-          trainer.set_metrics_from_learner(learner->best_loss(), netlab::accuracy(network, task));
-        } else {
-          trainer.refresh_metrics();
-        }
+        // 与按钮/控制面同一口径：整库指标（不是“最后一条序列”的）。
+        trainer.refresh_metrics();
         view_ptr->refresh();
         app.request_repaint();
       }
@@ -718,6 +888,11 @@ int run_app(int argc, char** argv) {
       last_status = status_text;
       app.request_repaint();
     }
+
+    // 控制面状态刷新：`app.tick()` 里会 `server->poll()` 处理外部命令，
+    // 所以**必须在 tick 之前**把当前状态抬给桥——否则这一轮的命令读到的是
+    // 上一帧的步数/损失（第一次则为空）。开销是几个指针赋值，无拷贝。
+    bridge_ptr->set_source(lab.source());
 
     if (!paused) app.request_repaint();
     app.tick();

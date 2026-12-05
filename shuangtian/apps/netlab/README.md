@@ -94,9 +94,32 @@ netlab --shape 2,8,8,1 --knots 13             # 换宽度与曲线分辨率
 | `重启搜索` | 随机新起点重开（陷入平凡解时的出路） |
 
 结构变更与算法切换都写进「结构变更日志」。
-属性面：`yaw` / `pitch` / `distance` / `flowing` / `fit` / `reset` / `clear_pick`；
-只读：`nodes` / `edges` / `recurrent` / `layers` / `picked_edge` / `picked_node` /
-`curve_bend` / `camera_eye`。
+
+### 3.1 两个控制面元素（`#net-view` 看 · `#netlab` 算）
+
+AI 经控制通道驱动应用时，寻址的是两个不同职责的元素：
+
+| 元素 | 职责 | 属性面 |
+|---|---|---|
+| `#net-view`（`NetView`） | **看**：相机与命中 | 可写 `yaw`/`pitch`/`distance`/`flowing`/`fit`/`reset`/`clear_pick`；只读 `nodes`/`edges`/`recurrent`/`layers`/`picked_edge`/`picked_node`/`curve_bend`/`camera_eye` |
+| `#netlab`（`NetBridge`，0×0 不占布局） | **算**：训练与实验台 | 见下 |
+
+`#netlab` 与界面按钮走**同一份实现**（`main.cpp` 的 `Lab` 结构）：按钮与 `invoke` 不会分家。
+
+```
+动作：step <n> / pause / resume / reset / task <名> / learner <名> / lr <f> / sigma <f> /
+      unroll <n> / grow / prune / restart / evaluate [参数] / inspect_edge <k> / snapshot <路径>
+可写：paused / learning_rate / sigma / unroll / task / learner / params / inspect_edge
+只读：nodes edges recurrent layers knots shape params_count task task_title
+      learner learner_label step loss accuracy converged final_delta
+      topology curves snapshot curve eval_loss last_action last_error
+```
+
+读数的三条口径（写代码/写实验报告时最容易弄反）：
+
+- `loss` / `accuracy` 是**整库**口径（与 `evaluate` 同一公式），不是“最后一条序列”的；
+- `params` 是**先所有边、再所有节点（激活 + 偏置）**的平铺向量；`params_count` 随结构变；
+- `evaluate` 是**纯前向**：给了参数就先写入再评估（不改梯度、不更新学习器的“最好解”）。
 
 ## 四、可视化
 
@@ -107,6 +130,10 @@ netlab --shape 2,8,8,1 --knots 13             # 换宽度与曲线分辨率
 - **选中节点**：当前值、偏置、激活曲线弯曲度。
 
 暂停态两次 `capture_hash` 一致（数据流相位用自有时钟，不读墙钟）。
+
+> **截图取“最后一帧”，不强制重绘。** 暂停态是零续帧的（这是设计：静止不烧 CPU），
+> 所以 `invoke` 改完数据后立刻 `capture` 可能拿到旧帧——而 `get` 读到的属性已是新值。
+> 要让画面跟上：先跑几帧（`paused=false` → `wait for=frames 30` → `paused=true`）。
 
 ## 五、任务（`tasks.hpp`）
 
