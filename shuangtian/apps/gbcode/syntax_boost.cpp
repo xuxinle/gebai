@@ -72,6 +72,9 @@ auto to_token_kind(st::treesitter::Kind kind) -> st::text::TokenKind {
     case st::treesitter::Kind::Number: return st::text::TokenKind::Number;
     case st::treesitter::Kind::Keyword: return st::text::TokenKind::Keyword;
     case st::treesitter::Kind::Type: return st::text::TokenKind::Type;
+    // 内建类型（int/char/bool）：VSCode 的 C++ 语法把它标成 storage.type（浅色主题红），
+    // 与用户类型（CommonOptions，青绿）不同色。这边唯一的红色类别是 Keyword。
+    case st::treesitter::Kind::PrimitiveType: return st::text::TokenKind::Keyword;
     case st::treesitter::Kind::Function: return st::text::TokenKind::Function;
     case st::treesitter::Kind::Call: return st::text::TokenKind::Function;
     case st::treesitter::Kind::Class: return st::text::TokenKind::Type;

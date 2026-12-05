@@ -146,7 +146,7 @@ auto Theme::light() -> Theme {
   //    结果，而用户要的是 2026，它的 keyword 是**红**的。
   theme.syntax_.plain = hex(0x202020FFU);         // 2026: colors.foreground
   theme.syntax_.keyword = hex(0xCF222EFFU);       // 2026: keyword / storage
-  theme.syntax_.type = hex(0x953800FFU);          // 2026: entity.name
+  theme.syntax_.type = hex(0x267F99FFU);          // light_plus: entity.name.type（实测青绿）
   theme.syntax_.string = hex(0x0A3069FFU);        // 2026: string
   theme.syntax_.number = hex(0x098658FFU);        // light_vs: constant.numeric
   theme.syntax_.comment = hex(0x6E7781FFU);       // 2026: comment
@@ -155,7 +155,7 @@ auto Theme::light() -> Theme {
   theme.syntax_.punctuation = hex(0x000000FFU);   // VSCode 不给标点单独上色
   theme.syntax_.preprocessor = hex(0xAF00DBFFU);  // light_plus: keyword.control（实测：紫）
   theme.syntax_.builtin = hex(0x0000FFFFU);       // light_vs: constant.language
-  theme.syntax_.attribute = hex(0x0550AEFFU);     // 2026: entity —— [[nodiscard]] 等属性块
+  theme.syntax_.attribute = hex(0x267F99FFU);     // light_plus: entity.name.type（实测：[[nodiscard]] 青绿）
   theme.syntax_.key = hex(0x0451A5FFU);           // light_vs: meta.structure...key
   theme.syntax_.tag = hex(0x116329FFU);           // 2026: entity.name.tag
   theme.syntax_.inserted = hex(0x116329FFU);      // 2026: markup.inserted
@@ -414,7 +414,7 @@ auto Theme::dark() -> Theme {
   // 它们本来就是 RGBA，本组件也是 RGBA）。
   theme.syntax_.plain = hex(0xBFBFBFFFU);         // 2026: colors.foreground
   theme.syntax_.keyword = hex(0xFF7B72FFU);       // 2026: keyword / storage
-  theme.syntax_.type = hex(0xFFA657FFU);          // 2026: entity.name
+  theme.syntax_.type = hex(0x4EC9B0FFU);          // dark_plus: entity.name.type
   theme.syntax_.string = hex(0xA5D6FFFFU);        // 2026: string
   theme.syntax_.number = hex(0xB5CEA8FFU);        // dark_vs: constant.numeric
   theme.syntax_.comment = hex(0x8B949EFFU);       // 2026: comment
@@ -423,7 +423,7 @@ auto Theme::dark() -> Theme {
   theme.syntax_.punctuation = hex(0x8B949EFFU);   // 2026: brackethighlighter
   theme.syntax_.preprocessor = hex(0xFF7B72FFU);  // 2026: keyword（与浅色同理，实测紫/红）
   theme.syntax_.builtin = hex(0x569CD6FFU);       // dark_vs: constant.language
-  theme.syntax_.attribute = hex(0x79C0FFFFU);     // 2026: entity —— [[nodiscard]] 等属性块
+  theme.syntax_.attribute = hex(0x4EC9B0FFU);     // dark_plus: entity.name.type
   theme.syntax_.key = hex(0x9CDCFEFFU);           // dark_plus: meta.object-literal.key
   theme.syntax_.tag = hex(0x7EE787FFU);           // 2026: entity.name.tag
   theme.syntax_.inserted = hex(0x7EE787FFU);      // 2026: markup.inserted
