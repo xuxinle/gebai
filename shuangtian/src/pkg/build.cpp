@@ -907,9 +907,42 @@ struct PchContext {
   // **PCH 每次重建**（108 MB，4.4 秒），比不用 PCH 还贵。
   const std::vector<std::string> creating = pch_creating_flags(creating_flags());
   const std::vector<std::string> pch_includes = creating_includes();
-  const auto stamp = [&]() -> std::string {
+  // ## 建立标志里的 `-I` 一律丢弃（2026-12-07 修的真实缺陷）
+  //
+  // 包含目录在 PCH 建立命令里有**第二个、且更权威的来源**：就是紧跟其后的
+  // `pch_includes`（`BuildOptions::framework_include_dirs`）——它既进 stamp、
+  // 也会被拼进建立命令。而 `creating` 里那份 `-I` 是**凑巧也在**的副本，
+  // 恰恰它是两条路径上唯一会漂的一项：
+  //
+  // · 框架库作用域（`framework_flags->flags`）的 `-I` = `absolute_include_dirs(框架清单)`
+  //   = [include, third_party, third_party/sqlite, …]，排在 `-D` 之后；
+  // · 应用/目标作用域（`flags`）的 `-I` = `gather_include_dirs`
+  //   = [include, **框架根目录**, third_party, …]，排在 `-D` 之前。
+  //
+  // 于是同一个目标一趟构建里算出**两个 stamp** 并来回切，`.gch` 永远刚建好就被判无效。
+  // 实测（2026-12-07，`st build go --profile dev` 连跑两轮，`ST_PCH_DEBUG=1`）：
+  // 记录 `566a79e6…` / 当前 `903fb6d2…` 每轮互切两次；源码零改动、编译段只 5~6 s，
+  // 总耗时却 13~14 s。下游代价更大：`gbcode` 声明 13 个语法插件，每个插件递归 `build()`
+  // → 同样的切换 ×13 → 一次构建建 **26 次** PCH（113 MB / 次、每次 5~6 s），
+  // 总耗时 **2m56s~3m35s**，而编译段始终只有 5~8 s。
+  //
+  // 剔除后两份 flag 序列逐项相等（只剩编译器/告警/宏/档位），PCH 身份回到它真正该有的
+  // 口径：编译器 + 影响语义的标志 + `pch_includes` + 依赖头内容。
+  //
+  // 安全性：头的搜索范围不变（`pch_includes` 仍会拼进建立命令）；而 PCH 内容只含
+  // 标准库与 `st/core/cxx.hpp`，不依赖任何工程级目录。
+  //（为何不在 `pch_creating_flags` 里做：那个函数的语义是“剔逐目标宏”，由 `-I` 引起的
+  // 漂移与宏无关——两件事分开才各自可测；`pch_creating_flags` 的既有用例也逐条钉着
+  // “`-I` 必须原样保留”。）
+  std::vector<std::string> creating_for_pch;
+  creating_for_pch.reserve(creating.size());
+  for (const auto& flag : creating) {
+    if (flag.starts_with("-I")) continue;
+    creating_for_pch.push_back(flag);
+  }
+  const auto material_of = [&]() -> std::string {
     std::string material = compiler;
-    for (const auto& flag : creating) material.append("\n").append(flag);
+    for (const auto& flag : creating_for_pch) material.append("\n").append(flag);
     for (const auto& dir : pch_includes) material.append("\n-I").append(dir);
     std::set<std::string> deps{};
     for (const auto& dep : parse_depfile(depfile)) deps.insert(dep);
@@ -921,17 +954,39 @@ struct PchContext {
         material.append("missing");
       }
     }
-    return st::hash::fnv1a64_hex(material);
+    return material;
   };
+  const auto stamp = [&]() -> std::string { return st::hash::fnv1a64_hex(material_of()); };
   const bool up_to_date = [&]() -> bool {
     if (wrapper_changed || !fs::is_regular_file(gch)) return false;
     const auto recorded = fs::read_text(stamp_path);
-    return recorded.has_value() && *recorded == stamp();
+    const bool same = recorded.has_value() && *recorded == stamp();
+    // ## 诊断通道（`ST_PCH_DEBUG=1`）：为什么这一轮又要重建
+    //
+    // 曾经靠猜“应该是某两个口径不一致”查了一整轮（实际是 trans 时间父的差异）。
+    // 打开后直接给出「记录值 / 当前值」与建立标志、包含目录的逐项清单——
+    // 差异一目了然，不用再凭推测去比两边代码。
+    if (!same && !std::string_view{fs::read_env("ST_PCH_DEBUG").value_or("")}.empty()) {
+      std::string detail = std::format(
+          "[pch-debug] 重建（目录 {}）\n  记录 stamp={}\n  当前 stamp={}\n", directory,
+          recorded.value_or("<无>"), stamp());
+      detail.append("  material 全文（本次真实输入）:\n");
+      for (const auto& line : st::split(material_of(), '\n')) {
+        detail.append("    | ").append(line).append("\n");
+      }
+      detail.append("  创建标志（已剔除 -I，真正的 -I 见下）:\n");
+      for (const auto& flag : creating_for_pch) detail.append("    ").append(flag).append("\n");
+      detail.append("  包含目录:\n");
+      for (const auto& dir : pch_includes) detail.append("    ").append(dir).append("\n");
+      st::print("{}", detail);
+    }
+    (void)same;
+    return same;
   }();
   if (!up_to_date) {
     std::vector<std::string> args;
-    // 用**剔过逐目标宏**的标志创建（理由见 `pch_creating_flags`”。
-    for (const auto& flag : creating) args.push_back(flag);
+    // 用**剔过逐目标宏与 -I** 的标志创建（理由见上）。
+    for (const auto& flag : creating_for_pch) args.push_back(flag);
     for (const auto& dir : pch_includes) args.push_back(std::format("-I{}", dir));
     args.push_back(std::format("-I{}", directory));
     args.push_back("-x");
@@ -3423,11 +3478,6 @@ std::map<std::string, std::optional<std::uint64_t>> g_hash_cache;
 }  // namespace
 
 auto pch_creating_flags(const std::vector<std::string>& flags) -> std::vector<std::string> {
-  // 按名字识别“逐目标可变”的宏。名单短且稳定，所以用显式列举而不是前缀猜——
-  // 猜错过一次（`ST_` 前缀会把 `ST_VERSION` / `ST_ENABLE_LINT` 这类全局宏一起剔掉，
-  // 而它们对 PCH 里的声明有影响）。
-  static const std::set<std::string> kTargetVarying = {"ST_NO_WEBVIEW", "ST_NO_SCRIPT",
-                                                      "ST_NO_THREE"};
   std::vector<std::string> result;
   result.reserve(flags.size());
   for (const auto& flag : flags) {
@@ -3435,7 +3485,32 @@ auto pch_creating_flags(const std::vector<std::string>& flags) -> std::vector<st
       const auto equals = flag.find('=');
       const std::string name = flag.substr(2, equals == std::string::npos ? std::string::npos
                                                                           : equals - 2);
-      if (kTargetVarying.contains(name)) continue;
+      // ## 判据是**前缀**，不是名单（2026-12-07 修的真实缺陷）
+      //
+      // 原先这里是一个手工列举的名单（只列了 3 个：`ST_NO_WEBVIEW`/`ST_NO_SCRIPT`/
+      // `ST_NO_THREE`）。能力宏后来增至 5 个（加了 `ST_NO_EMBEDDED_MONO` /
+      // `ST_NO_EMBEDDED_UI_FONT`），名单没跟着长——后果完全是静默的：
+      //
+      // · 框架库的 base 轮传 `capability_defines={}`（无这些宏）、cap 轮传真实能力宏
+      //   ⇒ 两轮算出**不同 stamp** ⇒ 同一份 `.gch` 在本轮内被建两次；
+      // · 这还乘上目标数：`gbcode` 声明了 13 个语法插件，每个插件都递归走一遍
+      //   `build()` → 26 次建 PCH；
+      // · 实测（2026-12-07）：`st build gbcode --profile dev` 无任何改动、编译段只有
+      //   5~8 秒，**总耗时却是 2m56s~3m35s**；verbose 日志里同一个
+      //   `cache/pch/df4c33a7504067ed/pch/prefix.hpp.gch` 被“预编译头已生成”26 次，
+      //   每次 5~6 秒（113 MB 的 `.gch`，重新解析整套标准库头）。
+      //
+      // ## 为何前缀是安全的
+      //
+      // 本仓的 `ST_NO_*` 宏**恰好就是**“能力拆链”这一族（另有 `ST_NO_CACHE` /
+      // `ST_NO_FRAMEWORK_LIB` 两个，它们是**环境变量读的**、从不进编译命令行，所以
+      // 本规则永远不会看到它们）。名单一旦漏项就是“构建慢几倍且完全静默”，
+      // 而前缀规则让**新增能力宏自动覆盖**——这正是它该有的性质。
+      //
+      // 全局宏（`ST_VERSION` / `ST_ENABLE_LINT`）不带 `NO_` 段，不受影响；
+      // `_WIN32_WINNT` / `NTDDI_VERSION` 这类平台语义宏同样不受影响
+      //（它们进 PCH 会改变 `<windows.h>` 的可见 API，搬掉就是错误 PCH）。
+      if (name.starts_with("ST_NO_")) continue;
     }
     result.push_back(flag);
   }

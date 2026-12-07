@@ -34,6 +34,9 @@ namespace st::raster::skia_fixed {
 /// `w_top` / `w_bot` 是该列在带内上下界处被裁后的宽度（16.16，可能为负——
 /// 负表示该端在列外）。宽度跨零必须按**三角形**算：用两端均值会把三角形
 /// 当成梯形，典型误差正好 2 倍（实测：斜三角形末列真值 0.5，均值法给 1.0）。
+///
+/// ⚠ 本函数只看“两端宽度”的符号，因此**无法表达「两端都在列外、但笔画从中间穿过」**
+/// 的情形（那需要左右边界各自的趋势）。那种情形由 `span_column_alpha_bounds` 处理。
 [[nodiscard]] inline auto span_column_alpha(Fixed w_top, Fixed w_bot, Fixed band_h)
     -> std::uint8_t {
   Fixed area_w = 0;
@@ -215,21 +218,52 @@ inline void rasterize_aet(const std::vector<math::Polyline>& polylines, int widt
           const Fixed r_bot = full_row ? snap_x(r_raw_bot) : r_raw_bot;
           if (r_top <= l_top && r_bot <= l_bot) continue;
 
-          const int col_lo = static_cast<int>(l_top >> kFixedShift);
-          const int col_hi = static_cast<int>(std::max(r_top, r_bot) >> kFixedShift);
+          // ## 列范围必须取两端的**并集**（2026-12-07 修的真实缺陷）
+          //
+          // 旧写法：`col_lo = l_top >> 16`，**只取了左边界在带顶端的位置**。
+          // 而斜边在带内是**斜的**：左边界从 `l_top` 走到 `l_bot`，可能跨好几列。
+          // 于是当 `l_bot < l_top`（向左走）时，`col_lo` 取大了，
+          // 左边那几列**整个被跳过**——覆盖率凭空消失。
+          //
+          // 实测代价（`<` 字形，Fira Code 17px，y=5 行）：
+          //   左边界从 10.042 走到 8.423（向左 1.6 px），旧代码算出 col_lo=10，
+          //   x=8 / x=9 两列被丢（真值 0.10 / 0.66，霜天 0 / 0）。
+          // 整字后果：`<` 总墨只有真值的 **82.4%**（20.71 → 17.06），
+          // 而同一界面里 `c`/`s` 等曲线字正常——因为**只有陡斜边**单行内位移这么大。
+          // 用户看到的就是「其他字符光滑充实，大于小于号又瘦又不光滑」。
+          //
+          // 为何右边一直是对的：它写的是 `max(r_top, r_bot)`。
+          // 左右不对称这一处，正是缺陷的来源。
+          const Fixed l_min = std::min(l_top, l_bot);
+          const Fixed r_max = std::max(r_top, r_bot);
+          const int col_lo = static_cast<int>(l_min >> kFixedShift);
+          const int col_hi = static_cast<int>(r_max >> kFixedShift);
           const int col_begin = std::max(0, col_lo);
           const int col_end = std::min(width - 1, col_hi);
           for (int col = col_begin; col <= col_end; ++col) {
             const Fixed lo = static_cast<Fixed>(col) << kFixedShift;
             const Fixed hi = lo + kFixed1;
-            const std::uint8_t a = span_column_alpha(std::min(r_top, hi) - std::max(l_top, lo),
-                                                     std::min(r_bot, hi) - std::max(l_bot, lo),
-                                                     band_h);
-            if (a == 0) continue;
+            // ## 用左右边界直接积分，而不是只看两端宽度（2026-12-07 修的第二个缺陷）
+            //
+            // 旧写法把两端宽度裁到列内再交给 `span_column_alpha`。它有一个结构性盲区：
+            // **两端都在列外、但笔画从中间穿过**。此时 `w_top <= 0 && w_bot <= 0`
+            // → 直接返回 0，而真实覆盖率可能很高。
+            //
+            // 实测（`<`，Fira Code 17px，y=5 行第 9 列）：
+            //   左边界 10.042 → 8.423（向左穿过第 9 列），
+            //   右边界 12.566 → 10.935（也在右侧），
+            //   两端宽度算出来都是**负的**，但该列真值覆盖 **0.665**。
+            // 这类像素在陡斜边上成片出现，是“`<` 又瘦又不光滑”的另一半原因。
+            //
+            // 正确做法：在带内对 `max(0, min(r(y),hi) - max(l(y),lo))` 做解析积分。
+            // 左右边界在带内各自线性（带内无端点），所以被积函数是分段线性的：
+            // 把 `l` 与 `r` 与 `lo`、`hi` 的交点作为折点，逐段用梯形公式即可**精确**。
+            const auto alpha = column_alpha_exact(l_top, r_top, l_bot, r_bot, lo, hi, band_h);
+            if (alpha == 0) continue;
             const std::size_t at =
                 static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
                 static_cast<std::size_t>(col);
-            coverage[at] = std::min(1.0f, coverage[at] + static_cast<float>(a) / 255.0f);
+            coverage[at] = std::min(1.0f, coverage[at] + static_cast<float>(alpha) / 255.0f);
           }
         }
       }

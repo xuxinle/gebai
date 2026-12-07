@@ -1,5 +1,8 @@
 #pragma once
 
+#include <string>
+#include <string_view>
+
 /// **运行时动态库**（跨平台封装）：加载共享库、按名字取符号。
 ///
 /// ## 为什么需要这一层

@@ -1144,6 +1144,19 @@ class GpuCanvas final : public Surface {
   //   4. `submit_to()` —— 离屏绘制（阴影遮罩 / 盒式模糊 / 图像处理）
   //   5. `shadow_mask()` 里的两个离屏 `ClearRenderTargetView`
   //
+  // ⚠ **第六类不是“发绘制”，而是“改资源”——它必须走立即上下文，不在上表内**：
+  //
+  //   · `upload_atlas()` 的 `UpdateSubresource`（字形图集局部更新）
+  //
+  // `UpdateSubresource` / `CopyResource` / `Map` / `ClearRenderTargetView(仅限立即)`
+  // 这类“资源更新”方法**在延迟上下文上不受支持**（D3D11 规格：immediate context only）。
+  // 在延迟上下文上调属于**未定义行为**：NVIDIA 驱动往往容忍（所以长期没暴露），
+  // **Intel UHD 630 直接访问违例**（`0xC0000005 于 d3d11.dll`，2026-12-07 实测：
+  // gbcode `--st-renderer gpu` 启动即秒退，或整屏文字条块化/蓝紫大块）。
+  // 判据：凡是**改资源内容**而不是**录绘制命令**，就用 `context_` + `g_context_mutex()`
+  //，并且**不要**调 `note_deferred_draw()`（它只让 `deferred_pending_` 加一，
+  // 导致提交一个空命令列表，真正的写入反而没发生）。
+  //
   // 漏了它的症状各不相同，但都难查：
   //   · `present` 漏 → 全黑（本条）
   //   · `submit_glyph_batch` 漏 → **文字整体消失**，矩形/背景都在
@@ -2336,8 +2349,28 @@ class GpuCanvas final : public Surface {
     // ② 只是新增了一块：只更新那个矩形（`UpdateSubresource` 的 box）。
     if (fresh_region.width <= 0 || fresh_region.height <= 0) return true;
     if (texture == nullptr) return true;
-    ID3D11DeviceContext* context = active_context();
-    if (context == nullptr) return true;
+    // ## ⚠ 资源更新必须走**立即上下文**，而不是 `active_context()`（2026-12-07 修的真实崩溃）
+    //
+    // 这里曾是 `active_context()->UpdateSubresource(...)` + `note_deferred_draw()`。
+    // 两个错：
+    //
+    // ① **`UpdateSubresource` 不是延迟上下文支持的方法**（D3D11 规格里它是
+    //    “immediate context only” 的那一类）。在 D3D11 延迟上下文上调它属于
+    //    未定义行为。NVIDIA 驱动恰好容忍（所以在 RTX 上一直是好的），
+    //    **Intel UHD 630 直接访问违例**：
+    //     `0xC0000005 于 d3d11.dll+0x18bc9c`，表现为窗口刚建好就秒退，或屏幕上
+    //     “文字条块化、蓝紫色大块、侧栏文字粘连”——正好是字形图集内容错乱的形态。
+    // ② **没持 `g_context_mutex()`**。文件头的不变量要求：凡碰立即上下文就必须
+    //    持锁（`present()` 里 `CopyResource` + `Present` 同样是这么做的）。
+    //
+    // 为何不能靠 `note_deferred_draw()` “补救”：那个调用只会让
+    // `deferred_pending_` 加一，于是 `submit_deferred_*` 去提交一个**空**命令列表；
+    // 而图集纹理的写入从未发生 / 发生在错误对象上——这不是“晚一帧”，是没做。
+    //
+    // 正确做法（本处已改）：用 `context_`（立即上下文）+ 持锁。
+    // 资源更新不需要入队、也不该计入 `deferred_pending_`——它不产生绘制命令。
+    ID3D11DeviceContext* immediate = context_;
+    if (immediate == nullptr) return true;
     const auto& pixels = atlas.pixels();
     const UINT row_pitch = static_cast<UINT>(width) * 4U;
     const std::uint8_t* origin = pixels.data() +
@@ -2350,8 +2383,17 @@ class GpuCanvas final : public Surface {
     box.right = static_cast<UINT>(fresh_region.x + fresh_region.width);
     box.bottom = static_cast<UINT>(fresh_region.y + fresh_region.height);
     box.back = 1;
-    context->UpdateSubresource(texture, 0, &box, origin, row_pitch, 0);
-    note_deferred_draw();
+    const std::scoped_lock update_lock(g_context_mutex());
+    // ## 先提交已录制的命令，再改资源
+    //
+    // 顺序不能反：若上有 deferred 命令列表**引用着这张图集纹理**还没执行，
+    // 而我们在立即上下文上改动同一资源，就形成“同一资源同时被两个上下文读写”
+    // —— D3D11 要求调用方自己保证不并发，违反它就是未定义行为
+    //（典型表现就是驱动里那些“无对应源码帧”的访问违例）。
+    //
+    // 提交代价可忽略：稳态下遇到新字形才走到这里，`deferred_pending_` 通常很小。
+    submit_deferred_locked();
+    immediate->UpdateSubresource(texture, 0, &box, origin, row_pitch, 0);
     return true;
   }
 

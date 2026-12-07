@@ -41,7 +41,7 @@ using st::pkg::pch_creating_flags;
 }  // namespace
 
 ST_TEST(pkg_pch_creating_flags_strips_capability_macros) {
-  // ① 三个能力拆链宏都是"逐目标不同"的（gallery 有、xiangqi 没有），必须剔。
+  // ① 能力拆链宏都是"逐目标不同"的（gallery 有、xiangqi 没有），必须剔。
   const std::vector<std::string> flags{
       "-std=c++23",
       "-DST_NO_WEBVIEW=1",
@@ -57,6 +57,38 @@ ST_TEST(pkg_pch_creating_flags_strips_capability_macros) {
   ST_CHECK(contains(result, "-std=c++23"));
   ST_CHECK(contains(result, "-O1"));
   ST_CHECK_EQ(result.size(), std::size_t{2});
+}
+
+ST_TEST(pkg_pch_creating_flags_strips_newly_added_capability_macros) {
+  // ①-b 后面新增的两个能力宏也必须被剔。
+  //
+  // 这条用例专门钉住“名单漏项”那个真实缺陷（2026-12-07）：原先实现是手工列举
+  // 三个宏，后来能力宏增到五个（`ST_NO_EMBEDDED_MONO` / `ST_NO_EMBEDDED_UI_FONT`），
+  // 名单没跟着长。症状完全静默：框架库的 base 轮（传空能力宏）与 cap 轮算出的
+  // PCH stamp 不同 ⇒ 同一份 113 MB 的 `.gch` 在一次构建里被建 26 次，
+  // `st build gbcode` 无任何改动也要 3 分钟（编译段只占 5~8 秒）。
+  const std::vector<std::string> flags{
+      "-std=c++23",
+      "-DST_NO_EMBEDDED_MONO=1",
+      "-DST_NO_EMBEDDED_UI_FONT=1",
+      "-O1",
+  };
+  const auto result = pch_creating_flags(flags);
+  ST_CHECK(!contains(result, "-DST_NO_EMBEDDED_MONO"));
+  ST_CHECK(!contains(result, "-DST_NO_EMBEDDED_UI_FONT"));
+  ST_CHECK_EQ(result.size(), std::size_t{2});
+}
+
+ST_TEST(pkg_pch_creating_flags_strips_any_st_no_prefix) {
+  // ①-c 判据是**前缀**而不是名单：任何 `ST_NO_*` 都剔。
+  //
+  // 为何要按前缀：新加能力拆链宏时容易漏改名单，而漏改没有编译错误，
+  // 只有“构建慢几倍且没有一行告警”。前缀规则让新增宏自动覆盖。
+  //（无需同期改这里：只要它叫 `ST_NO_xxx`，就是“本应用不用 xxx”的同一类语义。）
+  const std::vector<std::string> flags{"-DST_NO_FUTURE_CAPABILITY=1", "-O2"};
+  const auto result = pch_creating_flags(flags);
+  ST_CHECK_EQ(result.size(), std::size_t{1});
+  ST_CHECK_EQ(result[0], std::string("-O2"));
 }
 
 ST_TEST(pkg_pch_creating_flags_keeps_global_macros) {

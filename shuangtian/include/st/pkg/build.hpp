@@ -260,10 +260,15 @@ struct BuildStats {
 /// （`not used because 'ST_NO_THREE' not defined [-Winvalid-pch]`）。
 /// 而本仓有一批宏**逐目标不同**：
 ///
-/// - **能力拆链宏** `ST_NO_WEBVIEW` / `ST_NO_SCRIPT` / `ST_NO_THREE`：
+/// - **能力拆链宏** `ST_NO_WEBVIEW` / `ST_NO_SCRIPT` / `ST_NO_THREE` /
+///   `ST_NO_EMBEDDED_MONO` / `ST_NO_EMBEDDED_UI_FONT`：
 ///   由 `target_uses_*()` 根据“这个应用用不用”算出，同一个框架单元
 ///   在 gallery 与 xiangqi 下拿到不同的宏值；
 /// - **命令行宏** `--define NAME=VALUE`：显式只作用于本次构建。
+///
+/// 剔除规则是**前缀 `ST_NO_`**（不是手工名单）：名单漏项的症状不是报错，而是
+/// “同一份 `.gch` 在一次构建里被反复重建”（实测 2026-12-07：无改动的
+/// `st build gbcode` 因 13 个语法插件 × base/cap 两轮 = 26 次建 PCH，总耗时 3 分钟）。
 ///
 /// PCH 的内容（`include/st/pch.hpp`）**只用标准库头与 `st/core/cxx.hpp`**，
 /// 它在任何宏组合下都产生同一份声明——所以剔掉这些宏**不损失正确性**，

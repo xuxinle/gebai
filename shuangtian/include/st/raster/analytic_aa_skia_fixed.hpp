@@ -100,6 +100,80 @@ inline auto partial_alpha(std::uint8_t alpha, Fixed partial_height) -> std::uint
   return static_cast<std::uint8_t>(std::clamp<std::int64_t>(rounded, 0, 255));
 }
 
+// 前向声明：`column_alpha_exact` 用到它，而它的定义在下方（保持既有阅读顺序）。
+[[nodiscard]] inline auto fixed_to_alpha(Fixed f) -> std::uint8_t;
+
+/// 一列内“笔画×像素列”的面积 —— **按左右边界的真实趋势积分**。
+/// ## 为何不能只看“两端宽度”（旧实现的结构性盲区）
+///
+/// 只看 `r-l` 在带上下两端的值，遇到**两端都 ≤ 0** 时会返回 0。但它无法区分：
+///   （a）笔画真的不在这一列；
+///   （b）笔画从列外**穿过**这一列（两端在外、中间在内）——陡斜边的典型形态。
+///
+/// 实测（`<`，Fira Code 17px，y=5 行第 9 列）属于（b）：
+///   左边界 10.042 → 8.423（向左穿过该列），右边界 12.566 → 10.935，
+///   两端宽度算出来都是负的，而真值覆盖 **0.665**。旧代码给 0。
+/// 整字后果：`<` 总墨只有真值的 **82.4%**——用户看到的就是
+/// 「其他字符光滑充实，大于小于号又瘦又不光滑」。
+///
+/// ## 为何能精确
+///
+/// 带内**无端点**（带边界 = 行边界 ∪ 端点），所以每条边的 `x(y)` 是 `y` 的线性函数；
+/// 于是 `覆盖(y) = max(0, min(r(y),hi) - max(l(y),lo))` 是**分段线性**的，
+/// 折点就是 `l` / `r` 分别碰到 `lo` / `hi` 的 `y`。
+/// 把折点插进采样集合，逐段取中点宽 × 段高求和，就是**精确积分**。
+[[nodiscard]] inline auto column_alpha_exact(Fixed l_top, Fixed r_top, Fixed l_bot, Fixed r_bot,
+                                             Fixed lo, Fixed hi, Fixed band_h) -> std::uint8_t {
+  if (band_h <= 0) return 0;
+  // 折点：l / r 分别碰到 lo / hi 的位置（参数 t ∈ [0, band_h]）
+  Fixed cuts[6];
+  int count = 0;
+  cuts[count++] = 0;
+  cuts[count++] = band_h;
+  const auto add_cross = [&](Fixed a0, Fixed a1, Fixed target) {
+    const Fixed d = a1 - a0;
+    if (d == 0) return;
+    const std::int64_t numer = static_cast<std::int64_t>(target - a0) * band_h;
+    const std::int64_t t = numer / d;
+    if (t > 0 && t < band_h && count < 6) cuts[count++] = static_cast<Fixed>(t);
+  };
+  add_cross(l_top, l_bot, lo);
+  add_cross(l_top, l_bot, hi);
+  add_cross(r_top, r_bot, lo);
+  add_cross(r_top, r_bot, hi);
+  for (int i = 1; i < count; ++i) {
+    for (int j = i; j > 0 && cuts[j - 1] > cuts[j]; --j) std::swap(cuts[j - 1], cuts[j]);
+  }
+
+  // 某一参数处的“列内宽度”（16.16，已裁到 [lo,hi]）
+  const auto width_at = [&](Fixed t) -> std::int64_t {
+    const std::int64_t l = static_cast<std::int64_t>(l_top) +
+                           static_cast<std::int64_t>(l_bot - l_top) * t / band_h;
+    const std::int64_t r = static_cast<std::int64_t>(r_top) +
+                           static_cast<std::int64_t>(r_bot - r_top) * t / band_h;
+    const std::int64_t cl = std::max(l, static_cast<std::int64_t>(lo));
+    const std::int64_t cr = std::min(r, static_cast<std::int64_t>(hi));
+    return cr > cl ? (cr - cl) : 0;
+  };
+  // area = Σ (段高 × 段中宽)；单位 16.16 × 16.16
+  std::int64_t area = 0;
+  for (int i = 0; i + 1 < count; ++i) {
+    const std::int64_t dt = static_cast<std::int64_t>(cuts[i + 1] - cuts[i]);
+    if (dt <= 0) continue;
+    area += width_at(static_cast<Fixed>(cuts[i] + dt / 2)) * dt;
+  }
+  if (area <= 0) return 0;
+  // ## 覆盖率 = 面积 / 一个完整像素的面积（单位：16.16 × 16.16）
+  //
+  // ⚠ 这里**不能除以 band_h**：带高只占半行时，那块面积本身就只有半像素，
+  // 覆盖率天然是 0.5。除以 band_h 会把它“拉回去”变成 1.0（多涂一倍墨）。
+  // 实测该错法：带高 0.5px、宽满覆盖 → 算出 255，而正确值是 128。
+  const std::int64_t full_pixel = static_cast<std::int64_t>(kFixed1) * kFixed1;
+  const std::int64_t scaled = area * kFixed1 / full_pixel;
+  if (scaled <= 0) return 0;
+  return fixed_to_alpha(static_cast<Fixed>(std::min<std::int64_t>(scaled, kFixed1)));
+}
+
 /// `fixed_to_alpha(f)`：`SK_Fixed1` 要映射成 255 而不是 256（Skia 的注释说明了这点）。
 inline auto fixed_to_alpha(Fixed f) -> std::uint8_t {
   return partial_alpha(0xFF, std::clamp(f, Fixed{0}, kFixed1));
@@ -255,50 +329,22 @@ inline void rasterize(const std::vector<math::Polyline>& polylines, int width, i
           const Fixed r_bot = full_row ? snap_x(active[i].x_bot) : active[i].x_bot;
           if (r_top <= l_top && r_bot <= l_bot) continue;
 
-          const int col_lo = static_cast<int>(l_top >> kFixedShift);
-          const Fixed h_ratio = band_h;
 
-          // 面积 → alpha：**一个 16.16 乘法同时算宽与高**，再用 Skia 的
-          // `fixed_to_alpha`（= round(255·f)）做 255 级量化。
-          //
-          // ⚠ 必须用 `fixed_to_alpha` 而不是 `trapezoid_to_alpha`：后者是 `>>8`，
-          // 满列时 `65536 >> 8 == 256`，转 `uint8` 变 **0**——整个满覆盖像素丢失。
-          // Skia 源码对这件事有明确注释（"when f = SK_Fixed1, right shifting 8
-          // will get 256, but we need 255"），并因此让满覆盖走 `fixed_to_alpha`。
-          const auto accumulated_alpha = [&](int col, Fixed w_top, Fixed w_bot) -> std::uint8_t {
-            if (col < 0 || col >= width) return 0;
-            // **宽度跨零时必须按三角形算**：该列只有一段被覆盖。
-            // 用两端均值会把三角形当成梯形，典型误差正好是 2 倍
-            // （实测：斜三角形的末列真值 0.5，均值法给 1.0，总量偏 11%）。
-            Fixed area_w = 0;   // 平均宽度（16.16）
-            if (w_top >= 0 && w_bot >= 0) {
-              area_w = (w_top + w_bot) / 2;                      // 梯形：精确
-            } else if (w_top <= 0 && w_bot <= 0) {
-              area_w = 0;
-            } else {
-              // 三角形：∫ w dy，宽度从 w_pos 线性降到 0 ⇒ 底×高/2
-              const Fixed w_pos = w_top > 0 ? w_top : w_bot;
-              const Fixed span = w_top > w_bot ? (w_top - w_bot) : (w_bot - w_top);
-              if (span <= 0) {
-                area_w = 0;
-              } else {
-                area_w = static_cast<Fixed>((static_cast<std::int64_t>(w_pos) * w_pos) /
-                                            (2 * static_cast<std::int64_t>(span)));
-              }
-            }
-            if (area_w <= 0) return 0;
-            const Fixed area = fixed_mul(std::clamp(area_w, Fixed{0}, kFixed1), h_ratio);
-            return fixed_to_alpha(area);
-          };
-
+          const int col_min = static_cast<int>(std::min(l_top, l_bot) >> kFixedShift);
           const int col_max =
               static_cast<int>(std::max(r_top, r_bot) >> kFixedShift);
-          for (int col = col_lo; col <= col_max; ++col) {
+          for (int col = col_min; col <= col_max; ++col) {
             const Fixed lo = static_cast<Fixed>(col) << kFixedShift;
             const Fixed hi = lo + kFixed1;
-            const Fixed w_top = std::min(r_top, hi) - std::max(l_top, lo);
-            const Fixed w_bot = std::min(r_bot, hi) - std::max(l_bot, lo);
-            const std::uint8_t a = accumulated_alpha(col, w_top, w_bot);
+            // 与 `rasterize_aet` 同一口径（见 `column_alpha_exact` 的长注释）：
+            // 逐列按左右边界的**真实趋势**积分。
+            //
+            // 旧写法只把两端宽度交给 `accumulated_alpha`，它遇到
+            // 「两端都在列外、但笔画从中间穿过」会直接返回 0——而陡斜边（`<`、`>`）
+            // 恰恰成片出现这种像素，整字因此只剩真值是 82% 的墨。
+            // 两个实现（naive / aet）必须同一口径，所以这里一起改。
+            const std::uint8_t a =
+                column_alpha_exact(l_top, r_top, l_bot, r_bot, lo, hi, band_h);
             if (a == 0) continue;
             const std::size_t at =
                 static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
