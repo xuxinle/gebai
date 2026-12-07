@@ -1187,6 +1187,23 @@ bun run --cwd packages/server e2e:web-search:agent    # 真实模型端到端（
 
 **实测发现（写进断言前先看真实行为）**：搜索服务对无意义词**也会**返回若干相关度极低的条目（模糊匹配）——因此「空结果」只能靠假服务验证渲染分支，真实接口侧不得断言 `count===0`（否则会把正常行为当失败）。搜索结果为 10 条且带正文时几乎必然超过工具输出阈值，落盘后模型会用 `read` 分段回读（实测路径）——这是预期行为，不是截断丢失。
 
+### 自测工具：research（观澜子代理，三层验证 + 两个端到端）
+
+`research` 子代理（六源学术检索 + 增量追踪）的验证分四层，对应四类风险：
+
+| 脚本 | 打谁 | 回答什么 |
+|------|------|----------|
+| `src/agents/research/research.test.ts`（39 例 / 206 断言，进 `bun test`） | **fixtures/ 真实响应样本** + 假 fetcher | 解析口径（arXiv Atom、OpenAlex 倒排摘要还原、Crossref JATS 摘要剥离、PubMed 多段摘要拼接、bioRxiv 多版本去重、日期归一、DOI 归一）、跨源去重排序、水位（增量/上限裁剪/损坏降级/过滤词）、工具层（多源失败隔离、digest 记账语义、brief 落盘、**摘要分级**） |
+| `scripts/e2e-research-real.ts`（`e2e:research:real`） | **六个真实学术接口** | 接口还活着吗、字段口径有没有变、限流了吗、bioRxiv 日期区间语义对不对；含 search/digest 端到端（真实网络+真实水位）——**30 项** |
+| `packages/server/scripts/e2e-research-agent.ts`（`e2e:research:agent`） | 真实服务 + 真实模型 + 真实学术接口 | 子代理被发现/自动装载（`agent_load`）、模型自己选源与查询式、watch→digest 闭环（水位在真实进程里落盘）——**12 项硬断言** |
+
+```bash
+bun run --cwd packages/agents e2e:research:real       # 六源连通与字段齐全度（可 RESEARCH_MAILTO / RESEARCH_OPENALEX_KEY）
+bun run --cwd packages/server e2e:research:agent      # 真实模型端到端（临时 GEBAI_HOME；E2E_RESEARCH_QUERY 换主题）
+```
+
+**实测发现（这一条直接改掉了实现）**：第一版每条摘要固定 600 字符，真实模型 limit=25 时一次检索必然超截断阈值 → 落盘 → 再用 `read` 分两次回读（日志里一半以上的工具调用是这种回读，且模型容易在回读中偏离“看面”的本意）。改成**按条数分级**（≤6 给完整 / 7~14 按预算收缩至最低 240 / >14 不渲摘要只给一行一条，头部提示用 `research_paper` 取全文），提示词也改为「先 limit 8~10 看面」。另：Crossref 检索端点无 key 极易 429（返回空体），单篇 `/works/{doi}` 正常——真实链路验证里把 Crossref 失败按预期内记录，不当功能缺陷。
+
 ### 自测工具：compact-e2e（压缩接续质量端到端，真实模型）
 
 `packages/server/scripts/compact-e2e.ts`——用**真实模型**量「上下文压缩后能不能接着干活」：压缩的单测只覆盖「摘要输入构造正确」，而接续质量（任务目标 / 文件路径 / 未完成事项是否被摘要保住）只能拿真模型跑。对照设计：A 基线会话（同构长历史不压缩直接问，确认测试本身有效）+ B 压缩会话（先压缩掉含「任务规格」的早期区间再问），判据为 B 的回复能复述出五要素（弱正则匹配）。同时打印生成的摘要——用于评估 `SUMMARY_ITEM_LIMIT` 与块预算是否需要调。

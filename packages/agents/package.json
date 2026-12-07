@@ -7,7 +7,8 @@
   "scripts": {
     "test": "bun test",
     "typecheck": "tsc --noEmit",
-    "lint": "echo 'no lint configured'"
+    "lint": "echo 'no lint configured'",
+    "e2e:research:real": "bun run scripts/e2e-research-real.ts"
   },
   "dependencies": {
     "@gebai/sdk": "workspace:*",

@@ -310,6 +310,55 @@ export const preload = false
 - **免审批**：两个工具都不改变服务状态（发请求、派生会话、写产物目录）；`triage_view` 声明 `safeMode`
 - **预加载**：`preload = false`，按需装载。
 
+#### `research`（观澜：追踪最前沿的研究）
+
+实现于 `packages/agents/src/agents/research/`（`research.ts` 定义入口 + `research.md` 系统提示词 + `sources.ts` 六源适配器 + `store.ts` 追踪状态 + `tools.ts` 五个工具 + `research.test.ts` + `fixtures/` 真实响应样本）。
+
+解决的问题：**「前沿追踪」不是「搜一下」**。搜一下用一个全局 `web_search` 就够；追踪要三件它给不了的事——
+
+| 需求 | 为什么 web_search 给不了 | 本子Agent 的解法 |
+|---|---|---|
+| 多源覆盖 | 通用网页搜索看不到预印本当日新稿、拿不到被引数与 DOI | `sources.ts` 六源适配器（arXiv/OpenAlex/Crossref/PubMed/bioRxiv/medRxiv）→ **归一成同一个 Paper 记录** |
+| 增量 | 看过就完了，没有「上次看到哪」 | `store.ts` 水位落 `{GEBAI_HOME}/data/research/seen/`——跨会话、跨定时任务有效 |
+| 判断 | 只给链接，不给“哪几篇真推进了” | `research.md` 的「判断纪律」（区分「新的」与「新发的」/不编造/数量不是价值） |
+
+**六源的能力差异（写进工具描述，模型据此选源）**：
+
+| 源 | 强项 | 注意 |
+|---|---|---|
+| arXiv | CS/物理/数学预印本，当日新稿最全，带完整摘要与分类 | Atom XML；查询带 `cat:`/`ti:` 等前缀时原样透传 |
+| OpenAlex | 跨学科全量图谱，带被引数与开放获取链接 | 摘要是**倒排索引**（`abstract_inverted_index`）→ 按位置还原（`rebuildAbstract`）；无 key 共享 IP 日额度 |
+| Crossref | 正式出版（期刊/会议）DOI 权威 | 单请求（`query.bibliographic`）；**无 key 易 429**（实测连续请求即被限且返回空体），配 `RESEARCH_MAILTO` 走 polite pool |
+| PubMed | 生物医学（含综述/临床试验），摘要齐全 | 摘要需 **esearch 取 id → efetch 取 XML**（esummary 不带摘要）；多段摘要带段名拼接 |
+| bioRxiv / medRxiv | 生命科学/医学预印本 | **没有关键词检索接口**：只能按日期区间列全量后本地过滤（`filterByKeywords`），故 `since` 要准 |
+
+**五个工具（全部免审批——前沿追踪常由定时任务无人唤醒，卡审批等于追踪链条断掉）**：
+
+- `research_search`：多源并发（`Promise.allSettled`，**单源失败只记 `errors`，不拖垮整次检索**）→ `mergePapers` 去重（DOI 优先，其次归一标题；保留信息更全的那条并把另一源记进 `alsoIn`）→ 排序（`date`/`citations`/`relevance`）。各源命中与失败原因如实写进 `data.sources`。
+- `research_paper`：按 `arxiv:ID` / `doi:10.x/y` / `pubmed:PMID` / `openalex:W…`（或裸 id）取单篇，摘要**不截断**；DOI 走 Crossref 优先、失败回落 OpenAlex。无法识别的标识**校验形态后拒绝**（`10.\d{3,9}/\S+`）——否则用户看到的是源侧 400 而不是「你给的东西不是论文标识」。
+- `research_watch`：list/add/update/remove；字段 `query`/`sources`/`mustInclude`/`exclude`/`cadence`。**同名即同一主题**（无显式 id 时先按名字找已有项）——否则第二次保存会因避重生成 `-2`，变成两个主题各有一份水位，症状是「改了查询却还是旧结果」。
+- `research_digest`：增量。`mark=false` 只看不记账（预览有多少新的）；首跑全算新（提前告知用户这是基线）。**检索下界取「上次运行 − 7 天回看窗」而非 `lastRunAt`**——论文的发表日期早于它被源收录/索引的时间（arXiv 公告延迟、PubMed 滞后索引、Crossref 的 `issued` 可能是预印本日期），拿 `lastRunAt` 当硬下界会永久漏掉这类文章；真正的去重靠水位（`seen`），`since` 只减少噪声与请求量。
+- `research_brief`：把结论落 `{GEBAI_HOME}/data/research/briefs/{name}-{日期}.md`（加元信息头：主题/时间/检索式/涉及论文 id），返回路径——简报是长期资产，用户会回看、会转贴。
+
+**状态布局（`{GEBAI_HOME}/data/research/`）**：`watches.json`（主题清单，人可编辑，也是定时任务读的配置面）+ `seen/{watchId}.json`（该主题已见论文 id → 首次见到时间）+ `briefs/*.md`。
+
+三个刻意取舍：
+
+- **水位单独成文件**：让 `watches.json` 保持小而稳定（人改它不会被几千条 id 淹没）。
+- **原子写（临时文件 + rename）**：定时任务与人工操作可能同时触发，半写文件会让下次读取直接解析失败——等于追踪链条断掉。
+- **损坏降级为空水位**：宁可把旧论文再报一次（人一眼能看出重复），也不要静默永远漏报。上限 `SEEN_LIMIT = 10000` 条（超出按时间丢最旧），防文件随年月无界增长。
+
+**主题 id 规则**：ASCII 名转 slug（`RAG` → `rag`，冲突加 `-2`）；**名字含非 ASCII 时追加内容哈希**（`RAG 前沿` → `rag-1kl3r2j`）——只做 slug 会把中文整段抹掉，「RAG 前沿」与「RAG 综述」会同时变成 `rag`，第二个保存直接覆盖第一个。
+
+**验证**：`research.test.ts`（39 例 / 206 断言，全绿）分三层——解析（吃 `fixtures/` 真实响应样本：arXiv Atom、OpenAlex 倒排摘要、Crossref work、PubMed efetch 多段摘要、bioRxiv 多版本）、状态（水位/上限裁剪/损坏降级/过滤词）、工具（假 fetcher 打桩：多源失败隔离、去重排序、digest 记账语义、brief 落盘、**摘要分级**）。另有 `scripts/e2e-research-real.ts` 打真网：六源连通 + 字段齐全度 + 单篇详情 + search/digest 端到端（**30 项全过**）；`packages/server/scripts/e2e-research-agent.ts` 跑真实服务 + 真实模型：子代理被发现/自动装载、模型自己选源检索与取单篇、watch→digest 闭环（**12 项硬断言全过**）。
+
+**渲染分级（真实模型实测后加上的）**：第一版固定“每条摘要 600 字符”，结果模型 limit=25 时一次检索就必然超截断阈值 → 落盘 → 再 `read` 分两次回读（日志里一半以上工具调用是这种回读）。现在按条数分三档（≤6 给完整 / 7~14 按预算收缩至最低 240 / >14 不渲摘要只给一行一条），并在输出头部说明“要看全文用 `research_paper`”，提示词也改为「先 limit 8~10 看面」。
+
+**实测记录（写进断言前先看真实行为）**：
+- Crossref 检索端点**无 key 极易 429**（连续几次请求即被限，返回空体）——单篇 `/works/{doi}` 正常。故真实链路验证里 Crossref 失败按「预期内」记录，不当功能缺陷；配 `RESEARCH_MAILTO` 后可稳定。
+- OpenAlex 无 key 时是所有同 IP 共享的 `$0.10/天` 额度（响应 `meta.notice` 明说），配 `RESEARCH_OPENALEX_KEY` 可得独立 `$1/天`。
+- bioRxiv/medRxiv 的 `details/{interval}/{cursor}` 返回 `messages[0].count`（本页条数）与 `total`（区间总数）；**同 DOI 多版本**要按 DOI 去重留最新。
+
 #### 命名与预加载总览
 
 | 子Agent | 工具 | 审批 | 预加载 | 适用 |
@@ -339,6 +388,7 @@ export const preload = false
 | `caiyun` | verify（成片质检）、style_guide（风格模板读取）；其余走依赖 `shuangtian`/`imagegen`/`tts`（→ `shuangtian_*`/`imagegen_*`/`tts_*`） | 导航/交互/凭证类继承霜天姿态 | ✗ | **裁云（Nimbus）**：用霜天框架做 AI 视频：写导演脚本 → 选素材 → 配音与音效 → 出片并核验。裁云真值源 = JSON 导演脚本（自研 C++ 渲染器，纯离线无外部依赖），可直接出 mp4（含配乐/配音/音效，以及景深/光晕/粒子/运镜等影像特效）。**音效默认不加**——裁云只对配乐做 ducking、对音效不做，音效会与旁白抢响度（实测比旁白还响 2.5dB）。两个自有工具都只能由它提供：`verify` 读渲染循环里量好的逐镜数据（旁挂子代理拿不到），`style_guide` 是七种叙事模板的方法论（讲「用裁云怎么落地」——具体图层字段与 layout 写法，资源在 `packages/agents/src/agents/caiyun/styles/`，示例脚本在 `shuangtian/apps/caiyun/styles/`） |
 | `louyue` | 零自有工具：依赖 `shuangtian`/`imagegen`（→ `shuangtian_*`/`imagegen_*`） | 同上 | ✗ | **镂月（Lunaris）**：用霜天框架做海报：写海报脚本（`blocks` 块列表）、排文字层级、贴素材图、导出 PNG 并核验。真值源是 JSON 海报脚本，一份脚本能出横版/方版/竖版多种尺寸（**重排版，不是拉伸**）。块类型：background/title/subtitle/body/rule/badge/image/frame/grid/corners/divider + 四个通用图元 line/path/rect/paragraph。**坐标口径**：图元用设计像素（按 1080 高设计，随画幅缩放），`x` 仍是 0~1 比例锚点——两者语义不同、不能混用 |
 | `zhiwang` | observe/layout/edges（免审，读）+ train/compare/params/perturb（需审，写/算）；其余看与操控走依赖 `shuangtian`（→ `shuangtian_*`） | train/compare/params/perturb | ✗ | **织网（Zhiwang）**：驱动霜天的**动态神经模型实验室** `zhiwang` 做实验——一个**不用张量**的网络（节点=标量、边=一维弯曲函数、允许有环，学习走无梯度搜索：进化/退火/随机，梯度下降作对照）。适用于「这个网络学到什么了」「梯度 vs 无梯度差多少」「改结构会不会崩」。工具全部经控制面 `#zhiwang` 发 `get`/`invoke`（训练状态真值在应用进程里，工具不另算一份）：`observe` 现状快照（含读数口径）· `train` 暂停+步进+回读整库指标 · `compare` 同起点多算法对比表 · `edges` 按弯曲度排序/画某条边的 `f(x)` · `params` 读写参数向量与 `evaluate`（**纯黑箱函数**：给向量回整库 loss，不碰梯度——外部搜索策略的入口）· `layout` 参数↔结构对照表 · `perturb` 只改一段参数的扰动实验（带**饱和诊断**：N 次结果全同时不是“这段没用”，而是卡在激活曲线域外夹取段）。读数的三条判据：非线性在**边上**不在层里（所以只能看 `f(x)`）；`loss` 整库口径而 `accuracy` 只判符号（temporal-xor 上两者会打架，以 loss 为准）；结构变更（加节点/剪零边）**不改变函数**（loss 必须逐位不变）。应用侧控制面是 `#zhiwang` 元素（0×0，与界面按钮同一实现），视图是 `#zhiwang-view` |
+| `research` | search/paper/watch/digest/brief（→ `research_search`/`research_paper`/`research_watch`/`research_digest`/`research_brief`；全部免审批） | 无（读写都限本人追踪状态与产物目录） | ✗ | **观澜（学术研究）**：追踪最前沿的研究——`search` 多源并发检索（arXiv/OpenAlex/Crossref/PubMed/bioRxiv/medRxiv）→ 归一去重 → 排序，返回统一形态论文记录（标题/作者/日期/期刊/被引/摘要/DOI/开放获取链接）；`paper` 按 id/DOI/arXiv-id/PMID 取单篇**完整**摘要；`watch` 固化长期追踪主题（关键词/源/mustInclude·exclude 过滤词/节奏）；`digest` **增量**追踪（水位落 `{GEBAI_HOME}/data/research/seen/`，跨会话与定时任务有效，只报上次以来新出现的，`mark=false` 只看不记账）；`brief` 落 markdown 简报（`data/research/briefs/`）。**与 `web_search` 分工**：那个打通用网页，这个打学术接口（结构化元数据）；学术源拿不到时可用 web_search 找网页版。环境变量：`RESEARCH_MAILTO`（Crossref/OpenAlex 的 polite pool，显著降 429）、`RESEARCH_OPENALEX_KEY`（独立日额度） |
 
 #### 工具面的两种装配方式（依赖声明 vs 自身内联）
 

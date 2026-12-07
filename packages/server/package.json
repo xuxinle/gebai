@@ -21,7 +21,8 @@
     "e2e:context": "bun run scripts/e2e-context.ts",
     "e2e:context:real": "bun run scripts/e2e-context-real.ts",
     "e2e:web-search:real": "bun run scripts/e2e-web-search-real.ts",
-    "e2e:web-search:agent": "bun run scripts/e2e-web-search-agent.ts"
+    "e2e:web-search:agent": "bun run scripts/e2e-web-search-agent.ts",
+    "e2e:research:agent": "bun run scripts/e2e-research-agent.ts"
   },
   "dependencies": {
     "@gebai/agents": "workspace:*",

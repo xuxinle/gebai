@@ -1,0 +1,75 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/eQm6KiXHIUfYfoQlSGRwFHWQIgw</id>
+  <title>arXiv Query: search_query=all:"retrieval augmented generation"&amp;id_list=&amp;start=0&amp;max_results=3</title>
+  <updated>2026-12-07T15:39:19Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=all:%22retrieval+augmented+generation%22&amp;start=0&amp;max_results=3&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>3</opensearch:itemsPerPage>
+  <opensearch:totalResults>6437</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/2612.07423v1</id>
+    <title>EdgeVDB: A 324 KB Vector Database for Sub-Millisecond On-Device RAG</title>
+    <updated>2026-12-04T13:00:06Z</updated>
+    <link href="https://arxiv.org/abs/2612.07423v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2612.07423v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Retrieval-augmented generation is moving onto phones and other edge devices, where the retrieval layer must fit in a small binary, run without a server, and perform well on mobile processors. We present EdgeVDB, an open-source embedded vector database written in C++17 with a single C interface used by Kotlin, Swift and Python bindings. Around an HNSW index it packages lexical (BM25) and structural ranking signals, a rule-based entity graph, an object and relation store, and device-to-device replication, in a 324 KB library. We evaluate the index on real sentence embeddings on four Android devices with processors from two vendors: a flagship (Snapdragon 8 Gen 3) and three mid-range chips. On all four, EdgeVDB is the fastest engine we tested at high recall. Over 57,638 vectors it reaches 0.994 recall@10 at a median of 0.48 ms per query on the flagship and 0.61 to 0.72 ms on the mid-range devices, which is 1.7 to 2.3 times faster than hnswlib and zvec at the same recall, 6 to 12 times faster than an exhaustive scan, and roughly two orders of magnitude faster than sqlite-vec. Two things make this possible. First, we document and quantify a pitfall in HNSW construction that mature libraries avoid but that is easy to introduce: when over-full neighbour lists are trimmed by distance alone, the long-range links kept by diversity-based selection are lost, and on tightly clustered data recall plateaus regardless of search effort. Second, we describe a low-memory incremental way to keep neighbour lists diverse, which costs one byte per node and brings build time back to that of distance-only trimming. We close with design lessons from building for mobile processors, including why quantised (int8) graph traversal does not yet pay off there.</summary>
+    <category term="cs.DB" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.IR" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-12-04T13:00:06Z</published>
+    <arxiv:comment>12 pages, 7 figures, 7 tables. Code: https://github.com/XformAI/EDGEVDB</arxiv:comment>
+    <arxiv:primary_category term="cs.DB"/>
+    <author>
+      <name>Jigyansha Jeevan Rout</name>
+    </author>
+    <author>
+      <name>Amlan Anurag</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2612.07324v1</id>
+    <title>From RAGs to rich responses. Enhancing LLM reliability through retrieval-augmented generation</title>
+    <updated>2026-12-04T11:31:56Z</updated>
+    <link href="https://arxiv.org/abs/2612.07324v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2612.07324v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>How can Large Language Models (LLMs) be made reliable for historical research? This article tests a retrieval-augmented generation (RAG) pipeline combining models with vector-based retrieval from a corpus of the German newspaper DER SPIEGEL. Results show that while RAG reduces hallucinations, results vary in quality. We argue that its value depends on domain expertise, parameter optimisation, and transparent documentation, supporting but not replacing historical interpretation.</summary>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-12-04T11:31:56Z</published>
+    <arxiv:comment>13 pages, 2 figures, sample system prompt used in the RAG-pipeline</arxiv:comment>
+    <arxiv:primary_category term="cs.CL"/>
+    <arxiv:journal_ref>Transcript 2026</arxiv:journal_ref>
+    <author>
+      <name>Holle Meding</name>
+    </author>
+    <author>
+      <name>Aurel Daugs</name>
+    </author>
+    <arxiv:doi>10.14361/9783839447529-353</arxiv:doi>
+    <link rel="related" href="https://doi.org/10.14361/9783839447529-353" title="doi"/>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2612.06892v1</id>
+    <title>Reranking Misses the Bridge: Diagnosing Multi-Hop RAG Failures with Grounded-Bridge Reranking</title>
+    <updated>2026-12-04T05:29:51Z</updated>
+    <link href="https://arxiv.org/abs/2612.06892v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2612.06892v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Retrieval-augmented generation (RAG) has become the standard recipe for knowledge-intensive question answering, and its hardest setting is multi-hop QA, where evidence must be chained across passages. However, the reranker that selects which retrieved passages reach the reader often fails in this setting: standard cross-encoders and listwise LLM rerankers are unstable or even harmful on multi-hop queries. We trace this failure to the query-invisible bridge: a later-hop gold passage is relevant to an intermediate bridge entity rather than to the query surface, so relevance-based rerankers demote or drop gold that is already in the candidate pool; we confirm this diagnosis causally with an oracle bridge-injection probe. To address this issue, we propose Grounded-Bridge Reranking (GBR), a training-free reranker that (i) recovers the bridge entity through a citation-backed reasoning chain in a single LLM call, and (ii) grounds the recovered bridge against the corpus through a named-entity index with a global-frequency gate, promoting the query-invisible gold into the top-5 with no extra LLM call and no graph. Extensive experiments with four retrievers on six benchmarks, covering 7,255 multi-hop, single-hop, and news-domain queries, demonstrate that GBR ranks first on recall@5 in every evaluated retriever x benchmark cell (by up to 15 points over no reranking, with the gain significant on every multi-hop cell) and is never significantly worse than any baseline on F1, while decoding 3.5x fewer tokens than listwise reranking.</summary>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.IR" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-12-04T05:29:51Z</published>
+    <arxiv:comment>14 pages, 4 figures. Extended version (with Appendices A-J) of the paper accepted to AAAI 2027, Main Technical Track</arxiv:comment>
+    <arxiv:primary_category term="cs.CL"/>
+    <author>
+      <name>Jeewoo Yoon</name>
+    </author>
+    <author>
+      <name>Seong Choi</name>
+    </author>
+    <author>
+      <name>Jinyoung Han</name>
+    </author>
+  </entry>
+</feed>
