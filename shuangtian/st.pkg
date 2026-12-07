@@ -276,6 +276,7 @@
         "caiyun",
         "jianmu",
         "xiangqi",
+        "preview",
         "cefu",
         "gedou",
         "xiaobai",
@@ -723,6 +724,17 @@
         "apps/xiangqi/ui/main.xml",
         "apps/xiangqi/ui/app.js"
       ]
+    },
+    "preview": {
+      "kind": "executable",
+      "sources": [
+        "apps/preview/main.cpp"
+      ],
+      "//note": "预览：把一份 XML 直接渲染成可运行窗口（与 HTML 原型同一环节，但所见即真实组件与主题）。\n\n为何它属于框架而不是某个应用：它是「写 UI 前先让人看」这个循环的工具，与业务无关。\n不内嵌任何 XML（要的就是“读磁盘上那份文件”）。",
+      "//system": "gui = 桌面子系统：原型预览是给人看的窗口，双击不弹控制台。",
+      "system": "gui",
+      "//icon": "exe 图标（资源管理器/快捷方式看到的）。三处显示同一个记号：exe 用这份 `.ico`、\n运行期窗口与托盘用同一套绘制代码（apps/preview/icon.hpp）现场生成——\n所以 `preview --dump-icon 256 --dump-icon-out <png>` 导出的图就是 `.ico` 的 256 档源图，\n改图标只需改 icon.hpp 后重新导出并跑 tools/make_ico.py。",
+      "icon": "apps/preview/assets/preview.ico"
     },
     "cefu": {
       "kind": "executable",

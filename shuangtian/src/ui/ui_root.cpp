@@ -1963,7 +1963,18 @@ void UiRoot::advance_time_driven_states() {
   // ⚠ 也不能只看 `time_seconds_ >= wake_at_`：空闲等待前 `Application::pace_loop`
   // 会把时间轴刷新到**当前墙钟**（否则算不准剩余时长），于是醒来那帧的
   // `time_seconds_` 已经越过唤醒点——这正是我们要认的情形，不能把它排除掉。
-  if (wake_at_ < 0.0 && !followup_) return;
+  // ## 三个驱动力（原先只认前两个）
+  //
+  // ① `wake_at_`：定时唤醒点已到（光标闪烁 / Toast 倒计时）。
+  // ② `followup_`：上一帧还有元素在连续动。
+  // ③ 任一元素声明了 `phase_running()`：**上一帧绘制期有 `ScalarPhase` 在走**。
+  //
+  // 为何必须有③（2026-12-07 实测驱动）：`drive_phase` 只能在绘制期推进相位
+  // （那里才知道“要画什么”），而绘制期报的脏区会被帧尾 `take_root_damage()` 清掉。
+  // 若只靠①②，第 1 帧就不满足条件 → 不进本函数 → 相位脏区没人 flush
+  // → 动画停在第一帧。用户看到的就是“第一帧动了、后面不动”。
+  const bool phase_pending = content_ != nullptr && content_->any_phase_running();
+  if (wake_at_ < 0.0 && !followup_ && !phase_pending) return;
   const RenderContext context = render_context();
   // 全树调一次（基类默认空实现，只有真正按时间变外观的组件覆写）。
   // 为何不在绘制里做：本帧要重绘哪一块由 `collect_tree_damage`（紧接着）决定，

@@ -355,6 +355,20 @@ struct Composer::Impl {
       scope->host_parent = top;
       scope->slot = top != nullptr ? child_cursor[top] : 0;
     }
+    // **子作用域的宿主元素不能被父容器的尾部截断当成残留削掉**。
+    //
+    // 为何会削：`pop_parent` 在父容器的 lambda 结束时比 `child_cursor[parent]`
+    // 与 `content_child_count()`。而 `sub_component` 只是**登记作用域**（真正的
+    // 元素由子作用域自己 build），不推游标——于是游标停在 0、而上一帧的页面根
+    // 还在位置上（count=1）⇒ `declared=0 count=1` ⇒ **削掉**。下一帧子作用域
+    // 只能在空宿主上重建整棵子树（实测 87 个元素）。
+    //
+    // **不能用「推游标」来占位**（试过，坏）：游标同时是布局的“已声明子元素数”，
+    // 多推一位会让 `app-root` 高度塔成 0（实测窗口被压成 199x34）。正确做法是
+    // 把这个位置登记到「宿主槽位集」，让裁剪跳过它。
+    if (scope->host_parent != nullptr) {
+      sub_scope_slots[scope->host_parent].insert(scope->slot);
+    }
     scope->declared = true;
     return scope;
   }
@@ -399,7 +413,31 @@ struct Composer::Impl {
     child_cursor[host_parent] = saved_cursor;
     scope.dirty = false;
 
-    // 剪枝：本次未重新声明的子作用域（条件分支去掉了它）
+    // 剪枝：本次未重新声明的子作用域（条件分支去掉了它）。
+    //
+    // **要连同宿主元素一起移除**：只删作用域记录的话，那个页面根元素会永久
+    // 留在父容器里（实测：切页后 `content` 下同时存在 `page-settings` 与
+    // `page-ssh`，两个页面根重叠显示）。因为它的位置已被登记进
+    // `sub_scope_slots`（保护它不被尾部截断削掉），所以必须由这里负责清掉。
+    prune_undeclared_scopes(scope);
+  }
+
+  /// 剪枝：删除本帧没被重新声明的子作用域，**连同它们的宿主元素**。
+  ///
+  /// 只删作用域记录不够：页面根元素会永久留在父容器里（实测：切页后
+  /// `content` 下同时存在 `page-settings` 与 `page-ssh`，两个页面重叠显示）。
+  /// 而且那些位置已被登记进 `sub_scope_slots`（保护它们不被尾部截断削掉），
+  /// 所以必须由这里负责清掉。
+  void prune_undeclared_scopes(Scope& scope) {
+    for (auto& child : scope.children) {
+      if (child->declared || child->host_parent == nullptr) continue;
+      if (Element* host = child->host_parent->child_at(child->slot); host != nullptr) {
+        // 与 `pop_parent` 同一条口径：派发期间改 State 会当场重组，
+        // 而派发栈还拿着这棵子树的裸引用——交给 root 延后释放。
+        root.retire_subtree(child->host_parent->remove_child(host));
+        ++last_stats.elements_removed;
+      }
+    }
     std::erase_if(scope.children,
                   [](std::unique_ptr<Scope>& child) { return !child->declared; });
   }
@@ -584,6 +622,11 @@ struct Composer::Impl {
   /// 本区段里**已被认领**的元素：同一 key 只允许被一个 item 认领（防“后来者偷走前一个的元素”）。
   std::unordered_set<const Element*> claimed_keyed{};
   bool keyed_region_active{false};
+  /// 每个父元素下「被子作用域占用的槽位」（`Element*` → slot 集）。
+  ///
+  /// 尾部截断靠它保护子作用域的宿主元素：`sub_component` 不推游标，所以宿主
+  /// 位置在本帧看起来“没被声明”，而它其实是子作用域本帧还要复用的元素。
+  std::unordered_map<const Element*, std::unordered_set<std::size_t>> sub_scope_slots{};
 
   std::unordered_map<const Element*, std::size_t> child_cursor{};  // 每父元素的子游标
 
@@ -707,6 +750,7 @@ auto Composer::reconcile() -> ReconcileStats {
     impl_->hook_cursor = 0;   // hooks 游标：每次重组从 0 起
     impl_->parent_stack.clear();
     impl_->child_cursor.clear();
+    impl_->sub_scope_slots.clear();   // 子作用域宿主槽位：每帧重算（否则旧页槽位一直保护残留）
     impl_->root_replaced = false;
     // 根重跑会重建整棵子树 → 所有子作用域必须重跑才能对齐
     if (impl_->root_scope != nullptr) {
@@ -742,11 +786,8 @@ auto Composer::reconcile() -> ReconcileStats {
     impl_->parent_stack.clear();
     // 清理未认领的 overlay：本次 build 没声明它 = 它应该消失
     sweep_overlays();
-    // 剪枝：根重跑后未重新声明的子作用域（条件分支去掉了它）
-    if (impl_->root_scope != nullptr) {
-      std::erase_if(impl_->root_scope->children,
-                    [](std::unique_ptr<Impl::Scope>& child) { return !child->declared; });
-    }
+    // 剪枝：根重跑后未重新声明的子作用域（条件分支去掉了它）——含宿主元素清理。
+    if (impl_->root_scope != nullptr) impl_->prune_undeclared_scopes(*impl_->root_scope);
     // 根作用域本次已跑过：清脏标记。
     //
     // 不清的后果（实测踩到，且被“构建幂等”掩盖了很久）：②的 `run_dirty_scopes`
@@ -1079,13 +1120,25 @@ void Composer::pop_parent() {
     if (Element* parent = impl_->parent_stack.back(); parent != nullptr &&
         !Impl::is_root_slot(parent)) {
       const std::size_t declared = impl_->child_cursor[parent];
+      // **子作用域的宿主槽位不能削**：`sub_component` 不推游标，所以它那个位置在
+      // 本帧看起来“没被声明”，而那里的元素是子作用域本帧还要复用的宿主。
+      // 削掉它 ⇒ 子作用域下一帧在空宿主上重建整棵子树（实测 87 个元素全部新建）。
+      //
+      // 不能改用“推游标占位”代替：游标同时是布局用的“已声明子元素数”，
+      // 多推一位会把 `app-root` 高度塔成 0（实测窗口被压成 199x34）。
+      const auto slot_it = impl_->sub_scope_slots.find(parent);
+      const auto slot_is_host = [&slot_it, this](std::size_t position) {
+        return slot_it != impl_->sub_scope_slots.end() &&
+               slot_it->second.count(position) != 0;
+      };
       // 只裁到「内容子元素」边界：载体内部件（ScrollView 的滚动条等）永远保留
       while (parent->content_child_count() > declared) {
+        const std::size_t tail_pos = parent->content_child_count() - 1;
+        if (slot_is_host(tail_pos)) break;   // 尾巴是子作用域宿主：停手（不再往下削）
         // 交给 root 延后到派发结束再释放：事件回调里改 State 会**当场**触发重组，
         // 而派发栈（冒泡链、事件观察者）还拿着这棵子树的裸引用——
         // 立即析构就是 use-after-free（实测：点「暂存」钮后程序崩溃）。
-        impl_->root.retire_subtree(
-            parent->remove_child(parent->child_at(parent->content_child_count() - 1)));
+        impl_->root.retire_subtree(parent->remove_child(parent->child_at(tail_pos)));
         ++impl_->last_stats.elements_removed;
       }
     }
@@ -1196,7 +1249,19 @@ auto Composer::create_element(std::string_view type, const st::Json& props,
       ++impl_->last_stats.alignment_probes;   // 复杂度证据（见 `ReconcileStats::alignment_probes`）
       Element* candidate = parent->child_at(position);
       if (candidate == nullptr || candidate->key() != wanted_key) continue;
-      if (impl_->claimed_keyed.count(candidate) != 0) continue;   // 已被认领（同区兄弟）
+      // 认领集**只属于 `for_each` 区段**：它的语义是“本次区段里这个元素已经被
+      // 某个 item 拿走了”，而同 key 被多个 item 争抢只可能发生在区段内。
+      //
+      // 区段外（普通容器）必须跳过这一判断：`claimed_keyed` 只在
+      // `begin_keyed_region` / `end_keyed_region` 里清空，而普通容器永远调不到
+      // 那两个钩子——于是它一旦被插入就**永久滞留**，下一帧按 key 扫描时把它们
+      // 全部当成“已被认领”跳过 ⇒ `existing == nullptr` ⇒ 退回位置对齐取到游标
+      // 处的兄弟（类型不符）⇒ **新建**。新实例又插回集合，集合只增不减。
+      //
+      // 实测（2026-12-07，`ST_ALIGN_TRACE=1`，devtools 端口转发页）：点一个开关
+      // 让页重组一次，**86 个元素全部被新建**（Text 29 / Panel 28 / Input 11 /
+      // Button 9 / Switch 4 / 其余 5）——整页自顶向下级联重建。
+      if (impl_->keyed_region_active && impl_->claimed_keyed.count(candidate) != 0) continue;
       existing = candidate;
       break;
     }
@@ -1307,6 +1372,16 @@ auto Composer::create_element(std::string_view type, const st::Json& props,
   // key/id 先行截获（id 的本职是被外部引用——保持选择器安全）
   if (!wanted_key.empty() && element->key() != wanted_key) element->set_key(wanted_key);
   // 本项声明过的元素都算「已认领」（同区兄弟 / 同一 item 的多个顶层元素）
+  //
+  // ⚠ 只在 **keyed 区段内**记录（`for_each`）：该集合的语义是「本次区段里
+  // 已被某个 item 认领的元素」，而它只在 `begin_keyed_region` / `end_keyed_region`
+  // 里清空。无条件插入会让**普通容器**的复用元素永久滞留在集合里（那两个钩子
+  // 永远不会被调到），于是下一帧按 key 扫描全部被当成“已被认领”跳过 →
+  // `existing` 退化为 `nullptr` → 位置对齐取到游标处的兄弟 → 类型不符 → **新建**。
+  //
+  // 实测（devtools 端口转发页的开关）：条件提示行一出现，同 key 的两个 Switch
+  // 同时存在，新实例的 `checked_` 是构造默认 false，随后 `set_checked(true)`
+  // 重放“关→开”动画——用户看到“所有开着的开关一起跳”。
   impl_->claimed_keyed.insert(element);
   if (props.is_object() && !props.empty()) {
     auto applied = ui::apply_properties(impl_->root, *element, props);

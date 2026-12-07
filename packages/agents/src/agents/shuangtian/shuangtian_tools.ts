@@ -294,11 +294,22 @@ function frameworkDir(ctx: ToolContext, args: Json): string {
   if (explicit) return ctx.resolvePath(explicit)
   const looksLikeRoot = (dir: string): boolean =>
     existsSync(join(dir, "st.pkg")) || existsSync(join(dir, "build")) || existsSync(join(dir, "bin"))
-  const candidate = ctx.resolvePath(DEFAULT_FRAMEWORK_DIR)
-  if (looksLikeRoot(candidate)) return candidate
-  // 兜底：GEBAI_HOME 下的随包分发位置（二进制形态也允许只是 `bin/`）
-  const vendored = join(ctx.home, "vendor", "shuangtian")
-  return looksLikeRoot(vendored) ? vendored : candidate
+  // ## 候选顺序：会话目录 → **歌白仓库根** → 随包分发位置
+  //
+  // 为何要中间那一档：会话目录下通常**没有** `shuangtian/`（只有 tmp/），
+  // 于是旧逻辑一路落到 vendored 并返回一个不存在的 candidate——症状是
+  // 每个工具都报“未找到 xxx：<会话目录>/shuangtian/build/...”，看起来像没构建。
+  // 而开发机上的框架就在仓库根（`{GEBAI_HOME}/shuangtian`），那是绝大多数会话的实际位置。
+  const candidates = [
+    ctx.resolvePath(DEFAULT_FRAMEWORK_DIR),
+    join(ctx.home, DEFAULT_FRAMEWORK_DIR),
+    join(ctx.home, "vendor", DEFAULT_FRAMEWORK_DIR),
+  ]
+  for (const candidate of candidates) {
+    if (looksLikeRoot(candidate)) return candidate
+  }
+  // 全都没命中：返回第一候选（错误信息里带真实路径，便于定位）
+  return candidates[0]
 }
 
 /**
@@ -619,6 +630,315 @@ function readTool(
   outputSchema?: ReturnType<typeof schema>,
 ): Tool {
   return { name, description, parameters, outputSchema, execute: run }
+}
+
+// —————————————————————————————————————————————————————————————
+// preview：把 XML 直接渲染成可运行窗口（原型确认那一环）
+// —————————————————————————————————————————————————————————————
+
+/**
+ * 写一份临时 XML 文件，返回路径。
+ *
+ * 为何要落盘而不只传内存：preview 的接口是 `--xml <path>`（它属于「读磁盘上那份文件」
+ * 的定位，方便用户改完再看）；直接给文本时这里代为落盘，调用方不用关心。
+ */
+async function writePreviewXml(ctx: ToolContext, xml: string): Promise<string> {
+  const dir = join(runtimeDir(ctx), "preview")
+  await ctx.runCommand(
+    IS_WINDOWS
+      ? `New-Item -ItemType Directory -Force -Path "${dir}" | Out-Null`
+      : `mkdir -p "${dir}"`,
+    { workdir: ctx.workdir },
+  )
+  // 文件名带时间戳：同一次会话里反复预览时不会互相覆盖，
+  // 历史截图/产物指向的那份文件也不会在背后变样。
+  const name = `preview-${Date.now()}.xml`
+  const path = join(dir, name)
+  await ctx.writeFile(path, xml)
+  return path
+}
+
+const previewTool = readTool(
+  "preview",
+  "【做 UI 的第一步】把一份 **XML** 直接渲染成可运行窗口，让用户当场确认界面。" +
+    "这是「先看再写代码」循环里的中间一档：比 HTML 原型真实（霜天真组件 + 真主题 + 真窗口），" +
+    "比写 C++ 快得多（改 XML 存盘即可，不重编）。" +
+    "\n\n**输入二选一**：`file`（XML 文件路径，适合反复迭代）或 `xml`（直接贴 XML 文本，适合一次成型）。" +
+    "都不给时渲染内置示例页。" +
+    "\n\n**建树诊断会一并返回**：认不出的标签（`<Buton>` 拼错）、认不出的属性、" +
+    "「收下了但没生效」的属性都会列出来——原型阶段的笔误必须当场看见，否则画面只是少一块。" +
+    "\n\n启动后可用 capture 截图给用户看、用 tree/set 调属性；" +
+    "确认后按同一结构写 C++ 声明式（或 JS）即可，属性名与 XML 一致。",
+  schema(
+    {
+      file: {
+        type: "string",
+        description: "XML 文件路径（二选一）。相对路径按会话工作目录解析",
+      },
+      xml: {
+        type: "string",
+        description: "XML 文本（二选一，与 file 互斥；优先级低于 file）",
+      },
+      window: {
+        type: "boolean",
+        description:
+          "true = 开真实窗口（用户能亲手操作，原型确认用这个）；缺省无头（截图/回归用）",
+      },
+      theme: { type: "string", enum: ["light", "dark"], description: "主题（缺省 dark）" },
+      width: { type: "number", description: "窗口宽（缺省 1000）" },
+      height: { type: "number", description: "窗口高（缺省 700）" },
+      stop: {
+        type: "boolean",
+        description: "true = 停掉当前 preview 实例（收尾用），不再启动",
+      },
+    },
+    [],
+  ),
+    async (args, ctx) => {
+    const target = "preview"
+    const control_file = controlFileFor(ctx, target)
+    const log_file = logFileFor(ctx, target)
+    const framework = frameworkDir(ctx, args)
+
+    // —— stop：收尾 ——
+    if (args.stop === true) {
+      const info = await readControlFile(control_file)
+      if (info && (await controlResponsive(info.port))) {
+        try {
+          await request({ host: "127.0.0.1", port: info.port, token: info.token || undefined }, "shutdown", {})
+        } catch {
+          // 拒绝响应就强杀（pid 来自控制文件）
+        }
+        if (info.pid > 0) await terminateProcess(ctx, info.pid).catch(() => {})
+        await ctx.deleteFile(control_file).catch(() => {})
+        return { output: `已停止 preview（PID ${info.pid}）`, data: { ok: true } }
+      }
+      await ctx.deleteFile(control_file).catch(() => {})
+      return { output: "没有存活的 preview 实例", data: { ok: true } }
+    }
+
+    // —— 输入：file 优先，其次 xml 文本，都没有就用内置示例 ——
+    const fileArg = asString(args, "file")
+    const xmlArg = asString(args, "xml")
+    let xml_path = ""
+    if (fileArg) {
+      xml_path = ctx.resolvePath(fileArg)
+      if (!existsSync(xml_path)) {
+        return {
+          output: `XML 文件不存在：${xml_path}\n  检查路径；或用 xml 参数直接给文本`,
+          data: { ok: false },
+        }
+      }
+    } else if (xmlArg.trim()) {
+      xml_path = await writePreviewXml(ctx, xmlArg)
+    }
+
+    // —— 定位 preview.exe（源码形态先确保构建过） ——
+    const buildSubdir = "debug"
+    const binary = appBinary(framework, buildSubdir, target)
+    if (!existsSync(binary)) {
+      return {
+        output:
+          `未找到 ${target}：${binary}\n` +
+          `  先执行 run(action=build, target="${target}", profile="${buildSubdir}")` +
+          `（或用 action=start 让它自动构建）`,
+        data: { ok: false },
+      }
+    }
+
+    // —— 陈旧控制文件处理（与 run 同一口径：不许静默双实例） ——
+    const existing = await readControlFile(control_file)
+    if (existing) {
+      if (await controlResponsive(existing.port)) {
+        // 已有一个在跑：**明确告知**，不静默双实例（两个窗口抢同一个控制文件，
+        // 之后每次 capture/tree 都可能落到另一个上）。
+        return {
+          output:
+            `已有一个 preview 在跑（PID ${existing.pid} · 端口 ${existing.port}）\n` +
+            `  想看新的：先 preview(stop=true) 再启动；\n` +
+            `  或在那个窗口里直接改 XML（若要热重载，启动时带 --watch）`,
+          data: { ok: true, pid: existing.pid, port: existing.port, already_running: true },
+        }
+      }
+      await ctx.deleteFile(control_file).catch(() => {})
+    }
+
+    // —— 启动（与 run 的 start 同一口径：控制文件新鲜 + 端口可用 + 握手成功） ——
+    const wantWindow = args.window === true
+    const theme = asString(args, "theme") || "dark"
+    // width/height 当前由 preview 内置决定（未开业务参数）；保留入参以便将来扩展，
+    // 先用 `void` 明确表达“暂时不消费”，避免与“忘了用”混淆。
+    void asNumber(args, "width", 1000)
+    void asNumber(args, "height", 700)
+    const flagArgs = [
+      ...(wantWindow ? [] : ["--st-headless"]),
+      "--st-control-port",
+      "0",
+      "--st-control-file",
+      control_file,
+      "--st-shots",
+      join(runtimeDir(ctx), "shots"),
+      "--st-theme",
+      theme,
+      ...(xml_path ? ["--xml", xml_path] : []),
+      ...(xml_path ? ["--report"] : []),
+    ]
+    const shellQuote = (value: string): string => `'${value.replace(/'/g, "'\\''")}'`
+    const posixFlags = flagArgs.map(shellQuote).join(" ")
+    const powershellFlags = flagArgs.map((piece) => `'${piece.replace(/'/g, "''")}'`).join(", ")
+    const err_file = `${log_file}.err`
+    if (IS_WINDOWS) {
+      await ctx.runCommand(
+        `New-Item -ItemType Directory -Force -Path "${dirname(log_file)}" | Out-Null`,
+        { workdir: dirname(binary) },
+      )
+    } else {
+      await ctx.runCommand(`mkdir -p "${dirname(log_file)}"`, { workdir: dirname(binary) })
+    }
+    const launched_at = Date.now()
+    let pid = 0
+    const launchPromise = (IS_WINDOWS
+      ? ctx.runCommand(
+          `$process = Start-Process -FilePath "${binary}" -ArgumentList @(${powershellFlags}) -PassThru -WindowStyle Hidden -RedirectStandardOutput "${log_file}" -RedirectStandardError "${err_file}"; ` +
+            `$process.Id`,
+          { workdir: dirname(binary), timeoutMs: kLaunchTimeoutMs },
+        )
+      : ctx.runCommand(
+          `setsid nohup "${binary}" ${posixFlags} > "${log_file}" 2>&1 < /dev/null & echo $!`,
+          { workdir: dirname(binary), timeoutMs: kLaunchTimeoutMs },
+        )
+    ).catch(() => ({ stdout: "", stderr: "" }))
+    void launchPromise.then((l: { stdout: string }) => {
+      const parsed = Number(l.stdout.trim().split("\n").pop() ?? "0")
+      if (Number.isFinite(parsed) && parsed > 0 && pid <= 0) pid = parsed
+    })
+
+    let port = 0
+    let handshake = ""
+    const deadline = Date.now() + 30_000
+    while (Date.now() < deadline) {
+      const info = await readControlFile(control_file)
+      if (info && info.port > 0) {
+        if (pid <= 0 && info.pid > 0) pid = info.pid
+        const fresh = pid <= 0 || info.pid === pid || mtimeMs(control_file) >= launched_at
+        if (fresh) {
+          try {
+            const hello = await request<Json>(
+              { host: "127.0.0.1", port: info.port, token: info.token || undefined },
+              "hello",
+              {},
+              2000,
+            )
+            port = info.port
+            handshake = `已连接：${JSON.stringify(hello.app ?? {})} 后端=${String(hello.backend)}`
+            break
+          } catch {
+            // 还没就绪：继续等
+          }
+        }
+      }
+      await Bun.sleep(20)
+    }
+    if (port === 0) {
+      const log = existsSync(log_file) ? (await Bun.file(log_file).text()).slice(-1500) : "(无日志)"
+      if (pid > 0) await terminateProcess(ctx, pid)
+      return {
+        output: `preview 启动超时（30s 内控制通道未就绪）。PID=${pid} 已回收，日志尾部：\n${log}`,
+        data: { ok: false, pid },
+      }
+    }
+
+    // —— 从日志里取建树诊断（preview 打了 `[preview] 建树诊断…`） ——
+    const logText = existsSync(log_file) ? await Bun.file(log_file).text() : ""
+    const diagnostic = parsePreviewDiagnostics(logText)
+
+    const lines: string[] = []
+    lines.push(`已渲染：${xml_path || "内置示例页"}`)
+    lines.push(`  PID ${pid} · 端口 ${port} · ${wantWindow ? "真实窗口" : "无头"}`)
+    lines.push(`  控制文件 : ${control_file}`)
+    lines.push(`  ${handshake}`)
+    if (diagnostic.elements > 0) lines.push(`  元素数   : ${diagnostic.elements}`)
+    if (diagnostic.clean) {
+      lines.push("  建树干净：无未知标签/属性")
+    } else {
+      if (diagnostic.parse_warning) lines.push(`  XML 本身：${diagnostic.parse_warning}`)
+      if (diagnostic.unknown_tags.length) {
+        lines.push(`  ⚠ 认不出的标签：${diagnostic.unknown_tags.join(", ")}`)
+      }
+      if (diagnostic.unknown_attributes.length) {
+        const shown = diagnostic.unknown_attributes.slice(0, 8)
+        lines.push(`  ⚠ 认不出的属性：${shown.join(", ")}${diagnostic.unknown_attributes.length > 8 ? ` …（共 ${diagnostic.unknown_attributes.length} 条）` : ""}`)
+      }
+      if (diagnostic.ineffective_attributes.length) {
+        lines.push(`  ⚠ 收下了但没生效：${diagnostic.ineffective_attributes.slice(0, 6).join(", ")}`)
+      }
+    }
+    lines.push("")
+    lines.push(`下一步：capture 截图给用户看 → 用户确认 → 按同一结构写 C++ 声明式（属性名与 XML 一致）`)
+
+    return {
+      output: lines.join("\n"),
+      data: {
+        ok: true,
+        pid,
+        port,
+        control_file,
+        xml_path,
+        elements: diagnostic.elements,
+        unknown_tags: diagnostic.unknown_tags,
+        unknown_attributes: diagnostic.unknown_attributes,
+        ineffective_attributes: diagnostic.ineffective_attributes,
+        parse_warning: diagnostic.parse_warning,
+        clean: diagnostic.clean,
+      },
+    }
+  },
+  schema({
+    ok: { type: "boolean" },
+    pid: { type: "number" },
+    port: { type: "number" },
+    control_file: { type: "string" },
+    xml_path: { type: "string" },
+    elements: { type: "number" },
+    unknown_tags: { type: "array", items: { type: "string" } },
+    unknown_attributes: { type: "array", items: { type: "string" } },
+    ineffective_attributes: { type: "array", items: { type: "string" } },
+    parse_warning: { type: "string" },
+    clean: { type: "boolean" },
+  }),
+)
+
+/** 从 preview 日志里解析建树诊断。 */
+function parsePreviewDiagnostics(logText: string): {
+  elements: number
+  unknown_tags: string[]
+  unknown_attributes: string[]
+  ineffective_attributes: string[]
+  parse_warning: string
+  clean: boolean
+} {
+  const result = {
+    elements: 0,
+    unknown_tags: [] as string[],
+    unknown_attributes: [] as string[],
+    ineffective_attributes: [] as string[],
+    parse_warning: "",
+    clean: true,
+  }
+  for (const raw of logText.split("\n")) {
+    const line = raw.replace(/^.*\[preview\\]\s*/, "")
+    const count = line.match(/建树干净：(\d+) 个元素/) ?? line.match(/\u3001(\d+) 个元素/) ?? line.match(/(\d+) 个元素/)
+    if (count) result.elements = Number(count[1])
+    const tag = line.match(/认不出的标签（拼错？）：<(.+?)>/)
+    if (tag) { result.unknown_tags.push(tag[1]); result.clean = false }
+    const attr = line.match(/认不出的属性（拼错？）：(.+?)(?:（第|$)/)
+    if (attr) { result.unknown_attributes.push(attr[1].trim()); result.clean = false }
+    const bad = line.match(/收下了但没生效（同名被别的通道盖回？）：(.+?)(?:（第|$)/)
+    if (bad) { result.ineffective_attributes.push(bad[1].trim()); result.clean = false }
+    const warn = line.match(/XML 本身：(.+)$/)
+    if (warn) { result.parse_warning = warn[1].trim(); result.clean = false }
+  }
+  return result
 }
 
 // ————————————————————————————————————————————————————————————————————————————
@@ -2293,6 +2613,7 @@ const clipboardTool: Tool = {
 /** 工具表（合并型只读工具免审批；写与输入类需审批见 def.requiresApproval）。 */
 export const tools = {
   doc: docTool,
+  preview: previewTool,
   run: runTool,
   apps: appsTool,
   tree: treeTool,
@@ -2319,6 +2640,7 @@ export const tools = {
 
 export const requiresApproval = {
   run: true,
+  preview: true,
   set: true,
   invoke: true,
   click: true,

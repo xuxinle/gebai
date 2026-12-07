@@ -16,6 +16,7 @@
 #include "st/math/geometry.hpp"
 #include "st/raster/surface.hpp"  // 只用 `raster::Surface&`（具名引用）；原先拖整个 canvas.hpp
 #include "st/ui/animation.hpp"
+#include "st/ui/scalar_phase.hpp"
 #include "st/ui/host_focus.hpp"  // HostFocus / OverlayLayout / ChildViewProbe
 #include "st/ui/property_schema.hpp"  // PropertyDesc（property_schema() 的返回类型）
 #include "st/ui/style.hpp"
@@ -617,6 +618,10 @@ void clear_children();
   /// 必然漏（`Skeleton`/`Spinner`/`StatusDot`/`ProgressRing`/`SceneView`…）。
   virtual void on_time_advance(const RenderContext& context) {
     if (advance_animation(context)) request_animation();
+    // `drive_phase` 在**绘制期**记下的“下一帧要重画哪块”在这里变成真正的续帧请求。
+    // 必须在这里（而不是绘制期）上报：绘制期报的脏区会被帧尾 `take_root_damage()`
+    // 清掉（“已经画过”），跨不到下一帧——实测就是它让 Switch 动画“第一帧动了、后面不动”。
+    flush_pending_phase();
   }
 
   /// **悬停提示**（提示气泡文本；空串 = 不提示）。
@@ -1455,6 +1460,89 @@ void clear_children();
     animation_requested_ = true;
     record_damage();
   }
+
+  /// **只报一块精确矩形**的续帧（给“动的只是自己一小块”的组件用）。
+  ///
+  /// 为何需要它：无参版本内部走 `record_damage()`，报的是**整个 `bounds_`**。
+  /// 对 `Switch` 这类「bounds 含右侧标签（可达 200px）、而动画只动左侧 40×22 轨道」
+  /// 的组件来说，那就是每帧重画 200px 宽一条——在整页尺度上会撞
+  /// `damage_too_large`（>视口 55%）而退化成**整帧重绘**。
+  ///
+  /// 实测（2026-12-07，preview 端口转发页）：点一下开关，每帧
+  /// `full_reason=damage_too_large`、`paint_ms≈21ms`、`dirty=1000×700` 整窗，
+  /// 用户的原话是“**还是不丝滑**”。改成只报轨道后回到局部帧。
+  ///
+  /// `rect` 是**窗口坐标**（同 `record_damage_rect`）。
+  void request_animation(math::Rect rect) const noexcept {
+    if (!effective_visible()) return;
+    animation_requested_ = true;
+    record_damage_rect(rect);
+  }
+
+  /// **统一动画驱动**：推进一步 `ScalarPhase`，由框架负责续帧与收敛。
+  ///
+  /// ## 用法（组件只写这一句）
+  ///
+  /// ```cpp
+  /// const float progress = drive_phase(knob_, context, track_rect().inflate(2.0f));
+  /// ```
+  ///
+  /// ## 两个时机与为何分开（这段是实测换来的，别合并）
+  ///
+  /// | 时机 | 做什么 | 为何不能合到另一处 |
+  /// |---|---|---|
+  /// | 绘制期（本方法） | 推进值、记录“还在走 + 脏区” | 这里是唯一知道“要画什么”的地方 |
+  /// | 帧首（`on_time_advance`） | 真正 `request_animation(rect)` | **绘制期报的脏区会在帧尾被 `take_root_damage()` 清掉**（那一帧已经画过了），所以绘制期上报不能跨到下一帧 |
+  ///
+  /// 实测（2026-12-07）：只在绘制期 `request_animation(rect)` 时，第 0 帧走局部，
+  /// **第 1 帧起走空帧、动画冻结**——因为第 0 帧末尾把上报清掉了，
+  /// 而 `followup_` 又从清空后的 `animation_pending_` 取。
+  /// 症状是“第一帧动了、后面不动”，比完全不动的黑屏更难查。
+  [[nodiscard]] auto drive_phase(ScalarPhase& phase, const RenderContext& context,
+                                math::Rect rect) const -> float {
+    const float value = phase.advance(context.time_seconds);
+    if (phase.animating()) {
+      // ## 为何在这里调 `request_animation(rect)` 是错的（实测踩过）
+      //
+      // 绘制期报的脏区会被**帧尾** `take_root_damage()` 清掉（“paint 已经画了它们”）。
+      // 这个假设对“本帧要画的变更”成立，但对“**下一帧**还要画”不成立。
+      // 实测（2026-12-07）：只在绘制期上报时，第 0 帧走局部，第 1 帧起走空帧、
+      // 动画冻结——症状是“第一帧动了、后面不动”，比完全不动更难查。
+      //
+      // 正确做法：把“下一帧要重画哪块”记到成员上，由帧首的
+      // `on_time_advance()` 消费（那时 `take_root_damage` 还没跑）。
+      pending_phase_damage_ = pending_phase_damage_.is_empty()
+                                  ? rect
+                                  : pending_phase_damage_.union_with(rect);
+      phase_running_ = true;
+    }
+    return value;
+  }
+
+  /// 帧首：把上一帧绘制期记下的相位脏区变成真正的续帧请求。
+  ///
+  /// 组件**不需要**自己重写 `on_time_advance`——基类已经在这里处理了。
+  void flush_pending_phase() {
+    if (phase_running_ && !pending_phase_damage_.is_empty()) {
+      request_animation(pending_phase_damage_);
+    }
+    pending_phase_damage_ = math::Rect{};
+    phase_running_ = false;
+  }
+
+  /// 这棵子树里是否有元素在跑 `ScalarPhase`（上一帧绘制期声明的）。
+  ///
+  /// `UiRoot::advance_time_driven_states()` 用它判断“这一帧要不要进”。
+  /// 为何不能只看 `animation_requested_`：那个标志被帧尾
+  /// `collect_animation_requests()` 消费成 `followup_`，到下帧首已经是清的。
+  [[nodiscard]] auto any_phase_running() const noexcept -> bool {
+    if (phase_running_) return true;
+    for (std::size_t index = 0; index < children_.size(); ++index) {
+      const Element* child = child_at(index);
+      if (child != nullptr && child->any_phase_running()) return true;
+    }
+    return false;
+  }
   [[nodiscard]] auto animation_requested() const noexcept -> bool {
     const RenderExtras* state = extras_if_any();
     return animation_requested_ || (state != nullptr && state->hover_animating);
@@ -1792,6 +1880,11 @@ struct DamageReport {
 
   /// 组件主动请求的续帧（与悬浮过渡共用汇总链路）。
   mutable bool animation_requested_{false};
+  /// `drive_phase` 在绘制期记下的“下一帧要重画哪块”（窗口坐标）。
+  /// 由帧首 `on_time_advance` → `flush_pending_phase()` 消费成真正的续帧请求。
+  mutable math::Rect pending_phase_damage_{};
+  /// 上一帧绘制期是否真的有相位在走（避免为已收敛的动画白报一次）。
+  mutable bool phase_running_{false};
   /// 本元素这一帧的**动画平移量**（逻辑像素）与缩放。
   /// `mutable`：在 `paint()`（const）里推进；命中测试与子元素坐标都读它。
   mutable math::Point animation_translate_{};

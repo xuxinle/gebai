@@ -1675,7 +1675,84 @@ overlap 的“双色叠印”是**印刷工艺专用**技法（两半CMYK 网屏
 代码（文件→函数→表达式）。每层有不同的图元与标注，
 关键是：**下一层的内容必须上一层的图元里真的装得下**。
 
+## P0（已修，2026-12-07：`sub_component` 的宿主元素被父容器尾部截断当成残留删掉）
+
+**现象**：devtools「端口转发」页里，任何一次数据更新（点任一开关、改心跳、切页）之后，
+**所有处于「开」状态的开关都会从开跳到关、再跳回开**；关着的完全不跳。
+同样的机制也会让 `Input` 丢焦点、`ScrollView` 回顶部——只是不容易被看见。
+
+**实测数据**（三层证据，缺一不可）：
+- **像素**：点一次 B，A（未点击的那个）区域出现 5~6 种不同画面，而点是静止的；
+- **元素计数**（`ST_ALIGN_TRACE=1`）：点一个开关 → **86 个元素全部新建**
+  （Text 29 / Panel 28 / Input 11 / Button 9 / Switch 4 / Spacer 2 / ScrollView 1 /
+  StatusDot 1 / SegmentedControl 1）——不是“只有 Switch 有问题”，而是**整页**；
+- **因果链**（关键，`[prune]` / `[run]` 两条探针对上）：
+  ```text
+  [prune]   parentId='content' declared=0 count=1   ← 把宿主页面根当残留删掉
+  [run]     scope='ssh' hostParent='content' slot=0 hostKids=0   ← 宿主已被删空
+  [run-end] hostKidsNow=1                            ← 只好全新建
+  ```
+
+**根因**（`src/ui/dsl.cpp`）：`sub_component` 只**登记作用域**（真正的元素由子作用域
+自己 build），**不推进父容器的游标**。而 `pop_parent` 在父容器 lambda 结束时比
+`child_cursor[parent]` 与 `content_child_count()`：
+
+```cpp
+const std::size_t declared = impl_->child_cursor[parent];   // 0（子作用域没推游标）
+while (parent->content_child_count() > declared) { /* 削掉 */ }  // 削掉了宿主元素
+```
+
+于是每帧都把子作用域的宿主元素削掉，下一帧子作用域只能在**空容器**上重建整棵
+子树。**为何只有 `Switch` 看得出来**：`Input`/`Button`/`Text` 的值每帧由 configure
+重设，重建后看不出差别；只有 `Switch` 把“重建”变成可见动画（新实例
+`checked_=false` → `set_checked(true)` → 重放“关→开”）。
+
+**修复**（两处，都在 `dsl.cpp`）：
+
+1. `Impl::sub_scope_slots`（`Element*` → slot 集）：`declare_child_scope` 登记宿主
+   槽位，`pop_parent` 的尾部截断遇宿主槽位就停手。
+2. `Impl::prune_undeclared_scopes`：子作用域被剪枝时**连同宿主元素一起移除**
+   （否则切页后旧页面根永久滞留：`content` 下同时存在 `page-settings` 与 `page-ssh`）。
+
+**不能用“推游标占位”代替**（试过，坏）：游标同时是布局用的“已声明子元素数”，
+多推一位会把 `app-root` 高度塔成 0（实测窗口被压成 `199x34`，所有面板 `0.0` 高）。
+
+**回归测试**：`tests/dsl_sub_component_host_test.cpp`（2 条）。
+**逆向验证已做**：回退修复后变红（1 passed, 1 failed）。
+
+**验证结果**：点 B 三次，A 区像素不同数均为 1（修复前 5~6），`elements_created=0`
+（修复前 86）；11 个页签单页面根正常。
+
+### 排错过程里五个值得记住的坑
+
+- **`Switch::animation_running` 恒为 false**：它读的是 `Element` 的通用动画通道，
+  而 `Switch` 的滑入动画走自己的 `toggle_time_`。拿它判“开关在不在动”是**假阴性**
+  （实测像素已连续变 5 帧，而它报 false）。已给 `Switch` 补 `knob` 属性
+  （`idle`/`pending`/`running`）作为唯一可靠的判据。
+- **抓图撕裂帧会被当成动画**：`capture` 在重绘过程中取帧，第 0 帧可能是半帧。
+  判动画要用“连续多帧都不同”，不能只看单帧。
+- **重绘节流下测不到动画**：先用 `metrics.frames` 确认帧在推进。
+- **弹属性而不看像素会漏掉一眼可见的问题**：`knob=pending` 一直不动，因为应用
+  闲置时不重绘；改用像素连拍才看到帧帧都在变。
+- **不要用“批量改应用层”绕框架缺陷**：一次给 10 个页面根加 key 直接导致页面
+  重叠显示；而绕路本身也没解决问题（真正坏的是框架）。
+
 ## P1
+
+### ✅ 已修：`Switch` 的命中区包含标签文字（点文字也会切开关，2026-12-07）
+
+**现象**（用户报）：开关组件应只在**点轨道**时切换，点右侧标签文字不该切。
+实测：`Switch` 未覆写 `hit_test`，沿用基类整个 `bounds_`——
+而 bounds 包含右侧标签（"应用启动时自动拉起" 宽达 191px，轨道只占左侧 40px）。
+于是 80% 的可点面积是“看起来只是说明文字”。行内多个开关相邻时更糟：
+点到隔壁的标签，切的是自己那个。
+
+**修复**：覆写 `Switch::hit_test`，只接受轨道矩形；并把轨道几何抽成不依赖
+`RenderContext` 的 `track_rect()`，与绘制共用同一份（调了尺寸/内缩不会两处漂开）。
+
+**回归测试**：`tests/switch_hit_test_test.cpp`（3 条：轨道中心命中 / 标签区不命中 /
+bounds 外不命中）。**逆向验证已做**：回退修复后 `switch_hit_test_rejects_label_area`
+变红（2 passed, 1 failed）。
 
 ### ✅ 已修：`<` `>` 比周围字符又瘦又不光滑——光栅化按“两端宽度”算覆盖的两处缺陷（2026-12-07）
 

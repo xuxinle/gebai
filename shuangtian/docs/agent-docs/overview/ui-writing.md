@@ -62,6 +62,45 @@ if (decl != nullptr) {
 3. 属性面写后要**下一帧**才看得见——要断言新值先 `tick()`（`wait`/`get` 默认已处理）。
 4. `compose()` 换页会先卸旧页，不要指望"再 compose 一次"是叠加。
 
+## 写自己推时间的动画（不走关键帧）
+
+有些组件自己维护动画相位（`Switch` 的滑块、手写缓动、跟随鼠标的惯性）。
+它们**不走**基类的关键帧通道，于是基类 `on_time_advance()` 什么也不会做——
+**两句代码都要写**，缺一句就是「点完卡在中间」：
+
+```cpp
+// ① 起点：状态一变就自己把帧循环拉起来
+void MyWidget::set_phase(float target) {
+  phase_from_ = phase_;
+  phase_target_ = target;
+  anim_start_ = k_pending;
+  mark_dirty();
+  request_animation();          // ← 漏了这句：只渲染 1 帧就停
+}
+
+// ② 后续：动画还在走就每帧续一次
+void MyWidget::on_time_advance(const RenderContext& context) {
+  if (anim_start_ != k_idle) request_animation();
+  Element::on_time_advance(context);
+}
+```
+
+为什么两句都不可省：`UiRoot::advance_time_driven_states()` 在
+「无唤醒点 **且** 上一帧没动画」时**直接 return**（那是一条性能优化，绝大多数帧零开销）。
+所以「要续帧得先被调、要被调得先有动画在跑」是个死锁——①用它打破，②负责接手。
+
+三条纪律：
+
+- **不在 `on_time_advance` 里推进相位**：它可能在「这一帧到底重不重绘」的决策阶段跑，
+  而相位推进在 `paint_content` 里——两处都推会让动画跑成两倍速。`on_time_advance` 只申请续帧。
+- **终态必须收敛**：推进到终点要回到 `idle`（不再 `request_animation`），
+  否则静止界面被逼成持续全量重绘。
+- **值没变时真早退**：属性面会被反复下发（下拉刷新/批量同步），
+  每次都给动画请求就等于永不静止。
+
+量它是否真的在动：看 `metrics.frames` 的**净增**（点击前记一次、动画跑完再记一次）。
+**别用控制通道逐帧取属性**——一次往返约 1.5s，比默认动画（`motion_normal`≈200ms）长两个数量级。
+
 ## 三条路之外：从 HTML 生成 XML
 
 若手上是一份 **HTML**（页面/原型/设计稿导出），不必手写一遍 XML：

@@ -36,10 +36,6 @@ constexpr float k_knob_size = 20.0f;        // 开关滑块直径
 constexpr float k_knob_inset = 1.0f;        // 滑块外缘与轨道内缘的留白
 constexpr float k_glow_alpha = 0.24f;       // 按压时指示器的柔光（primary 派生）
 
-// 动画状态机：`idle` 无动画；`pending` 已切换但尚未读到推进的时间轴（静态帧直接到位）。
-constexpr double k_anim_idle = -1.0;
-constexpr double k_anim_pending = -2.0;
-
 /// 缓出曲线已上提到 `st::ui::ease_out(theme, t)`（主题令牌驱动）。
 /// 原先这里是私有实现，而 `tabs.cpp` 另写了一份——两份只要有一处被调成
 /// `²` 或 `⁴`，两个控件的节奏就不一致了（见 `Metrics::motion_ease_out_power`）。
@@ -429,7 +425,9 @@ auto Radio::property_schema() const -> std::span<const PropertyDesc> {
 
 // ————————————————— Switch —————————————————
 
-Switch::Switch(std::string label) : label_(std::move(label)) { set_focusable(true); }
+Switch::Switch(std::string label) : label_(std::move(label)) {
+  set_focusable(true);
+}
 
 void Switch::set_label(std::string label) {
   if (label_ == label) return;
@@ -439,56 +437,83 @@ void Switch::set_label(std::string label) {
 
 void Switch::set_checked(bool value) noexcept {
   if (checked_ == value) return;
-  animation_from_ = checked_;
-  toggle_time_ = k_anim_pending;
   checked_ = value;
-  mark_dirty();
+  // ## 为何不在这里直接 `knob_.to(..., now)`
+  //
+  // 本方法拿不到 `RenderContext`（没有 `time_seconds`），而 `ScalarPhase::to`
+  // 需要**起点时刻**才能算 `elapsed`。用墙钟代替是不行的：
+  // 帧时间轴是 `Application` 从启动起的秒数，两者不同源（差一个偏移量），
+  // 混用会让第一次采样得到巨大的 `elapsed` → 直接跳到位。
+  //
+  // 所以这里只**置意图**（`knob_target_`），真正的 `to()` 在下一帧的
+  // `paint_content` 里落地（那里 `context.time_seconds` 就在手边）。
+  // 为了那一帧真的会来，这里必须先报脏 + 续帧——那两件事走的是
+  // `request_animation(rect)`（与 `drive_phase` 同一口径，只报轨道）。
+  request_animation(track_rect().inflate(2.0f));
 }
 
 void Switch::toggle() {
-  animation_from_ = checked_;
-  toggle_time_ = k_anim_pending;
   checked_ = !checked_;
-  mark_dirty();
+  // 同 `set_checked`：置意图 + 把帧循环拉起来（落地在下一帧的绘制期）。
+  request_animation(track_rect().inflate(2.0f));
   if (on_change) on_change(checked_);
 }
 
 auto Switch::track_rect(const RenderContext& context) const -> math::Rect {
   (void)context;
+  return track_rect();
+}
+
+auto Switch::track_rect() const -> math::Rect {
   const float height = std::min(k_track_height, std::max(bounds_.height, 0.0f));
   const float width = std::min(k_track_width, std::max(bounds_.width, 0.0f));
   return math::Rect{bounds_.x, bounds_.y + (bounds_.height - height) * 0.5f, width, height};
 }
 
+auto Switch::hit_test(math::Point point) const noexcept -> bool {
+  // 只看轨道矩形：标签文字不算可点区（理由见头文件）。
+  //
+  // 为何复用 `track_rect()` 而不是另算一份：绘制与命中共用同一份几何，
+  // 否则调了轨道尺寸/内缩后两处会默默漂开（“看得见但点不中”）。
+  if (!enabled_ || !effective_visible()) return false;
+  return track_rect().contains(point);
+}
+
+/// 滑块进度 [0,1]。**推进走框架的 `ScalarPhase`**（见 `st/ui/scalar_phase.hpp`）。
+///
+/// 历史（2026-12-07，三轮返工）：这里曾是组件自写的一套状态机
+/// （`toggle_time_` / `last_time_` / `animation_from_` 三个哨兵值），
+/// 它漏了统一驱动的三个动作（起点续帧 / 绘制期重立 / 只报脏区），
+/// 用户依次看到「卡在中间」→「背景变了钮没动」→「还是不丝滑」。
+/// 现在只剩一句 `drive_phase`：推进、续帧、报脏区都在框架里做，
+/// 而“只报轨道而不是整个 bounds”由传参解决。
 auto Switch::knob_progress(const RenderContext& context) const -> float {
   const float target = checked_ ? 1.0f : 0.0f;
-  const double now = context.time_seconds;
-  const bool advancing = now > last_time_;
+  const bool time_advancing = context.time_seconds > last_time_;
 
-  if (toggle_time_ == k_anim_idle) {
-    last_time_ = now;
-    return target;
+  // ## 静态帧（离屏首帧 / 测试单帧）：直接到位，不起动画
+  //
+  // “静态”的判据是**时间轴没往前走**。这种帧里起动画只会得到
+  // `elapsed == 0` 的首帧（值恒等于起点），然后没有下一帧——画面就停在半程。
+  // 旧实现在这里也有同样的早退（`!advancing`），但因为它还要维护三个哨兵值，
+  // 那条早退与后面的构建逻辑纠缠在一起。现在只做“落到目标”一件事。
+  if (!time_advancing) {
+    knob_.snap(target);
+    return knob_.value();
   }
-  if (toggle_time_ == k_anim_pending) {
-    last_time_ = now;
-    if (!advancing) {  // 静态帧/离屏首帧：直接到位，避免画面停在半程
-      toggle_time_ = k_anim_idle;
-      return target;
-    }
-    toggle_time_ = now;
-    return animation_from_ ? 1.0f : 0.0f;
-  }
+  last_time_ = context.time_seconds;
 
-  const double duration = static_cast<double>(context.theme.metrics().motion_normal) / 1000.0;
-  const double elapsed = now - toggle_time_;
-  last_time_ = now;
-  if (duration <= 0.0 || elapsed >= duration || !advancing) {
-    toggle_time_ = k_anim_idle;
-    return target;
-  }
-  const float t = st::ui::ease_out(context.theme, static_cast<float>(elapsed / duration));
-  const float from = animation_from_ ? 1.0f : 0.0f;
-  return from + (target - from) * t;
+  // ## 落地意图（只有时间在走时才起动画）
+  //
+  // `set_checked` / `toggle` 拿不到 `RenderContext`，所以只能在这里落地：
+  // 这是唯一同时拥有「新目标（`checked_`）」与「当前帧时刻」的地方。
+  if (target != knob_.target()) (void)knob_.to(target, context.time_seconds);
+
+  // ## 推进 + 续帧 + 报脏区
+  //
+  // 只报**轨道**：`Switch` 的 `bounds_` 含右侧标签（可达 200px），
+  // 报整块会在整页尺度上撞 `damage_too_large` 而退化成整帧——那正是“不丝滑”的成因。
+  return drive_phase(knob_, context, track_rect().inflate(2.0f));
 }
 
 void Switch::measure(const RenderContext& context, const Constraints& constraints) {
@@ -597,6 +622,18 @@ auto Switch::semantics_flags() const -> SemanticsFlags {
 auto Switch::get_property(std::string_view name) const -> std::optional<std::string> {
   if (name == "checked" || name == "value") return std::string(checked_ ? "true" : "false");
   if (name == "label" || name == "text") return label_;
+  // `knob`：滑块相位的**当前状态**（`idle` = 已到位、`running` = 动画进行中）。
+  //
+  // 为何需要它（自动化与回归靠它）：`ScalarPhase` 是组件自持的相位，
+  // 不经过 `Element` 的通用动画通道，所以 `animation_running` 不可依赖。
+  // 这一项是“它现在在不在动”的唯一直接读数。
+  //
+  // 旧实现里还有个 `pending`（“待起步”）——那是个哨兵值，反映的是
+  // “已记下意图、等下一帧落地”的中间态。现在意图与相位合并（`checked_` →
+  // 目标），落地就在同一帧的 `knob_progress` 里，不再有可观测的中间态。
+  if (name == "knob") {
+    return std::string(knob_.animating() ? "running" : "idle");
+  }
   return Element::get_property(name);
 }
 
@@ -615,7 +652,7 @@ auto Switch::set_property(std::string_view name, std::string_view value) -> bool
 }
 
 auto Switch::property_names() const -> std::vector<std::string_view> {
-  return Element::with_universal({"checked", "value", "label"});
+  return Element::with_universal({"checked", "value", "label", "knob"});
 }
 
 auto Switch::property_schema() const -> std::span<const PropertyDesc> {
