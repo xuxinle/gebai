@@ -38,6 +38,8 @@ describe("模型配置选择器（纯逻辑）", () => {
     // 非法/相对地址：去协议头后原样给出
     expect(configMenuDetail({ ...LIST[0], apiBase: "http://localhost:8000/v1" })).toBe("deepseek-flash · 支持图片 · localhost:8000")
     expect(configMenuDetail({ ...LIST[0], apiBase: "not a url" })).toBe("deepseek-flash · 支持图片 · not a url")
+    // 声明了搜索服务：副标题多一个「可联网搜索」标记（不必切过去就知道这份能搜网）
+    expect(configMenuDetail({ ...LIST[0], hasSearch: true })).toBe("deepseek-flash · 支持图片 · api.deepseek.com · 可联网搜索")
   })
 
   test("草稿页选择 → 新会话要写入的配置名：选默认项不写字段（默认跟着清单顺序走）", () => {

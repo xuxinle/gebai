@@ -44,9 +44,10 @@ export function apiHost(apiBase: string): string {
   }
 }
 
-/** 清单条目的副标题（一行）：模型标识 + 多模态能力 + 接口主机——不必切过去就能判断这份配置能干什么、指向哪里。 */
+/** 清单条目的副标题（一行）：模型标识 + 多模态能力 + 接口主机（+ 搜索标记）——不必切过去就能
+ *  判断这份配置能干什么、指向哪里。 */
 export function configMenuDetail(cfg: ModelConfigSummary): string {
   const vision = cfg.multimodal ? (cfg.visionModel ? "图片+视觉模型" : "支持图片") : "仅文本"
   const host = apiHost(cfg.apiBase)
-  return [cfg.model, vision, host].filter(Boolean).join(" · ")
+  return [cfg.model, vision, host, cfg.hasSearch ? "可联网搜索" : ""].filter(Boolean).join(" · ")
 }

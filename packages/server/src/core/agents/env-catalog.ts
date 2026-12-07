@@ -23,7 +23,7 @@ export interface EnvCatalogGroup {
  *  未配置的项沿用服务端启动配置。 */
 const GLOBAL_VARS: EnvCatalogVar[] = [
   { name: "GEBAI_LLM_MODELS", description:
-      "模型配置清单（JSON 对象数组）：每项一份完整配置 {name?, model, url, api_key, api_kind?, max_context?, multimodal?, vision_model?, vision_api_base?, vision_api_key?}；首选生效、缺省用第一条；配置后旧 GEBAI_LLM_*/GEBAI_VISION_* 散项不再生效" },
+      "模型配置清单（JSON 对象数组）：每项一份完整配置 {name?, model, url, api_key, api_kind?, max_context?, multimodal?, vision_model?, vision_api_base?, vision_api_key?, search_url?, search_api_key?}；首选生效、缺省用第一条；配置后旧 GEBAI_LLM_*/GEBAI_VISION_* 散项不再生效。搜索服务与模型服务独立（search_url/search_api_key 为扁平字段，缺省各自回落 url/api_key）；配了搜索服务的配置才会注入 web_search 工具" },
   // ── 渠道实例（GEBAI_CHANNEL_IN_<类型> / GEBAI_CHANNEL_OUT_<类型>）──
   {
     name: "GEBAI_CHANNEL_IN_FEISHU",

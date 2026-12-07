@@ -30,6 +30,7 @@
 | `js` | **执行 JS/TS 脚本（工具动态编程）**：Bun 子进程运行，脚本内工具**像内置函数一样直接调用**——`await read(params)`（已启用工具名即顶层函数，动态名字 `tools.call`）+ `ctx` **注入会话上下文**（user/sessionId/workdir/home/sandboxed/env/projects/messages 最近消息快照）+ `input`（编排传入；值为 JSON 对象/数组字面量文本时自动解析为对象/数组，与 py 同规则）；console 输出即工具输出，`return` 值进 `data.result`；`strict`/`approval` 参数同 `sh`（`timeout` 为单次执行超时秒数：默认 300、上限 540，超时杀进程——与 `sh` 的同步等待窗口语义不同，见「js 脚本工具」） | **是**（默认；`approval:false` 按次免审） |
 | `show` | **向用户展示内容的统一入口**（原 `draw`/`render_html`/`show_file` 三工具合并，参数面统一为 `name`/`format`/`content`/`path`，**内容与路径二选一**）：①**图表**——`content` + 图表语言 `format`（必选：`mermaid`/`plantuml`/`d2`/`echarts`，工具描述与参数说明内置选择指南——Mermaid 通用图表首选、PlantUML 标准 UML 严谨建模、D2 美观架构图/对外展示、ECharts 数据可视化/统计图表（option 的严格 JSON，值禁止函数）），渲染成功才返回成功、报错回传模型、5 秒超时判定画图能力受限；Web 前端本地渲染（配色跟随 UI 主题）/飞书桥接后端渲染 PNG/`render=backend` 服务端渲染 PNG（返回 `image` 内容块）；产物保存会话 `tmp/` 并返回 `diagram` 内容块（`format` 字段携带图表语言）；`path` 指向已有图表文件直接渲染（图表名取文件主名、format 按扩展名推断，不重发源码）；**PlantUML 布局规范内置于工具描述**（未设置间距时自动注入 `skinparam ranksep 80`/`nodesep 40` 兜底，见「内容展示」）；②**HTML 页面**——`content`（HTML 源码）+ `format: "html"` 直接在聊天界面渲染展示（沙箱 iframe 域隔离预览：脚本可执行、隔离于宿主页面；适合网页原型/数据报表/可视化组件/带交互脚本的小页面），落盘 `tmp/` 并返回 `html` 内容块，可选微调 `width`/`height` 预览尺寸；③**文件直显**——`path`（与 `content` 二选一）按**文件真实类型**产出直显内容块（显式 `format` 时按该格式解释：图表语言 → 渲染该文件、`html` → 页面预览；与 `name` 无关：图片内联、图表源文件渲染图表、`.html` 页面预览、markdown（`.md`/`.markdown`）**渲染为文档而非源码高亮**、音频/视频在文件卡内联播放（原生控件可拖进度）、其余文本/代码语法高亮内联（无扩展名文件如 `LICENSE`/`Makefile`/`Dockerfile`/`.gitignore` 按内容探测后同样内联；超 4 万字符截断 + 文件卡片取全文）、其余类型（PDF/压缩包/Office）查看/下载卡片）；会话 `tmp/` 内直接引用，会话外文件复制 `tmp/shown/{主名}-{内容哈希}.{扩展名}`（≤100MB）后引用（见「内容展示」）；`card.args="block"` 声明（调用不显示通用卡片，结果直出内容块）；**分支门控**（html 分支仅实时通道、图表分支无交互模式直接引导 `render=backend`、path 分支全模式可用，见「内容展示」） | 否 |
 | `fetch_url` | 抓取 URL 内容（网页/API/文档；服务端部署模式限制公网地址防 SSRF 并逐跳校验重定向，响应超阈值截断） | 否 |
+| `web_search` | **网络搜索**（DeepSeek 搜索服务 `POST {search_url}/v1/tools/search`）：`query`（1~128 条字符，支持 `site:`/`-site:`/`-词`/`"精确短语"`/`lang:`/`after:`/`before:` 运算符）+ `count`（1~50，默认 10）+ `ori_question`（原始问题，帮助意图理解）+ `need_content`（是否带回页面正文）；结果按相关度排序，逐条给出标题/URL/站点/发布时间/权威度/相关度/摘要/简述（可选正文，单条截断 4000 字符），超长整体落盘截断文件；错误按状态码给出可读原因与是否可重试（401 密钥/402 余额/429 QPS/5xx 可重试）。**配置门控**：搜索服务写在模型配置条目的**扁平字段** `search_url`/`search_api_key` 里（与模型服务地址/密钥相互独立，缺省各自回落 `url`/`api_key`），**只在该配置声明了搜索服务时注入本工具**（未声明时 schema 不可见、按名调用也解析不到；切换配置下一轮即生效，无需重启），见「配置门控工具」 | 否 |
 | `vision` | **视觉分析**：把图片文件交给多模态（视觉）模型分析（参数 `target` 目标 + `image` 图片文件路径；模型选择 `GEBAI_VISION_*` 额外视觉模型，未配置回落到声明多模态能力的主模型；base64 内联传输，单图 8MB 上限），返回分析文本并携带 `image` 内容块 | 否 |
 | `todo` | 待办管理（统一入口）：`entries` 操作列表，每项 `op=add/update/delete`——add 新建（需 title，可带 priority/note/eta），update 按 id 改 status/progress/title，delete 按 id 删除；省略/空数组 = 查询；返回操作摘要与当前全部待办状态。**终态项（completed/cancelled/failed）在操作后的快照里只保留最近 3 条**（其余压成一行计数，避免清单随任务时长无界膨胀），显式查询（空 entries）时全量展开 | 否 |
 | `ask` | **向用户询问并阻塞等待回应的统一入口**（原 ask_user/ask_env/plan 三工具合并，分支按专属参数三选一）：①选项询问——`prompt`+`options`（multi 多选、复杂选项 title+description、自定义文本/拒绝均可），用户点选后结果返回模型据此继续，见「用户询问」；②环境变量填值——`name`+`description`+`secret`，前端弹窗填值后注入本次任务 env 并保存浏览器本地（用户拒绝/超时返回失败），见「环境变量」；③计划审批——`title`+`steps`/`content`，计划落盘 `plans/{标题}.md`（相对会话工作目录），`plan` 载荷随事件内嵌进选择卡（审批时直接可见；等待期消息流不重复预览计划卡，决策后落计划卡呈现结果态），阻塞等待批准/拒绝（拒绝可附修改意见），`data` 返回 `{status,title,path,feedback}`；**分支门控**：填值分支仅实时通道、选择/计划分支无交互模式报「无交互能力」（见「用户询问」）；`card.args="none"`（问答记录卡/计划卡/填值卡各有专属 UI） | 否 |
@@ -1168,6 +1169,24 @@ set "GEBAI_HOME=%TEMP%\gebai-live-3999" && set "GEBAI_PORT=3999" && set "GEBAI_T
 
 UI 层验证（需 playwright）：打开 `http://127.0.0.1:3991/` 输入 `S1`（隔离形态 → 消息流一行「🌿 子会话 · s1 · ⚙ code」入口，点开右侧「子会话」面板看过程与报告）、`S2`（继承形态 → 两行「🌿 甲/乙」入口 + 两条按 markdown 渲染的「子会话合入」通知条，各带「查看子会话过程」）；对真实模型实例可直接用自然语言（如「用 subsession_run 的 inherit_context:true 并行两个子会话算题并汇总」）实测端到端。
 
+### 自测工具：e2e-web-search（网络搜索工具，真/假两档）
+
+`web_search`（DeepSeek 搜索服务）的验证分四层，对应四类风险：
+
+| 脚本 | 打谁 | 回答什么 |
+|------|------|----------|
+| `src/core/tools/web-search.test.ts`（进 `bun test`） | 本地假搜索服务（Bun.serve，127.0.0.1 随机端口） | 请求长什么样（打到 `search_url` 而非模型 `url`、带搜索密钥）、结果怎么渲染（元信息/摘要/正文/单条截断/整批截断落盘）、错误怎么解释（401/402/429/5xx）、参数防御（query 空/超长、count 夹取）、**未配置搜索服务时不提供工具** |
+| `src/core/engine/engine-web-search.test.ts`（进 `bun test`） | 真引擎 + 假模型 | **配置门控**：带搜索配置的会话 schema 有 `web_search`、不带则无；按名硬调在未声明时被拒为「未知工具」（不执行）；同一服务端不同会话的工具面随各自选中配置走 |
+| `scripts/e2e-web-search-real.ts`（`e2e:web-search:real`） | **真实搜索接口** | 密钥有效性、`site:` 运算符、真实结果字段齐全度、`need_content` 真能取到正文、无效密钥给出可读错误且**不泄露密钥原文** |
+| `scripts/e2e-web-search-agent.ts`（`e2e:web-search:agent`） | 真实服务 + 真实模型 + 真实搜索 | **模型看得懂会不会用**：自己决定调 `web_search`、查询词来自任务意图、最终回复引用搜索结果里的出处；并从 `GET /api/v1/models` 验证 `hasSearch` 标记与「搜索地址/密钥不出站」 |
+
+```bash
+bun run --cwd packages/server e2e:web-search:real     # 真实搜索接口（取项目根 .env 的 GEBAI_LLM_MODELS；可 E2E_SEARCH_URL/E2E_SEARCH_KEY 覆盖）
+bun run --cwd packages/server e2e:web-search:agent    # 真实模型端到端（临时 GEBAI_HOME，不动真实数据；E2E_SEARCH_CONFIG 指定带搜索的配置名）
+```
+
+**实测发现（写进断言前先看真实行为）**：搜索服务对无意义词**也会**返回若干相关度极低的条目（模糊匹配）——因此「空结果」只能靠假服务验证渲染分支，真实接口侧不得断言 `count===0`（否则会把正常行为当失败）。搜索结果为 10 条且带正文时几乎必然超过工具输出阈值，落盘后模型会用 `read` 分段回读（实测路径）——这是预期行为，不是截断丢失。
+
 ### 自测工具：compact-e2e（压缩接续质量端到端，真实模型）
 
 `packages/server/scripts/compact-e2e.ts`——用**真实模型**量「上下文压缩后能不能接着干活」：压缩的单测只覆盖「摘要输入构造正确」，而接续质量（任务目标 / 文件路径 / 未完成事项是否被摘要保住）只能拿真模型跑。对照设计：A 基线会话（同构长历史不压缩直接问，确认测试本身有效）+ B 压缩会话（先压缩掉含「任务规格」的早期区间再问），判据为 B 的回复能复述出五要素（弱正则匹配）。同时打印生成的摘要——用于评估 `SUMMARY_ITEM_LIMIT` 与块预算是否需要调。
@@ -1246,6 +1265,10 @@ COMPACT_E2E_LINES=60 bun run --cwd packages/server scripts/compact-e2e.ts   # �
 | git log 条数 | 10 条 / 50 条 | 默认条数 / 上限（`max_entries` 参数可调） |
 | file copy 复制上限 | 100MB | `file` copy 动作的二进制整读整写上限（`FILE_COPY_MAX_BYTES`，超限引导用 sh 复制）；mkdir 递归创建、已存在幂等 |
 | URL 抓取响应上限 | 200KB | `fetch_url` 超出截断（含截断落盘），防内存膨胀 |
+| 搜索超时 | 25 秒 | `web_search` 单次请求上限（`SEARCH_TIMEOUT_MS`，服务端 QPS 限制外的慢响应兜底） |
+| 搜索条数 | 1~50（默认 10） | `web_search` 的 `count` 参数区间（`SEARCH_MAX_COUNT`/`SEARCH_DEFAULT_COUNT`）；只影响返回条数，不影响按请求计费 |
+| 搜索单条正文上限 | 4000 字符 | `need_content` 开启时单条命中的正文渲染上限（超出标「正文已截断」，防一条长文挤掉整批结果） |
+| 搜索查询长度 | 1~128 字符 | 接口约束（`query` 与 `ori_question` 同）：空/全空白/超长在工具层直接拒绝 |
 | URL 抓取超时 | 15 秒 | `fetch_url` 单次请求上限 |
 | 重定向跳数上限 | 5 跳 | `fetch_url`/`http_request` 重定向逐跳校验的最大跟随次数（防重定向循环与跳板链）；`capture_replay` 沙箱模式不自动跟随重定向（3xx 返回 Location 逐跳重放） |
 | 浏览器网络录制条数 | 500 条/会话 | playwright driver 网络录制上限（超出丢弃最旧；响应体预览 20KB/条，超 200KB 不捕获；`network_list` 默认返回最近 200 条、limit 参数最高 500） |

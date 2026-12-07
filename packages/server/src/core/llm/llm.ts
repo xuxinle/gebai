@@ -543,6 +543,19 @@ export interface ModelConfigEntry {
   extraParams?: Record<string, unknown>
   /** 独立视觉模型（配置后 vision 子代理走它；未配则回落到主模型 —— 须 multimodal）。 */
   vision?: ModelVisionConfig
+  /** 网络搜索服务（DeepSeek `/v1/tools/search` 形态）：与模型服务**独立**的地址与密钥，
+   *  声明了才提供 `web_search` 工具（未声明 = 该配置没有搜索能力）。 */
+  search?: ModelSearchConfig
+}
+
+/**
+ * 网络搜索服务配置（`GEBAI_LLM_MODELS` 条目内的**扁平**字段，不嵌套对象）：
+ * `search_url`（搜索接口地址）/ `search_api_key`（搜索密钥）。
+ * 缺省回落该条目自己的 `url`/`api_key`（同一服务商既供模型又供搜索时不必写两遍）。
+ */
+export interface ModelSearchConfig {
+  apiBase: string
+  apiKey: string
 }
 
 /** 条目字段读取（JSON 值宽容：类型不符/空串一律当未提供）。 */
@@ -598,16 +611,23 @@ export function parseModelConfigs(env: Record<string, string> | undefined): Mode
     seen.add(name)
     const kind = entryString(r, "api_kind")
     const visionModel = entryString(r, "vision_model")
+    // 搜索服务（扁平字段）：地址/密钥缺省各自回落条目的 url/api_key —— 只写 search_url 也能用同一份密钥
+    const searchBase = entryString(r, "search_url", "search_api_base")
+    const searchKey = entryString(r, "search_api_key")
+    const entryBase = entryString(r, "url", "api_base") ?? ""
+    const entryKey = entryString(r, "api_key", "key") ?? ""
+    const search = searchBase || searchKey ? { apiBase: searchBase || entryBase, apiKey: searchKey || entryKey } : undefined
     out.push({
       name,
       model,
       apiKind: kind && API_KINDS.includes(kind as ApiKind) ? (kind as ApiKind) : "openai",
-      apiBase: entryString(r, "url", "api_base") ?? "",
-      apiKey: entryString(r, "api_key", "key") ?? "",
+      apiBase: entryBase,
+      apiKey: entryKey,
       ...(entryPositive(r, "max_context") !== undefined ? { maxContextTokens: entryPositive(r, "max_context") } : {}),
       ...(entryPositive(r, "max_output_tokens") !== undefined ? { maxOutputTokens: entryPositive(r, "max_output_tokens") } : {}),
       multimodal: r.multimodal === true || r.multimodal === "true",
       ...(entryObject(r, "extra_params") ? { extraParams: entryObject(r, "extra_params") } : {}),
+      ...(search ? { search } : {}),
       ...(visionModel
         ? {
             vision: {
@@ -637,6 +657,33 @@ export function modelConfigByName(env: Record<string, string> | undefined, name:
   if (!name || !name.trim()) return undefined
   return parseModelConfigs(env).find((c) => c.name === name)
 }
+
+/**
+ * 当前任务生效的网络搜索服务（跟随会话选中的模型配置 `GEBAI_LLM_CONFIG`，缺省用清单第一条）：
+ * 返回 null = 该配置没有搜索能力（工具层与引擎 schema 层据此不提供 `web_search`）。
+ *
+ * 为何挂在模型配置条目上：搜索服务与模型服务是两码事，一个会话用哪份模型配置就跟着用那份搜索配置
+ * （切换模型即切换搜索来源/计费账号），不需要再维护第二张“当前搜索配置”的表。
+ */
+export function modelSearchConfig(env: Record<string, string> | undefined): ModelSearchConfig | null {
+  if (!env) return null
+  const raw = env[MODEL_CONFIGS_ENV] ?? ""
+  const chosen = env[MODEL_CONFIG_ENV] ?? ""
+  const key = `${chosen}\u0000${raw}`
+  const hit = searchConfigCache.get(key)
+  if (hit !== undefined) return hit
+  const entry = modelConfigByName(env, chosen) ?? defaultModelConfig(env)
+  const s = entry?.search
+  const out = s && s.apiBase ? s : null
+  // 结果缓存（schemas/resolve 每轮被调用多次，而这里要解析整份 JSON 清单）：键 = 清单原文 + 选中名，
+  // 配置一变键就变，不会读到陈旧结果；上限小，只服务“同一份配置反复问”的常态
+  if (searchConfigCache.size > 16) searchConfigCache.clear()
+  searchConfigCache.set(key, out)
+  return out
+}
+
+/** modelSearchConfig 的结果缓存（键 = 选中配置名 + 清单原文）。 */
+const searchConfigCache = new Map<string, ModelSearchConfig | null>()
 
 /** 清单条目 → 完整 Provider 配置：条目未提供的项沿用基准（缺省 = 空地址/空密钥/128k 窗口）。 */
 export function providerConfigFromEntry(entry: ModelConfigEntry, base: ProviderConfig): ProviderConfig {

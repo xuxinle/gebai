@@ -1864,12 +1864,16 @@ describe("global tools", () => {
     const tools = createGlobalTools()
     for (const n of [
       "read", "write", "ls", "grep", "glob", "file",
-      "edit", "sh", "py", "show", "fetch_url",
+      "edit", "sh", "py", "show", "fetch_url", "web_search",
       "todo", "ask",
       "agent_load", "subsession_run", "bg_task",
     ]) {
       expect(tools[n]).toBeDefined()
     }
+    // web_search 是**配置门控**工具：注册表全量注册（配置就绪才在会话 schema 里出现，见 isConfigGatedToolDisabled），
+    // 故这里恒可见——门控不在注册期
+    expect(tools.web_search.name).toBe("web_search")
+    expect(tools.web_search.requiresApproval).toBeUndefined()
     // agent_list 不注册进总Agent 全局工具集（未装载清单已注入提示词，避免冗余；仅新会话组合编排环境注入）
     expect(tools.agent_list).toBeUndefined()
     // sh_task/agent_task 已合并为 bg_task（后台异步任务统一管理，按 id 前缀分发）

@@ -39,6 +39,9 @@ export class ToolRegistry {
 
   register(tool: Tool, agent?: string): void {
     const name = agent ? `${agent}_${tool.name}` : tool.name
+    // 幂等（同名同参重复注册视为无操作）：子会话全局工具继承处先判配置门控再注册，
+    // 而在 fork 形态下工具可能已随父工具面快照注册过（重名抛错会把一次正常子会话变成失败）
+    if (this.tools.get(normalize(name))?.tool === tool) return
     const key = normalize(name)
     if (this.tools.has(key)) throw new Error(`duplicate tool name: ${key}`)
     // 安全模式子Agent 工具过滤（DESIGN「安全模式」）：自主声明覆盖默认短名风险规则，不注册即不可见不可调

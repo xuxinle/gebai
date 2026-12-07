@@ -14,7 +14,7 @@ import type { ToolContext, ToolResult, Tool, PresetProject, ChoiceResult, Choice
 import { projectMatches } from "@gebai/sdk"
 import { ToolRegistry as BaseToolRegistry } from "../base/registry"
 import { normalizeToolArgs, tolerantToolName } from "../base/tool-args"
-import { agentListTool, agentLoadTool, subSessionRunTool, subSessionMergeTool, bgTaskTool, createGlobalTools, isGlobalToolExcluded, toolSchemasTool, PAGE_CAPTURE_HTML_LIMIT, truncate, TRUNCATE_THRESHOLD, spillLongUserInput, walkDirFiles, todoSnapshot } from "../tools"
+import { agentListTool, agentLoadTool, subSessionRunTool, subSessionMergeTool, bgTaskTool, createGlobalTools, isGlobalToolExcluded, isConfigGatedToolDisabled, toolSchemasTool, PAGE_CAPTURE_HTML_LIMIT, truncate, TRUNCATE_THRESHOLD, spillLongUserInput, walkDirFiles, todoSnapshot } from "../tools"
 import { jsTool, makeDynamicTool } from "../exec/js-tool"
 import { ShTaskRunner } from "../exec/sh-tasks"
 import { SubSessionRegistry, type SubSessionHandle, type SubSessionSpec, type SubSessionArchiveHolder, type SubSessionFinishOptions, SUBSESSION_MERGE_MAX_CHARS, SUBSESSION_MERGE_SUMMARY_SKIP_CHARS, subSessionFinishGraceMs, subSessionNoticeHead, requestSubSessionFinish } from "../session/subsessions"
@@ -824,6 +824,14 @@ private activeSchemas(sessionId: string) {
     return list.filter((t) => !AgentEngine.PERSONA_ONLY_TOOLS.has(t.name))
   }
 
+  /** 配置门控工具的判定源（任务级 env，含会话选中的模型配置）。
+   *  无在跑任务时（外部入口现算摘要/预览用的 schema、REST 查工具面）回落到**进程 env**——
+   *  启动清单第一条就是默认配置，与真实任务无覆盖时的解析结果一致；否则在这种入口上
+   *  门控工具会因“没有任务 env”而被误删。 */
+  private gateEnvFor(sessionId: string): Record<string, string> {
+    return this.tasks.get(sessionId)?.env ?? (process.env as Record<string, string>)
+  }
+
   private sessionRegistry(sessionId: string): Pick<ToolRegistry, "schemas" | "resolve" | "getAgentNames"> {
     const base = this.opts.registry
     const self = this
@@ -836,6 +844,8 @@ private activeSchemas(sessionId: string) {
        *  不应改写已有工具 schema 的相对次序）。注册表内部顺序不受影响（PATCH /api/v1/tools、管理视图照旧）。 */
       schemas: (enabledOnly = true) => {
         const visible = self.sessionVisibleAgents(sessionId)
+        // 门控判定源：任务级 env（含会话选中的模型配置）；无任务（如外部入口算摘要前缀）时回落到进程 env
+        const gateEnv = self.gateEnvFor(sessionId)
         const dyn = [...(self.dynamicTools.get(sessionId)?.values() ?? [])].map(({ tool }) => ({
           name: tool.name,
           description: tool.description,
@@ -845,6 +855,8 @@ private activeSchemas(sessionId: string) {
         const agentTools: typeof dyn = []
         for (const rt of base.list(enabledOnly)) {
           if (rt.agent && !visible.has(rt.agent)) continue // 其他会话装载的子Agent 工具：本会话不可见（未装载时路由自愈接管）
+          // 配置门控（DESIGN「配置门控工具」）：任务配置不具备该能力时连 schema 也不给（如未配搜索服务的 web_search）
+          if (!rt.agent && isConfigGatedToolDisabled(rt.name, gateEnv)) continue
           const entry = { name: rt.name, description: rt.tool.description, parameters: rt.tool.parameters as unknown as Record<string, unknown> }
           ;(rt.agent ? agentTools : globals).push(entry)
         }
@@ -858,6 +870,8 @@ private activeSchemas(sessionId: string) {
         if (rt.agent && !self.sessionVisibleAgents(sessionId).has(rt.agent)) return undefined // 本会话未装载：交路由自愈按需装载
         // 拟人专属工具：普通会话解析不到（不能只靠 schema 过滤——模型可按名字硬调）
         if (AgentEngine.PERSONA_ONLY_TOOLS.has(rt.name) && !self.personaSessionOf(sessionId)) return undefined
+        // 配置门控工具：未配置能力时解析不到（防模型按名硬调后白跑一个往返）
+        if (!rt.agent && isConfigGatedToolDisabled(rt.name, self.gateEnvFor(sessionId))) return undefined
         return { name: rt.name, tool: rt.tool, agent: rt.agent, enabled: rt.enabled }
       },
       getAgentNames: () => [...self.sessionVisibleAgents(sessionId)],
@@ -3225,6 +3239,8 @@ private activeSchemas(sessionId: string) {
       // project 参数路由）一并注册——子会话与父会话工具面同构；已注册的名字跳过（{agent}_ 前缀名不冲突）
       if (inheritGlobals) {
         for (const tool of Object.values(createGlobalTools())) {
+          // 配置门控工具（如未配搜索服务的 web_search）：子会话按自身 env 同样不给——工具面与父会话同构
+          if (isConfigGatedToolDisabled(tool.name, env)) continue
           if (reg.resolve(tool.name)) continue
           reg.register(tool)
         }

@@ -376,6 +376,9 @@ export async function composeServer(overrides: Partial<Parameters<typeof loadCon
   const registry = new ToolRegistry({ safeMode: config.safeMode })
   // restart_server 仅本地模式注入（操作者本人机器可重启自身；服务模式多用户部署无权重启宿主服务）
   const globalToolFilter = config.auth === "local" ? null : new Set(["restart_server"])
+  // 全局工具**全量注册**（含配置门控工具 web_search）：门控不在这里做——它取决于**任务级**配置
+  // （会话选中的模型配置条目带不带 search_url），启动期无法预知，由引擎在会话注册表视图按任务 env 判定
+  // （isConfigGatedToolDisabled，DESIGN「配置门控工具」）——于是改配置/切模型配置下一轮即生效，不需重启。
   for (const tool of Object.values(createGlobalTools())) {
     if (globalToolFilter?.has(tool.name)) continue
     registry.register(tool)

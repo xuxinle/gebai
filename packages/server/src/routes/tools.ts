@@ -41,6 +41,8 @@ export function registerToolRoutes(rc: RouteCtx): void {
       ...(m.maxContextTokens !== undefined ? { maxContextTokens: m.maxContextTokens } : {}),
       multimodal: m.multimodal,
       ...(m.vision ? { visionModel: m.vision.model } : {}),
+      // 搜索能力声明（只出布尔：搜索地址与密钥永不出站）——前端据此知道这份配置能不能搜网
+      ...(m.search ? { hasSearch: true } : {}),
     }))
     return c.json({ configs })
   })

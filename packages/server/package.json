@@ -19,7 +19,9 @@
     "e2e:subsession:real": "bun run scripts/e2e-subsession-real.ts",
     "e2e:subsession:ui": "bun run scripts/e2e-subsession-ui-server.ts",
     "e2e:context": "bun run scripts/e2e-context.ts",
-    "e2e:context:real": "bun run scripts/e2e-context-real.ts"
+    "e2e:context:real": "bun run scripts/e2e-context-real.ts",
+    "e2e:web-search:real": "bun run scripts/e2e-web-search-real.ts",
+    "e2e:web-search:agent": "bun run scripts/e2e-web-search-agent.ts"
   },
   "dependencies": {
     "@gebai/agents": "workspace:*",

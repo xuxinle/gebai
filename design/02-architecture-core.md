@@ -86,7 +86,7 @@
 | `GEBAI_PUBLIC_URL` | 对外可访问地址（如 `http://localhost:3000` 或公网域名）：飞书用户授权（user_access_token）自动回调默认取 `{GEBAI_PUBLIC_URL}/api/v1/oauth/feishu/callback`（缺省回落 `http://localhost:{GEBAI_PORT|3000}`），需在开发者后台「安全设置 → 重定向 URL」登记 | 空（回落 localhost） |
 | `GEBAI_SELF_MODIFY` | 是否允许 `self_optimize` 修改服务端源码（`true`/`false`） | `false` |
 | `GEBAI_SAFE_MODE` | 安全模式（**仅启动时从 .env/环境变量加载，不可在会话/任务级修改**）：风险能力**降级而非禁用**——`sh` 只读命令白名单 + 重定向限用户目录、`py`/`js` 只读运行时（写/进程/网络屏蔽，仅保留文件读取）、`write`/`edit`/`file` 限定用户目录内、`task_*` 调度类硬阻断、子Agent 工具按 `Tool.safeMode` 自主声明过滤注册（详见「安全模型 → 安全模式」） | `false` |
-| `GEBAI_LLM_MODELS` | **模型配置清单**（JSON 对象数组，**首选**）：每项一份完整自洽的接入信息——`name`（配置名，缺省用模型名，清单内唯一）/ `model`（必填）/ `url`（别名 `api_base`）/ `api_key`（别名 `key`）/ `api_kind` / `max_context` / `max_output_tokens` / `multimodal` / `extra_params`，以及可选的独立视觉模型 `vision_model` + `vision_api_base`/`vision_api_key`/`vision_api_kind`/`vision_max_context`/`vision_extra_params`。启动基准取第一条（列表默认），前端标题栏右侧的模型入口**按会话切换**（无边框的一行配置名：桌面悬停即展开配置清单、点条目直接切换，触屏无悬停改为点击展开；会话选中项持久化在 chat.json 的 `modelConfig`）；配置本项后旧的 `GEBAI_LLM_*`/`OPENAI_*`/`GEBAI_VISION_*` 散项**进程级整体让位**（既不混读，也不会上又写成第三种配置），任务级/子会话显式注入的同名散项仍生效（优先级高于条目） | 空（回退下面的单配置写法） |
+| `GEBAI_LLM_MODELS` | **模型配置清单**（JSON 对象数组，**首选**）：每项一份完整自洽的接入信息——`name`（配置名，缺省用模型名，清单内唯一）/ `model`（必填）/ `url`（别名 `api_base`）/ `api_key`（别名 `key`）/ `api_kind` / `max_context` / `max_output_tokens` / `multimodal` / `extra_params`，以及可选的独立视觉模型 `vision_model` + `vision_api_base`/`vision_api_key`/`vision_api_kind`/`vision_max_context`/`vision_extra_params`，以及可选的**网络搜索服务** `search_url`/`search_api_key`（扁平字段，与模型服务地址/密钥独立，缺省各自回落 `url`/`api_key`；配了才提供 `web_search`，见「配置门控工具」）。启动基准取第一条（列表默认），前端标题栏右侧的模型入口**按会话切换**（无边框的一行配置名：桌面悬停即展开配置清单、点条目直接切换，触屏无悬停改为点击展开；会话选中项持久化在 chat.json 的 `modelConfig`）；配置本项后旧的 `GEBAI_LLM_*`/`OPENAI_*`/`GEBAI_VISION_*` 散项**进程级整体让位**（既不混读，也不会上又写成第三种配置），任务级/子会话显式注入的同名散项仍生效（优先级高于条目） | 空（回退下面的单配置写法） |
 | `GEBAI_LLM_CONFIG` | 指名使用清单中的哪一条（条目 `name`）：由会话选择自动写入任务 env（`EnvManager.resolve` 按会话 `modelConfig` 注入，优先级低于显式环境变量）；名字未命中/未配置清单时回落默认配置（不会变成「无模型」） | 空（= 清单第一条） |
 | `GEBAI_LLM_MODEL` / `OPENAI_*` | LLM Provider 与模型配置（**未配置 `GEBAI_LLM_MODELS` 时生效**） | - |
 | `GEBAI_LLM_API_BASE` / `GEBAI_LLM_API_KEY` | LLM 服务地址与密钥（等价 `OPENAI_*`；未配置 `GEBAI_LLM_MODELS` 时生效） | - |
@@ -937,11 +937,12 @@ export const projectRoot = (env) => string | undefined        // 默认项目根
 
 #### 模型配置清单与会话级切换
 
-- **一个变量管多份配置**：`GEBAI_LLM_MODELS` 是 JSON 对象数组，每项一份**完整自洽**的模型接入信息（配置名 / 模型名 / 接口地址 / 密钥 / 接口类型 / 窗口 / 多模态 / 可选独立视觉模型），解析在 `core/llm/llm.ts` 的 `parseModelConfigs`
+- **一个变量管多份配置**：`GEBAI_LLM_MODELS` 是 JSON 对象数组，每项一份**完整自洽**的模型接入信息（配置名 / 模型名 / 接口地址 / 密钥 / 接口类型 / 窗口 / 多模态 / 可选独立视觉模型 / 可选搜索服务），解析在 `core/llm/llm.ts` 的 `parseModelConfigs`
+- **搜索服务跟条目走（扁平字段，不嵌套）**：`search_url` / `search_api_key` 是条目里的**扁平字段**（与 `url`/`api_key` 同层），搜索地址与密钥与模型服务**相互独立**——缺省各自回落该条目的 `url`/`api_key`（同一服务商既供模型又供搜索时只写 `search_url` 即可）。两者都空 = 该配置没有搜索能力：`modelSearchConfig` 返回 null，引擎据此**不提供 `web_search` 工具**（见「配置门控工具」）。换会话的模型配置 = 换搜索来源与计费账号，无需第二张配置表
 - **读取优先级二选一，不混读**：配置了清单就以清单为准（启动基准 = 第一条，即列表默认），旧的 `GEBAI_LLM_*`/`OPENAI_*`/`GEBAI_VISION_*` 散项在进程级**整体让位**（启动时从环境里摘除）——混读会拼出谁也没写过的一份（如旧接口地址贴到新模型上）；未配置清单时行为与之前完全一致
 - **选择存在会话里**：`SessionData.modelConfig`（chat.json 持久化）记住该会话选的是哪一条；`EnvManager.resolve` 把它以 `GEBAI_LLM_CONFIG` 注入任务 env，任务启动按它重建主/视觉 Provider——**对话/定时任务/飞书桥接/子会话继承都走同一口**。优先级：会话选择 < 显式环境变量（会话 env / 浏览器本地 / 子会话自定义），于是子会话仍可单独指向另一个模型
 - **失效与回落**：名字在清单里已不存在（清单改过、会话从别处导入）时回落默认配置（不报错、不变成「无模型」）；切换/清除模型配置不刷新 `updatedAt`（不动列表排序基线）
-- **对外面**：`GET /api/v1/models` 返回清单摘要（名称/模型/接口地址/窗口/多模态/视觉模型，**密钥永不出站**）、WS `session.model_config.set` 写回会话；前端标题栏右侧最左的模型入口按会话切换（未配置清单时隐藏）——入口只有一行无边框的配置名，悬停/点击展开的清单**就是**选择面（每条给出配置名 + 模型、多模态、接口主机，宽度随最宽条目，当前项高亮），点条目直接切换并收起；上下文圆环分母按当前配置的 `max_context` 算
+- **对外面**：`GET /api/v1/models` 返回清单摘要（名称/模型/接口地址/窗口/多模态/视觉模型/`hasSearch` 布尔，**密钥与搜索地址永不出站**）、WS `session.model_config.set` 写回会话；前端标题栏右侧最左的模型入口按会话切换（未配置清单时隐藏）——入口只有一行无边框的配置名，悬停/点击展开的清单**就是**选择面（每条给出配置名 + 模型、多模态、接口主机，声明了搜索服务的多一个「可联网搜索」标记，宽度随最宽条目，当前项高亮），点条目直接切换并收起；上下文圆环分母按当前配置的 `max_context` 算
 - **草稿页（新会话尚未落盘）也可选**：会话尚未存在时选择暂存前端内存（不落任何存储），首条消息经 `createSessionWithDraftModel`（`packages/web/src/model-picker.ts`）建会话时**先写 `session.model_config.set` 再发任务**（WS 同连接按序，服务端按会话配置解析 Provider）；选中的是清单第一条时不写字段（默认跟着清单顺序走）。选择随会话创建一次取走，下一个草稿页不继承；创建失败/写入失败都不拦住建会话与发送（会话回落默认配置）
 
 #### 前端环境变量（浏览器本地，不保存到服务端）
@@ -2413,6 +2414,21 @@ TTL 内全群消息直接命中；群成员表没有此人/单聊时再逐条查
 - **管理入口**：经 REST `GET/PATCH /api/v1/tools`（SDK `listTools`/`setToolEnabled`）——**前端暂无图形化开关面板**（设置面板注明「工具启停经 API 使用」）；保存后新任务生效
 - **用途**：安全收紧（如生产环境禁用 `sh`/`py`）、裁剪上下文、按业务场景定制能力面
 - **权限**：REST `PATCH /api/v1/tools` 与 WS 工具启停为**服务端全局状态**（所有用户/会话共享），服务模式下仅管理员可操作（普通用户返回 403）；环境变量级（`GEBAI_TOOL_ENABLE`/`GEBAI_TOOL_DISABLE`）由部署方配置不受此限
+
+#### 配置门控工具（能力取决于任务配置）
+
+上面那套启停是**部署级**决策（进程启动时定）；还有一类工具的能力取决于**任务级配置**——配置未就绪时
+它即使存在也无事可做，给到模型只会白白浪费一个往返（模型看不到的工具不会试图用，看到了就会试探）：
+
+| 工具 | 门控条件（判定源） | 未就绪时的形态 |
+|------|------------------|----------------|
+| `web_search` | 当前会话选中的模型配置条目声明了搜索服务（`search_url`/`search_api_key` 任一，见 `modelSearchConfig`） | schema 不注入（模型看不到）+ 按名调用解析不到（不白跑一次必然失败的调用） |
+
+- **注册仍在启动期全量做**：门控**不在注册期**——启动时无法预知每个会话会选到哪份模型配置，故 `compose` 照常注册；判定下沉到引擎的**会话注册表视图**（`sessionRegistry.schemas/resolve`），每次取用现算
+- **判定源是任务 env**（已含会话选中配置 `GEBAI_LLM_CONFIG`）：因此**切换模型配置/改条目下一轮 schema 即生效**，无需重启；同一服务端上不同会话的工具面可以不同
+- **子会话同规则**：`subsession_run` 新会话继承全局工具时，按子会话自身的 env 同样跳过未就绪的门控工具——父子工具面同构
+- **降级方向**：配置解析异常（清单 JSON 损坏等）一律按**不可用**处理——宁可少给一个工具，也不给出一个必然失败的工具
+- **声明位置**：`core/tools/index.ts` 的 `CONFIG_GATED_TOOLS`（工具名 → 判定函数）；新增同类工具只需在表里加一行，引擎两侧与子会话处无需再改
 
 ### 交互模式
 

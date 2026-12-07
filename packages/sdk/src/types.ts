@@ -334,6 +334,8 @@ export interface ModelConfigSummary {
   multimodal: boolean
   /** 独立视觉（多模态）模型的模型名；无独立视觉模型时缺省。 */
   visionModel?: string
+  /** 该配置声明了网络搜索服务（地址/密钥不外发，只给能力标记）。 */
+  hasSearch?: boolean
 }
 
 /** 会话详情（`session.get` / REST GET /sessions/:id 返回）。

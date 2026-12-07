@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import {
   modelConfigByName,
   modelEnvOverrides,
+  modelSearchConfig,
   parseModelConfigs,
   resolveVisionProvider,
   startupModelConfig,
@@ -116,6 +117,46 @@ describe("模型配置清单（GEBAI_LLM_MODELS）", () => {
   test("会话指名条目：名字写错/清单未配置时返回 null（回落默认配置，不变成无模型）", () => {
     expect(modelEnvOverrides({ GEBAI_LLM_MODELS: LIST, GEBAI_LLM_CONFIG: "nope" })).toBeNull()
     expect(modelEnvOverrides({ GEBAI_LLM_CONFIG: "glm" })).toBeNull()
+  })
+
+  test("搜索服务：条目内扁平字段 search_url / search_api_key（不嵌套），缺省各回落 url / api_key", () => {
+    const L = JSON.stringify([
+      // 只写 search_url：密钥沿用条目自己的 api_key
+      { name: "a", model: "m-a", url: "https://api.deepseek.com", api_key: "sk-a", search_url: "https://search.example.com" },
+      // 只写 search_api_key：地址回落条目 url
+      { name: "b", model: "m-b", url: "https://api.deepseek.com", api_key: "sk-b", search_api_key: "sk-search-b" },
+      // 地址与密钥均独立于模型服务
+      { name: "c", model: "m-c", url: "https://llm.example.com", api_key: "sk-c", search_url: "https://search.example.com", search_api_key: "sk-search-c" },
+      // 不写搜索字段 = 该配置没有搜索能力
+      { name: "d", model: "m-d", url: "https://llm.example.com", api_key: "sk-d" },
+    ])
+    const byName = (n: string) => modelConfigByName({ GEBAI_LLM_MODELS: L }, n)!
+    expect(byName("a").search).toEqual({ apiBase: "https://search.example.com", apiKey: "sk-a" })
+    expect(byName("b").search).toEqual({ apiBase: "https://api.deepseek.com", apiKey: "sk-search-b" })
+    expect(byName("c").search).toEqual({ apiBase: "https://search.example.com", apiKey: "sk-search-c" })
+    expect(byName("d").search).toBeUndefined()
+  })
+
+  test("当前搜索服务跟随会话选中的配置（GEBAI_LLM_CONFIG），未选/未配置时回落默认条目", () => {
+    const L = JSON.stringify([
+      { name: "plain", model: "m1", url: "https://api.deepseek.com", api_key: "sk-1" },
+      { name: "searchy", model: "m2", url: "https://api.deepseek.com", api_key: "sk-2", search_url: "https://api.deepseek.com", search_api_key: "sk-s" },
+    ])
+    expect(modelSearchConfig({ GEBAI_LLM_MODELS: L, GEBAI_LLM_CONFIG: "searchy" })).toEqual({ apiBase: "https://api.deepseek.com", apiKey: "sk-s" })
+    // 未指名 = 默认条目（第一条）——它没有搜索字段，即没有搜索能力
+    expect(modelSearchConfig({ GEBAI_LLM_MODELS: L })).toBeNull()
+    // 未配置清单（旧散项写法）/空 env 一律无搜索能力
+    expect(modelSearchConfig({ GEBAI_LLM_API_BASE: "https://api.deepseek.com" })).toBeNull()
+    expect(modelSearchConfig(undefined)).toBeNull()
+    // 名单写错：回落默认条目（与模型解析同口径，不因错名字变成无模型/无搜索）
+    expect(modelSearchConfig({ GEBAI_LLM_MODELS: L, GEBAI_LLM_CONFIG: "nope" })).toBeNull()
+  })
+
+  test("搜索服务：清单改过即取新值（结果缓存不跟随陈旧配置）", () => {
+    const raw1 = JSON.stringify([{ name: "x", model: "m", url: "https://a.test", api_key: "k1", search_url: "https://s1.test" }])
+    expect(modelSearchConfig({ GEBAI_LLM_MODELS: raw1 })?.apiBase).toBe("https://s1.test")
+    const raw2 = JSON.stringify([{ name: "x", model: "m", url: "https://a.test", api_key: "k1", search_url: "https://s2.test" }])
+    expect(modelSearchConfig({ GEBAI_LLM_MODELS: raw2 })?.apiBase).toBe("https://s2.test")
   })
 
   test("视觉：指名条目自带视觉模型时按该条目解析（不落到别的配置的视觉模型上）", () => {

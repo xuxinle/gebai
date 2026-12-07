@@ -18,6 +18,7 @@ import type { Tool } from "../base/types"
 import { projectAware } from "./projects"
 import { EXCLUDED_GLOBAL_TOOLS } from "../tools-excluded.generated"
 import type { GlobalToolEntry } from "./shared"
+import { modelSearchConfig } from "../llm/llm"
 import { log } from "@gebai/sdk/node"
 
 export type ToolSet = Record<string, Tool>
@@ -35,6 +36,32 @@ export * from "./shared"
 export { readTool, writeTool, lsTool, fileTool, grepTool, globTool, editTool } from "./fs"
 export { shTool, pyTool, resolvePythonCmd, _resetPythonCmdCache } from "./exec"
 export { showTool, fetchUrlTool, SHOW_MAX_BYTES, SHOW_TEXT_DIRECT_BYTES, SHOW_TEXT_MAX_CHARS } from "./show"
+export { webSearchTool } from "./web-search"
+
+/**
+ * 配置门控的全局工具（DESIGN「配置门控工具」）：能力取决于**任务配置**而非部署——配置未就绪时
+ * 该工具 schema 不注入（模型看不到）、按名调用也解析不到（不空跑一次必然失败的调用）。
+ *
+ * 为何是门控而非全量注册后执行期报错：工具面就是能力面。看不到的工具模型不会试探着用，也不会为
+ * “配置缺失” 白花一个往返；配置一旦就绪（切模型配置 / 改条目）下一轮 schema 即生效，无需重启。
+ * 判定函数接收任务 env（已含会话选中的模型配置 `GEBAI_LLM_CONFIG`），返回 false = 本次不提供。
+ */
+export const CONFIG_GATED_TOOLS: Record<string, (env: Record<string, string>) => boolean> = {
+  // 网络搜索：搜索服务配在模型配置条目的扁平字段里（search_url / search_api_key），配了才提供
+  web_search: (env) => modelSearchConfig(env) !== null,
+}
+
+/** 全局工具在当前任务配置下是否被门控（未配置能力 → true = 不提供）。非门控工具恒 false。 */
+export function isConfigGatedToolDisabled(name: string, env: Record<string, string | undefined> | undefined): boolean {
+  const judge = CONFIG_GATED_TOOLS[name]
+  if (!judge) return false
+  try {
+    return !judge((env ?? {}) as Record<string, string>)
+  } catch {
+    // 配置解析异常（清单 JSON 损坏等）：按不可用处理——宁可少给一个工具，也不给一个必然失败的工具
+    return true
+  }
+}
 // extras.ts 已整体迁 @gebai/agents（page_capture → shared/page-capture，read_feedback → shared/feedback）
 export { pageCaptureTool, PAGE_CAPTURE_HTML_LIMIT, readFeedbackTool } from "@gebai/agents"
 // git/system_info/env_detect/preview_server（code 域工具）已迁 @gebai/agents（packages/agents/src/core/code-tools.ts）
