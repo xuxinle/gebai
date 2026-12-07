@@ -403,7 +403,7 @@ def icon_xiaobai(c):
     thick_line(c, cx, 198, cx, 232, 10, fg, alpha=0.45)
 
 
-def icon_netlab(c):
+def icon_zhiwang(c):
     """织网（可视化神经网络）：**三层节点 + 跨层连线**。
 
     ## 为什么是这个记号
@@ -447,7 +447,7 @@ APPS = {
     "gbcode":  ("apps/gbcode/assets/gbcode-icon.png",   (0.33, 0.42, 0.95), icon_gbcode),
     "jianmu":  ("apps/jianmu/assets/jianmu-icon.png",   (0x2F / 255.0, 0x6E / 255.0, 0x52 / 255.0), icon_jianmu),
     "xiaobai": ("apps/xiaobai/assets/xiaobai-icon.png", (0.08, 0.46, 0.78), icon_xiaobai),
-    "netlab":  ("apps/netlab/assets/netlab-icon.png",   (0x0E / 255.0, 0x1A / 255.0, 0x33 / 255.0), icon_netlab),
+    "zhiwang":  ("apps/zhiwang/assets/zhiwang-icon.png",   (0x0E / 255.0, 0x1A / 255.0, 0x33 / 255.0), icon_zhiwang),
 }
 
 

@@ -280,7 +280,7 @@
         "cefu",
         "gedou",
         "xiaobai",
-        "netlab"
+        "zhiwang"
       ],
       "//libraries": "group 的 libraries 是**成员目标**（依次构建），不是链接的库——语义见 manifest.hpp 的 TargetSpec::libraries。"
     },
@@ -845,10 +845,10 @@
         "apps/xiaobai/assets/xiaobai-logo.svg"
       ]
     },
-    "netlab": {
+    "zhiwang": {
       "kind": "executable",
       "sources": [
-        "apps/netlab/*.cpp"
+        "apps/zhiwang/*.cpp"
       ],
       "exclude_sources": [
         "src/pkg/*"
@@ -856,10 +856,10 @@
       "//note": "织网：弯曲标量图的动态神经网络实验室。**不用张量**（节点=标量、多进多出靠边上的弯曲曲线），**允许有环**（展开步数=记忆长度）。学习不走梯度：learners.hpp 把全部可调量摊平成向量做黑箱搜索（进化/退火/随机），梯度下降保留作对照（--learner 缺省即梯度）。",
       "//system": "GUI 子系统（三维自绘网络图，双击不弹控制台）；--st-headless 时入口接回 stdout。",
       "//icon": "exe 文件图标。源图由 tools/make_icons.py 画（弯曲连线 + 节点），再由 tools/make_ico.py 转多尺寸——两件必须同源。",
-      "icon": "apps/netlab/assets/netlab.ico",
+      "icon": "apps/zhiwang/assets/zhiwang.ico",
       "embed": [
-        "apps/netlab/assets/netlab-icon.png",
-        "apps/netlab/assets/netlab-logo.svg"
+        "apps/zhiwang/assets/zhiwang-icon.png",
+        "apps/zhiwang/assets/zhiwang-logo.svg"
       ]
     },
     "st_desktop": {

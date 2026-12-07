@@ -50,7 +50,7 @@
 #include "network.hpp"
 #include "tensor.hpp"
 
-namespace netlab {
+namespace zhiwang {
 
 /// 一次结构变更的记录（画生长事件时间线与状态栏用）。
 ///
@@ -562,4 +562,4 @@ inline void Plasticity::tick_glow(float delta_seconds) {
   }
 }
 
-}  // namespace netlab
+}  // namespace zhiwang

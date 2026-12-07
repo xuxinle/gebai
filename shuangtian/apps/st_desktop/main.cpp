@@ -145,7 +145,7 @@ using IconEmbed = std::pair<std::string, std::span<const char>>;
     add("xiangqi", b::embed<"apps/xiangqi/assets/xiangqi-icon.png">());
     add("cefu", b::embed<"apps/cefu/assets/cefu-icon.png">());
     add("gedou", b::embed<"apps/gedou/assets/gedou-icon.png">());
-    add("netlab", b::embed<"apps/netlab/assets/netlab-icon.png">());
+    add("zhiwang", b::embed<"apps/zhiwang/assets/zhiwang-icon.png">());
     // 桌面自己：霜天桌面本来只有 `.ico`（PE 资源）与一份 32×32 的 raw RGBA，
     // 没有可用的 PNG。这份 256×256 是从 `gebai.ico` 里**抽出来的那张 PNG 条目**
     //（`.ico` 允许内嵌 PNG，最大那档就是 256²），所以它与任务栏图标**同一份像素**，
@@ -185,7 +185,7 @@ using IconEmbed = std::pair<std::string, std::span<const char>>;
       make_default("jianmu", "建木", "木"),   make_default("caiyun", "裁云", "云"),
       make_default("louyue", "镂月", "月"),   make_default("xiangqi", "相期", "期"),
       make_default("cefu", "册府", "册"),     make_default("gedou", "格斗", "斗"),
-      make_default("netlab", "织网", "网"),
+      make_default("zhiwang", "织网", "网"),
       make_default("st_desktop", "霜天桌面", "桌"),
   };
 }

@@ -1,4 +1,4 @@
-#include "net_view.hpp"
+#include "zhiwang_view.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -15,7 +15,7 @@
 #include "st/ui/line_layout.hpp"
 #include "st/ui/text_port.hpp"
 
-namespace netlab {
+namespace zhiwang {
 namespace {
 
 constexpr float kNear = 0.05f;
@@ -119,10 +119,10 @@ auto OrbitCamera::view_matrix() const -> st::math::Mat4 {
   return st::math::Mat4::look_at(eye(), target, st::math::Vec3{0.0f, 1.0f, 0.0f});
 }
 
-// —— NetView ——
+// —— ZhiwangView ——
 
-NetView::NetView() {
-  set_id("net-view");
+ZhiwangView::ZhiwangView() {
+  set_id("zhiwang-view");
   background_ = st::math::Color{0x08, 0x0C, 0x16, 0xFF};
   border_ = st::math::Color{0x22, 0x2C, 0x40, 0xFF};
   grid_ = st::math::Color{0x18, 0x20, 0x30, 0xFF};
@@ -132,7 +132,7 @@ NetView::NetView() {
   style().grow = true;
 }
 
-void NetView::apply_theme(const st::ui::Theme& theme) {
+void ZhiwangView::apply_theme(const st::ui::Theme& theme) {
   const auto& colors = theme.colors();
   background_ = mix(colors.bg, st::math::Color{0x00, 0x00, 0x00, 0xFF}, 0.4f);
   border_ = colors.border;
@@ -143,7 +143,7 @@ void NetView::apply_theme(const st::ui::Theme& theme) {
   mark_dirty();
 }
 
-void NetView::measure(const st::ui::RenderContext& context, const st::ui::Constraints& constraints) {
+void ZhiwangView::measure(const st::ui::RenderContext& context, const st::ui::Constraints& constraints) {
   (void)context;
   // 宽度报固有值（让 SplitView 有东西可分），高度吃满。
   constexpr float kPreferredWidth = 820.0f;
@@ -151,7 +151,7 @@ void NetView::measure(const st::ui::RenderContext& context, const st::ui::Constr
   measured_ = st::math::Size{kPreferredWidth, std::max(height, 0.0f)};
 }
 
-void NetView::arrange(const st::ui::RenderContext& context, st::math::Rect rect) {
+void ZhiwangView::arrange(const st::ui::RenderContext& context, st::math::Rect rect) {
   const bool size_changed = std::abs(rect.width - bounds_.width) > 0.5f ||
                             std::abs(rect.height - bounds_.height) > 0.5f;
   Element::arrange(context, rect);
@@ -164,12 +164,12 @@ void NetView::arrange(const st::ui::RenderContext& context, st::math::Rect rect)
   if (size_changed && rect.width > 0.5f && rect.height > 0.5f) frame_all();
 }
 
-void NetView::bind(const GraphNet* network) {
+void ZhiwangView::bind(const GraphNet* network) {
   network_ = network;
   rebuild_layout();
 }
 
-void NetView::rebuild_layout() {
+void ZhiwangView::rebuild_layout() {
   if (network_ != nullptr) {
     layout_ = build_graph_layout(*network_);
   } else {
@@ -183,7 +183,7 @@ void NetView::rebuild_layout() {
   mark_dirty();
 }
 
-auto NetView::refresh() -> bool {
+auto ZhiwangView::refresh() -> bool {
   if (network_ == nullptr) return false;
   // 快照：每个节点的标量值、每条边的弯曲度、回边标记、出生高亮。
   // 快照的必要性与矩阵版相同——绘制中途训练推进会让画面半新半旧。
@@ -210,33 +210,33 @@ auto NetView::refresh() -> bool {
   return true;
 }
 
-void NetView::set_flowing(bool flowing) {
+void ZhiwangView::set_flowing(bool flowing) {
   if (flowing_ == flowing) return;
   flowing_ = flowing;
   mark_dirty();
 }
 
-void NetView::orbit(float delta_yaw, float delta_pitch) {
+void ZhiwangView::orbit(float delta_yaw, float delta_pitch) {
   camera_.yaw += delta_yaw;
   camera_.pitch = std::clamp(camera_.pitch + delta_pitch, -kPitchLimit, kPitchLimit);
   screen_dirty_ = true;
   mark_dirty();
 }
 
-void NetView::zoom_by(float factor) {
+void ZhiwangView::zoom_by(float factor) {
   if (factor <= 0.0f) return;
   camera_.distance = std::clamp(camera_.distance / factor, kMinDistance, kMaxDistance);
   screen_dirty_ = true;
   mark_dirty();
 }
 
-void NetView::reset_view() {
+void ZhiwangView::reset_view() {
   camera_ = OrbitCamera{};
   frame_pending_ = true;
   frame_all();
 }
 
-void NetView::frame_all() {
+void ZhiwangView::frame_all() {
   if (layout_.empty()) return;
   camera_.target = layout_.center;
   camera_.distance = std::clamp(layout_.radius * 1.6f, kMinDistance, kMaxDistance);
@@ -282,7 +282,7 @@ void NetView::frame_all() {
   mark_dirty();
 }
 
-void NetView::clear_pick() {
+void ZhiwangView::clear_pick() {
   picked_edge_.reset();
   picked_node_.reset();
   mark_dirty();
@@ -291,7 +291,7 @@ void NetView::clear_pick() {
 
 // —— 投影与缓存 ——
 
-auto NetView::project(const st::math::Vec3& world, st::math::Point& out, float& depth) const -> bool {
+auto ZhiwangView::project(const st::math::Vec3& world, st::math::Point& out, float& depth) const -> bool {
   const st::math::Mat4 view = camera_.view_matrix();
   const float vx = view.value(0, 0) * world.x + view.value(0, 1) * world.y + view.value(0, 2) * world.z +
                    view.value(0, 3);
@@ -311,7 +311,7 @@ auto NetView::project(const st::math::Vec3& world, st::math::Point& out, float& 
   return true;
 }
 
-void NetView::rebuild_screen_cache() const {
+void ZhiwangView::rebuild_screen_cache() const {
   screen_nodes_.clear();
   screen_edges_.clear();
   if (layout_.empty()) {
@@ -387,7 +387,7 @@ void NetView::rebuild_screen_cache() const {
   screen_dirty_ = false;
 }
 
-auto NetView::node_at(st::math::Point point) const -> std::optional<int> {
+auto ZhiwangView::node_at(st::math::Point point) const -> std::optional<int> {
   if (screen_dirty_) rebuild_screen_cache();
   float best_depth = std::numeric_limits<float>::max();
   std::optional<int> result{};
@@ -404,7 +404,7 @@ auto NetView::node_at(st::math::Point point) const -> std::optional<int> {
   return result;
 }
 
-auto NetView::edge_at(st::math::Point point) const -> std::optional<int> {
+auto ZhiwangView::edge_at(st::math::Point point) const -> std::optional<int> {
   if (screen_dirty_) rebuild_screen_cache();
   float best = std::numeric_limits<float>::max();
   std::optional<int> result{};
@@ -423,7 +423,7 @@ auto NetView::edge_at(st::math::Point point) const -> std::optional<int> {
   return result;
 }
 
-auto NetView::cursor_at(st::math::Point point) const noexcept -> st::ui::MouseCursor {
+auto ZhiwangView::cursor_at(st::math::Point point) const noexcept -> st::ui::MouseCursor {
   if (!bounds_.contains(point)) return st::ui::MouseCursor::Arrow;
   if (node_at(point).has_value()) return st::ui::MouseCursor::Hand;
   if (edge_at(point).has_value()) return st::ui::MouseCursor::Crosshair;
@@ -432,7 +432,7 @@ auto NetView::cursor_at(st::math::Point point) const noexcept -> st::ui::MouseCu
 
 // —— 绘制 ——
 
-auto NetView::value_color(float value) const -> st::math::Color {
+auto ZhiwangView::value_color(float value) const -> st::math::Color {
   // 一个标量只有两件事可看：正负与大小。
   // 负 = 冷（蓝紫），正 = 暖（琥珀），接近 0 = 暗。三段的中间过渡比单色阶好读。
   const float magnitude = std::clamp(std::abs(value), 0.0f, 1.0f);
@@ -443,7 +443,7 @@ auto NetView::value_color(float value) const -> st::math::Color {
   return mix(neutral, target, magnitude);
 }
 
-void NetView::draw_background(st::raster::Surface& canvas, const st::ui::RenderContext& context) const {
+void ZhiwangView::draw_background(st::raster::Surface& canvas, const st::ui::RenderContext& context) const {
   (void)context;
   const st::math::Rect area = bounds();
   canvas.fill_rect(area, st::raster::Paint::solid(background_));
@@ -464,7 +464,7 @@ void NetView::draw_background(st::raster::Surface& canvas, const st::ui::RenderC
   canvas.fill_path(frame, st::raster::Paint::solid(border_));
 }
 
-void NetView::draw_edges(st::raster::Surface& canvas, const st::ui::RenderContext& context) const {
+void ZhiwangView::draw_edges(st::raster::Surface& canvas, const st::ui::RenderContext& context) const {
   (void)context;
   for (const ScreenEdge& edge : screen_edges_) {
     if (edge.points.size() < 2) continue;
@@ -511,7 +511,7 @@ void NetView::draw_edges(st::raster::Surface& canvas, const st::ui::RenderContex
   }
 }
 
-void NetView::draw_flow(st::raster::Surface& canvas, const st::ui::RenderContext& context) const {
+void ZhiwangView::draw_flow(st::raster::Surface& canvas, const st::ui::RenderContext& context) const {
   (void)context;
   if (!flowing_ || screen_edges_.empty()) return;
   // 沿边跑的点：表示"信号正在流过这条曲线"。
@@ -528,7 +528,7 @@ void NetView::draw_flow(st::raster::Surface& canvas, const st::ui::RenderContext
   }
 }
 
-void NetView::draw_nodes(st::raster::Surface& canvas, const st::ui::RenderContext& context) const {
+void ZhiwangView::draw_nodes(st::raster::Surface& canvas, const st::ui::RenderContext& context) const {
   (void)context;
   for (const ScreenNode& node : screen_nodes_) {
     const st::math::Color base = value_color(node.value);
@@ -573,7 +573,7 @@ void NetView::draw_nodes(st::raster::Surface& canvas, const st::ui::RenderContex
   }
 }
 
-void NetView::draw_labels(st::raster::Surface& canvas, const st::ui::RenderContext& context) const {
+void ZhiwangView::draw_labels(st::raster::Surface& canvas, const st::ui::RenderContext& context) const {
   const st::ui::TextPort& port = text_port_of(context);
   if (layout_.empty() || network_ == nullptr) return;
   const float size = std::max(style().font_size * 0.76f, 9.5f);
@@ -592,9 +592,14 @@ void NetView::draw_labels(st::raster::Surface& canvas, const st::ui::RenderConte
     const float anchor_x = sum_x / static_cast<float>(layout_.layers[layer].size());
     const bool is_input = layer == 0;
     const bool is_output = layer + 1 == layout_.layers.size();
-    const std::string text = is_input ? "输入"
-                                      : (is_output ? "输出"
-                                                   : std::format("H{}", layer));
+    // 层标签优先用任务给的名字（四层语料任务是 "字/词/短语/句"）：
+    // 那几个字比 `H1` 更能说明“这一层在干什么”。没给才回退到结构名。
+    std::string text;
+    if (layer < layer_titles_.size() && !layer_titles_[layer].empty()) {
+      text = layer_titles_[layer];
+    } else {
+      text = is_input ? "输入" : (is_output ? "输出" : std::format("H{}", layer));
+    }
     const float width = port.measure_width(text, size);
     const st::math::Rect plate{anchor_x - width * 0.5f - 6.0f, lowest + 12.0f, width + 12.0f,
                                size + 8.0f};
@@ -606,7 +611,7 @@ void NetView::draw_labels(st::raster::Surface& canvas, const st::ui::RenderConte
   }
 }
 
-void NetView::draw_pick_readout(st::raster::Surface& canvas,
+void ZhiwangView::draw_pick_readout(st::raster::Surface& canvas,
                                 const st::ui::RenderContext& context) const {
   const st::ui::TextPort& port = text_port_of(context);
   if (!picked_edge_.has_value() && !picked_node_.has_value()) return;
@@ -638,7 +643,7 @@ void NetView::draw_pick_readout(st::raster::Surface& canvas,
             size, st::math::Color{0xFF, 0xD8, 0x8A, 0xFF});
 }
 
-void NetView::draw_curve_panel(st::raster::Surface& canvas,
+void ZhiwangView::draw_curve_panel(st::raster::Surface& canvas,
                                const st::ui::RenderContext& context) const {
   const st::ui::TextPort& port = text_port_of(context);
   if (!picked_edge_.has_value()) return;
@@ -710,7 +715,7 @@ void NetView::draw_curve_panel(st::raster::Surface& canvas,
             size, muted_color_);
 }
 
-void NetView::paint_content(const st::ui::RenderContext& context, st::raster::Surface& canvas) const {
+void ZhiwangView::paint_content(const st::ui::RenderContext& context, st::raster::Surface& canvas) const {
   const st::math::Rect area = bounds();
   if (area.is_empty()) return;
   if (screen_dirty_) rebuild_screen_cache();
@@ -735,7 +740,7 @@ void NetView::paint_content(const st::ui::RenderContext& context, st::raster::Su
 
 // —— 交互 ——
 
-auto NetView::on_event(const st::ui::RenderContext& context, st::ui::Event& event) -> bool {
+auto ZhiwangView::on_event(const st::ui::RenderContext& context, st::ui::Event& event) -> bool {
   (void)context;
   switch (event.kind) {
     case st::ui::EventKind::MouseDown: {
@@ -821,7 +826,7 @@ auto NetView::on_event(const st::ui::RenderContext& context, st::ui::Event& even
 
 // —— 属性面 ——
 
-auto NetView::get_property(std::string_view name) const -> std::optional<std::string> {
+auto ZhiwangView::get_property(std::string_view name) const -> std::optional<std::string> {
   if (name == "nodes") return std::format("{}", network_ != nullptr ? network_->node_count() : 0);
   if (name == "edges") return std::format("{}", network_ != nullptr ? network_->edge_count() : 0);
   if (name == "recurrent") {
@@ -855,7 +860,7 @@ auto NetView::get_property(std::string_view name) const -> std::optional<std::st
   return Element::get_property(name);
 }
 
-auto NetView::set_property(std::string_view name, std::string_view value) -> bool {
+auto ZhiwangView::set_property(std::string_view name, std::string_view value) -> bool {
   const auto parse_float = [](std::string_view text, float& out) {
     try {
       std::size_t used = 0;
@@ -910,15 +915,15 @@ auto NetView::set_property(std::string_view name, std::string_view value) -> boo
   return Element::set_property(name, value);
 }
 
-auto NetView::property_names() const -> std::vector<std::string_view> {
+auto ZhiwangView::property_names() const -> std::vector<std::string_view> {
   return Element::with_universal({"yaw", "pitch", "distance", "flowing", "fit", "reset",
                                   "clear_pick"});
 }
 
-auto NetView::readonly_property_names() const -> std::vector<std::string_view> {
+auto ZhiwangView::readonly_property_names() const -> std::vector<std::string_view> {
   return Element::with_universal_readonly({"nodes", "edges", "recurrent", "layers", "picked_edge",
                                            "picked_node", "painted_nodes", "painted_edges",
                                            "camera_eye", "curve_bend"});
 }
 
-}  // namespace netlab
+}  // namespace zhiwang

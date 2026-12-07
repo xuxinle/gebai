@@ -30,7 +30,7 @@
 #include "st/ui/element.hpp"
 #include "st/ui/theme.hpp"
 
-namespace netlab {
+namespace zhiwang {
 
 /// 相机（球坐标 + 焦距）。
 struct OrbitCamera {
@@ -163,12 +163,12 @@ struct ScreenEdge {
 };
 
 /// 自绘的弯曲标量图视图。
-class NetView final : public st::ui::Element {
+class ZhiwangView final : public st::ui::Element {
  public:
-  NetView();
-  ~NetView() override = default;
+  ZhiwangView();
+  ~ZhiwangView() override = default;
 
-  [[nodiscard]] auto type() const noexcept -> std::string_view override { return "NetView"; }
+  [[nodiscard]] auto type() const noexcept -> std::string_view override { return "ZhiwangView"; }
   [[nodiscard]] auto role() const noexcept -> st::ui::Role override { return st::ui::Role::Panel; }
 
   void apply_theme(const st::ui::Theme& theme) override;
@@ -184,6 +184,14 @@ class NetView final : public st::ui::Element {
 
   // —— 宿主接口 ——
   void bind(const GraphNet* network);
+  /// 各层标签（按层序）。传空则回退到 `输入` / `H<n>` / `输出`。
+  ///
+  /// 为何单独一个接口而不从 `network` 推：层标签是**任务的语义**（四层语料任务的
+  /// "字/词/短语/句"），网络结构本身不知道自己在处理什么。
+  void set_layer_titles(std::vector<std::string> titles) {
+    layer_titles_ = std::move(titles);
+    mark_dirty();
+  }
   /// 拓扑变了之后重算布局（节点数/层数变了才需要）。
   void rebuild_layout();
   /// 把网络当前状态快照进视图并标脏。返回是否发生了变化。
@@ -226,6 +234,8 @@ class NetView final : public st::ui::Element {
   [[nodiscard]] auto value_color(float value) const -> st::math::Color;
 
   const GraphNet* network_{nullptr};
+  /// 各层标签（空 = 回退到 `输入` / `H<n>` / `输出`）。见 `Task::layer_titles`。
+  std::vector<std::string> layer_titles_{};
   OrbitCamera camera_{};
   GraphLayout layout_{};
 
@@ -259,4 +269,4 @@ class NetView final : public st::ui::Element {
   st::math::Color accent_{};
 };
 
-}  // namespace netlab
+}  // namespace zhiwang

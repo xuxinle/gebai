@@ -165,7 +165,7 @@ XIAOBAI = svg("#1475C7", '''    <!-- 坐标按 make_icons.py 的 icon_xiaobai �
     "       = `#1475C7`——标题栏标记与任务栏 PNG 必须**同一记号**，否则用户看到两个东西。\n"
     "       几何逐点按同源换算，不另外手搓形状（手搓那次直接用成了“实心黑火箭”）。")
 
-NETLAB = svg("#0E1A33", '''    <!-- 坐标按 make_icons.py 的 icon_netlab 换算：256 画布 →
+ZHIWANG = svg("#0E1A33", '''    <!-- 坐标按 make_icons.py 的 icon_zhiwang 换算：256 画布 →
          1.5..22.5 家族底（scale = 21/255, offset = 1.5）。两边改一边必改另一边。 -->
     <!-- 连线先画（被节点压住） -->
     <g stroke="#FFFFFF" stroke-width="0.25" opacity="0.28">
@@ -180,7 +180,7 @@ NETLAB = svg("#0E1A33", '''    <!-- 坐标按 make_icons.py 的 icon_netlab 换�
     <circle cx="10.54" cy="10.44" r="1.24"/>
     <circle cx="10.54" cy="13.63" r="1.24"/>
     <circle cx="14.96" cy="12.04" r="1.56"/>''',
-    "netlab —— 织网（可视化神经网络）。三层节点 + 跨层连线，取应用里那张网络图的侧视剪影。\n"
+    "zhiwang —— 织网（可视化神经网络）。三层节点 + 跨层连线，取应用里那张网络图的侧视剪影。\n"
     "       不用“大脑/神经元”造型：它们在 16px 下糊成一团光猪，而节点+连线即使缩到\n"
     "       16px 也还能读出“网络”这个结构。三层宽度不同（2/2/1）是“层”的唯一线索。")
 
@@ -193,7 +193,7 @@ APPS = {
     "xiangqi": ("apps/xiangqi/assets/xiangqi-logo.svg", XIANGQI),
     "jianmu":  ("apps/jianmu/assets/jianmu-logo.svg",   JIANMU),
     "xiaobai": ("apps/xiaobai/assets/xiaobai-logo.svg", XIAOBAI),
-    "netlab":  ("apps/netlab/assets/netlab-logo.svg",   NETLAB),
+    "zhiwang":  ("apps/zhiwang/assets/zhiwang-logo.svg",   ZHIWANG),
 }
 
 

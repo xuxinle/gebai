@@ -27,7 +27,7 @@
 
 #include "curved.hpp"
 
-namespace netlab {
+namespace zhiwang {
 
 /// 可复现的随机源。
 ///
@@ -99,6 +99,12 @@ struct Task {
   int sequence_steps{0};
   int input_count{0};
   int output_count{0};
+  /// 各层在界面上的标签（画在网络图下方，按层序）。
+  ///
+  /// 为什么放在任务上而不是视图上：标签**属于任务的语义**（"字/词/短语/句"是
+  /// 四层语料任务的分级），而视图只负责画。合成任务（时序异或 / 同号异号）
+  /// 留空，视图照旧回退到 `输入` / `H1` / `输出`——老行为一字不变。
+  std::vector<std::string> layer_titles{};
 };
 
 /// 生成任务。`seed` 保证同种子同数据。
@@ -109,6 +115,8 @@ struct Task {
     task.name = "xor";
     task.title = "同号异号";
     task.description = "两个输入，输出 = 两个数是否同号。前馈网即可做（对照组）";
+    // 不装环：实测（gradient 3000 步、shape 2,6,6,1）不装环 loss=0.28129 acc=100%，
+    // 装了环反而 loss=0.72250 acc=0%——环给这条 2 拍序列带来的是干扰而不是记忆。
     task.needs_recurrence = false;
     task.input_count = 2;
     task.output_count = 1;
@@ -339,4 +347,4 @@ class Trainer {
   std::vector<double> loss_history_{};
 };
 
-}  // namespace netlab
+}  // namespace zhiwang

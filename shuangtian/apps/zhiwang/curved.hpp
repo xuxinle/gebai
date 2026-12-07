@@ -54,7 +54,7 @@
 #include <utility>
 #include <vector>
 
-namespace netlab {
+namespace zhiwang {
 
 /// 单变量弯曲函数：`K` 个等距控制点，定义域 `[lo, hi]`，域外夹到端点值。
 ///
@@ -750,4 +750,4 @@ inline auto GraphNet::parameter_count() const -> std::size_t {
   return total;
 }
 
-}  // namespace netlab
+}  // namespace zhiwang

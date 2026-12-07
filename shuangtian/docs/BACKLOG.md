@@ -1144,6 +1144,43 @@ clawd 同类），都是靠“抽帧发现画面空了”才定位。
 
 ## P1
 
+### 织网的梯度/环学不动多序列任务（2026-12-05 实测，量化待办）
+
+**现象**：`zhiwang`（原 `netlab`）的 `temporal-xor`（16 条序列、每条 5 拍）无论怎样训，
+整库指标恒停在 `loss=0.64000`（= 0.8² 即“输出恒为 0”）与 `acc=50%`。**梯度下降**同此：
+`--shape 2,6,6,1 --unroll 8 --steps 3000` 与 `--unroll 5` 均 `loss=0.64000`，
+`lr` 取 0.05 / 0.2 / 0.5 三档一样（`eval_loss` 另口径见下）。
+
+**已排除（不要重试）**：
+
+- 不是语料问题——用**原版 HEAD 代码**（`git show HEAD:shuangtian/apps/netlab/tasks.hpp`）
+  同样停在 0.64；换 `--shape 2,8,8,1`、`--unroll` 5/8/12/16 均不变；
+- 不是模型没表达力——**`xor`（2 拍、不装环）能学到 `loss=0.28129 / acc=100%`**
+  （3000 步，shape 2,6,6,1）；所以前后向与学习器本身是通的；
+- 不是环装错了——`xor` **装上环反而变差**（`loss=0.72250 / acc=0%`）。那条已回退，
+  留作反例：这个模型上的环对短序列是干扰而非记忆。
+
+**已量到的两个缺陷**：
+
+1. **`eval_loss` 是上次 `evaluate` 的缓存值，不是即时结果**（`zhiwang_bridge.cpp` 的
+   `get_property("eval_loss")` 读 `eval_loss_`）。实测同一时刻 `loss=0.64` 而
+   `eval_loss=2.696002`，两个数字都会被误读成“当前多差”。要么每次 `get` 重算，
+   要么改名为 `last_eval_loss`。
+2. **`forward_sequence` 会把最后一序列的终态留在 `nodes_[].value` 上**，而
+   `Trainer::refresh_metrics` 与 `learners::evaluate` 都靠“`forward_sequence` 之后立刻
+   读 `nodes_[out].value`”取值。这两处目前是对的（都是紧跟着读），但任何**在循环外读输出值**
+   的代码（控制面、快照、UI 状态栏）读到的都是“最后一条序列”而不是整库口径。
+   建议给 `GraphTrace` 加一个 `outputs_per_step` 快照，不再依赖 `nodes_[].value` 当通道。
+
+**方向**：先查“多序列同时优化”这条（README 第六节也记为瓶颈：单条 16/16、同时 8/16）。
+可疑点：`Trainer::step_once` 每条序列后**只累加梯度**，每 8 条才 `apply_gradients` 一次，
+而 `accumulate_sequence` 会把该序列的终态留在 `nodes_[].value` 上——
+若某处把“当前节点值”当成跨序列状态，就会把 8 条不同的样本粘成一条。
+另需一件量化工具：**单序列过拟合测试**（只给 2 条序列能否到 100%），它能把“模型弱”
+与“训练口径错”一刀分开。
+
+---
+
 ### 文字混合：小字形的短行路径（已量化，未做，2026-12-03）
 
 **现象**：`gbcode` 打开 2494 行的 `src/ui/element.cpp` 后，`text` 原语占 paint 的

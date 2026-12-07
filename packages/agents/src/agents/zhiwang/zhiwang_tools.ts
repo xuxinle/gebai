@@ -14,9 +14,9 @@
  *
  * 这些不是"操控界面"，是**实验方法论**——它属于织网这个模型，不属于通用霜天代理。
  *
- * ## 关键设计：所有工具都经控制面（`#netlab`），不另开旁路
+ * ## 关键设计：所有工具都经控制面（`#zhiwang`），不另开旁路
  *
- * 训练状态的真值在应用的进程里（`#netlab` 的 hooks 是唯一实现处）。工具只发 `get`/`invoke`，
+ * 训练状态的真值在应用的进程里（`#zhiwang` 的 hooks 是唯一实现处）。工具只发 `get`/`invoke`，
  * 不自己算模型——否则"工具说的"与"屏幕上看到的"会分家，而那正是这类实验工具最贵的失败方式。
  */
 
@@ -33,8 +33,8 @@ import {
   type ControlTarget,
 } from "../shuangtian/shuangtian_client"
 
-/** 织网控制面的元素 id（与应用内 `main.cpp` 的 `set_id("netlab")` 必须一致）。 */
-export const NETLAB_ELEMENT = "netlab"
+/** 织网控制面的元素 id（与应用内 `main.cpp` 的 `set_id("zhiwang")` 必须一致）。 */
+export const ZHIWANG_ELEMENT = "zhiwang"
 
 /** 运行期控制文件目录（与霜天子代理同一约定，源在 `shuangtian_tools.ts`）。 */
 const RUNTIME_DIR = ".shuangtian"
@@ -65,13 +65,13 @@ async function readControlFile(path: string): Promise<ControlInfo | null> {
 }
 
 /**
- * 解析控制目标：显式 `target` > 环境变量 `ZHIW​ANG_TARGET` > 运行期目录里唯一的 netlab 实例。
+ * 解析控制目标：显式 `target` > 环境变量 `ZHIW​ANG_TARGET` > 运行期目录里唯一的 zhiwang 实例。
  *
- * 只认 `netlab-control.json` / `*-control.json` 中 `app === "netlab"` 的那一个：
+ * 只认 `zhiwang-control.json` / `*-control.json` 中 `app === "zhiwang"` 的那一个：
  * 会话里同时开着别的霜天应用（gbcode / gallery）是常态，猜错会连到另一个应用上，
- * 报出来的错误全是"未找到元素 netlab"——比"没找到实例"难查得多。
+ * 报出来的错误全是"未找到元素 zhiwang"——比"没找到实例"难查得多。
  */
-export async function resolveNetlabTarget(
+export async function resolveZhiwangTarget(
   ctx: ToolContext,
   args: Record<string, unknown>,
 ): Promise<ControlTarget> {
@@ -90,7 +90,7 @@ export async function resolveNetlabTarget(
   }
   const alive: Array<{ file: string; info: ControlInfo }> = []
   for (const file of files) {
-    if (control_app_name(file) !== "netlab") continue
+    if (control_app_name(file) !== "zhiwang") continue
     const info = await readControlFile(file)
     if (info) alive.push({ file, info })
   }
@@ -98,7 +98,7 @@ export async function resolveNetlabTarget(
   if (alive.length === 0) {
     throw new ControlError(
       "not_found",
-      "没找到在跑的织网实例：先 shuangtian_run(action=start, target=netlab)，" +
+      "没找到在跑的织网实例：先 shuangtian_run(action=start, target=zhiwang)，" +
         `或用 target 指定控制文件 / "host:port"（运行期目录：${dir}）`,
     )
   }
@@ -123,7 +123,7 @@ async function ctl(
   timeout_ms = 30_000,
 ): Promise<ControlOutcome> {
   try {
-    const target = await resolveNetlabTarget(ctx, args)
+    const target = await resolveZhiwangTarget(ctx, args)
     await call_once(target, "hello", { agent: AGENT_HANDSHAKE }, 8000)
     const result = (await call_once(target, method, params, timeout_ms)) as {
       ok: boolean
@@ -146,7 +146,7 @@ async function readProps(
   ctx: ToolContext,
   args: Record<string, unknown>,
 ): Promise<{ ok: boolean; props: Record<string, string>; text: string }> {
-  const got = await ctl(ctx, args, "get", { id: NETLAB_ELEMENT })
+  const got = await ctl(ctx, args, "get", { id: ZHIWANG_ELEMENT })
   if (!got.ok) return { ok: false, props: {}, text: got.text }
   const props = (got.data as { props?: Record<string, string> } | undefined)?.props ?? {}
   return { ok: true, props, text: got.text }
@@ -166,7 +166,7 @@ async function act(
   action: string,
   argument?: string,
 ): Promise<{ ok: boolean; text: string }> {
-  const params: Record<string, unknown> = { id: NETLAB_ELEMENT, action }
+  const params: Record<string, unknown> = { id: ZHIWANG_ELEMENT, action }
   if (argument !== undefined) params.argument = argument
   const outcome = await ctl(ctx, args, "invoke", params)
   if (!outcome.ok) return { ok: false, text: outcome.text }
@@ -193,7 +193,7 @@ function summaryLine(props: Record<string, string>): string {
 /**
  * 现状快照：一次调用回答"这台网络现在什么样"。
  *
- * 为什么不直接让调用方 `shuangtian_get(id="netlab")`：那个回包有 20+ 个属性、
+ * 为什么不直接让调用方 `shuangtian_get(id="zhiwang")`：那个回包有 20+ 个属性、
  * 其中 `params` 是 380 个浮点的长串（在上下文里纯属噪声）。这里按"第一次读它时
  * 真正要回答的问题"重排：拓扑、训练进度、算法、以及**读数口径**。
  */
@@ -206,7 +206,7 @@ export const observeTool: Tool = {
     + "不含参数向量（那有 380 个数，读 `params` 请用 load_params）。",
   parameters: schema(
     {
-      target: { type: "string", description: '控制文件路径或 "host:port"（缺省自动发现唯一的 netlab 实例）' },
+      target: { type: "string", description: '控制文件路径或 "host:port"（缺省自动发现唯一的 zhiwang 实例）' },
     },
     [],
   ),
@@ -513,7 +513,7 @@ export const edgesTool: Tool = {
       }
       // 先让控制面选中它：这样取回的曲线与界面上高亮的那条**同源**，
       // 而不是工具自己从全量里挑出来（挑错了没人发现）。
-      const selected = await ctl(ctx, args, "set", { id: NETLAB_ELEMENT, props: { inspect_edge: String(index) } })
+      const selected = await ctl(ctx, args, "set", { id: ZHIWANG_ELEMENT, props: { inspect_edge: String(index) } })
       const rejected = (selected.data as { rejected?: unknown } | undefined)?.rejected
       const viaCurve = rejected ? null : await readProps(ctx, args)
       const curveText = viaCurve?.ok ? viaCurve.props.curve : undefined
@@ -629,7 +629,7 @@ export const paramsTool: Tool = {
 
     if (mode === "set") {
       const written = await ctl(ctx, args, "set", {
-        id: NETLAB_ELEMENT,
+        id: ZHIWANG_ELEMENT,
         props: { params: JSON.stringify(values) },
       })
       if (!written.ok) return { output: written.text }
@@ -875,7 +875,7 @@ export const perturbTool: Tool = {
     let kept = false
     if (args.keep_best === true && best.loss < baseLoss - 1e-6) {
       const written = await ctl(ctx, args, "set", {
-        id: NETLAB_ELEMENT,
+        id: ZHIWANG_ELEMENT,
         props: { params: JSON.stringify(best.candidate) },
       })
       const rejected = (written.data as { rejected?: unknown } | undefined)?.rejected
@@ -921,7 +921,7 @@ export const perturbTool: Tool = {
   },
 }
 
-export const netlabTools = {
+export const zhiwangTools = {
   observe: observeTool,
   train: trainTool,
   compare: compareTool,
@@ -932,7 +932,7 @@ export const netlabTools = {
 }
 
 /** 写类/计算类工具需审批；读类免审（与霜天同一姿态）。 */
-export const netlabApprovals: Record<string, boolean> = {
+export const zhiwangApprovals: Record<string, boolean> = {
   observe: false,
   layout: false,
   edges: false,

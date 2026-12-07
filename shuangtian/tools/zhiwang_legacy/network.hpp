@@ -16,7 +16,7 @@
 ///
 /// - `tensor.hpp`：纯数学（算子与导数），可独立单测。
 /// - 本文件：把算子串成网络、累计梯度、更新参数、跑训练步。
-/// - `net_view.*`：只读这里的事实画图，**不做任何前后向计算**。
+/// - `zhiwang_view.*`：只读这里的事实画图，**不做任何前后向计算**。
 ///
 /// ## 反向的组装方式
 ///
@@ -38,7 +38,7 @@
 
 #include "tensor.hpp"
 
-namespace netlab {
+namespace zhiwang {
 
 /// 一层全连接：`output = activation(input × W + b)`。
 class Layer {
@@ -618,4 +618,4 @@ class Trainer {
   std::vector<double> loss_history_{};
 };
 
-}  // namespace netlab
+}  // namespace zhiwang

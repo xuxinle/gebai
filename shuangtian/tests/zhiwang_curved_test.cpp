@@ -1,4 +1,4 @@
-/// 织网（netlab）的**弯曲标量图**测试。
+/// 织网（zhiwang）的**弯曲标量图**测试。
 ///
 /// ## 这份测试要钉住的三件事
 ///
@@ -24,12 +24,12 @@
 
 #include "st/test/test.hpp"
 
-#include "apps/netlab/curved.hpp"
+#include "apps/zhiwang/curved.hpp"
 
 namespace {
 
-using netlab::Curve;
-using netlab::GraphNet;
+using zhiwang::Curve;
+using zhiwang::GraphNet;
 
 /// 相对误差（分母取两者较大者与 1 的较大值，避免全零附近爆炸）。
 [[nodiscard]] auto relative_error(float computed, float numeric) -> float {
@@ -52,7 +52,7 @@ using netlab::GraphNet;
 
 // ── 曲线本体 ──
 
-ST_TEST(netlab_curve_interpolates_knots) {
+ST_TEST(zhiwang_curve_interpolates_knots) {
   Curve curve{-1.0f, 1.0f, 5};
   for (int knot = 0; knot < 5; ++knot) curve.set_knot(knot, static_cast<float>(knot));
   // 控制点上必须精确命中
@@ -74,7 +74,7 @@ ST_TEST(netlab_curve_interpolates_knots) {
   ST_CHECK(curve.slope(-99.0f) == 0.0f);
 }
 
-ST_TEST(netlab_curve_slope_matches_numeric) {
+ST_TEST(zhiwang_curve_slope_matches_numeric) {
   const Curve curve = make_shaped_curve();
   constexpr float kEpsilon = 1e-3f;
   // 探针避开控制点（那里不可导）：取段中点
@@ -86,7 +86,7 @@ ST_TEST(netlab_curve_slope_matches_numeric) {
   }
 }
 
-ST_TEST(netlab_curve_scatter_grad_matches_numeric) {
+ST_TEST(zhiwang_curve_scatter_grad_matches_numeric) {
   // 控制点的解析梯度必须与"扰动该控制点"的数值梯度一致
   Curve curve = make_shaped_curve();
   constexpr float kEpsilon = 5e-3f;
@@ -113,7 +113,7 @@ ST_TEST(netlab_curve_scatter_grad_matches_numeric) {
 
 // ── 图前向 ──
 
-ST_TEST(netlab_graph_forward_is_deterministic) {
+ST_TEST(zhiwang_graph_forward_is_deterministic) {
   GraphNet net{};
   net.build_feedforward({2, 3, 1}, 7);
   const auto first = net.forward({0.4f, -0.7f});
@@ -126,7 +126,7 @@ ST_TEST(netlab_graph_forward_is_deterministic) {
 
 // ── 环：展开步数必须真的有影响 ──
 
-ST_TEST(netlab_recurrent_edge_makes_state_matter) {
+ST_TEST(zhiwang_recurrent_edge_makes_state_matter) {
   GraphNet net{};
   net.build_feedforward({1, 2, 1}, 7);
   // 在隐藏层里加一条**回边**：把 1 号隐藏节点指回 0 号隐藏节点。
@@ -159,7 +159,7 @@ ST_TEST(netlab_recurrent_edge_makes_state_matter) {
 
 // ── 加边/加节点严格不改变函数（结构会变的前提） ──
 
-ST_TEST(netlab_adding_zero_edge_preserves_function) {
+ST_TEST(zhiwang_adding_zero_edge_preserves_function) {
   GraphNet net{};
   net.build_feedforward({2, 3, 2}, 7);
   // 先训一点，让网络有非平凡的函数（未训练时输出接近常数，加了边也看不出差别）
@@ -191,7 +191,7 @@ ST_TEST(netlab_adding_zero_edge_preserves_function) {
   }
 }
 
-ST_TEST(netlab_removing_nonzero_edge_changes_function) {
+ST_TEST(zhiwang_removing_nonzero_edge_changes_function) {
   // 反过来钉住"不能剪非零边"这条约束：如果实现允许，它就是在偷偷改函数
   GraphNet net{};
   net.build_feedforward({2, 2, 1}, 7);
@@ -214,7 +214,7 @@ ST_TEST(netlab_removing_nonzero_edge_changes_function) {
 
 // ── 梯度：整图 vs 数值 ──
 
-ST_TEST(netlab_graph_gradients_match_numeric) {
+ST_TEST(zhiwang_graph_gradients_match_numeric) {
   GraphNet net{};
   net.build_feedforward({2, 3, 1}, 7);
   net.set_unroll_steps(3);
@@ -233,7 +233,7 @@ ST_TEST(netlab_graph_gradients_match_numeric) {
   int mismatches = 0;
   // 抽检一部分控制点（全量会跑几百次前向，用例会变慢；抽样要覆盖各层）
   for (int edge_index = 0; edge_index < net.edge_count(); edge_index += 3) {
-    netlab::Curve& curve = net.edges()[static_cast<std::size_t>(edge_index)].curve;
+    zhiwang::Curve& curve = net.edges()[static_cast<std::size_t>(edge_index)].curve;
     const float analytic = curve.grads()[2];   // 中间那个控制点
     const float original = curve.knots()[2];
     curve.set_knot(2, original + kEpsilon);
@@ -262,7 +262,7 @@ ST_TEST(netlab_graph_gradients_match_numeric) {
 
 // ── 学习能力：能学会一个非线性可分问题 ──
 
-ST_TEST(netlab_graph_learns_xor_like_problem) {
+ST_TEST(zhiwang_graph_learns_xor_like_problem) {
   // 两个输入、一个输出：目标 = "两个输入同号"（类 XOR，线性不可分）。
   // 弯曲曲线必须真的能弯，才能分开它——这是"逐边弯曲"有表达力的直接证据。
   GraphNet net{};

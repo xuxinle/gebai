@@ -1,10 +1,10 @@
 #pragma once
 
-/// 织网（netlab）· **AI 控制面**（`#netlab` 元素）。
+/// 织网（zhiwang）· **AI 控制面**（`#zhiwang` 元素）。
 ///
 /// ## 为什么需要它
 ///
-/// 织网原本只有**画布级**控制面（`#netlab-view` 的相机与选中）——AI 能转视角、能截图，
+/// 织网原本只有**画布级**控制面（`#zhiwang-view` 的相机与选中）——AI 能转视角、能截图，
 /// 却动不了它真正的主角：**训练本身**。而"动态神经模型"的价值全在训练过程里
 /// （换算法、步步看损失、改结构、看某条边学成了什么形状），只靠相机等于让人
 /// 站在实验室门外。
@@ -13,12 +13,12 @@
 /// 算法切换 / 步幅 / 展开 / 加节点 / 剪零边 / 重启搜索）变成可被脚本寻址的属性与动作，
 /// 并把模型内部状态（拓扑、每条边的曲线、参数向量、损失）变成可读的 JSON。
 ///
-/// ## 与 `#netlab-view` 的分工
+/// ## 与 `#zhiwang-view` 的分工
 ///
 /// | 元素 | 面 |
 /// |---|---|
-/// | `#netlab-view` | **看**：相机（yaw/pitch/distance）、命中（picked_edge/picked_node）、数据流相位 |
-/// | `#netlab`（本元素） | **算**：训练步进、算法、超参、结构生长、参数读写、指标 |
+/// | `#zhiwang-view` | **看**：相机（yaw/pitch/distance）、命中（picked_edge/picked_node）、数据流相位 |
+/// | `#zhiwang`（本元素） | **算**：训练步进、算法、超参、结构生长、参数读写、指标 |
 ///
 /// 两者共享同一个 `GraphNet`（视图只是它的投影），不存在"模型一套、画面一套"。
 ///
@@ -36,11 +36,12 @@
 
 #include "st/ui/element.hpp"
 
-namespace netlab {
+namespace zhiwang {
 
 class GraphNet;
 class Learner;
 class Trainer;
+class DiscreteGraph;
 struct Task;
 
 /// 只读状态的来源（非拥有指针；生命周期由宿主 `main` 保证）。
@@ -48,11 +49,14 @@ struct Task;
 /// 写成"宿主每帧/每次刷新时填一遍"而不是让桥自己持有：训练状态的真值在 `main` 的
 /// 局部变量里（`paused` 是纯局部量、`learner` 是可随时换掉的智能指针），
 /// 桥若缓存副本就会立刻开始说谎。
-struct NetStateSource {
+struct ZhiwangStateSource {
   const GraphNet* network{nullptr};
   const Trainer* trainer{nullptr};
   const Task* task{nullptr};
   const Learner* learner{nullptr};   ///< `nullptr` = 梯度下降模式
+  /// 离散图（`discrete.hpp`）。与 `network` 并存：一个是「全局参数向量」那条路，
+  /// 一个是「离散实体 + 局部关联」那条路。
+  const DiscreteGraph* discrete{nullptr};
   std::string learner_key{"gradient"};
   std::vector<int> shape{};
   int knots{9};
@@ -62,11 +66,11 @@ struct NetStateSource {
 };
 
 /// 织网的控制面元素（0×0，只做协议面，不占布局）。
-class NetBridge final : public st::ui::Element {
+class ZhiwangBridge final : public st::ui::Element {
  public:
-  NetBridge() = default;
+  ZhiwangBridge() = default;
 
-  [[nodiscard]] auto type() const noexcept -> std::string_view override { return "NetlabBridge"; }
+  [[nodiscard]] auto type() const noexcept -> std::string_view override { return "ZhiwangBridge"; }
   [[nodiscard]] auto role() const noexcept -> st::ui::Role override { return st::ui::Role::None; }
 
   /// 宿主注入的能力（桥内不做业务判断；每个钩子返回**失败原因**，空串 = 成功）。
@@ -100,11 +104,23 @@ class NetBridge final : public st::ui::Element {
     std::function<std::string(const std::vector<float>&, float&)> evaluate{};
     /// 把当前模型落盘成 JSON（拓扑 + 曲线 + 指标 + 参数）。
     std::function<std::string(const std::string&)> snapshot{};
+
+    // ── 离散图（`discrete.hpp`）：节点是实体、关联长在节点上 ──
+    //
+    // 为何与上面那套并存而不是替换：`GraphNet` 是「全局参数向量 + 曲线」那条路的对照，
+    // 这一套是「离散实体 + 局部关联」那条路。哪条能生长要用同一批实验去比，
+    // 而界面上能同时看到两者是**比的前提**。
+    /// 加一个概念（`名字` 或 `名字:计算子`）。空参 = 自动命名。
+    std::function<std::string(const std::string&)> add_concept{};
+    /// 挂一条关联（`源 → 目标`，缺强度 1.0）。这就是「一次观测」。
+    std::function<std::string(const std::string&)> relate{};
+    /// 从某概念激活一次，返回被点亮的概念清单。空参 = 从全部输入概念出发。
+    std::function<std::string(const std::string&)> recall{};
   };
 
   void set_hooks(Hooks hooks) { hooks_ = std::move(hooks); }
-  /// 每次调协议面之前宿主刷新一次（见 `NetStateSource` 的说明）。
-  void set_source(NetStateSource source) { source_ = std::move(source); }
+  /// 每次调协议面之前宿主刷新一次（见 `ZhiwangStateSource` 的说明）。
+  void set_source(ZhiwangStateSource source) { source_ = std::move(source); }
 
   void measure(const st::ui::RenderContext& context, const st::ui::Constraints& constraints) override;
   void paint_content(const st::ui::RenderContext& context, st::raster::Surface& canvas) const override;
@@ -127,7 +143,7 @@ class NetBridge final : public st::ui::Element {
       -> std::string;
 
   Hooks hooks_{};
-  NetStateSource source_{};
+  ZhiwangStateSource source_{};
   /// `inspect_edge` 的选中项（**桥自己的**，与视图的鼠标选中相互独立）。
   ///
   /// 为什么不复用视图的 `picked_edge`：视图选中是"鼠标点到的"，会被下一次点击
@@ -141,4 +157,4 @@ class NetBridge final : public st::ui::Element {
   std::optional<float> eval_loss_{};
 };
 
-}  // namespace netlab
+}  // namespace zhiwang

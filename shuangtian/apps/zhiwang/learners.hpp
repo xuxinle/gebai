@@ -37,10 +37,10 @@
 #include <string>
 #include <vector>
 
-#include "apps/netlab/curved.hpp"
-#include "apps/netlab/tasks.hpp"
+#include "apps/zhiwang/curved.hpp"
+#include "apps/zhiwang/tasks.hpp"
 
-namespace netlab {
+namespace zhiwang {
 
 /// 参数向量的结构指纹：结构一变，之前搜到的解就作废。
 struct TopologySignature {
@@ -480,4 +480,4 @@ class RandomSearchLearner final : public Learner {
   return std::make_unique<EvolutionLearner>();
 }
 
-}  // namespace netlab
+}  // namespace zhiwang

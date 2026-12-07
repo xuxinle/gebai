@@ -7,7 +7,7 @@
 /// 本应用的全部价值在**过程可见**：每个节点的激活值、每条边的权重与梯度都要能取出来
 /// 上色、并随训练逐帧变色。推理库面向「输入→输出」，这些中间量要么取不到，要么取到的
 /// 是一份与可视化无关的快照。而这里的规模只有几百个参数，`float` 手算既够快（每帧
-/// 几百次乘加）又能逐项断言——反向正确性由 `tests/netlab_tensor_test.cpp` 的
+/// 几百次乘加）又能逐项断言——反向正确性由 `tests/zhiwang_tensor_test.cpp` 的
 /// **数值梯度检查**钉住（解析梯度 vs 中心差分）。
 ///
 /// ## 约定
@@ -34,7 +34,7 @@
 #include <utility>
 #include <vector>
 
-namespace netlab {
+namespace zhiwang {
 
 /// 行主序二维矩阵（形状 `[rows, cols]`，向量用 `[1,n]` / `[n,1]`）。
 struct Matrix {
@@ -410,4 +410,4 @@ class Rng {
   return result;
 }
 
-}  // namespace netlab
+}  // namespace zhiwang

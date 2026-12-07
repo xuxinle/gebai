@@ -1,6 +1,6 @@
-/// 织网控制面的实现（见 `net_bridge.hpp`）。
+/// 织网控制面的实现（见 `zhiwang_bridge.hpp`）。
 
-#include "net_bridge.hpp"
+#include "zhiwang_bridge.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -10,12 +10,13 @@
 #include <string>
 
 #include "curved.hpp"
+#include "discrete.hpp"
 #include "learners.hpp"
 #include "st/core/json.hpp"
 #include "st/math/geometry.hpp"
 #include "tasks.hpp"
 
-namespace netlab {
+namespace zhiwang {
 namespace {
 
 using st::Json;
@@ -95,7 +96,7 @@ constexpr int kCurveSamples = 17;
 
 }  // namespace
 
-void NetBridge::measure(const st::ui::RenderContext& context,
+void ZhiwangBridge::measure(const st::ui::RenderContext& context,
                         const st::ui::Constraints& constraints) {
   (void)context;
   (void)constraints;
@@ -103,19 +104,19 @@ void NetBridge::measure(const st::ui::RenderContext& context,
   measured_ = st::math::Size{0.0f, 0.0f};
 }
 
-void NetBridge::paint_content(const st::ui::RenderContext& context,
+void ZhiwangBridge::paint_content(const st::ui::RenderContext& context,
                               st::raster::Surface& canvas) const {
   (void)context;
   (void)canvas;
 }
 
-auto NetBridge::finish(std::string error) -> bool {
+auto ZhiwangBridge::finish(std::string error) -> bool {
   last_error_ = std::move(error);
   mark_dirty();
   return last_error_.empty();
 }
 
-auto NetBridge::parse_params(std::string_view text, std::vector<float>& out) const -> std::string {
+auto ZhiwangBridge::parse_params(std::string_view text, std::vector<float>& out) const -> std::string {
   if (source_.network == nullptr) return "网络未就绪";
   const std::string_view body = trim(text);
   if (body.empty()) return "参数为空";
@@ -162,7 +163,7 @@ auto NetBridge::parse_params(std::string_view text, std::vector<float>& out) con
   return {};
 }
 
-auto NetBridge::get_property(std::string_view name) const -> std::optional<std::string> {
+auto ZhiwangBridge::get_property(std::string_view name) const -> std::optional<std::string> {
   const GraphNet* network = source_.network;
   const Trainer* trainer = source_.trainer;
   const Task* task = source_.task;
@@ -195,6 +196,38 @@ auto NetBridge::get_property(std::string_view name) const -> std::optional<std::
     return text;
   }
   if (name == "task") return task != nullptr ? task->name : std::string{"none"};
+
+  // ── 离散图（「离散点 + 计算子」那条路）──
+  //
+  // 为何把两者分开报：`nodes`/`edges` 是旧结构的（全局参数向量），
+  // `concepts`/`links` 是离散图的。数字放在一起会让人误以为是一个模型。
+  if (const DiscreteGraph* discrete = source_.discrete; discrete != nullptr) {
+    if (name == "concepts") return std::format("{}", discrete->count());
+    if (name == "concept_names") {
+      std::string text{};
+      for (const Concept& c : discrete->concepts()) {
+        if (!text.empty()) text += " | ";
+        text += std::format("{}[{}]", c.name, operator_name(c.op));
+      }
+      return text;
+    }
+    if (name == "link_count") {
+      int total = 0;
+      for (const Concept& c : discrete->concepts()) total += static_cast<int>(c.links.size());
+      return std::format("{}", total);
+    }
+    if (name == "lit") {
+      // 当前被点亮（值超过阈）的概念——「这个系统此刻想到了什么」的直接答案。
+      std::string text{};
+      for (const Concept& c : discrete->concepts()) {
+        if (std::abs(c.value) <= 0.01f) continue;
+        if (!text.empty()) text += " | ";
+        text += std::format("{}={:.2f}", c.name, static_cast<double>(c.value));
+      }
+      return text.empty() ? std::string{"（无）"} : text;
+    }
+  }
+
   if (name == "task_title") return task != nullptr ? task->title : std::string{"none"};
   if (name == "paused") return source_.paused ? "true" : "false";
   if (name == "learner") return source_.learner_key;
@@ -317,7 +350,7 @@ auto NetBridge::get_property(std::string_view name) const -> std::optional<std::
   return std::nullopt;
 }
 
-auto NetBridge::set_property(std::string_view name, std::string_view value) -> bool {
+auto ZhiwangBridge::set_property(std::string_view name, std::string_view value) -> bool {
   if (name == "paused") {
     if (!hooks_.set_paused) return finish("未接线");
     return finish(hooks_.set_paused(truthy(value)));
@@ -378,19 +411,21 @@ auto NetBridge::set_property(std::string_view name, std::string_view value) -> b
   return false;
 }
 
-auto NetBridge::property_names() const -> std::vector<std::string_view> {
+auto ZhiwangBridge::property_names() const -> std::vector<std::string_view> {
   return Element::with_universal({"paused", "step", "learning_rate", "sigma", "unroll", "params",
                                   "inspect_edge", "task", "learner"});
 }
 
-auto NetBridge::readonly_property_names() const -> std::vector<std::string_view> {
+auto ZhiwangBridge::readonly_property_names() const -> std::vector<std::string_view> {
   return Element::with_universal_readonly(
       {"nodes", "edges", "recurrent", "layers", "knots", "shape", "params_count", "task_title",
        "learner_label", "step", "loss", "accuracy", "converged", "final_delta", "topology",
-       "curves", "snapshot", "curve", "eval_loss", "last_action", "last_error"});
+       "curves", "snapshot", "curve", "eval_loss", "last_action", "last_error",
+       // 离散图（「离散点 + 计算子」）：与上面那套是**两个模型**，属性名刻意不重。
+       "concepts", "concept_names", "link_count", "lit"});
 }
 
-auto NetBridge::invoke_action(std::string_view action, std::string_view argument) -> bool {
+auto ZhiwangBridge::invoke_action(std::string_view action, std::string_view argument) -> bool {
   last_action_ = std::string(action);
   const std::string_view arg = trim(argument);
 
@@ -457,6 +492,18 @@ auto NetBridge::invoke_action(std::string_view action, std::string_view argument
     if (!hooks_.set_params) return finish("未接线");
     return finish(hooks_.set_params(values));
   }
+  if (action == "add_concept") {
+    if (!hooks_.add_concept) return finish("未接线");
+    return finish(hooks_.add_concept(std::string{arg}));
+  }
+  if (action == "relate") {
+    if (!hooks_.relate) return finish("未接线");
+    return finish(hooks_.relate(std::string{arg}));
+  }
+  if (action == "recall") {
+    if (!hooks_.recall) return finish("未接线");
+    return finish(hooks_.recall(std::string{arg}));
+  }
   if (action == "evaluate") {
     // 不给参数 = 评估当前模型（**不动网络**，纯前向）。
     std::vector<float> values{};
@@ -487,4 +534,4 @@ auto NetBridge::invoke_action(std::string_view action, std::string_view argument
   return finish(std::format("未知动作：{}", action));
 }
 
-}  // namespace netlab
+}  // namespace zhiwang

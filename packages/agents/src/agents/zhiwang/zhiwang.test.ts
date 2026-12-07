@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import * as zhiwang from "./zhiwang"
-import { netlabApprovals, netlabTools } from "./zhiwang_tools"
+import { zhiwangApprovals, zhiwangTools } from "./zhiwang_tools"
 
 /**
  * 织网子代理的结构约定。
@@ -32,9 +32,9 @@ describe("zhiwang", () => {
     expect(prompt).toContain("0.64")
     expect(prompt).toContain("逐位不变")
     expect(prompt).toMatch(/按段|变异必须按段/)
-    // 界面元素分工必须写清：AI 面是 #netlab，看的那半是 #net-view
-    expect(prompt).toContain("#netlab")
-    expect(prompt).toContain("#net-view")
+    // 界面元素分工必须写清：AI 面是 #zhiwang，看的那半是 #zhiwang-view
+    expect(prompt).toContain("#zhiwang")
+    expect(prompt).toContain("#zhiwang-view")
     // invoke 的权威答复是 handled（不是 ok）——这条最容易误判
     expect(prompt).toContain("handled")
     // 截图取的是最后一帧，暂停态下不会为你强制重绘（实测踩过半小时）
@@ -64,21 +64,21 @@ describe("zhiwang", () => {
   test("审批姿态：读类免审、写/算类需审", () => {
     // 与霜天同一姿态（get/tree 免审、set/invoke 需审）。搞反的后果不是安全问题而是
     // 交互卡死：一个实验里会读几十次，每次都弹审批就没人用得了。
-    expect(netlabApprovals.observe).toBe(false)
-    expect(netlabApprovals.layout).toBe(false)
-    expect(netlabApprovals.edges).toBe(false)
-    expect(netlabApprovals.train).toBe(true)
-    expect(netlabApprovals.compare).toBe(true)
-    expect(netlabApprovals.params).toBe(true)
-    expect(netlabApprovals.perturb).toBe(true)
+    expect(zhiwangApprovals.observe).toBe(false)
+    expect(zhiwangApprovals.layout).toBe(false)
+    expect(zhiwangApprovals.edges).toBe(false)
+    expect(zhiwangApprovals.train).toBe(true)
+    expect(zhiwangApprovals.compare).toBe(true)
+    expect(zhiwangApprovals.params).toBe(true)
+    expect(zhiwangApprovals.perturb).toBe(true)
     // 每个工具都得有审批声明（漏了就会按"未声明"落到默认，行为不可预期）
-    for (const name of Object.keys(netlabTools)) {
-      expect(typeof netlabApprovals[name]).toBe("boolean")
+    for (const name of Object.keys(zhiwangTools)) {
+      expect(typeof zhiwangApprovals[name]).toBe("boolean")
     }
   })
 
   test("工具都声明了参数 schema 与描述", () => {
-    for (const [name, tool] of Object.entries(netlabTools)) {
+    for (const [name, tool] of Object.entries(zhiwangTools)) {
       expect(tool.name).toBe(name)
       expect(tool.description.length).toBeGreaterThan(30)
       expect(tool.parameters.type).toBe("object")

@@ -1,10 +1,10 @@
 import type { SubAgentDef, Tool } from "@gebai/sdk"
 // 系统提示词独立 md 维护（目录形式约定：`{dir}/{dir}.md`，见 AGENTS.md「如何新增子 Agent」）。
 import systemPromptBase from "./zhiwang.md" with { type: "text" }
-import { netlabApprovals, netlabTools } from "./zhiwang_tools"
+import { zhiwangApprovals, zhiwangTools } from "./zhiwang_tools"
 
 /**
- * 织网（Zhiwang）：驱动霜天的动态神经模型实验室 `netlab` 做实验。
+ * 织网（Zhiwang）：驱动霜天的动态神经模型实验室 `zhiwang` 做实验。
  *
  * ## 为什么单独一个子代理（而不是让 shuangtian 顺便干）
  *
@@ -24,13 +24,13 @@ import { netlabApprovals, netlabTools } from "./zhiwang_tools"
  * - **实验动作**在自有工具里（`observe`/`train`/`compare`/`edges`/`params`/`layout`/`perturb`）；
  * - **看与操控**仍走霜天全套（`shuangtian_*`，依赖连带装载）。
  *
- * 自有工具全部经控制面 `#netlab` 发 `get`/`invoke`，**不自己算模型**：
+ * 自有工具全部经控制面 `#zhiwang` 发 `get`/`invoke`，**不自己算模型**：
  * 训练状态的真值在应用进程里，另算一份必然与屏幕分家。
  */
 export const name = "zhiwang"
 
 export const description =
-  "织网（Zhiwang）：驱动霜天的**动态神经模型实验室** `netlab` 做实验——" +
+  "织网（Zhiwang）：驱动霜天的**动态神经模型实验室** `zhiwang` 做实验——" +
   "这是一个不用张量的网络（节点=标量、边=一维弯曲函数、允许有环、学习走无梯度搜索）。" +
   "能训一段看结果、同起点对比四种算法、按弯曲度找边并画出它的 f(x)、读写参数向量、" +
   "做有结构的扰动实验、改拓扑（加节点/剪零边/展开步数/换任务），并截图核验网络图。" +
@@ -44,7 +44,7 @@ export const description =
 // 多出几百个 `\r`（日志看不见但进了模型上下文），且与 md 源码不再逐字一致。
 export const systemPrompt = systemPromptBase.replace(/\r\n/g, "\n")
 
-export const tools: Record<string, Tool> = { ...netlabTools }
+export const tools: Record<string, Tool> = { ...zhiwangTools }
 export const preload = false
 
 // 依赖只有 `shuangtian`（构建/启动/截图/相机）；自有工具名不带 `shuangtian_` 前缀，
@@ -54,7 +54,7 @@ export const def: SubAgentDef = {
   description,
   systemPrompt,
   tools,
-  requiresApproval: netlabApprovals,
+  requiresApproval: zhiwangApprovals,
   preload,
   dependencies: ["shuangtian"],
 }
@@ -63,6 +63,6 @@ export const envVars = [
   {
     name: "ZHIWANG_TARGET",
     description:
-      '默认控制目标：`host:port`、纯端口或控制文件路径。缺省自动发现会话目录 .shuangtian/ 下唯一存活的 netlab 实例。',
+      '默认控制目标：`host:port`、纯端口或控制文件路径。缺省自动发现会话目录 .shuangtian/ 下唯一存活的 zhiwang 实例。',
   },
 ]

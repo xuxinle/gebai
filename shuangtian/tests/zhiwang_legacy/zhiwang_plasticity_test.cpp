@@ -1,4 +1,4 @@
-/// 织网（netlab）的**结构可塑性**测试。
+/// 织网（zhiwang）的**结构可塑性**测试。
 ///
 /// ## 这份测试要钉住的一件事
 ///
@@ -28,22 +28,22 @@
 
 #include "st/test/test.hpp"
 
-#include "tools/netlab_legacy/network.hpp"
-#include "tools/netlab_legacy/plasticity.hpp"
-#include "tools/netlab_legacy/tensor.hpp"
+#include "tools/zhiwang_legacy/network.hpp"
+#include "tools/zhiwang_legacy/plasticity.hpp"
+#include "tools/zhiwang_legacy/tensor.hpp"
 
 namespace {
 
-using netlab::Activation;
-using netlab::Dataset;
-using netlab::Layer;
-using netlab::Network;
-using netlab::Plasticity;
-using netlab::Rng;
+using zhiwang::Activation;
+using zhiwang::Dataset;
+using zhiwang::Layer;
+using zhiwang::Network;
+using zhiwang::Plasticity;
+using zhiwang::Rng;
 
 /// 固定的探针输入：覆盖正负、大小不同，避免"恰好只在 0 上相等"。
-[[nodiscard]] auto probe_inputs() -> netlab::Matrix {
-  netlab::Matrix probes{6, 2, 0.0f};
+[[nodiscard]] auto probe_inputs() -> zhiwang::Matrix {
+  zhiwang::Matrix probes{6, 2, 0.0f};
   const float values[6][2] = {{0.9f, -0.4f}, {-0.7f, 0.3f},   {0.1f, 0.8f},
                               {-0.2f, -0.9f}, {0.55f, 0.55f}, {-1.0f, 0.0f}};
   for (int row = 0; row < 6; ++row) {
@@ -63,8 +63,8 @@ struct Trained {
     network.configure({2, hidden, 4, 3},
                       {Activation::Relu, Activation::Tanh, Activation::Softmax}, rng);
     dataset.classes = 3;
-    dataset = netlab::make_spiral_dataset(rng, 8, 3);
-    netlab::Trainer trainer{};
+    dataset = zhiwang::make_spiral_dataset(rng, 8, 3);
+    zhiwang::Trainer trainer{};
     trainer.attach(dataset);
     trainer.set_learning_rate(0.1f);
     trainer.set_batch_size(12);
@@ -77,13 +77,13 @@ struct Trained {
   /// `pre_activations.back()`（激活前的 logits）：网络对外的函数就是概率。
   /// 拿 logits 当输出会让“函数不变”的判据跑在另一条链路上——实测踩过：
   /// 加宽后概率不变、logits 变了，而测试拿 logits 在比。
-  [[nodiscard]] auto outputs() -> netlab::Matrix {
+  [[nodiscard]] auto outputs() -> zhiwang::Matrix {
     return network.probe(probe_inputs()).activations.back();
   }
 };
 
 /// 两个矩阵逐元素相对误差的最大值（空矩阵返回 1，表示"不可比"）。
-[[nodiscard]] auto max_relative_error(const netlab::Matrix& left, const netlab::Matrix& right)
+[[nodiscard]] auto max_relative_error(const zhiwang::Matrix& left, const zhiwang::Matrix& right)
     -> float {
   if (left.rows != right.rows || left.cols != right.cols || left.empty()) return 1.0f;
   float worst = 0.0f;
@@ -96,7 +96,7 @@ struct Trained {
 }
 
 /// 「函数不变」的统一判据。
-void expect_same_function(const netlab::Matrix& before, const netlab::Matrix& after) {
+void expect_same_function(const zhiwang::Matrix& before, const zhiwang::Matrix& after) {
   ST_REQUIRE(before.rows == after.rows);
   ST_REQUIRE(before.cols == after.cols);
   // 1e-6 是 float 的极限量级：这一档还相等，说明数学上是恒等的
@@ -108,9 +108,9 @@ void expect_same_function(const netlab::Matrix& before, const netlab::Matrix& af
 
 // ── 三项结构操作的函数保持 ──
 
-ST_TEST(netlab_legacy_grow_node_preserves_function) {
+ST_TEST(zhiwang_legacy_grow_node_preserves_function) {
   Trained fixture{5};
-  const netlab::Matrix before = fixture.outputs();
+  const zhiwang::Matrix before = fixture.outputs();
 
   Plasticity plasticity{};
   plasticity.attach(&fixture.network, &fixture.dataset);
@@ -123,9 +123,9 @@ ST_TEST(netlab_legacy_grow_node_preserves_function) {
   expect_same_function(before, fixture.outputs());
 }
 
-ST_TEST(netlab_legacy_duplicate_node_preserves_function) {
+ST_TEST(zhiwang_legacy_duplicate_node_preserves_function) {
   Trained fixture{5};
-  const netlab::Matrix before = fixture.outputs();
+  const zhiwang::Matrix before = fixture.outputs();
 
   Plasticity plasticity{};
   plasticity.attach(&fixture.network, &fixture.dataset);
@@ -136,17 +136,17 @@ ST_TEST(netlab_legacy_duplicate_node_preserves_function) {
   expect_same_function(before, fixture.outputs());
 
   // 复制出的节点必须真的在"做同一件事"（同输入下激活相同）
-  netlab::ProbeTrace trace = fixture.network.probe(probe_inputs());
-  const netlab::Matrix& first_layer = trace.activations[0];
+  zhiwang::ProbeTrace trace = fixture.network.probe(probe_inputs());
+  const zhiwang::Matrix& first_layer = trace.activations[0];
   ST_REQUIRE(first_layer.cols == 6);
   for (int row = 0; row < first_layer.rows; ++row) {
     ST_CHECK(std::abs(first_layer.value(row, 2) - first_layer.value(row, 5)) < 1e-6f);
   }
 }
 
-ST_TEST(netlab_legacy_grow_layer_preserves_function) {
+ST_TEST(zhiwang_legacy_grow_layer_preserves_function) {
   Trained fixture{5};
-  const netlab::Matrix before = fixture.outputs();
+  const zhiwang::Matrix before = fixture.outputs();
   const int layers_before = static_cast<int>(fixture.network.layer_count());
 
   Plasticity plasticity{};
@@ -163,9 +163,9 @@ ST_TEST(netlab_legacy_grow_layer_preserves_function) {
   ST_CHECK(inserted->activation() == Activation::None);
 }
 
-ST_TEST(netlab_legacy_prune_preserves_function) {
+ST_TEST(zhiwang_legacy_prune_preserves_function) {
   Trained fixture{5};
-  const netlab::Matrix before = fixture.outputs();
+  const zhiwang::Matrix before = fixture.outputs();
 
   Plasticity plasticity{};
   plasticity.attach(&fixture.network, &fixture.dataset);
@@ -176,7 +176,7 @@ ST_TEST(netlab_legacy_prune_preserves_function) {
   // 能保证的只有“被剪的边本来就足够小，于是变化在阈值内”。这条用例比的是
   // “变化量级与剪掉的权重同级”，而不是“没变”：写成“没变”的话，
   // 它只会在剪的是一个本来就为零的节点时才能通过（那时什么也没测到）。
-  const netlab::Matrix after = fixture.outputs();
+  const zhiwang::Matrix after = fixture.outputs();
   const float drift = max_relative_error(before, after);
   ST_CHECK(drift > 0.0f);       // 确实动了（否则这个用例在测空操作）
   ST_CHECK(drift < 0.05f);      // 但仍然很小：被剪的边贡献本来就不大
@@ -187,24 +187,24 @@ ST_TEST(netlab_legacy_prune_preserves_function) {
 
 // ── 生长必须带来收益（否则只是把无用节点堆上去） ──
 
-ST_TEST(netlab_legacy_growth_helps_on_hard_problem) {
+ST_TEST(zhiwang_legacy_growth_helps_on_hard_problem) {
   // 两臂螺旋用 1 个隐藏节点做不好（容量不足），生长之后必须明显变好。
   // 判据是"同一份数据、同样多次训练，带生长的那个学得更好"。
   const auto train = [](bool with_growth, int steps) {
     Rng rng{4242U};
-    Dataset dataset = netlab::make_spiral_dataset(rng, 24, 2, 0.12f);
+    Dataset dataset = zhiwang::make_spiral_dataset(rng, 24, 2, 0.12f);
     Network network{};
     // 故意给小容量起步：1 个隐藏节点（宽 1）——这几乎不可能分开两臂螺旋
     network.configure({2, 1, 1, 2}, {Activation::Relu, Activation::Tanh, Activation::Softmax},
                       rng);
-    netlab::Trainer trainer{};
+    zhiwang::Trainer trainer{};
     trainer.attach(dataset);
     trainer.set_learning_rate(0.06f);
     trainer.set_batch_size(16);
     Plasticity plasticity{};
     if (with_growth) {
       plasticity.attach(&network, &dataset);
-      netlab::PlasticityConfig config{};
+      zhiwang::PlasticityConfig config{};
       config.max_layer_width = 8;
       config.stall_steps = 40;
       config.nodes_per_growth = 1;
@@ -217,28 +217,28 @@ ST_TEST(netlab_legacy_growth_helps_on_hard_problem) {
     return network.evaluate(dataset, true);
   };
 
-  const netlab::StepStats fixed = train(false, 900);
-  const netlab::StepStats grown = train(true, 900);
+  const zhiwang::StepStats fixed = train(false, 900);
+  const zhiwang::StepStats grown = train(true, 900);
   // 生长版必须更好（损失更低）。不写"准确率更高"：1 节点起步的固定版准确率
   // 已经接近随机猜（两臂各半），那个量在两端都容易饱和，分辨力不如损失。
   ST_CHECK(grown.loss < fixed.loss * 0.8f);
 }
 
-ST_TEST(netlab_legacy_plasticity_respects_caps_and_stall) {
+ST_TEST(zhiwang_legacy_plasticity_respects_caps_and_stall) {
   Rng rng{11U};
-  Dataset dataset = netlab::make_spiral_dataset(rng, 10, 3);
+  Dataset dataset = zhiwang::make_spiral_dataset(rng, 10, 3);
   Network network{};
   network.configure({2, 3, 3, 3}, {Activation::Relu, Activation::Tanh, Activation::Softmax}, rng);
   Plasticity plasticity{};
   plasticity.attach(&network, &dataset);
-  netlab::PlasticityConfig config{};
+  zhiwang::PlasticityConfig config{};
   config.max_layer_width = 5;      // 从 3 长到 5 就到顶
   config.stall_steps = 5;
   config.nodes_per_growth = 1;
   config.enable_pruning = false;   // 单独测宽化上限，不被剪枝干扰
   plasticity.configure(config);
 
-  netlab::Trainer trainer{};
+  zhiwang::Trainer trainer{};
   trainer.attach(dataset);
   // 喂一个**不变**的损失：模拟"训练停滞"（observe 会持续判定为停滞）
   for (int step = 0; step < 400; ++step) {
@@ -255,14 +255,14 @@ ST_TEST(netlab_legacy_plasticity_respects_caps_and_stall) {
   ST_REQUIRE(!plasticity.events().empty());
 }
 
-ST_TEST(netlab_legacy_plasticity_grows_only_when_stalled) {
+ST_TEST(zhiwang_legacy_plasticity_grows_only_when_stalled) {
   Rng rng{31U};
-  Dataset dataset = netlab::make_spiral_dataset(rng, 10, 3);
+  Dataset dataset = zhiwang::make_spiral_dataset(rng, 10, 3);
   Network network{};
   network.configure({2, 4, 3}, {Activation::Relu, Activation::Softmax}, rng);
   Plasticity plasticity{};
   plasticity.attach(&network, &dataset);
-  netlab::PlasticityConfig config{};
+  zhiwang::PlasticityConfig config{};
   config.stall_steps = 20;
   config.enable_pruning = false;
   plasticity.configure(config);
