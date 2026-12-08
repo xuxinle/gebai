@@ -9,6 +9,7 @@
 /// - 字形位图按 `(face, glyph, 物理尺寸, 超采样)` 缓存，命中为常数时间。
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -25,9 +26,18 @@
 
 namespace st::text {
 
-/// 诊断：字形位图未命中（CPU 栅格化）的累计纳秒与次数。
-extern std::int64_t g_raster_ns;
-extern std::int64_t g_raster_count;
+/// 字形位图**未命中路径**（CPU 栅格化）的累计纳秒与次数。
+///
+/// 消费者是控制通道的 `metrics`（`glyph_raster_ms` / `glyph_raster_count`）：
+/// 有了这个数就能一次分清「这一帧贵在哪一层」。实测（真窗口 GPU、滚到新一屏）：
+/// paint 270ms 中 CPU 栅格化约 200ms（~500 个新汉字），其余是绘制与上传。
+///
+/// 用 `std::atomic` 而不是裸 `std::int64_t`：栅格化发生在**任意**绘制线程，
+/// 而 `metrics` 在控制通道线程里读+清零——并发读写非原子变量是数据竞争（UB）。
+/// 用 `inline` 变量而不是 `extern` + `.cpp` 定义：让它在头里就完成定义，
+/// 避免“声明与定义分居两处”的漏定义风险（C++17 起 `inline` 变量就是为此存在）。
+inline std::atomic<std::int64_t> g_raster_ns{0};
+inline std::atomic<std::int64_t> g_raster_count{0};
 
 /// 字形类：**覆盖率分档**的维度。
 ///

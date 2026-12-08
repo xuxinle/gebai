@@ -95,6 +95,16 @@ class SegmentedControl : public Element {
   /// 选中滑块矩形（无选中时为空）。
   [[nodiscard]] auto indicator_rect() const -> math::Rect;
 
+  /// 滑块**当前显示**的矩形（动画进行中是中间值，否则等于目标）。
+  ///
+  /// 为何要单独暴露：`indicator_rect()` 返回的是**目标**（属性面语义，
+  /// “选中项应该在哪儿”）；而动画验证要的是“这一帧实际画在哪儿”。
+  /// 两者混用会让测试看不到动画——它会一直读到终点值而以为“没动”。
+  [[nodiscard]] auto slider_rect() const -> math::Rect;
+
+  /// 目标矩形（属性面/诊断：与 `indicator_rect()` 同义）。
+  [[nodiscard]] auto target_rect() const -> math::Rect { return indicator_target_; }
+
   void apply_theme(const Theme& theme) override;
   void measure(const RenderContext& context, const Constraints& constraints) override;
   void arrange(const RenderContext& context, math::Rect rect) override;
@@ -137,16 +147,18 @@ class SegmentedControl : public Element {
 
   // 滑块动画（绘制期推进；静态帧直接到位）。
   //
-  // 三态：`kAnimIdle`（已完成/未启动，直接画目标位置）、
-  // `kAnimPending`（已请求但还没拿到时间轴，下一帧起跑）、正数（起跑时刻）。
-  // 需要一个待启态的理由：`set_index` 时不知道下一帧的时刻，而把“起跑”推迟到
-  // 绘制里判断会让重排/主题重入也重置过渡（实测：动画永远停在半程）。
-  static constexpr double kAnimIdle = -1.0;
-  static constexpr double kAnimPending = -2.0;
-  mutable math::Rect indicator_{};
-  mutable math::Rect indicator_from_{};
-  mutable double indicator_start_{kAnimIdle};
+  // 迁移到 `RectPhase`（2026-12-07）：四边同驱动、续帧/脏区/收敛由
+  // `Element::drive_phase` 接管。旧实现的三态（`kAnimIdle` / `kAnimPending` / 起跑时刻）
+  // 与 `Switch`/`Tabs` 逐行同构——那三个瑞兵值就是漏驱动三件事的根源。
+  //
+  // `indicator_target_` 只存**目标**（用于判断要不要起动画）；
+  // 动画的当前/起点值全在 `indicator_phase_` 里。
+  mutable math::Rect indicator_target_{};
+  mutable RectPhase indicator_phase_{};
   mutable double last_time_{0.0};
+
+  /// 滑块自己那块脏区（窗口坐标；外拉 2px 收阴影与抗锯齿边缘）。
+  [[nodiscard]] auto slider_dirty_rect() const noexcept -> math::Rect;
 };
 
 }  // namespace st::ui

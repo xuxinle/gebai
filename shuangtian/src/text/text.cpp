@@ -40,10 +40,6 @@
 
 namespace st::text {
 
-/// 诊断计数器：字形位图**未命中路径**（CPU 栅格化）的累计纳秒。
-/// 只在设置了 `ST_RASTER_DBG` 的进程里被读；自增本身无分支开销。
-std::int64_t g_raster_ns = 0;
-std::int64_t g_raster_count = 0;
 namespace {
 
 /// 无限宽哨兵（与 `ui::kUnbounded` 同值；text 层不依赖 ui 层）。
@@ -160,11 +156,10 @@ struct FontCandidate {
 /// 与 `st::app::icon::attach_png` 同一手法（那里因为要拷贝进 vector 才能走 `assign`）。
 template <typename Asset>
 [[nodiscard]] auto asset_bytes(const Asset& asset) -> std::span<const std::uint8_t> {
-  // `std::span` 没有跨元素类型的转换，而 `embed` 的字节元素类型是 `char`：
-  // 转成 `uint8_t` 是**语义标注**而非位重解释（两侧都是 8 位字节）。
-  // 集中在本函数，只此一处。
-  // lint-allow: L6 嵌入资源的 char → uint8_t 是语义标注（不是位重解释）
-  return std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(asset.data()), asset.length());
+  // 走 `st::to_bytes` 这个单点封装（`st/core/string.hpp`）：`std::span` 没有跨元素类型
+  // 的转换，而 `embed` 的字节元素类型是 `char`——`char` 与 `std::uint8_t` 在标准里
+  // 互为别名，该函数内部用 `std::bit_cast` 完成标注，不需要 `reinterpret_cast`（L6）。
+  return st::to_bytes(std::string_view(asset.data(), asset.length()));
 }
 
 /// 内置等宽字体（Fira Code Regular）的字节；未编入时返回空视图。
@@ -1529,10 +1524,12 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
   cache_->lru_order.push_front(key);
   cache_->glyph_bytes += entry_bytes;
   cache_->glyphs.emplace(key, Cache::GlyphEntry{bitmap, entry_bytes, cache_->lru_order.begin()});
-  g_raster_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(
-                     std::chrono::steady_clock::now() - t_bitmap0)
-                     .count();
-  ++g_raster_count;
+  g_raster_ns.fetch_add(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() -
+                                                           t_bitmap0)
+          .count(),
+      std::memory_order_relaxed);
+  g_raster_count.fetch_add(1, std::memory_order_relaxed);
   return bitmap;
 }
 

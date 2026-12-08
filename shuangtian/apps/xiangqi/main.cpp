@@ -1687,17 +1687,28 @@ auto run_app(int argc, char** argv) -> int {
   auto connect_ctx = std::make_shared<ConnectCtx>();
   connect_ctx->url = options.agent_url;
 
+  /// 后台建连线程的句柄。
+  ///
+  /// 用 `std::jthread` 而**不是** `detach()`：脱离线程在关机时的行为只能靠
+  /// 手动轮询 `busy` 来对齐生命期（本函数末尾已有一段 2s 自旋），而 `jthread`
+  /// 的析构会替你 join——漏掉那一段就是悬垂写。
+  /// 它自己就是「取消点」（`stop_token`），但建连路径是阻塞 socket，这里只用它的
+  /// **生命期语义**，不要求它响应取消。
+  std::jthread connect_worker{};
+
   /// 在后台线程发起一次建连（主线程只调这个，不直接连）。
-  auto start_connect = [connect_ctx]() {
+  auto start_connect = [connect_ctx, &connect_worker]() {
     if (connect_ctx->busy.exchange(true)) return;   // 已在建：不重复发
-    std::thread([connect_ctx] {
+    // 上一轮线程已结束（`busy` 已归零才会走到这里），先回收再起新的。
+    if (connect_worker.joinable()) connect_worker.join();
+    connect_worker = std::jthread([connect_ctx] {
       auto built = AgentLink::build_connection(connect_ctx->url);
       {
         const std::lock_guard<std::mutex> guard(connect_ctx->mutex);
         connect_ctx->built = std::move(built);
       }
       connect_ctx->done.store(true);
-    }).detach();   // 结果经 done 回传，不 join（否则又卡主线程）
+    });   // 结果经 `done` 回传；生命期由持有者自动 join
   };
   start_connect();
 
@@ -1906,14 +1917,13 @@ auto run_app(int argc, char** argv) -> int {
     }
     app.pace_loop(frame_start_ms);
   }
-  // 后台连接线程必须收尾——它持有 `link` 的引用，而 `link` 是本函数局部变量。
+  // 后台连接线程必须收尾——它在跑的时候主循环还在用 `link`，两边生命期要对齐。
   // 连接超时最多 400 ms，所以这里最多等那么久（正常情况下早已完成）。
   //
-  // 重连线程是 detach 的（结果经 `connect_ctx->done` 回传），所以退出时要**等它落地**：
-  // 否则它会往已销毁的 `connect_ctx` 里写（`shared_ptr` 已经在那边保命，但主循环
-  // 还在用 `link`，两边的生命期仍需对齐）。
+  // 线程句柄是 `std::jthread`（见 `connect_worker`），正常路径靠**析构 join**；
+  // 这里先自旋等 `busy` 归零，是为了「不让用户关窗口时干等一次建连」。
   // 上限 2 秒：建连超时是 400ms，正常远小于此；超时就不等了（宁可丢掉一次建连，
-  // 不能卡死用户关窗口）。
+  // 不能卡死用户关窗口）——之后 `jthread` 析构会照常 join，不会再悬垂。
   {
     const auto deadline = st::time::now_ms() + 2'000;
     while (connect_ctx->busy.load() && st::time::now_ms() < deadline) {

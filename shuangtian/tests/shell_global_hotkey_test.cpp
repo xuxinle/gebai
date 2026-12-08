@@ -17,6 +17,7 @@
 
 #include <string>
 #include <vector>
+#include <format>
 
 #include "st/test/test.hpp"
 

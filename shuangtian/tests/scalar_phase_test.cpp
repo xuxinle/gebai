@@ -114,6 +114,24 @@ ST_TEST(scalar_phase_noop_when_target_unchanged) {
   ST_CHECK(!phase.animating());
 }
 
+/// **目标没变时 `to()` 不得重置起点**（否则每帧调一次就永远不动）。
+///
+/// 这条是真实缺陷的回归（2026-12-07 `SegmentedControl`）：
+/// 调用方在每帧绘制里无条件调 `to()`，而 `to()` 每次都 `from_=current_`、
+/// `start_seconds_=now` → `elapsed` 永远为 0 → 值永远停在起点。
+/// 而 `animating()` 又是 true，从外面看就是“卡在旧位置”。
+ST_TEST(scalar_phase_repeated_to_does_not_reset_start) {
+  auto phase = make_phase();
+  (void)phase.to(1.0F, 0.0);
+  ST_CHECK(phase.advance(0.1) == 0.5F);   // 走到一半
+
+  // 目标不变，再调一次（模拟“每帧无条件 to()”）——不得重置起点。
+  ST_CHECK(!phase.to(1.0F, 0.1));
+  const float mid = phase.advance(0.15);
+  ST_CHECK(mid > 0.5F);                   // 继续往前走（0.75）
+  ST_CHECK(mid < 1.0F);
+}
+
 /// 时长 0 时**直落**（主题关动画 / 测试静态帧）。
 ST_TEST(scalar_phase_zero_duration_snaps) {
   ScalarPhase phase;

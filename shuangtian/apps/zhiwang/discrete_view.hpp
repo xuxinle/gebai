@@ -38,6 +38,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+#include <optional>
 
 #include "st/core/log.hpp"
 #include "st/math/geometry.hpp"
@@ -111,14 +112,14 @@ class DiscreteView final : public st::ui::Element {
   void bind(const DiscreteGraph* graph) {
     graph_ = graph;
     cache_dirty_ = true;
-    layout_dirty_ = true;
+    layout_stale_ = true;
     mark_dirty();
   }
   /// 画布上最多画多少个概念（超出只画最重要的那批）。
   void set_budget(int budget) {
     budget_ = std::clamp(budget, 8, 400);
     cache_dirty_ = true;
-    layout_dirty_ = true;
+    layout_stale_ = true;
     mark_dirty();
   }
   [[nodiscard]] auto budget() const noexcept -> int { return budget_; }
@@ -127,7 +128,7 @@ class DiscreteView final : public st::ui::Element {
   void clear_focus() {
     focus_.clear();
     cache_dirty_ = true;
-    layout_dirty_ = true;
+    layout_stale_ = true;
     mark_dirty();
   }
   [[nodiscard]] auto focus() const -> const std::string& { return focus_; }
@@ -136,11 +137,11 @@ class DiscreteView final : public st::ui::Element {
   ///
   /// ⚠ 三个标志各管一事，缺一个就出现“数据对、屏幕不动”或“每点一下就重排”：
   /// - `cache_dirty_` → 重建投影缓存
-  /// - `layout_dirty_` → 重跑力导向与相机自适
+  /// - `layout_stale_` → 重跑力导向与相机自适
   /// - `mark_dirty()`（基类）→ **真正触发重画**
   void invalidate() {
     cache_dirty_ = true;
-    layout_dirty_ = true;
+    layout_stale_ = true;
     mark_dirty();
     request_animation();
   }
@@ -201,7 +202,7 @@ class DiscreteView final : public st::ui::Element {
   ///
   /// 为何要分：`rebuild` 里的相机自适应用了 `main_span`，若每次点选都跑一遍，
   /// 用户手调好的缩放/转角会被重置（“我就是想放大看这一簇”变成“每点一下就被拉回去”）。
-  mutable bool layout_dirty_{true};
+  mutable bool layout_stale_{true};
   mutable std::vector<ConceptSprite> sprites_{};
   mutable std::vector<LinkSprite> links_{};
   mutable int total_concepts_{0};
@@ -217,7 +218,7 @@ class DiscreteView final : public st::ui::Element {
   /// 点击选中的概念（**不参与布局**：选中只影响高亮与侧栏读数）。
   mutable std::optional<int> picked_{};
 
-  st::math::Rect bounds_{};
+  st::math::Rect view_bounds_{};
   st::math::Color background_{};
   st::math::Color grid_{};
   st::math::Color text_color_{};
@@ -275,26 +276,29 @@ inline void DiscreteView::measure(const st::ui::RenderContext& context,
 }
 
 inline void DiscreteView::arrange(const st::ui::RenderContext& context, st::math::Rect rect) {
-  const bool size_changed = std::abs(rect.width - bounds_.width) > 0.5f ||
-                            std::abs(rect.height - bounds_.height) > 0.5f;
+  const bool size_changed = std::abs(rect.width - view_bounds_.width) > 0.5f ||
+                            std::abs(rect.height - view_bounds_.height) > 0.5f;
   // **必须叫基类**：控制通道的 `bounds` 读的是 `Element::bounds_`，
-  // 自己存一份 `bounds_` 只影响绘制，外层看到的会是 0×0
+  // 自己存一份矩形只影响绘制，外层看到的会是 0×0
   //（实测症状：画面全白、`find discrete-view` 报 0.0x0.0，
   //  而属性面里 shown=4 / total=4 全都正常——数据在、位置不在）。
+  //
+  // 所以本类的矩形叫 `view_bounds_`（不叫 `bounds_`）：用另一个名字
+  // 才能保证它不会与基类保护成员同名，也才不会「以为自己覆盖了基类」。
   Element::arrange(context, rect);
   if (rect.width < 1.0f || rect.height < 1.0f) return;
   if (size_changed) {
     cache_dirty_ = true;
     mark_dirty();
   }
-  bounds_ = rect;
+  view_bounds_ = rect;
   mark_dirty();
 }
 
 inline void DiscreteView::focus(std::string_view name) {
   focus_ = std::string{name};
   cache_dirty_ = true;
-  layout_dirty_ = true;
+  layout_stale_ = true;
 }
 
 inline auto DiscreteView::concept_at(st::math::Point point) const -> std::optional<int> {
@@ -328,7 +332,7 @@ inline void DiscreteView::rebuild() const {
   total_links_ = 0;
   if (graph_ == nullptr || total_concepts_ == 0) {
     cache_dirty_ = false;
-    layout_dirty_ = false;
+    layout_stale_ = false;
     return;
   }
   for (const Concept& c : graph_->concepts()) total_links_ += static_cast<int>(c.links.size());
@@ -582,8 +586,8 @@ inline void DiscreteView::rebuild() const {
     // **投影后**的 x/y 跨度（还乘了透视的 `focal/depth`）。三维很大但侧向面对相机时，
     // 投影可能很小；反之则溢出。实测两次都是“用 3D 尺寸估 → 实际溢出到 x=1343”。
     // 这里直接反算：让主簇的 3D 跨度刚好落在画布短边的 ~70%。
-    if (layout_dirty_) {
-      const float short_side = std::min(bounds_.width, bounds_.height);
+    if (layout_stale_) {
+      const float short_side = std::min(view_bounds_.width, view_bounds_.height);
       const float focal = short_side * 0.95f;
       // 需要 focal / depth * main_span ≈ 0.7 * short_side
       const float want = focal * main_span / std::max(short_side * 0.7f, 1.0f);
@@ -637,14 +641,14 @@ inline void DiscreteView::rebuild() const {
   // 而且超出主簇的节点（小簇/孤立点）不在 `main_span` 里却会出现在屏幕上。
   // 实测两次估值都不对：节点 x 跨到 1343 / 1183，而画布只有 792。
   // 做法：先用当前距离试投一遍，算出实际屏幕包围盒，再按需要把相机拉远/推近。
-  if (layout_dirty_) {
+  if (layout_stale_) {
     const auto measure = [&](float distance, st::math::Point& low, st::math::Point& high) {
       low = st::math::Point{1e9f, 1e9f};
       high = st::math::Point{-1e9f, -1e9f};
       for (std::size_t i = 0; i < n; ++i) {
         st::math::Point point{};
         float depth = 0.0f;
-        if (!discrete_view_detail::project(pos[i], yaw_, pitch_, distance, bounds_, point, depth)) continue;
+        if (!discrete_view_detail::project(pos[i], yaw_, pitch_, distance, view_bounds_, point, depth)) continue;
         low.x = std::min(low.x, point.x);
         low.y = std::min(low.y, point.y);
         high.x = std::max(high.x, point.x);
@@ -658,8 +662,8 @@ inline void DiscreteView::rebuild() const {
       if (low.x > high.x) break;
       const float span_x = high.x - low.x;
       const float span_y = high.y - low.y;
-      const float room_x = bounds_.width * 0.78f;
-      const float room_y = bounds_.height * 0.78f;
+      const float room_x = view_bounds_.width * 0.78f;
+      const float room_y = view_bounds_.height * 0.78f;
       const float ratio = std::max(span_x / std::max(room_x, 1.0f), span_y / std::max(room_y, 1.0f));
       // 投影尺寸 ∝ 1/距离：直接用比值修正，一次就基本到位（6 轮是兜底）
       if (std::abs(ratio - 1.0f) < 0.08f) break;
@@ -671,14 +675,14 @@ inline void DiscreteView::rebuild() const {
     st::math::Point high{};
     measure(distance_, low, high);
     if (low.x <= high.x) {
-      view_shift_.x = bounds_.x + bounds_.width * 0.5f - (low.x + high.x) * 0.5f;
-      view_shift_.y = bounds_.y + bounds_.height * 0.5f - (low.y + high.y) * 0.5f;
+      view_shift_.x = view_bounds_.x + view_bounds_.width * 0.5f - (low.x + high.x) * 0.5f;
+      view_shift_.y = view_bounds_.y + view_bounds_.height * 0.5f - (low.y + high.y) * 0.5f;
     }
   }
   for (std::size_t i = 0; i < n; ++i) {
     st::math::Point point{};
     float depth = 0.0f;
-    if (!discrete_view_detail::project(pos[i], yaw_, pitch_, distance_, bounds_, point, depth)) continue;
+    if (!discrete_view_detail::project(pos[i], yaw_, pitch_, distance_, view_bounds_, point, depth)) continue;
     point.x += view_shift_.x;
     point.y += view_shift_.y;
     const Concept& node = graph_->concepts()[static_cast<std::size_t>(chosen[i])];
@@ -698,8 +702,8 @@ inline void DiscreteView::rebuild() const {
     st::math::Point to{};
     float da = 0.0f;
     float db = 0.0f;
-    if (!discrete_view_detail::project(pos[a], yaw_, pitch_, distance_, bounds_, from, da)) continue;
-    if (!discrete_view_detail::project(pos[b], yaw_, pitch_, distance_, bounds_, to, db)) continue;
+    if (!discrete_view_detail::project(pos[a], yaw_, pitch_, distance_, view_bounds_, from, da)) continue;
+    if (!discrete_view_detail::project(pos[b], yaw_, pitch_, distance_, view_bounds_, to, db)) continue;
     from.x += view_shift_.x;
     from.y += view_shift_.y;
     to.x += view_shift_.x;
@@ -727,13 +731,13 @@ inline void DiscreteView::rebuild() const {
     return a.depth > b.depth;
   });
   cache_dirty_ = false;
-  layout_dirty_ = false;
+  layout_stale_ = false;
 }
 
 inline void DiscreteView::paint_content(const st::ui::RenderContext& context,
                                         st::raster::Surface& canvas) const {
   if (cache_dirty_) rebuild();
-  canvas.fill_rect(bounds_, st::raster::Paint::solid(background_));
+  canvas.fill_rect(view_bounds_, st::raster::Paint::solid(background_));
 
   // 关联（先画，节点盖在上面）
   for (const LinkSprite& link : links_) {
@@ -897,8 +901,8 @@ inline auto DiscreteView::get_property(std::string_view name) const -> std::opti
     }
     // 再带上画布区间与相机距离（判“溢出了没有”用）
     text += std::format(" ‖ canvas x[{:.0f},{:.0f}] y[{:.0f},{:.0f}] dist {:.1f} shift({:.0f},{:.0f})",
-                        static_cast<double>(bounds_.x), static_cast<double>(bounds_.x + bounds_.width),
-                        static_cast<double>(bounds_.y), static_cast<double>(bounds_.y + bounds_.height),
+                        static_cast<double>(view_bounds_.x), static_cast<double>(view_bounds_.x + view_bounds_.width),
+                        static_cast<double>(view_bounds_.y), static_cast<double>(view_bounds_.y + view_bounds_.height),
                         static_cast<double>(distance_), static_cast<double>(view_shift_.x),
                         static_cast<double>(view_shift_.y));
     return text;

@@ -236,17 +236,21 @@ using st::pkg::lex::lex_line;
 /// 文件级豁免（均需在 `CONVENTIONS.md` §8 登记）：
 /// - **L6**：平台/指令集边界（`platform_*`、`simd*`）——系统 API 与 SIMD intrinsics 的
 ///   位级重解释只能在这里发生，且必须单点封装。
-/// - **L3**：两处。测试框架 `test.hpp` 的断言宏——需要在断言里拿到调用点
+/// - **L3**：三处。测试框架 `test.hpp` 的断言宏——需要在断言里拿到调用点
 ///   文件/行号与表达式原文；码日志入口 `log.hpp` 的 `ST_LOG_*`——需要在调用点把参数
-///   **一起丢掉**（空函数模板里参数仍被求值，字符串字面量照样编进产物）。
-///   两者的共同点：**只能在调用点展开**，没有函数形式能等价实现。
+///   **一起丢掉**（空函数模板里参数仍被求值，字符串字面量照样编进产物）；
+///   组件注册表 `component_registry.hpp` 的 `ST_UI_COMPONENT*`——它们是**声明式注册**：
+///   宏展开后同时定义“类型→名字”映射与工厂。不用宏就要求调用方手写两张表（一漏就
+///   静默不注册），而那正是那个头存在的目的。
+///   三者的共同点：**只能在调用点展开**，没有函数形式能等价实现。
 [[nodiscard]] auto rule_exempt(std::string_view file_name, std::string_view rule) -> bool {
   if (rule == "L6") {
     return file_name.find("platform_") != std::string_view::npos ||
            file_name.find("simd") != std::string_view::npos;
   }
   if (rule == "L3") {
-    return file_name == "test.hpp" || file_name == "log.hpp";
+    return file_name == "test.hpp" || file_name == "log.hpp" ||
+           file_name == "component_registry.hpp";
   }
   if (rule == "L14") {
     return file_name.find("platform_") != std::string_view::npos || file_name == "backend.cpp";

@@ -508,9 +508,7 @@ struct StreamJob {
 // ———————————————————————————————————————————————————————————————
 template <class Stream>
 void pump_stream(Stream& stream, StreamJob& job, const std::string& wire) {
-  if (auto status = stream.write_all(std::span<const std::uint8_t>(
-          reinterpret_cast<const std::uint8_t*>(wire.data()), wire.size()));
-      !status) {
+  if (auto status = stream.write_all(st::to_bytes(wire)); !status) {
     job.fail("发送请求失败：" + status.error().message);
     return;
   }
@@ -529,7 +527,7 @@ void pump_stream(Stream& stream, StreamJob& job, const std::string& wire) {
       return;
     }
     if (*read == 0) break;  // 对端关闭 = 正常结束
-    pending.append(reinterpret_cast<const char*>(buf.data()), *read);
+    pending.append(st::to_string_view(std::span<const std::uint8_t>(buf.data(), *read)));
 
     if (!headers_done) {
       const auto split = pending.find("\r\n\r\n");
@@ -610,9 +608,7 @@ struct ModelListJob {
 
 template <class Stream>
 void fetch_model_list(Stream& stream, ModelListJob& job, const std::string& wire) {
-  if (auto status = stream.write_all(std::span<const std::uint8_t>(
-          reinterpret_cast<const std::uint8_t*>(wire.data()), wire.size()));
-      !status) {
+  if (auto status = stream.write_all(st::to_bytes(wire)); !status) {
     const std::lock_guard<std::mutex> guard(job.mutex);
     job.error = "发送请求失败：" + status.error().message;
     job.finished.store(true);
@@ -628,7 +624,7 @@ void fetch_model_list(Stream& stream, ModelListJob& job, const std::string& wire
       break;
     }
     if (*read == 0) break;
-    raw.append(reinterpret_cast<const char*>(buf.data()), *read);
+    raw.append(st::to_string_view(std::span<const std::uint8_t>(buf.data(), *read)));
   }
   // 拆头部/正文：兼容 `\r\n\r\n` 与 `\n\n` 两种分隔。
   std::string body;
@@ -2406,11 +2402,11 @@ int run_app(int argc, char** argv) {
   st::app::AppOptionValues values;
   auto parsed = st::app::parse_options(argc, argv, app_options, common, values);
   if (!parsed) {
-    std::fprintf(stderr, "参数解析失败：%s\n", parsed.error().message.c_str());
+    st::log::err("参数解析失败：{}", parsed.error().message);
     return 1;
   }
   if (common.show_help) {
-    std::printf("小白（xiaobai）——极简 AI 智能体\n用法：xiaobai [通用选项]\n");
+    st::log::out("小白（xiaobai）——极简 AI 智能体\n用法：xiaobai [通用选项]");
     return 0;
   }
 
@@ -2497,7 +2493,7 @@ int run_app(int argc, char** argv) {
 
   auto host = st::ui::dsl::mount_into(app.root(), *slot, page);
   if (host == nullptr) {
-    std::fprintf(stderr, "声明式挂载失败\n");
+    st::log::err("声明式挂载失败");
     return 1;
   }
   // 下拉面板需要真值树根（挂叠加层）：在首帧前注入。
@@ -2513,7 +2509,7 @@ int run_app(int argc, char** argv) {
   (void)host->tick();
 
   if (auto status = app.start(); !status) {
-    std::fprintf(stderr, "启动失败：%s\n", status.error().message.c_str());
+    st::log::err("启动失败：{}", status.error().message);
     return 1;
   }
 

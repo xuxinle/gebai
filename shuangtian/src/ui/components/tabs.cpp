@@ -58,9 +58,8 @@ constexpr float k_trailing_zone = 30.0f;    // 尾部动作钮命中区宽
 // ② 两者命中区不同（24 vs 30）。摆在一起就是“大大小小不统一”（用户实测报的）。
 // 现在尺寸/笔画完全一致，命中区差异保留（「+」靠右侧，与标签区相邻，稍窄更自然）。
 
-// 指示条动画状态机：`idle` 无动画；`pending` 已切换但尚未读到推进的时间轴。
-constexpr double k_anim_idle = -1.0;
-constexpr double k_anim_pending = -2.0;
+// 指示条动画已改用框架的 `RectPhase`（见 `st/ui/scalar_phase.hpp`）：
+// 续帧、脏区、收敛由 `Element::drive_phase` 接管，组件不再维护哨兵值。
 
 // 缓出曲线已上提到 `st::ui::ease_out(theme, t)`（主题令牌驱动）。
 // 此处的私有实现与 `toggle.cpp` 那份原本是同型的两份，已一并改用公共入口。
@@ -113,8 +112,8 @@ void Tabs::set_tabs(std::vector<std::string> labels) {
   hover_index_ = -1;
   scroll_offset_ = 0.0f;
   if (active_ >= labels_.size()) active_ = labels_.empty() ? 0 : labels_.size() - 1;
-  // 整表替换同 `sync_tabs`：同步不动画，直接吸附（指示条随后由首帧布局定位）。
-  indicator_start_ = k_anim_idle;
+  // 整表替换：同步不动画，下一帧 `resolve_indicator()` 会直接对到新目标（首帧就吸到位）。
+  // （旧实现要在这里手工置 `k_anim_idle` 来“关掉动画”。）
   mark_layout_dirty();
 }
 
@@ -183,26 +182,21 @@ void Tabs::sync_tabs(const std::vector<Tab>& tabs) {
       }
     }
   }
-  const std::size_t active_before_index = active_;
   active_ = next_active;
   widths_.clear();
   total_width_ = 0.0f;
   hover_index_ = -1;
-  // **数据同步不能把指示条动画吸没，也不能把它重置在半程**——两种情形分开：
-  // · 活动项**没变**（只是标题/集合变了）：吸附到当前位置（idle），
-  //   上一轮切换动画（若在进行中）继续不受影响；
-  // · 活动项**变了**（数据说活动 key 挪了位）：这是布局事实的变化，从当前位置
-  //   滑过去（pending + 快照 from）。
-  // 旧写法一律置 pending：上游周期性改标题（zsh 空闲时在 'zsh' ↔ 完整路径间
-  // 振荡）每帧触发同步，动画永远被重置在半程（实测钉在 t≈0.7，看着"没对齐"）。
-  if (next_active != active_before_index) {
-    indicator_from_x_ = indicator_x_;
-    indicator_from_width_ = indicator_width_;
-    indicator_start_ = k_anim_pending;
-  }
-  // 活动未变时**不动动画状态**：进行中的切换动画（用户刚点完标签、
-  // on_change 改了上游状态、本帧同步回来）继续播完——置 idle 会把它吸没，
-  // 置 pending 会从半程重新起步（高频同步下永远走不完，即本次缺陷）。
+  // ## “数据同步不能把指示条动画吸没”这件事现在由 `RectPhase` 天然保证
+  //
+  // 旧实现需要在这里区分“活动项变了 / 没变”两种情形，分别置 `pending` 或“不动状态”
+  //——因为闸门状态机只是几个瑞兵值，不主动维护就会停在那儿。
+  //
+  // `RectPhase::to()` 的语义就是「目标没变 → 什么都不做；变了 → 从**当前显示值**补间」：
+  // · 活动项没变：目标与上次相同，`to()` 返回 false，动画照旧跑完；
+  // · 活动项变了：目标不同，从当前位置滑过去。
+  //
+  // 而那个旧缺陷（上游周期性改标题，zsh 空闲时在 'zsh' ↔ 完整路径间振荡 → 动画
+  // 永远被重置在半程）在新语义下不可能发生：振荡不会改 `active_`，目标就不变。
   set_scroll_offset(scroll_offset_);
   mark_layout_dirty();
 }
@@ -309,9 +303,10 @@ void Tabs::set_active(std::size_t index, bool notify) {
     return;
   }
   active_ = clamped;
-  indicator_from_x_ = indicator_x_;
-  indicator_from_width_ = indicator_width_;
-  indicator_start_ = k_anim_pending;
+  // 无需在这里置任何动画状态：`resolve_indicator()` 发现目标变了就会
+  // 调 `RectPhase::to()` 起动画（从**当前显示值**补间）。
+  // 旧实现要在这里手工快照 `indicator_from_*` + 置 `k_anim_pending`，
+  // 而那正是“漏一处就断链”的根源。
   scroll_to_visible(active_);
   mark_dirty();
   if (notify && on_change) on_change(active_);
@@ -621,41 +616,52 @@ void Tabs::arrange(const RenderContext& context, math::Rect rect) {
 }
 
 auto Tabs::resolve_indicator(const RenderContext& context, math::Rect target) const -> math::Rect {
-  const double now = context.time_seconds;
-  const bool advancing = now > last_time_;
-  const auto snapped = [&target, this]() -> math::Rect {
-    indicator_x_ = target.x;
-    indicator_width_ = target.width;
-    return target;
-  };
-
-  if (indicator_start_ == k_anim_idle || !enabled_) {
-    last_time_ = now;
-    return snapped();
-  }
-  if (indicator_start_ == k_anim_pending) {
-    last_time_ = now;
-    if (!advancing) {  // 静态帧/离屏首帧：直接到位，避免画面停在半程
-      indicator_start_ = k_anim_idle;
-      return snapped();
-    }
-    indicator_start_ = now;
-    indicator_from_x_ = indicator_x_;
-    indicator_from_width_ = indicator_width_;
-    return math::Rect{indicator_from_x_, target.y, indicator_from_width_, target.height};  // 起步帧停在旧位置
+  // ## 迁移到 `RectPhase`（2026-12-07）
+  //
+  // 旧实现与 `Switch` 是**同一套自写状态机**（`k_anim_idle` / `k_anim_pending` /
+  // `last_time_` / `advancing` 四条判断），也同样漏了统一驱动那三件事。
+  // 它当时“看起来能用”只是因为外部事件频繁触发重绘（鼠标/输入）。
+  //
+  // 两个关键语义必须保留（都在下方注释里）：
+  // ① **起步帧停在旧位置**（`elapsed <= 0` 时 `RectPhase` 返回 `from_`）；
+  // ② **目标没变时不动动画**（`to()` 内部就不动，无需额外判断）。
+  //
+  // 只补间 x / width：y / height 直接取目标（页签高度不会变）。
+  const math::Rect wanted{target.x, target.y, target.width, target.height};
+  if (!enabled_) {
+    indicator_phase_.snap(wanted);
+    return wanted;
   }
 
-  const double duration = static_cast<double>(context.theme.metrics().motion_normal) / 1000.0;
-  const double elapsed = now - indicator_start_;
-  last_time_ = now;
-  if (duration <= 0.0 || elapsed >= duration || !advancing) {
-    indicator_start_ = k_anim_idle;
-    return snapped();
+  // 静态帧（时间没往前走，如离屏首帧/单帧测试）：直接到位，不半程停着。
+  //
+  // ⚠ `!animating()` 不能省（实测 2026-12-08，`SegmentedControl` 同型缺陷）：
+  // 切换后目标变了，但这个分支仍成立（同一帧内重绘 `time_seconds` 不变），
+  // 于是会把**刚起跑的动画当场 snap 到终点**——症状是“切换动画完全消失”。
+  if (context.time_seconds <= last_time_ && !indicator_phase_.animating()) {
+    // 目标可能变了（刚切换），直接对上去。
+    const math::Rect cur = indicator_phase_.target();
+    if (cur.x != wanted.x || cur.width != wanted.width) indicator_phase_.snap(wanted);
+    return indicator_phase_.value();
   }
-  const float t = st::ui::ease_out(context.theme, static_cast<float>(elapsed / duration));
-  indicator_x_ = indicator_from_x_ + (target.x - indicator_from_x_) * t;
-  indicator_width_ = indicator_from_width_ + (target.width - indicator_from_width_) * t;
-  return math::Rect{indicator_x_, target.y, indicator_width_, target.height};
+  last_time_ = context.time_seconds;
+
+  // 目标变了 → 起动画（从**当前显示值**补间）。
+  //
+  // 时长跟随主题的 `motion_normal`（与旧实现一致）：主题改“全局动效快慢”时
+  // 页签指示条应当同步——所以每帧同步一次（`set_duration_ms` 是纯赋值，零开销）。
+  indicator_phase_.set_duration_ms(static_cast<double>(context.theme.metrics().motion_normal));
+  // ⚠ **只在目标真的变了时才 `to()`**（实测 2026-12-07）：`to()` 会重置
+  // `from_ = current_` 与 `start_seconds_ = now`；无条件每帧调 → `elapsed` 永为 0
+  // → 值永远停在起点（症状：`animating` 为真但位置不动）。
+  const math::Rect cur_target = indicator_phase_.target();
+  if (cur_target.x != wanted.x || cur_target.y != wanted.y ||
+      cur_target.width != wanted.width || cur_target.height != wanted.height) {
+    (void)indicator_phase_.to(wanted, context.time_seconds);
+  }
+
+  // 推进 + 续帧 + 报脏区（只报指示条自己那条，不报整个控件）。
+  return drive_phase(indicator_phase_, context, indicator_phase_.value().inflate(2.0f));
 }
 
 void Tabs::paint_content(const RenderContext& context, raster::Surface& canvas) const {

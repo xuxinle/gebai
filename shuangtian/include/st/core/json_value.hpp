@@ -162,13 +162,18 @@ class Json {
   Json(std::nullptr_t) noexcept {}  // NOLINT(*-explicit-constructor)：null 天然可隐式
 
   Json(bool value) noexcept : kind_(json_detail::Kind::Boolean), boolean_(value) {}
-  // 整型重载覆盖全部宽度：漏一个就会让 `Json(42)` 在 int64/double 之间走歧义或误选 double
+  // 整型重载必须覆盖**每一个宽度**：漏一个就会让 `Json(42)` 在 int64/double 之间
+  // 走歧义或误选 double。
+  //
+  // ⚠ 用**定宽类型**而不是 `long`/`long long`（L17）：`long` 在 LP64 是 64 位、
+  // LLP64 是 32 位，两个平台上的重载集应当完全一致——写成 `long long` 会让
+  // `Json(0L)` 在 Linux 上命中 `std::int64_t` 重载、在 Windows 上命中 `std::int32_t`。
   Json(int value) noexcept : kind_(json_detail::Kind::Integer), scalar_{.integer_ = value} {}
-  Json(long value) noexcept : kind_(json_detail::Kind::Integer), scalar_{.integer_ = value} {}
-  Json(long long value) noexcept : kind_(json_detail::Kind::Integer), scalar_{.integer_ = value} {}
-  Json(unsigned int value) noexcept : kind_(json_detail::Kind::Unsigned), scalar_{.unsigned_ = value} {}
-  Json(unsigned long value) noexcept : kind_(json_detail::Kind::Unsigned), scalar_{.unsigned_ = value} {}
-  Json(unsigned long long value) noexcept
+  Json(std::int64_t value) noexcept
+      : kind_(json_detail::Kind::Integer), scalar_{.integer_ = value} {}
+  Json(unsigned int value) noexcept
+      : kind_(json_detail::Kind::Unsigned), scalar_{.unsigned_ = value} {}
+  Json(std::uint64_t value) noexcept
       : kind_(json_detail::Kind::Unsigned), scalar_{.unsigned_ = value} {}
   Json(double value) noexcept : kind_(json_detail::Kind::Float), scalar_{.number_ = value} {}
   Json(float value) noexcept : kind_(json_detail::Kind::Float), scalar_{.number_ = value} {}

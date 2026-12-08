@@ -63,8 +63,8 @@ void out(std::format_string<Args...> fmt, Args&&... args) {
 }
 
 using XDisplay = void;
-using XId = unsigned long;
-  // lint-allow: L17 Xlib ABI（类型由 X11 协议定）
+// Xlib ABI：XID 就是 `unsigned long`，换成定宽类型会与真实 struct 布局对不上。
+using XId = unsigned long;  // lint-allow: L17 Xlib ABI
 
 struct XEvent { int type; std::int64_t pad[23]; };
 
@@ -73,8 +73,7 @@ struct XImage {
   char* data;
   int byte_order, bitmap_unit, bitmap_bit_order, bitmap_pad, depth, bytes_per_line,
       bits_per_pixel;
-  unsigned long red_mask, green_mask, blue_mask;
-  // lint-allow: L17 Xlib ABI（类型由 X11 协议定）
+  unsigned long red_mask, green_mask, blue_mask;  // lint-allow: L17 Xlib ABI
   void* obdata;
   struct { void *create_image, *destroy_image, *get_pixel, *put_pixel, *sub_image, *add_pixel; } f;
 };
@@ -86,18 +85,15 @@ struct XShmSegmentInfo { XId shmseg; int shmid; char* shmaddr; int read_only; };
 /// （静默退化，不崩不报错），而那正是探针要避免的盲区。
 struct XShmCompletionEvent {
   int type;
-  unsigned long serial;
-  // lint-allow: L17 Xlib ABI（类型由 X11 协议定）
+  unsigned long serial;  // lint-allow: L17 Xlib ABI
   int send_event;
   XDisplay* display;
   XId drawable;
   int major_code;
   int minor_code;
   XId shmseg;
-  unsigned long offset;
-  // lint-allow: L17 Xlib ABI（类型由 X11 协议定）
-  unsigned long data;
-  // lint-allow: L17 Xlib ABI（类型由 X11 协议定）
+  unsigned long offset;  // lint-allow: L17 Xlib ABI
+  unsigned long data;    // lint-allow: L17 Xlib ABI
 };
 static_assert(offsetof(XShmCompletionEvent, shmseg) == 48, "shmseg 偏移必须是 48");
 
@@ -114,12 +110,13 @@ struct Xlib {
   void* (*default_visual)(XDisplay*, int);
   int (*default_depth)(XDisplay*, int);
   XId (*create_window)(XDisplay*, XId, int, int, unsigned int, unsigned int, unsigned int, int,
-                       unsigned int, void*, unsigned long, void*);
-  // lint-allow: L17 Xlib ABI（类型由 X11 协议定）
+                       unsigned int, void*,
+                       unsigned long,  // lint-allow: L17 Xlib ABI
+                       void*);
   int (*map_window)(XDisplay*, XId);
   int (*flush)(XDisplay*);
-  void* (*create_gc)(XDisplay*, XId, unsigned long, void*);
-  // lint-allow: L17 Xlib ABI（类型由 X11 协议定）
+  // XGCValues 的 `mask` 字段在 Xlib 里就是 `unsigned long`。
+  void* (*create_gc)(XDisplay*, XId, unsigned long, void*);  // lint-allow: L17 Xlib ABI
   XImage* (*create_image)(XDisplay*, void*, unsigned int, int, int, char*, unsigned int,
                           unsigned int, int, int);
   int (*put_image)(XDisplay*, XId, void*, XImage*, int, int, int, int, unsigned int, unsigned int,

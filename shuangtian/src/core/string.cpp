@@ -1,11 +1,13 @@
 #include "st/core/string.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <charconv>
 #include <cmath>
 #include <format>
 #include <limits>
 #include <optional>
+#include <span>
 
 namespace st {
 namespace {
@@ -361,6 +363,23 @@ auto escape_control(std::string_view text) -> std::string {
     }
   }
   return out;
+}
+
+// —— 文本 ⇄ 字节视图 ——
+//
+// 实现就一句话，但它是**唯一允许**做这种转换的地方：`char` 与 `std::uint8_t`
+// 在标准里互为别名类型（`[basic.lval]`），所以这里的转换不构成位级重解释；
+// 而一旦这种转换散落在业务代码里，L6 就失去了存在意义（谁都能绕）。
+auto to_bytes(std::string_view text) noexcept -> std::span<const std::uint8_t> {
+  return {std::bit_cast<const std::uint8_t*>(text.data()), text.size()};
+}
+
+auto to_bytes(std::span<const std::byte> bytes) noexcept -> std::span<const std::uint8_t> {
+  return {std::bit_cast<const std::uint8_t*>(bytes.data()), bytes.size()};
+}
+
+auto to_string_view(std::span<const std::uint8_t> bytes) noexcept -> std::string_view {
+  return {std::bit_cast<const char*>(bytes.data()), bytes.size()};
 }
 
 }  // namespace st

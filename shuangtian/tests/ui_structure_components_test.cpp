@@ -313,12 +313,18 @@ ST_TEST(accordion_opening_increases_height) {
   const float collapsed_height = accordion.measured_size().height;
 
   accordion.open(0);
-  // 动画从 0 开始推进：先把进度推到 1（模拟若干帧）。
-  for (int frame = 0; frame < 200; ++frame) {
+  // 模拟若干帧：**必须推进时间轴**。
+  //
+  // 为何不能只反复 paint：合页动画现在按**绝对时间**算进度（`ScalarPhase`），
+  // 时间不动进度就不动。旧实现是 `progress += 1/(60*0.16)`（每帧累加、帧率写死 60fps），
+  // 所以那种写法在固定时间下也能推进——但它同时意味着实际帧率一变动画时长就不对。
+  for (int frame = 0; frame < 40; ++frame) {
+    fixture.context.time_seconds += 0.01;   // 每帧 10ms → 40 帧 = 400ms，盖住 160ms 动画
     st::raster::Canvas canvas(360, 300);
-    accordion.paint(fixture.context, canvas);
     fixture.layout(accordion, 360.0f, 300.0f);
+    accordion.paint(fixture.context, canvas);
   }
+  fixture.layout(accordion, 360.0f, 300.0f);
   ST_CHECK(accordion.measured_size().height > collapsed_height);
 }
 

@@ -25,6 +25,7 @@
 
 #include <memory>
 #include <string>
+#include <optional>
 
 #include "st/raster/canvas.hpp"
 #include "st/ui/components/switch.hpp"

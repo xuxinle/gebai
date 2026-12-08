@@ -93,8 +93,14 @@ ST_TEST(pkg_graph_builds_basic_edges) {
   });
   const auto graph = PackageGraph::build(headers, units, reader);
   ST_CHECK_EQ(graph.packages().size(), std::size_t{2});
-  ST_CHECK(graph.dependencies().at("st/a").contains("st/b"));
-  ST_CHECK(!graph.dependencies().at("st/b").contains("st/a"));
+  // 先确认键存在再用 `find`（`.at()` 是全仓禁止的 L12）。
+  const auto& deps = graph.dependencies();
+  const auto a_it = deps.find("st/a");
+  const auto b_it = deps.find("st/b");
+  ST_REQUIRE(a_it != deps.end());
+  ST_REQUIRE(b_it != deps.end());
+  ST_CHECK(a_it->second.contains("st/b"));
+  ST_CHECK(!b_it->second.contains("st/a"));
   // 纯 DAG：没有多包分量
   ST_CHECK(graph.cycles().empty());
 }

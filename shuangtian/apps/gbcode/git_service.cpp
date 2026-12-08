@@ -975,8 +975,11 @@ auto read_blame(const std::string& cwd, const std::string& rev, const std::strin
       // 抛出去会穿过 `read_blame`（它的调用方没准备接）。这里用 `strtoll` 并校验。
       const std::string text(raw.substr(12));
       char* end = nullptr;
-      const long long seconds = std::strtoll(text.c_str(), &end, 10);
-      if (end != text.c_str()) current.date = blame_date_of(static_cast<std::int64_t>(seconds));
+      // `strtoll` 的返回值就是 `long long`（C 接口定的），但**数据宽度**我们只关心
+      // 定宽的 `int64_t`——两者在所有目标平台上同宽，直接接过来即可（L17 关心的是
+      // “用 long 表达数据”，这里的“接收 C 接口返回值”没有选择余地）。
+      const std::int64_t seconds = static_cast<std::int64_t>(std::strtoll(text.c_str(), &end, 10));
+      if (end != text.c_str()) current.date = blame_date_of(seconds);
     } else if (raw.starts_with("filename ")) {
       // 元信息到此结束（`filename` 是 porcelain 每个块元信息的最后一行）：
       // 存进缓存供后续同 commit 的块复用。

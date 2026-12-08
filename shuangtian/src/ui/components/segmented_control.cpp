@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include <optional>
 #include <utility>
 
@@ -55,7 +56,7 @@ void SegmentedControl::set_options(std::vector<std::string> labels) {
   labels_ = std::move(labels);
   widths_.clear();
   rects_.clear();
-  indicator_ = math::Rect{};
+  indicator_target_ = math::Rect{};
   if (labels_.empty()) {
     index_ = -1;
   } else if (index_ < 0 || index_ >= static_cast<int>(labels_.size())) {
@@ -77,7 +78,7 @@ void SegmentedControl::clear_options() {
   labels_.clear();
   widths_.clear();
   rects_.clear();
-  indicator_ = math::Rect{};
+  indicator_target_ = math::Rect{};
   index_ = -1;
   mark_layout_dirty();
 }
@@ -194,7 +195,7 @@ void SegmentedControl::measure(const RenderContext& context, const Constraints& 
 void SegmentedControl::relayout() const {
   rects_.assign(labels_.size(), math::Rect{});
   if (labels_.empty() || bounds_.is_empty() || widths_.size() != labels_.size()) {
-    indicator_ = math::Rect{};
+    indicator_target_ = math::Rect{};
     return;
   }
   const bool horizontal = orientation_ == FlexDirection::Row;
@@ -268,21 +269,13 @@ void SegmentedControl::relayout() const {
 
   // 目标位置：当前段的矩形（无选中时为空）。
   //
-  // `indicator_` 存的是**上一帧的目标**，用来检测“目标变了 → 起跑动画”；
-  // 它不存动画中间位置（那个只活在 `paint_content` 的局部变量里）。
+  // `indicator_target_` 存的是**上一帧的目标**，只用于 `indicator_rect()` 决定
+  // “要不要起动画”。动画本身的当前/起点值全在 `IndicatorPhase` 里。
   const math::Rect target =
       (index_ >= 0 && static_cast<std::size_t>(index_) < rects_.size())
           ? rects_[static_cast<std::size_t>(index_)]
           : math::Rect{};
-  if (!(target.x == indicator_.x && target.y == indicator_.y &&
-        target.width == indicator_.width && target.height == indicator_.height)) {
-    indicator_from_ = indicator_.is_empty() ? target : indicator_;
-    indicator_ = target;
-    indicator_start_ = kAnimPending;
-  } else if (target.is_empty()) {
-    indicator_from_ = math::Rect{};
-    indicator_start_ = kAnimIdle;
-  }
+  indicator_target_ = target;
 }
 
 void SegmentedControl::arrange(const RenderContext& context, math::Rect rect) {
@@ -303,6 +296,31 @@ auto SegmentedControl::segment_rect(std::size_t index) const -> math::Rect {
 auto SegmentedControl::indicator_rect() const -> math::Rect {
   if (index_ < 0 || static_cast<std::size_t>(index_) >= rects_.size()) return math::Rect{};
   return rects_[static_cast<std::size_t>(index_)];
+}
+
+auto SegmentedControl::slider_rect() const -> math::Rect {  // 动画中间值就是相位当前值；未起动画时它等于 `indicator_target_`。
+  return indicator_phase_.value();
+}
+
+auto SegmentedControl::slider_dirty_rect() const noexcept -> math::Rect {
+  // 滑块要走的那一片（**当前值与目标值的并集**，外拉 2px 收阴影与圆角抗锯齿边缘）。
+  //
+  // ⚠ 为何必须取并集（实测 2026-12-08）：只报**当前值**时，下一帧要画的是
+  // “当前值往前走一步”那个位置——它与旧位置只重叠一部分，剩下那截新位置
+  // **不在脏区里**。局部重绘模式（非整帧）下就表现为“滑块不滑，只在最后跳到位”
+  // ——看起来就是“切换动画消失了”。
+  //
+  // 取并集后整段路径都被覆盖，与 `Switch` 的旋钮轨迹口径一致。
+  const math::Rect current = indicator_phase_.value();
+  const math::Rect target = indicator_target_;
+  if (current.is_empty()) return target.is_empty() ? math::Rect{} : target.inflate(4.0f);
+  if (target.is_empty()) return current.inflate(4.0f);
+  const float left = std::min(current.x, target.x);
+  const float top = std::min(current.y, target.y);
+  const float right = std::max(current.x + current.width, target.x + target.width);
+  const float bottom = std::max(current.y + current.height, target.y + target.height);
+  // 外拉 4px：`shadow_sm` 的模糊半径与圆角抗锯齿会越过矩形边界。
+  return math::Rect{left, top, right - left, bottom - top}.inflate(4.0f);
 }
 
 // ————————————————————————————————————————————————————————————————————————————
@@ -326,40 +344,51 @@ void SegmentedControl::paint_content(const RenderContext& context, raster::Surfa
   fill_round_rect(canvas, bounds_, kRadius, colors.surface_sunken);
   paint_outline(canvas, bounds_, kRadius, colors.border, metrics.border_width);
 
-  // 滑块：按 `motion_normal` 从旧位置滑到新位置；静态帧（时间没走）直接到位。
   const double now = context.time_seconds;
-  const bool advancing = now > last_time_ + 1e-9;
-  math::Rect slider = indicator_;
-  if (indicator_start_ == kAnimIdle || !enabled_) {
-    slider = indicator_;
-  } else if (indicator_start_ == kAnimPending) {
-    if (!advancing) {
-      // 静态帧/离屏首帧：直接到位，否则画面会停在半程。
-      indicator_start_ = kAnimIdle;
-      slider = indicator_;
-    } else {
-      indicator_start_ = now;
-      slider = indicator_from_;   // 起跑帧停在旧位置
+  // 滑块：按 `motion_normal` 从旧位置滑到新位置；静态帧（时间没走）直接到位。
+  //
+  // 迁移到 `RectPhase`（2026-12-07）：与 `Tabs`/`Switch` 同一套统一驱动。
+  // 旧实现与它们逐行同构（`kAnimIdle` / `kAnimPending` / `last_time_` /
+  // `advancing`），只是多了两个边（四标量）——这正是 `RectPhase` 存在的理由。
+  indicator_phase_.set_duration_ms(static_cast<double>(metrics.motion_normal));
+  math::Rect slider = indicator_target_;
+  if (!enabled_ || indicator_target_.is_empty()) {
+    // 禁用/无选中：直接到位，不起动画。
+    indicator_phase_.snap(indicator_target_);
+  } else if (indicator_phase_.value().is_empty()) {
+    // **首次绘制**：相位还没有值（空矩形）。此时不能 `to()`——那会从空矩形
+    // 补间到目标，前几帧画出“从零尺寸长出来”的怪效果。直接定格在目标。
+    indicator_phase_.snap(indicator_target_);
+    slider = indicator_phase_.value();
+  } else if (now <= last_time_ && !indicator_phase_.animating()) {
+    // **静态帧 / 离屏首帧**：时间没走（同一 `time_seconds` 被画多次），而且
+    // 当前也没有在跑的动画——此时直接到位，避免画面停在半程。
+    //
+    // ⚠ `!animating()` 这个条件不能省（实测 2026-12-08 踩到）：点击改 `index` 后，
+    // 目标变了但这个分支仍成立（同一帧内重绘 `now` 不变），于是会把**刚起跑的
+    // 动画当场 snap 到终点**——症状是“切换动画完全消失，滑块直接跳到位”，
+    // 而属性面（`index` / `animation_running`）看上去都正常。
+    //
+    // 正在跑的动画必须让它继续跑（下面 else 分支会推进它），哪怕本帧时间没前进。
+    const math::Rect cur = indicator_phase_.target();
+    if (cur.x != indicator_target_.x || cur.width != indicator_target_.width ||
+        cur.y != indicator_target_.y || cur.height != indicator_target_.height) {
+      indicator_phase_.snap(indicator_target_);
     }
-  }
-  if (indicator_start_ > 0.0) {
-    const double duration = std::max(static_cast<double>(metrics.motion_normal) / 1000.0, 1e-6);
-    const double elapsed = now - indicator_start_;
-    if (elapsed >= duration || !advancing) {
-      indicator_start_ = kAnimIdle;
-      slider = indicator_;
-    } else {
-      const float t = static_cast<float>(std::clamp(elapsed / duration, 0.0, 1.0));
-      // ease-out（三次）：与框架其它动效同一手感。
-      const double p = 1.0 - static_cast<double>(t);
-      const float eased = static_cast<float>(1.0 - p * p * p);
-      slider = math::Rect{
-          indicator_from_.x + (indicator_.x - indicator_from_.x) * eased,
-          indicator_from_.y + (indicator_.y - indicator_from_.y) * eased,
-          indicator_from_.width + (indicator_.width - indicator_from_.width) * eased,
-          indicator_from_.height + (indicator_.height - indicator_from_.height) * eased};
-      request_animation();   // 还在路上 → 要下一帧（paint 是 const 路径，只能用这个）
-    }
+    slider = indicator_phase_.value();
+  } else {
+    // ⚠ **只在目标真的变了时才 `to()`**（实测 2026-12-07）：
+    // `to()` 会把 `from_ = current_`、`start_seconds_ = now` 重置。
+    // 无条件每帧调 → 起点每帧刷新 → `elapsed` 永远为 0 → 值永远停在起点
+    // （症状：`animating=1` 但 `slider_rect()` 恒不变，看起来“卡在旧位置”）。
+    const math::Rect cur_target = indicator_phase_.target();
+    const bool target_changed =
+        cur_target.x != indicator_target_.x || cur_target.y != indicator_target_.y ||
+        cur_target.width != indicator_target_.width ||
+        cur_target.height != indicator_target_.height;
+    if (target_changed) (void)indicator_phase_.to(indicator_target_, now);
+    // 推进 + 续帧 + 报脏区（只报滑块自己那块）。
+    slider = drive_phase(indicator_phase_, context, slider_dirty_rect());
   }
   last_time_ = now;
 
@@ -408,8 +437,17 @@ auto SegmentedControl::on_event(const RenderContext& context, Event& event) -> b
   if (!enabled_) return false;
   switch (event.kind) {
     case EventKind::HoverIn:
-    case EventKind::HoverOut:
       mark_dirty();
+      return false;
+    case EventKind::HoverOut:
+      // ⚠ **必须清掉 `hover_index_`**（实测 2026-12-08，用户报“悬浮高亮释放有 bug”）：
+      // 指针离开整个控件后，鼠标就不再传来 `MouseMove` 了——只 `mark_dirty()`
+      // 会把最后悬停的那一段**永久留着悬停高亮**（看起来像“高亮释放不掉”）。
+      // 重绘一帧让它按“无悬停”重画，不能只标脏。
+      if (hover_index_ != -1) {
+        hover_index_ = -1;
+        mark_dirty();
+      }
       return false;
     case EventKind::MouseMove: {
       const auto hit = segment_at(event.position);

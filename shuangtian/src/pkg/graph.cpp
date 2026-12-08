@@ -235,8 +235,14 @@ auto PackageGraph::build(const std::vector<std::string>& headers,
   // 初版就漏了这个——测试 `pkg_graph_builds_basic_edges` 直接抓到 `map::at`。
   for (const auto& [name, unused] : by_name) graph.dependencies_.try_emplace(name);
   for (const auto& [from, targets] : adjacency) {
+    // 用 `find` 而不是 `.at()`：两者在这里都“不会抛”（`from`/`to` 都来自同一张表），
+    // 但 `.at()` 是全仓禁止的（L12）——键缺失时抛异常在构建路径上不可接受。
+    const auto from_it = graph.component_index_.find(from);
+    if (from_it == graph.component_index_.end()) continue;
     for (const auto& to : targets) {
-      if (graph.component_index_.at(from) == graph.component_index_.at(to)) continue;
+      const auto to_it = graph.component_index_.find(to);
+      if (to_it == graph.component_index_.end()) continue;
+      if (from_it->second == to_it->second) continue;
       graph.dependencies_[from].insert(to);
     }
   }
@@ -272,8 +278,13 @@ auto PackageGraph::closure(const std::set<std::string>& roots) const -> std::set
   // 分量级邻接（由包级依赖现算，避免再存一份可能不同步的表）
   std::map<std::size_t, std::set<std::size_t>> by_component;
   for (const auto& [from, targets] : dependencies_) {
+    // 同上：用 `find` 而非 `.at()`（L12）。
+    const auto from_it = component_index_.find(from);
+    if (from_it == component_index_.end()) continue;
     for (const auto& to : targets) {
-      by_component[component_index_.at(from)].insert(component_index_.at(to));
+      const auto to_it = component_index_.find(to);
+      if (to_it == component_index_.end()) continue;
+      by_component[from_it->second].insert(to_it->second);
     }
   }
   while (!stack.empty()) {

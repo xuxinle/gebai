@@ -1,10 +1,13 @@
 // 新哈希的实测速度：与旧 FNV-1a 在同一份 259MB 上对比，并验证与打包脚本算出的值一致
 #include <chrono>
 #include <cstdio>
+#include <format>
+#include <string>
 #include <vector>
 
 #include "st/core/fs.hpp"
 #include "st/core/hash.hpp"
+#include "st/core/log.hpp"
 
 namespace {
 using Clock = std::chrono::steady_clock;
@@ -18,25 +21,23 @@ int main(int argc, char** argv) {
                                     : "D:/code/gebai-pro/packages/desktop/dist/gebai.exe";
   auto bytes = st::fs::read_bytes(path);
   if (!bytes) {
-    std::printf("读失败: %s\n", path.c_str());
+    st::log::err("读失败: {}\n", path);
     return 1;
   }
   const std::span<const std::uint8_t> data(bytes->data(), bytes->size());
-  std::printf("文件 %.1f MB\n\n", static_cast<double>(data.size()) / 1048576.0);
+  st::log::out("文件 {:.1f} MB\n\n", static_cast<double>(data.size()) / 1048576.0);
 
   auto t0 = Clock::now();
   const auto fast = st::hash::content_hash64(data);
   const double fast_ms = ms_since(t0);
-  std::printf("content_hash64  %8.1f ms  => %016llx\n", fast_ms,
-              static_cast<unsigned long long>(fast));
+  st::log::out("content_hash64  {:8.1f} ms  => {:016x}\n", fast_ms, fast);
 
   // 旧路径：只为对比，不再用于生产
   t0 = Clock::now();
   const auto slow = st::hash::fnv1a64_bytes(data);
   const double slow_ms = ms_since(t0);
-  std::printf("fnv1a64_bytes   %8.1f ms  => %016llx\n", slow_ms,
-              static_cast<unsigned long long>(slow));
+  st::log::out("fnv1a64_bytes   {:8.1f} ms  => {:016x}\n", slow_ms, slow);
 
-  std::printf("\n提速 %.1f×\n", slow_ms / fast_ms);
+  st::log::out("\n提速 {:.1f}×\n", slow_ms / fast_ms);
   return 0;
 }

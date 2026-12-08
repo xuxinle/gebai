@@ -30,7 +30,7 @@ void Accordion::add_panel(std::string title, std::unique_ptr<Element> content) {
   Panel panel{};
   panel.title = std::move(title);
   panel.content = std::move(content);
-  panel.progress = 0.0f;   // 新加的面板默认收起（`open` 才会展开它）
+  panel.progress.snap(0.0f);   // 新加的面板默认收起（`open` 才会展开它）
   panels_.push_back(std::move(panel));
   mark_layout_dirty();
 }
@@ -99,7 +99,7 @@ void Accordion::apply_mode(std::size_t opened_index) {
   for (std::size_t i = 0; i < panels_.size(); ++i) {
     if (i == opened_index) continue;
     panels_[i].open = false;
-    panels_[i].progress = 0.0f;
+    panels_[i].progress.snap(0.0f);
   }
 }
 
@@ -109,13 +109,22 @@ void Accordion::set_open(std::size_t index, bool open) {
   panels_[index].open = open;
   if (open) {
     apply_mode(index);
-    panels_[index].progress = 0.0f;   // 从 0 开始展开动画
+    panels_[index].progress.snap(0.0f);   // 从 0 开始展开动画
   }
   mark_layout_dirty();
   if (on_change) on_change(open_indices());
 }
 
 void Accordion::open(std::size_t index) { set_open(index, true); }
+
+auto Accordion::panel_progress(std::size_t index) const -> float {
+  return index < panels_.size() ? panels_[index].progress.value() : -1.0f;
+}
+
+auto Accordion::panel_animating(std::size_t index) const -> bool {
+  return index < panels_.size() && panels_[index].progress.animating();
+}
+
 void Accordion::close(std::size_t index) { set_open(index, false); }
 
 void Accordion::toggle(std::size_t index) {
@@ -135,7 +144,7 @@ void Accordion::close_all() {
   for (auto& panel : panels_) {
     if (!panel.open) continue;
     panel.open = false;
-    panel.progress = 0.0f;
+    panel.progress.snap(0.0f);
     changed = true;
   }
   if (!changed) return;
@@ -172,11 +181,21 @@ void Accordion::apply_theme(const Theme& theme) {
   title_font_ = style_.font_size;
 }
 
+auto Accordion::panels_dirty_rect() const noexcept -> math::Rect {
+  // 整个控件都要重画：展开/收起会改高度，下方所有面板因此下移。
+  //
+  // 为何这里报整块是对的（与 `Switch` 相反）：`Switch` 的 `bounds_` 含一段
+  // 不参与动画的长标签（报整块就是白画）；而合页的**每一行都随高度变化重排**，
+  // 整块确实都变。
+  if (bounds_.is_empty()) return math::Rect{};
+  return bounds_.inflate(2.0f);
+}
+
 auto Accordion::visible_content_height(std::size_t index) const -> float {
   if (index >= panels_.size()) return 0.0f;
   const Panel& panel = panels_[index];
-  if (!panel.open && panel.progress <= 0.0f) return 0.0f;
-  return panel.content_height * std::clamp(panel.progress, 0.0f, 1.0f);
+  if (!panel.open && panel.progress.value() <= 0.0f) return 0.0f;
+  return panel.content_height * panel.progress.value();
 }
 
 void Accordion::measure(const RenderContext& context, const Constraints& constraints) {
@@ -228,18 +247,26 @@ void Accordion::relayout(const RenderContext& context, math::Rect rect) const {
   }
 }
 
-auto Accordion::advance_animation() const -> bool {
+auto Accordion::advance_animation(const RenderContext& context) const -> bool {
+  // ## 迁移到 `ScalarPhase`（2026-12-07）
+  //
+  // 旧实现是 `progress += step`（`step = 1/(60*kAnimSeconds)`）——
+  // 那条写法把**帧率写死成 60fps**：实际帧率一变（掉帧 / 高刷屏 / 无头快跑）
+  // 动画时长就不对（30fps 下慢一倍）。而 `ScalarPhase` 按**绝对时间**算进度，
+  // 帧率无关。
+  //
+  // 这条在 `arrange` 里跑（几何依赖 progress），所以不能用 `drive_phase`
+  // （那个是给 `paint_content` 的）——但续帧与脏区仍需自己做，
+  // 好在两者都只需一句话。
   bool animating = false;
   for (auto& panel : panels_) {
     const float target = panel.open ? 1.0f : 0.0f;
-    if (std::abs(panel.progress - target) < 0.001f) {
-      panel.progress = target;
-      continue;
+    panel.progress.set_duration_ms(static_cast<double>(kAnimSeconds) * 1000.0);
+    if (target != panel.progress.target()) {
+      (void)panel.progress.to(target, context.time_seconds);
     }
-    const float step = static_cast<float>(1.0 / (60.0 * static_cast<double>(kAnimSeconds)));
-    panel.progress += panel.progress < target ? step : -step;
-    panel.progress = std::clamp(panel.progress, 0.0f, 1.0f);
-    animating = true;
+    (void)panel.progress.advance(context.time_seconds);
+    if (panel.progress.animating()) animating = true;
   }
   return animating;
 }
@@ -251,7 +278,7 @@ void Accordion::arrange(const RenderContext& context, math::Rect rect) {
   // 那么 `arrange` 时进度恒为 0 → 内容区矩形为空 → 子内容**从不落位**，
   // 表现为“面板展开了、标题下面却是一片空白”（实测踩到）。
   // 几何（`arrange`）先于绘制（`paint`），动画要驱动几何，就必须在 `arrange` 里走。
-  if (advance_animation()) request_animation();
+  const bool animating = advance_animation(context);
   Element::arrange(context, rect);
   relayout(context, rect);
   // 内容 Element 由本组件持有（不是 children_），落位要显式给。
@@ -262,6 +289,19 @@ void Accordion::arrange(const RenderContext& context, math::Rect rect) {
     panels_[i].content->arrange(
         context, math::Rect{box.x, box.y + kContentPadding, box.width,
                             std::max(box.height - kContentPadding * 2.0f, 0.0f)});
+  }
+  // ## 动画期间必须保持“需要重排”——且**必须在 `Element::arrange` 之后**
+  //
+  // `UiRoot::layout()` 在 `!force && !dirty_ && !tree_layout_dirty()` 时**早退**，
+  // 而合页的进度在 `arrange` 里推进（几何依赖进度）。一旦不再脏，`arrange` 就不被调，
+  // 进度永远停在当前值。
+  //
+  // ⚠ **顺序是关键**（实测 2026-12-07）：`Element::arrange` 最后一行是
+  // `layout_dirty_ = false`——先置脏再调它，标记会被当场清掉（症状：
+  // `arrange` 只跑一次、`progress` 恒 0）。所以必须把它放到 `Element::arrange` **之后**。
+  if (animating) {
+    mark_layout_dirty();
+    request_animation(panels_dirty_rect());
   }
 }
 
@@ -277,7 +317,7 @@ auto Accordion::content_rect(std::size_t index) const -> math::Rect {
   // 看起来像“没展开”（实测踩到）。几何查询回答的是“布局定下来以后它在哪”，
   // 动画只是绘制时的插值。
   if (index >= panels_.size()) return math::Rect{};
-  if (!panels_[index].open && panels_[index].progress <= 0.0f) return math::Rect{};
+  if (!panels_[index].open && panels_[index].progress.value() <= 0.0f) return math::Rect{};
   const math::Rect shown = index < content_boxes_.size() ? content_boxes_[index] : math::Rect{};
   if (!shown.is_empty()) return shown;
   // 动画未起步：按目标高度推算它的矩形（与 `relayout` 同一套累加规则）。

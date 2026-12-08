@@ -52,7 +52,7 @@ Json::Json(std::vector<std::string>&& items) : kind_(json_detail::Kind::Array) {
 
 Json::Json(const std::vector<std::int64_t>& items) : kind_(json_detail::Kind::Array) {
   array_.reserve(items.size());
-  for (const std::int64_t item : items) array_.emplace_back(Json(static_cast<long long>(item)));
+  for (const std::int64_t item : items) array_.emplace_back(Json(item));
 }
 
 Json::Json(const std::vector<double>& items) : kind_(json_detail::Kind::Array) {

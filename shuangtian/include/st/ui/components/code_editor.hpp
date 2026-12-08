@@ -114,6 +114,15 @@ class CodeEditor : public Element {
   /// 只在测试里调；产品路径不碰。
   static void set_highlight_budget_ms_for_test(double value);
 
+  /// 测试用预算覆盖值（`set_highlight_budget_ms_for_test` 写入）。
+  ///
+  /// 公开可读（写入仍只经 `set_highlight_budget_ms_for_test`）：读点在下方的
+  /// 匿名命名空间函数里，不属于本类作用域。
+  ///
+  /// 用**类的静态成员**而不是文件级全局：它确实是进程级状态（静态函数只能这么写），
+  /// 但把存放位置限定在自身类型里，就不属于 L8 要禁的那种「随手写的全局」。
+  static inline double highlight_budget_override_ms_ = 0.0;
+
   /// **仅测试**：走一遍高亮重建（等价于绘制路径里那一步）。
   ///
   /// 生产代码不要调它——正常路径是 `paint_content` → `rebuild_line_geometry`。

@@ -126,11 +126,16 @@ class ScalarPhase {
   /// 语义上**等于 CSS transition**：从**当前显示值**补间到新目标
   /// （不是从上一次目标重来——连点两次时这很重要，否则滑块会跳回去）。
   ///
+  /// ⚠ **目标没变时不重置起点**（`from_` / `start_seconds_` 保持不变）。
+  /// 调用方通常在每帧绘制里调本方法；若目标没变还重置，`elapsed` 永远为 0、
+  /// 值永远停在起点——而 `animating()` 又是 true，看上去像“卡在旧位置”。
+  /// 实测 2026-12-07（`SegmentedControl` 的 `RectPhase` 同型缺陷）。
+  ///
   /// 返回是否**真的起了动画**（目标没变、或时长为 0 时返回 false），
   /// 调用方据此决定要不要报脏区/申请续帧。
   auto to(float value, double now_seconds) noexcept -> bool {
     const float wanted = clamp01(value);
-    if (wanted == target_ && !animating_) return false;
+    if (wanted == target_) return false;
     target_ = wanted;
     if (duration_ms_ <= 0.0 || current_ == target_) {
       current_ = target_;
@@ -198,6 +203,112 @@ class ScalarPhase {
   float from_{0.0F};
   mutable double start_seconds_{0.0};
   double duration_ms_{200.0};   // 与主题 `motion_normal` 的默认量级一致
+  PhaseEasing easing_{PhaseEasing::EaseOut};
+  mutable bool animating_{false};
+};
+
+// ────────────────────────────────────────────────────────────────────────────
+// RectPhase：四个标量同驱动
+// ────────────────────────────────────────────────────────────────────────────
+
+/// 一个矩形随目标变化而补间（四个边同起同落）。
+///
+/// ## 为何不能简单用四个 `ScalarPhase`
+///
+/// 四个相位各自持有一个 `start_seconds_`：先后调两次 `to()` 会让它们
+/// **起步时刻不同**——视觉上就是“左边先动、右边跟牛”。而指示条类是**一个整体**
+/// 从旧位置滑到新位置，四个边必须用同一个时钟与同一条曲线。
+///
+/// 所以这个类型自己持一份时钟，四个值只是同一条时间轴上的四个标量。
+///
+/// ## 适用
+///
+/// `Tabs` 指示条（x / width 双变量）、`SegmentedControl` 滑块（四边全变）、
+/// 以及任何“一个矩形从 A 滑到 B”的场景。
+class RectPhase {
+ public:
+  RectPhase() = default;
+  explicit RectPhase(math::Rect initial) noexcept : current_(initial), target_(initial) {}
+
+  void set_easing(PhaseEasing easing) noexcept { easing_ = easing; }
+  void set_duration_ms(double ms) noexcept { duration_ms_ = ms < 0.0 ? 0.0 : ms; }
+
+  /// 立刻落到目标（初始值 / 静态帧）。
+  void snap(math::Rect value) noexcept {
+    current_ = value;
+    target_ = value;
+    from_ = value;
+    animating_ = false;
+  }
+
+  /// 设定新目标（语义同 `ScalarPhase::to`：从**当前显示值**补间）。
+  ///
+  /// ⚠ **目标没变时不会重置起点**（`from_` / `start_seconds_` 保持不变）。
+  /// 这条很关键：调用方通常在每帧的绘制里调本方法，若目标没变还重置起点，
+  /// `elapsed` 永远为 0、值永远停在起点（症状：`animating()` 为真但位置不动）。
+  /// 实测 2026-12-07：`SegmentedControl` 就是这样“卡在旧位置”的。
+  auto to(math::Rect value, double now_seconds) noexcept -> bool {
+    if (same(value, target_)) {
+      // 目标相同：只补上“若上次因时长为 0 直接落位”的边界，不动起点。
+      return false;
+    }
+    const math::Rect previous_target = target_;
+    target_ = value;
+    if (duration_ms_ <= 0.0 || same(current_, target_)) {
+      current_ = target_;
+      animating_ = false;
+      return false;
+    }
+    // 目标真变了：从当前显示值重新起步。
+    from_ = current_;
+    start_seconds_ = now_seconds;
+    animating_ = true;
+    (void)previous_target;
+    return true;
+  }
+
+  /// 按时刻采样（幂等）。
+  [[nodiscard]] auto sample(double now_seconds) const noexcept -> math::Rect {
+    if (!animating_) return current_;
+    const double duration = duration_ms_ / 1000.0;
+    if (duration <= 0.0) return target_;
+    const double elapsed = now_seconds - start_seconds_;
+    if (elapsed >= duration) return target_;
+    if (elapsed <= 0.0) return from_;
+    const float t = detail::phase_ease(easing_, static_cast<float>(elapsed / duration));
+    return math::Rect{from_.x + (target_.x - from_.x) * t, from_.y + (target_.y - from_.y) * t,
+                      from_.width + (target_.width - from_.width) * t,
+                      from_.height + (target_.height - from_.height) * t};
+  }
+
+  /// 推进并吸收；到终点时收敛（`animating()` 转 false）。
+  auto advance(double now_seconds) const noexcept -> math::Rect {
+    if (!animating_) return current_;
+    const double duration = duration_ms_ / 1000.0;
+    if (duration <= 0.0 || now_seconds - start_seconds_ >= duration) {
+      current_ = target_;
+      animating_ = false;
+      return target_;
+    }
+    const math::Rect value = sample(now_seconds);
+    current_ = value;
+    return value;
+  }
+
+  [[nodiscard]] auto value() const noexcept -> math::Rect { return current_; }
+  [[nodiscard]] auto target() const noexcept -> math::Rect { return target_; }
+  [[nodiscard]] auto animating() const noexcept -> bool { return animating_; }
+
+ private:
+  static auto same(math::Rect a, math::Rect b) noexcept -> bool {
+    return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
+  }
+
+  mutable math::Rect current_{};
+  math::Rect target_{};
+  math::Rect from_{};
+  mutable double start_seconds_{0.0};
+  double duration_ms_{200.0};
   PhaseEasing easing_{PhaseEasing::EaseOut};
   mutable bool animating_{false};
 };

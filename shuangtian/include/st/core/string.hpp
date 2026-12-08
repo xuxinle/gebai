@@ -3,8 +3,10 @@
 /// 字符串与 UTF-8 工具（`std::string` / `std::string_view` 语义，禁止 `char*` 运算）。
 /// UTF-8 一律按码点处理，切片以码点为单位（UI 文本布局依赖该语义）。
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -87,7 +89,21 @@ auto encode_utf8(char32_t codepoint, std::string& out) -> void;
   return value == U' ' || value == U'\t' || value == U'\n' || value == U'\r' || value == U'\f' || value == U'\v';
 }
 
-/// 把任意文本转义为可安全单行打印的形式（控制字符转 `\xNN`）。
+/// 把文本转义为可安全单行打印的形式（控制字符转 `\xNN`）。
 [[nodiscard]] auto escape_control(std::string_view text) -> std::string;
+
+// —— 文本 ⇄ 字节视图 ——
+//
+// 为什么需要它们：`std::span<const std::uint8_t>` 与 `std::string` 之间的转换到处
+// 都要做（网络/哈希/压缩/编码入口），而手写 `reinterpret_cast<const std::uint8_t*>(
+// text.data())` 在本仓库是禁用的（L6：位级重解释只能出现在 `platform_*`/`simd*`）。
+// 这两个函数就是那个「单点封装」——它自己没有双关（`std::byte` 与 `char` 的别名
+// 关系由标准保证），调用方拿到的是干净的字节视图。
+[[nodiscard]] auto to_bytes(std::string_view text) noexcept
+    -> std::span<const std::uint8_t>;
+[[nodiscard]] auto to_bytes(std::span<const std::byte> bytes) noexcept
+    -> std::span<const std::uint8_t>;
+[[nodiscard]] auto to_string_view(std::span<const std::uint8_t> bytes) noexcept
+    -> std::string_view;
 
 }  // namespace st

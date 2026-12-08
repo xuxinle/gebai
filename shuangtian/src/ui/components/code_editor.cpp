@@ -44,14 +44,10 @@ namespace {
 // 未上色的行按纯文本画（完全可读），颜色随后补上。
 constexpr double kHighlightBudgetMs = 8.0;
 
-
-
-/// 测试用预算覆盖（静态成员函数在头里声明，定义在这里）。
-double g_highlight_budget_override_ms = 0.0;
-
 [[nodiscard]] auto highlight_budget_ms() -> double {
-  return g_highlight_budget_override_ms > 0.0 ? g_highlight_budget_override_ms
-                                              : kHighlightBudgetMs;
+  return CodeEditor::highlight_budget_override_ms_ > 0.0
+             ? CodeEditor::highlight_budget_override_ms_
+             : kHighlightBudgetMs;
 }
 
 // `utf8_prev` / `utf8_next` 现由骨架层提供（`st/core/string.hpp`）：与本文件原副本逐值等价，
@@ -747,7 +743,7 @@ void CodeEditor::rebuild_spans() const {
 }
 
 void CodeEditor::set_highlight_budget_ms_for_test(double value) {
-  g_highlight_budget_override_ms = value;
+  highlight_budget_override_ms_ = value;
 }
 
 /// 行数变化后把 `line_states_` 对齐到新行数（**平移而不是重扫**）。

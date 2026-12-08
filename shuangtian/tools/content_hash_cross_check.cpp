@@ -10,11 +10,11 @@
 // 所以这里用**已知的真实 SHA-256 值**钉住口径。JS 侧对应断言在
 // `packages/desktop/scripts/pack-desktop.test.ts`。
 #include <cstdint>
-#include <cstdio>
 #include <string>
 #include <vector>
 
 #include "st/core/hash.hpp"
+#include "st/core/log.hpp"
 
 namespace {
 
@@ -35,56 +35,53 @@ std::uint64_t reference(const std::vector<std::uint8_t>& bytes) {
   return value;
 }
 
-int failures = 0;
-
 void check(const char* label, const std::vector<std::uint8_t>& bytes,
-           const char* expected_hex) {
+           const char* expected_hex, int& failures) {
   const auto actual = st::hash::content_hash64(
       std::span<const std::uint8_t>(bytes.data(), bytes.size()));
   const auto ref = reference(bytes);
-  std::printf("%-14s => %016llx", label, static_cast<unsigned long long>(actual));
+  st::log::out("{:<14} => {:016x}", std::string_view(label), actual);
   bool ok = true;
   if (actual != ref) {
-    std::printf("  ✗ 与 SHA-256 口径不符（参考 %016llx）", static_cast<unsigned long long>(ref));
+    st::log::out("  ✗ 与 SHA-256 口径不符（参考 {:016x}）", ref);
     ok = false;
   }
   if (expected_hex != nullptr) {
     if (actual != std::stoull(expected_hex, nullptr, 16)) {
-      std::printf("  ✗ 与已知值不符（期望 %s）", expected_hex);
+      st::log::out("  ✗ 与已知值不符（期望 {}）", expected_hex);
       ok = false;
     }
   }
-  std::printf("%s\n", ok ? "  ✓" : "");
+  st::log::out("{}\n", ok ? "  ✓" : std::string_view{});
   if (!ok) ++failures;
 }
 
 }  // namespace
 
 int main() {
+  int failures = 0;
   // 空输入的 SHA-256 = e3b0c44298fc1c14…，前 8 字节（e3 b0 c4 42 98 fc 1c 14）
   // 按**小端**拼成 u64 = 0x141cfc9842c4b0e3。
-  check("empty", {}, "141cfc9842c4b0e3");
+  check("empty", {}, "141cfc9842c4b0e3", failures);
   // "abc" 的 SHA-256 = ba7816bf8f01cfea…，前 8 字节（ba 78 16 bf 8f 01 cf ea）
   // 按小端拼 = 0xeacf018fbf1678ba。
-  check("abc", {'a', 'b', 'c'}, "eacf018fbf1678ba");
-  check("a", {'a'}, nullptr);
-  check("a-nul", {'a', 0x00}, nullptr);
-  check("64-zero", std::vector<std::uint8_t>(64, 0x00), nullptr);
+  check("abc", {'a', 'b', 'c'}, "eacf018fbf1678ba", failures);
+  check("a", {'a'}, nullptr, failures);
+  check("a-nul", {'a', 0x00}, nullptr, failures);
+  check("64-zero", std::vector<std::uint8_t>(64, 0x00), nullptr, failures);
   check("1MiB-pattern", [] {
     std::vector<std::uint8_t> v(1 << 20);
     for (std::size_t i = 0; i < v.size(); ++i) v[i] = static_cast<std::uint8_t>(i & 0xFF);
     return v;
-  }(), nullptr);
+  }(), nullptr, failures);
 
   // 长度必须参与（SHA-256 本身已保证：长度进了末块填充）
   const auto empty_hash = st::hash::content_hash64({});
   const std::vector<std::uint8_t> zero{0x00};
-  std::printf("\nempty != zero-byte ? %s\n",
-              empty_hash != st::hash::content_hash64(
-                                 std::span<const std::uint8_t>(zero.data(), zero.size()))
-                  ? "true"
-                  : "false");
+  st::log::out("\nempty != zero-byte ? {}\n",
+               empty_hash != st::hash::content_hash64(
+                                  std::span<const std::uint8_t>(zero.data(), zero.size())));
 
-  std::printf("\n%s（失败 %d 项）\n", failures == 0 ? "全部通过" : "有失败", failures);
+  st::log::out("\n{}（失败 {} 项）\n", failures == 0 ? "全部通过" : "有失败", failures);
   return failures == 0 ? 0 : 1;
 }

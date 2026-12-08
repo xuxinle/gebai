@@ -507,6 +507,9 @@ auto Switch::knob_progress(const RenderContext& context) const -> float {
   //
   // `set_checked` / `toggle` 拿不到 `RenderContext`，所以只能在这里落地：
   // 这是唯一同时拥有「新目标（`checked_`）」与「当前帧时刻」的地方。
+  //
+  // 时长跟随主题的 `motion_normal`：主题改“全局动效快慢”时开关应当同步。
+  knob_.set_duration_ms(static_cast<double>(context.theme.metrics().motion_normal));
   if (target != knob_.target()) (void)knob_.to(target, context.time_seconds);
 
   // ## 推进 + 续帧 + 报脏区

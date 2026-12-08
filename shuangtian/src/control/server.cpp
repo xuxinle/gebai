@@ -1,8 +1,9 @@
 #include "st/control/control.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <array>
+#include <atomic>
+#include <cmath>
 #include <format>
 #include <functional>
 #include <memory>
@@ -2063,7 +2064,7 @@ result["device_scale"] = static_cast<double>(metrics.device_scale);
 result["physical_width"] = static_cast<std::uint64_t>(metrics.physical_width);
 result["physical_height"] = static_cast<std::uint64_t>(metrics.physical_height);
 result["uptime_ms"] = metrics.uptime_ms;
-result["frames"] = static_cast<std::uint64_t>(metrics.frames);
+  result["frames"] = static_cast<std::uint64_t>(metrics.frames);
 result["last_frame_ms"] = metrics.last_frame_ms;
 result["layout_ms"] = metrics.layout_ms;
 result["paint_ms"] = metrics.paint_ms;
@@ -2100,10 +2101,10 @@ result["nodes"] = static_cast<std::uint64_t>(metrics.nodes);
   // 有了这个数就能一次分清"这一帧贵在哪一层"。
   // 实测（`CONVENTIONS.md` / 真窗口 GPU / 滚到新一屏）：
   //   paint 270ms 中，CPU 栅格化约 200ms（~500 个新汉字），其余是绘制与上传。
-  result["glyph_raster_ms"] = static_cast<double>(st::text::g_raster_ns) / 1e6;
-  result["glyph_raster_count"] = static_cast<std::uint64_t>(st::text::g_raster_count);
-  st::text::g_raster_ns = 0;
-  st::text::g_raster_count = 0;
+  result["glyph_raster_ms"] =
+      static_cast<double>(st::text::g_raster_ns.exchange(0, std::memory_order_relaxed)) / 1e6;
+  result["glyph_raster_count"] =
+      static_cast<std::uint64_t>(st::text::g_raster_count.exchange(0, std::memory_order_relaxed));
   // 悬停提示的**计时诊断**：延时到底有没有生效只能看这两个数——
   // “推进了几次、每次多少 ms”直接回答“等够没有”，而“气泡何时出现”是间接观测量
   //（会被帧率、鼠标事件间隔混在一起）。排查提示不弹/弹太快时先看这里。

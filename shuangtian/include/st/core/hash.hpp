@@ -3,7 +3,9 @@
 /// 哈希与校验：SHA-256（内容寻址/依赖校验）、FNV-1a（键哈希）、CRC32/Adler32（PNG/zip/gzip）。
 
 #include <array>
+#include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -79,5 +81,15 @@ class Fnv1a64 {
 
 [[nodiscard]] auto to_hex(std::span<const std::uint8_t> data) -> std::string;
 [[nodiscard]] auto from_hex(std::string_view text) -> Result<std::vector<std::uint8_t>>;
+
+/// **平台加速**的 SHA-256 前 8 字节（当前只有 Windows CNG 实现）。
+///
+/// 返回 `nullopt` 表示「本次平台没有可用加速」，调用方应回退框架的可移植实现——
+/// 失败**不影响正确性**，只影响速度（见 `platform_hash.cpp` 的说明）。
+///
+/// 为何要单独成接口：它需要系统头（`windows.h` / `bcrypt.h`），按 `CONVENTIONS.md`
+/// §10 第 1 条只能住在 `platform_*` 里；而 `hash.cpp` 是平台无关层。
+[[nodiscard]] auto platform_sha256_head8(std::span<const std::uint8_t> data) noexcept
+    -> std::optional<std::array<std::uint8_t, 8>>;
 
 }  // namespace st::hash

@@ -303,12 +303,15 @@ class Tabs : public Element {
   /// 尾部自定义内容（重活入口；归 `children_` 所有，这里只持指针）。
   Element* trailing_content_{nullptr};
 
-  // 指示条动画状态（绘制期推进）
-  mutable float indicator_x_{0.0f};
-  mutable float indicator_width_{0.0f};
-  mutable float indicator_from_x_{0.0f};
-  mutable float indicator_from_width_{0.0f};
-  mutable double indicator_start_{-1.0};
+  /// 指示条相位（旧位置 → 新位置的矩形补间）。
+  ///
+  /// 为何用 `RectPhase` 而不是四个 `ScalarPhase`：指示条是一个**整体**
+  /// 从旧位置滑到新位置，四个边必须共用同一个时钟与曲线
+  /// （各持时钟会让“左边先动、右边跟牛”）。
+  ///
+  /// `mutable`：推进发生在 `resolve_indicator`（const，从 `paint_content` 调）。
+  mutable RectPhase indicator_phase_;
+  /// 上一次推进看到的帧时间（只用于识别“静态帧”——时间没往前走）。
   mutable double last_time_{0.0};
 };
 

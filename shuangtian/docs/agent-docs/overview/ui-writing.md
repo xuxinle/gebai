@@ -62,44 +62,78 @@ if (decl != nullptr) {
 3. 属性面写后要**下一帧**才看得见——要断言新值先 `tick()`（`wait`/`get` 默认已处理）。
 4. `compose()` 换页会先卸旧页，不要指望"再 compose 一次"是叠加。
 
-## 写自己推时间的动画（不走关键帧）
+## 写动画：用 `ScalarPhase` / `RectPhase`，**不要自己维护时间状态**
 
-有些组件自己维护动画相位（`Switch` 的滑块、手写缓动、跟随鼠标的惯性）。
-它们**不走**基类的关键帧通道，于是基类 `on_time_advance()` 什么也不会做——
-**两句代码都要写**，缺一句就是「点完卡在中间」：
+组件需要「一个值随状态变化而缓动地走到新目标」时，用框架的两个相位类型：
 
 ```cpp
-// ① 起点：状态一变就自己把帧循环拉起来
-void MyWidget::set_phase(float target) {
-  phase_from_ = phase_;
-  phase_target_ = target;
-  anim_start_ = k_pending;
-  mark_dirty();
-  request_animation();          // ← 漏了这句：只渲染 1 帧就停
-}
+#include "st/ui/scalar_phase.hpp"
 
-// ② 后续：动画还在走就每帧续一次
-void MyWidget::on_time_advance(const RenderContext& context) {
-  if (anim_start_ != k_idle) request_animation();
-  Element::on_time_advance(context);
-}
+// 单值（开关滑块、进度 0..1、展开度）
+mutable ScalarPhase knob_;
+
+// 矩形（页签指示条、分段控件滑块：四个边同起同落）
+mutable RectPhase indicator_;
 ```
 
-为什么两句都不可省：`UiRoot::advance_time_driven_states()` 在
-「无唤醒点 **且** 上一帧没动画」时**直接 return**（那是一条性能优化，绝大多数帧零开销）。
-所以「要续帧得先被调、要被调得先有动画在跑」是个死锁——①用它打破，②负责接手。
+在 `paint_content` 里一句搞定（推进 + 续帧 + 只报自己那块脏区）：
 
-三条纪律：
+```cpp
+const float progress = drive_phase(knob_, context, track_rect());   // 返回当前值
+const Rect  slider   = drive_phase(indicator_, context, indicator_phase_.value());
+```
 
-- **不在 `on_time_advance` 里推进相位**：它可能在「这一帧到底重不重绘」的决策阶段跑，
-  而相位推进在 `paint_content` 里——两处都推会让动画跑成两倍速。`on_time_advance` 只申请续帧。
-- **终态必须收敛**：推进到终点要回到 `idle`（不再 `request_animation`），
-  否则静止界面被逼成持续全量重绘。
-- **值没变时真早退**：属性面会被反复下发（下拉刷新/批量同步），
-  每次都给动画请求就等于永不静止。
+设定目标：`phase.to(目标值, context.time_seconds)`（语义等于 CSS `transition`：
+从**当前显示值**补间，连点两次不会跳回去）。
 
-量它是否真的在动：看 `metrics.frames` 的**净增**（点击前记一次、动画跑完再记一次）。
-**别用控制通道逐帧取属性**——一次往返约 1.5s，比默认动画（`motion_normal`≈200ms）长两个数量级。
+### 为什么不要再自己写状态机
+
+这是 2026-12-07 用三轮返工换来的：`Switch` 当时有一套自写状态机
+（`toggle_time_` / `last_time_` / `animation_from_` 三个哨兵值），它漏了三件事，
+**每件都不报错，症状却各不相同**：
+
+| 漏了什么 | 症状 |
+|---|---|
+| 起点不申请续帧 | 一帧都不动（与帧循环的唤醒条件互锁） |
+| 绘制期不重新申请 | **只出一帧**就停（消费-重立协议的要求） |
+| 报整个 `bounds_` 当脏区 | 每帧**整帧重绘**（撞 `damage_too_large`，看着卡） |
+
+而且这三件事在**不同组件里以不同方式漏**：`Tabs` / `SegmentedControl` / `Accordion`
+都曾逐行复制同一套状态机。所以问题不在“某个人写错了”，而在**把框架职责下放给了每个组件**。
+
+### 三条硬约束（写的时候会撞到）
+
+**① 绘制期不能直接 `request_animation(rect)`**
+
+绘制期报的脏区会被**帧尾** `take_root_damage()` 清掉（框架假设“绘制期上报 = 本帧已画”）。
+而动画需要的是“下帧还要画”。`drive_phase` 内部已经处理了这件事：它把脏区记到成员上，
+帧首 `flush_pending_phase()` 才变成真正的请求。**直接手调会得到“第一帧动了、后面不动”**。
+
+**② 时长要跟主题走**
+
+`phase.set_duration_ms(theme.metrics().motion_normal)`——主题改“全局动效快慢”时应当同步。
+`RectPhase`/`ScalarPhase` 本身不查主题（曲线是语义，快慢是主题）。
+
+**③ 脏区要给“真的会变的那块”**
+
+- `Switch`：只给轨道（`track_rect()`）——它的 `bounds_` 含一段不参与动画的长标签。
+- `Accordion`：给整块（`panels_dirty_rect()`）——每一行都随高度变化重排。
+- `Tabs` / `SegmentedControl`：给指示条自己那块。
+
+判断方法：**问“动画跑的时候，哪些像素真的在变”**。
+
+### 无限循环动画不走这套
+
+`Skeleton`（呼吸）、`StatusDot`（脉冲）、`ProgressRing`（扫掠）用的是**全局时间轴**
+（`pulse_factor(time_seconds)`），没有「从 A 走到 B」的目标态，不适合相位类型。
+它们只需在自己的绘制里 `request_animation()`（并在静态帧下不推进）。
+
+### 量它是否真的在动
+
+看 `metrics.frames` 的**净增**（点击前记一次、动画跑完再记一次），
+或者看 `metrics.frame_p50_ms`（动画期间应降到个位数 ms；整帧重绘是 20ms+）。
+**别用控制通道逐帧取属性**——一次往返约 1.5s，比默认动画（`motion_normal`≈200ms）
+长两个数量级。
 
 ## 三条路之外：从 HTML 生成 XML
 

@@ -1250,6 +1250,36 @@ clawd 同类），都是靠“抽帧发现画面空了”才定位。
 
 ## P1
 
+- [ ] **`Accordion` 展开动画不跑：「每帧必 `arrange`」这个前提不成立**
+
+  **现象**：`open(0)` 之后面板高度**恒等于标题高**，`progress` 恒为 0。
+
+  **实测数据**（2026-12-07，`debug_arrange_count()` / `debug_advance_count()`）：
+  · `open(0)` 后**手动**调 `arrange()` → `target=1`、`animating=true`（驱动本身正确）；
+  · 连续 `tick()` 10 帧，`arrange` 计数只增加 **1** —— `paint_frame` 没让 `layout()` 真的跑。
+
+  **真因**：`Accordion` 的进度必须在 `arrange` 里推进（几何依赖 `progress`，
+  放 `paint_content` 会让内容区矩形恒空、子内容不落位）。而 `UiRoot::layout()`
+  在 `!force && !dirty_ && !tree_layout_dirty()` 时早退，`mark_layout_dirty()`
+  又**刻意不 `record_damage()`**（重排会挑动兄弟，走整帧路径）。
+  于是“只有布局脏、没有像素脏”的帧被当成空帧跳过。
+
+  **已试**：在 `arrange` 里补 `mark_layout_dirty()` 让动画期间保持重排脏——未生效
+  （计数仍只 +1，真因尚未查到）。
+
+  **方向**：查 `UiRoot::paint_frame` 从开头到 `layout()` 之间是否还有别的早退；
+  或给“布局动画”一类组件一个明确的续帧协议（类似 `drive_phase` 但驱动重排）。
+
+- [ ] **`SegmentedControl` 滑块动画未跑（迁移后）**
+
+  **现象**：`set_index(2)` 后滑块 x 恒为 288（第 0 段位置），10 帧无变化。
+
+  **数据**：`slider_rect()` 非空（说明在绘制），但位置不变。
+  用例 `segmented_slider_animates_across_frames`（`tests/animation_driving_test.cpp`）复现。
+
+  **注意**：该组件的 5 条结构测试（`nav_segmented_*`）全绿——所以不是“全坏了”，
+  而是“动画这个维度没被驱动”。与上一条可能是同一个根因（帧路径调度）。
+
 - [x] **`st check --no-pch` 不生效：编译命令仍带 `-include prefix.hpp`**（2026-11-29 已修）
 
   **现象**：`st check --force --no-pch --verbose` 打印的编译命令里仍有

@@ -34,6 +34,11 @@ namespace st::ui {
 /// 嵌套枚举在仅前向声明 `UiRoot` 时不可用——提为顶层，`UiRoot` 复用）。
 class UiRoot;
 
+/// 文字测量/绘制端口。本头只用它的**指针**（`RenderContext::text`），
+/// 所以前置声明就够——`text_port.hpp` 拖着整个 `st/text/text.hpp`
+///（实测单出现成本 3053ms，是本头里最重的一个 include）。
+class TextPort;
+
 /// 叠加层排布形态 `OverlayLayout`、宿主能力契约 `HostFocus`、嵌入自检读数 `ChildViewProbe`
 /// 已抽到 `st/ui/host_focus.hpp`（2026-11）：它们原先嵌在 `Element` 类体里，
 /// 而本头被 **78 个 TU** 包含；更关键的是**嵌套类无法前向声明**——待有完整宿主类才能用，
@@ -1501,21 +1506,15 @@ void clear_children();
   [[nodiscard]] auto drive_phase(ScalarPhase& phase, const RenderContext& context,
                                 math::Rect rect) const -> float {
     const float value = phase.advance(context.time_seconds);
-    if (phase.animating()) {
-      // ## 为何在这里调 `request_animation(rect)` 是错的（实测踩过）
-      //
-      // 绘制期报的脏区会被**帧尾** `take_root_damage()` 清掉（“paint 已经画了它们”）。
-      // 这个假设对“本帧要画的变更”成立，但对“**下一帧**还要画”不成立。
-      // 实测（2026-12-07）：只在绘制期上报时，第 0 帧走局部，第 1 帧起走空帧、
-      // 动画冻结——症状是“第一帧动了、后面不动”，比完全不动更难查。
-      //
-      // 正确做法：把“下一帧要重画哪块”记到成员上，由帧首的
-      // `on_time_advance()` 消费（那时 `take_root_damage` 还没跑）。
-      pending_phase_damage_ = pending_phase_damage_.is_empty()
-                                  ? rect
-                                  : pending_phase_damage_.union_with(rect);
-      phase_running_ = true;
-    }
+    if (phase.animating()) mark_phase_pending(rect);
+    return value;
+  }
+
+  /// `drive_phase` 的矩形版（指示条/滑块类：四个边同驱动）。
+  [[nodiscard]] auto drive_phase(RectPhase& phase, const RenderContext& context,
+                                math::Rect dirty) const -> math::Rect {
+    const math::Rect value = phase.advance(context.time_seconds);
+    if (phase.animating()) mark_phase_pending(dirty);
     return value;
   }
 
@@ -1528,6 +1527,22 @@ void clear_children();
     }
     pending_phase_damage_ = math::Rect{};
     phase_running_ = false;
+  }
+
+  /// 记下“下一帧要重画哪块”（由 `drive_phase` 在绘制期调）。
+  ///
+  /// ## 为何不直接 `request_animation(rect)`（实测踩过）
+  ///
+  /// 绘制期报的脏区会被**帧尾** `take_root_damage()` 清掉（“paint 已经画了它们”）。
+  /// 那个假设对“本帧要画的变更”成立，但对“**下一帧**还要画”不成立。
+  /// 实测（2026-12-07）：只在绘制期上报时，第 0 帧走局部，第 1 帧起走空帧、
+  /// 动画冻结——症状是“第一帧动了、后面不动”，比完全不动更难查。
+  ///
+  /// 所以这里只记到成员上，由帧首 `flush_pending_phase()` 变成真正的请求。
+  void mark_phase_pending(math::Rect rect) const {
+    pending_phase_damage_ =
+        pending_phase_damage_.is_empty() ? rect : pending_phase_damage_.union_with(rect);
+    phase_running_ = true;
   }
 
   /// 这棵子树里是否有元素在跑 `ScalarPhase`（上一帧绘制期声明的）。

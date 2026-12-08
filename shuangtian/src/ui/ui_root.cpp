@@ -1934,9 +1934,21 @@ auto UiRoot::needs_frame() const noexcept -> bool {
   // 帧循环睡眠，到点那一刻才拉起一帧。时间轴是 `set_time` 推进的单调秒，
   // 与元素登记 `request_wake_at` 时用的口径同源。
   const bool wake_due = wake_at_ >= 0.0 && time_seconds_ >= wake_at_;
-  return dirty_ || followup_ || pending_full_ || !pending_damage_list_.empty() ||
-         !pending_damage_.is_empty() || tree_layout_dirty() || tree_damage_pending() ||
-         hint_due || hint_leave_pending || hint_sticky || wake_due;
+  // **相位驱动中的动画**也要下一帧。
+  //
+  // ⚠ 漏了它的症状（实测 2026-12-08，用户原话「鼠标移走动画才刷新」）：
+  // `drive_phase` 在绘制期只置 `phase_running_`，真正的 `request_animation` 要等
+  // **下一帧帧首**的 `flush_pending_phase()`。而「下一帧来不来」由本函数决定——
+  // 看不到 `phase_running_` 就形成死锁：**续帧请求要下一帧才发，
+  // 而下一帧来不来要等这个请求**。于是主循环直接睡过去，
+  // 醒来时真实时间已远超 `motion_normal`，动画一步跳到终点。
+  //
+  // 只加这一处就够了（不要再动 `paint_frame` 的空帧判据）：下一帧进来后，
+  // 帧首的 `flush_pending_phase()` 会报出**局部**脏区，走正常局部重绘。
+  const bool phase_running = content_ != nullptr && content_->any_phase_running();
+  return dirty_ || followup_ || phase_running || pending_full_ ||
+         !pending_damage_list_.empty() || !pending_damage_.is_empty() || tree_layout_dirty() ||
+         tree_damage_pending() || hint_due || hint_leave_pending || hint_sticky || wake_due;
 }
 
 void UiRoot::advance_time_driven_states() {

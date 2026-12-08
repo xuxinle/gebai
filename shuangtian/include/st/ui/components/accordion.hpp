@@ -59,6 +59,14 @@ class Accordion : public Element {
   static constexpr float kContentPadding{10.0f}; ///< 内容区内边距（px）
   static constexpr float kAnimSeconds{0.16f};    ///< 展开/收起动画时长（秒）
 
+  /// 第 `index` 个面板的展开进度（0 = 完全收起，1 = 完全展开）。
+  ///
+  /// 为何要单独暴露：展开动画的推进在 `arrange` 里，而 `measured_size()`
+  /// 反映的是**上一帧**的布局（measure 在 arrange 之前）。只盯高度会让
+  /// “测试看到恒值”与“动画真的没跑”无法区分。
+  [[nodiscard]] auto panel_progress(std::size_t index) const -> float;
+  [[nodiscard]] auto panel_animating(std::size_t index) const -> bool;
+
   /// 展开模式。
   enum class Mode : std::uint8_t { Single, Multiple };
 
@@ -128,21 +136,28 @@ class Accordion : public Element {
     std::string title{};
     std::unique_ptr<Element> content{};
     bool open{false};
-    /// 动画进度 0..1（`1` = 完全展开）。收起的面板恒为 0。
-    mutable float progress{1.0f};
+    /// 展开相位 0..1（`1` = 完全展开）。收起的面板恒为 0。
+    ///
+    /// 迁移到 `ScalarPhase`（2026-12-07）：旧实现是 `progress += step`，
+    /// 而 `step = 1/(60 * kAnimSeconds)` **把帧率写死成 60fps**——
+    /// 实际帧率一变（掉帧/高刷屏）动画时长就不对：30fps 下慢一倍。
+    /// 新实现按**绝对时间**算进度，帧率无关。
+    mutable ScalarPhase progress{};
     /// 内容区的自然高（每帧按宽度重量）。
     mutable float content_height{0.0f};
   };
 
-  /// 推进展开动画一步（在 `arrange` 里调：几何要先于绘制就绪）。
+  /// 推进展开动画（在 `arrange` 里调：几何要先于绘制就绪）。
   /// 返回是否仍在动画中（需要续帧）。
-  auto advance_animation() const -> bool;
+  auto advance_animation(const RenderContext& context) const -> bool;
   /// 第 `index` 项当前占的可见内容高（含动画插值）。
   [[nodiscard]] auto visible_content_height(std::size_t index) const -> float;
   /// 把展开状态推进到目标（不做动画）：`open`/`close`/`toggle` 的公共回落。
   void set_open(std::size_t index, bool open);
   void apply_mode(std::size_t opened_index);
   void relayout(const RenderContext& context, math::Rect rect) const;
+  /// 整块面板区的脏区（展开时高度变化波及整个 accordion）。
+  [[nodiscard]] auto panels_dirty_rect() const noexcept -> math::Rect;
 
   std::vector<Panel> panels_{};
   Mode mode_{Mode::Single};

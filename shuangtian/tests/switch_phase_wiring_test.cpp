@@ -51,7 +51,14 @@ struct Fixture {
     now += ms / 1000.0;
     root.set_time(now);
     Canvas canvas(kWidth, kHeight);
-    return root.paint_frame(canvas);
+    const bool painted = root.paint_frame(canvas);
+    // ⚠ **必须跟真实帧循环一样调 `clear_dirty()`**（实测 2026-12-08）：
+    // `followup_`（“上一帧还有元素在动，下帧继续”）是在 `clear_dirty()` 里
+    // 从 `animation_pending_` 滚过来的。不调它，相位驱动的动画从第二帧起
+    // 就“不再续帧”——症状是 `knob` 永远停在 `running`（永不收敛），
+    // 而真实应用里 `Application::render_frame` 每次都会调。
+    root.clear_dirty();
+    return painted;
   }
 };
 
