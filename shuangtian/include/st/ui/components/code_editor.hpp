@@ -195,6 +195,50 @@ class CodeEditor : public Element {
     mark_layout_dirty();
   }
   [[nodiscard]] auto show_line_numbers() const noexcept -> bool { return show_line_numbers_; }
+
+  /// 行号栏的**行内动作**（悬停时在行号位置显示一个可点符号）。
+  ///
+  /// 为何做成能力而不是“让宿主自己算”：行号栏的几何只有本组件知道（`gutter_left()`、
+  /// 行高、滚动偏移、像素吸附），宿主在外面重算必然与真位置漂开；
+  /// 而命中又必须与绘制同一口径（这正是“画了但点不中”的根源）。
+  ///
+  /// 语义：给定行号返回该行要不要显示动作、显示什么符号；返回空串 = 不显示。
+  /// **只在鼠标悬浮到那一行时才会被问**（不然整篇都是箭头）。
+  /// 点击时调 `on_gutter_action(line)`。
+  /// 点击时调 `on_activate(line)`：**返回 true 表示真的做了事**（事件被消费）。
+  /// 返回 false 时事件继续走“移光标”逻辑（行号区点击本来也该能选行）。
+  void set_gutter_action(std::function<std::string(std::size_t line)> glyph_for_line,
+                         std::function<bool(std::size_t line)> on_activate) {
+    gutter_glyph_for_line_ = std::move(glyph_for_line);
+    gutter_action_activated_ = std::move(on_activate);
+    mark_dirty();
+  }
+  [[nodiscard]] auto has_gutter_action() const noexcept -> bool {
+    return static_cast<bool>(gutter_glyph_for_line_);
+  }
+
+  /// 显示行（0 起）→ 该行在行号栏上显示的**真实行号**（`0` = 不显示）。
+  ///
+  /// 与绘制同一口径（三态：`kNoNumber` 不显示、`0` 用行下标 +1、其余用装饰里的号），
+  /// 所以“点击反推的行号”与“看见的那个号”不会错开。
+  [[nodiscard]] auto line_number_at_row(std::size_t row) const -> std::size_t;
+
+  /// 行号栏在**哪一侧**（默认 Left = 贴左缘）。
+  ///
+  /// 为何需要它（而不是“看着都一样”）：并列对比时用户的视线在两栏的**中线**
+  /// 两侧来回跳，行号贴外缘则每看一行都要把眼睛移到最左/最右再回来。
+  /// IDEA 的并列差异就是把行号摆在靠中缝那侧（左栏贴右、右栏贴左），
+  /// 这样“读内容—对行号”的视线移动是最短的。
+  ///
+  /// 默认 `Left`：普通编辑器（gbcode 等）的行号就在左边，不因为 "差异组件需要它"
+  /// 而改变默认观感——由 `DiffView` 按自己的并列形态去设。
+  enum class GutterSide : std::uint8_t { Left, Right };
+  void set_gutter_side(GutterSide side) {
+    if (gutter_side_ == side) return;
+    gutter_side_ = side;
+    mark_layout_dirty();
+  }
+  [[nodiscard]] auto gutter_side() const noexcept -> GutterSide { return gutter_side_; }
   void set_highlight_enabled(bool value) {
     highlight_enabled_ = value;
     mark_highlight_dirty();
@@ -651,6 +695,25 @@ class CodeEditor : public Element {
   /// 文本没变时白拿。绝大多数帧不需要它——绘制路径**不再**隐式调它
   ///（2026-10-18：放进几何重建后 5465 行文件单帧 paint 从 4.5ms 涨到 90ms）。
   [[nodiscard]] auto content_width(const RenderContext& context) const -> float;
+  /// 正文起点的左侧内缩（行号栏在左时为栏宽，在右时为 0）。
+  [[nodiscard]] auto content_left_inset() const noexcept -> float;
+  /// 行号栏的左边界（随 `gutter_side_` 变）。
+  [[nodiscard]] auto gutter_left() const noexcept -> float;
+  /// 行号栏里**接受按钮那一列**的宽度（无行内动作时为 0）。
+  [[nodiscard]] auto gutter_action_width(const RenderContext& context) const -> float;
+  /// 解析：行号文字与按钮列各自的 x 起点（两者共用同一套几何，不各写一份）。
+  ///
+  /// `inner` = 靠正文那侧。行号总在**外侧**（远离正文），按钮列在内侧，
+  /// 所以 `gutter_side_ == Left` 时：`[行号][按钮][正文]`；
+  /// `gutter_side_ == Right` 时：`[正文][按钮][行号]`。
+  struct GutterColumns {
+    float number_x{0.0f};   ///< 行号文字的左边界
+    float action_x{0.0f};   ///< 按钮列的左边界
+    float action_w{0.0f};   ///< 按钮列宽（0 = 无按钮列）
+  };
+  [[nodiscard]] auto gutter_columns(const RenderContext& context) const -> GutterColumns;
+  /// 点是否落在行号栏里（跟随 `gutter_side_`，不假定栏在左）。
+  [[nodiscard]] auto in_gutter(math::Point point) const noexcept -> bool;
   /// 最宽行的宽度（惰性 + 按世代缓存，`content_width` 的底层）。
   [[nodiscard]] auto max_line_width(const RenderContext& context) const -> float;
 
@@ -818,6 +881,8 @@ class CodeEditor : public Element {
   bool insert_spaces_{true};
   bool read_only_{false};
   bool show_line_numbers_{true};
+  /// 行号栏在哪一侧（见 `set_gutter_side`）。默认左。
+  GutterSide gutter_side_{GutterSide::Left};
   bool highlight_enabled_{true};
   bool indent_guides_{true};
   bool auto_pairs_{true};
@@ -957,6 +1022,15 @@ mutable std::size_t widths_line_count_{static_cast<std::size_t>(-1)};
   std::optional<std::size_t> hover_diagnostic_index_{};
   /// 悬停行（鼠标所在行；-1 = 无）——行底纹用，不参与内容缓存。
   int hover_line_{-1};
+  /// 行号栏行内动作（见 `set_gutter_action`）：给定行号返回符号，空串 = 不显示。
+  std::function<std::string(std::size_t line)> gutter_glyph_for_line_{};
+  std::function<bool(std::size_t line)> gutter_action_activated_{};
+  /// 当前悬浮行上显示的箭头命中区（绘制时算，点击时用；同一口径）。
+  mutable math::Rect gutter_action_rect_{};
+  /// 诊断：`MouseDown` 进入次数与最后一次算出的按钮列位置（e2e 用）。
+  mutable std::size_t gutter_hit_probe_{0};
+  mutable float gutter_probe_action_x_{0.0f};
+  mutable float gutter_probe_action_w_{0.0f};
   /// 水平滚动条拖拽中（左键在滑块/轨道上按下后跟 move）。
   bool h_dragging_{false};
   /// 垂直滚动条拖拽中（同上，垂直方向）。

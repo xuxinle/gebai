@@ -49,6 +49,8 @@
 
 namespace st::ui {
 
+class Button;   ///< 操作栏按钮（只存指针，不需要完整类型）
+
 /// 差异视图的布局模式。
 enum class DiffLayout : std::uint8_t {
   SideBySide,  ///< 并列两栏（默认）
@@ -103,13 +105,49 @@ class DiffView : public Element {
   void set_show_hunk_separators(bool value) { show_separators_ = value; }
   [[nodiscard]] auto show_hunk_separators() const noexcept -> bool { return show_separators_; }
 
-  /// 是否画顶部摘要带（默认是）。
+  /// 是否画顶部**操作栏**（默认是）。
   ///
-  /// 宿主自己已经在工具条里写了同样的摘要时（gbcode 的对比/差异工具条），
-  /// 这里再画一遍就是**同一句话出现两次**（截图上很显眼）。是否该显示宿主最清楚，
-  /// 所以开关交给它——而不是组件自作主张把摘要藏起来。
+  /// 操作栏 = 摘要文字 + 导航按钮（上一处/下一处）+ 交换按钮，
+  /// 全部由组件自己画并自己响应点击——这样**用得着它的宿主什么都不用写**。
+  ///
+  /// 为何仍需开关（两难）：宿主自己已经在工具条里做了一套时，
+  /// 两套并存就是**同一件事出现两次**（截图上很显眼）；
+  /// 而另一种宿主（单独打开一个对比面板）根本没有任何工具条，
+  /// 这时没有操作栏就只能靠快捷键。所以：**默认给**，宿主想自己设计时关掉。
+  ///
+  /// ⚠ 关掉后 `next_hunk`/`swap_sides`/`accept_hunk` 仍然可用
+  /// ——那是**能力**，不随栏的可视性消失。
   void set_show_header(bool value) { show_header_ = value; mark_layout_dirty(); }
   [[nodiscard]] auto show_header() const noexcept -> bool { return show_header_; }
+
+  /// 操作栏里放哪些按钮（位掩码，默认全开）。
+  ///
+  /// 为何要细到按钮级：只读预览宿主要导航但不要“交换”（交换对它无意义），
+  /// 而纯展示页面可能一个按钮都不要、只要摘要。粒度过粗就逼人“要么全要要么全不要”。
+  ///
+  /// ## 为何用真实的 `Button` 子元素，而不是自己画矩形
+  ///
+  /// 手绘 + 自己算命中看起来更简单，但它绕开了框架已经做好的全部交互：
+  /// 悬停/按下的视觉态、`activate()`（无障碍与键盘）、`on_click` 回调、
+  /// 鼠标光标、以及**事件派发本身**——实测代价是按钮画出来了但点击没有任何反应。
+  /// 用真正的组件，这些全部免费且与全应用一致。
+  enum class ToolbarItem : std::uint8_t {
+    Summary = 1U << 0U,     ///< 摘要文字（`+N −M` / 路径）
+    Navigation = 1U << 1U,  ///< 上一处 / 下一处
+    Swap = 1U << 2U,        ///< 两侧交换
+    /// 保留位（旧版本的“接受当前块”按钮）。
+    ///
+    /// 已不再显示：接受的入口是**行内箭头**（悬停在差异行时行号变成箭头），
+    /// 而顶部的“接受”缺乏明确的“当前块”语义（当前块是滚动出来的，不是选中的），
+    /// 放在那里容易误点。枚举值保留只为兼容旧属性串（`toolbar_items=15`）。
+    Accept = 1U << 3U,
+    All = 0x0FU,
+  };
+  void set_toolbar_items(ToolbarItem items);
+  [[nodiscard]] auto toolbar_items() const noexcept -> ToolbarItem { return toolbar_items_; }
+  [[nodiscard]] auto toolbar_has(ToolbarItem item) const noexcept -> bool {
+    return (static_cast<std::uint8_t>(toolbar_items_) & static_cast<std::uint8_t>(item)) != 0U;
+  }
 
   /// 右缘**变更缩略条**（IDEA 同款）：整篇高度按比例压缩，改动处画彩色短横，
   /// 可见区是一个可拖的框——拖它 = 平移滚动。
@@ -148,6 +186,100 @@ class DiffView : public Element {
   /// 两侧都可写会让「同一份内容有两个真值源」（改哪边算改？）。
   void set_read_only(bool value);
   [[nodiscard]] auto read_only() const noexcept -> bool { return read_only_; }
+
+  // —— IDEA 式对比交互（四项，各自独立可配，默认全开）——
+  //
+  // 设计原则：**组件提供能力与默认值，宿主决定用不用**。
+  // 不做成“写死在渲染里的某种样式”：不同宿主对“能不能改”的语义不同
+  //（只读预览 vs 可写编辑器），所以每一项都是开关 + 属性面。
+
+  /// ① **差异导航**：是否提供上一处/下一处跳转与当前块高亮。
+  ///
+  /// 关掉时 `next_hunk`/`previous_hunk`/`goto_hunk` 仍可调（那是数据层能力，
+  /// 宿主可以自己摆按钮），只是**不画**当前块的强调竖条、不在属性面报导航字段。
+  void set_hunk_navigation(bool value);
+  [[nodiscard]] auto hunk_navigation() const noexcept -> bool { return hunk_navigation_; }
+
+  /// ② **两侧交换**：把左/右两侧内容互换（含差异重算）。
+  ///
+  /// 仅整文件模式（`set_full_texts`）有效——差异块模式的“新旧”是宿主给的一对
+  /// 只读快照，组件不代为改写。交换后 `swap_count()` 递增，宿主据此知悉发生了交换
+  ///（如果要把它写回磁盘/暂存区，那是宿主的语义）。
+  ///
+  /// 关掉时不响应 `invoke_action("swap_sides")`，也不在属性面报该动作。
+  void set_swappable(bool value);
+  [[nodiscard]] auto swappable() const noexcept -> bool { return swappable_; }
+
+  /// ③ **行号靠内**：行号栏贴到中线（左右两栏的行号都靠**分隔线**排列），
+  /// 而不是贴在最外侧。
+  ///
+  /// 为何这是个真需求而不是口味：并列对比时用户的视线在**中线两侧**来回跳，
+  /// 行号贴外缘则每看一行都要把眼睛移到最左/最右再回来（IDEA 的选择同理）。
+  ///
+  /// 实现：把带行号的那一侧渲染时镜像其行号栏——见 `commit_side_edit` 旁的
+  /// `gutter_inside_` 开关传递。默认**开**（IDEA 风格），宿主可关回外缘风格。
+  void set_line_numbers_inside(bool value);
+  [[nodiscard]] auto line_numbers_inside() const noexcept -> bool {
+    return numbers_inside_;
+  }
+
+  /// ④ **可点接受对侧差异**：在两栏中缝画 `»` / `«` 按钮，点一下把**那一块**
+  /// 从对侧应用到本侧。
+  ///
+  /// 语义：按钮画在**被写入**的那一侧。例如 `»` 在左栏右缘 = “把右侧的这块
+  /// 复制到左侧（接受右侧）”。
+  ///
+  /// 为何需要宿主参与：组件不知道“接受”要不要落盘/暂存。所以两种形态都给：
+  /// ・`on_accept_hunk` 回调——告诉宿主“第 N 块被接受了，新全文是这个”；
+  /// ・若没装回调，组件**就地**改自己的快照并重算（纯预览场景的自闭环）。
+  ///
+  /// 仅整文件模式有效（差异块模式的块不可就地重组）。
+  void set_accept_hunks(bool value);
+  [[nodiscard]] auto accept_hunks() const noexcept -> bool { return accept_hunks_; }
+
+  /// 一块差异被接受（`hunk_index` 在**接受前**的 `diff_.hunks` 下标；
+  /// `applied_to_left` = 写入的是左栏）。`full_text` 是接受后的**该侧全文**。
+  ///
+  /// 装了它就**以宿主为准**：组件不自己改快照，等宿主调 `set_full_texts` 重算。
+  /// 这样“接受”可以变成磁盘写入 / 暂存区操作 / 撤销栈里的一项。
+  std::function<void(std::size_t hunk_index, bool applied_to_left, std::string_view full_text)>
+      on_accept_hunk{};
+
+  /// 交换过几次（宿主据此知道用户点了交换；单调递增）。
+  [[nodiscard]] auto swap_count() const noexcept -> std::size_t { return swap_count_; }
+
+  /// 两侧被交换（参数：交换后的左/右全文）。
+  ///
+  /// 为何要通知：交换不是纯展示行为——宿主可能需要把新方向写回磁盘/暂存区，
+  /// 或者至少更新标题（“HEAD ↔ 工作区” 反过来了）。
+  std::function<void(std::string_view left, std::string_view right)> on_swap_sides{};
+
+  /// 交换两侧内容（并重算差异）。仅整文件模式且 `set_swappable(true)` 时生效；
+  /// 返回是否真的交换了。
+  ///
+  /// 为何要公开成方法：除了中缝按钮与 `invoke_action("swap_sides")`，
+  /// 宿主也应当能用自己的快捷键/菜单项触发它（行为一致才是最要紧的）。
+  auto swap_sides() -> bool;
+
+  /// 接受差异的请求入口（按钮点击与 `invoke_action` 走同一条）。
+  /// `hunk_index` 越界或未开启接受能力时返回 false。
+  /// `accept_hunk` 把**对侧**（右）内容应用到左栏；`accept_hunk_to_right`
+  /// 是反向（把左侧内容推到右栏）——两者共用同一套行重组逻辑，只是方向不同。
+  auto accept_hunk(std::size_t hunk_index) -> bool;
+  auto accept_hunk_to_right(std::size_t hunk_index) -> bool;
+  /// 两个方向共用的实现（`to_left` = 写入左栏）。
+  auto accept_impl(std::size_t hunk_index, bool to_left) -> bool;
+  /// 该行（**某一侧的真实行号**，1 起）落在哪个差异块里（无则 `nullopt`）。
+  ///
+  /// 用途：行内接受箭头要知道“鼠标这一行属于哪一块”。
+  ///
+  /// ⚠ **只有“真的能接受”的行才返回块**（2026-12-08）：
+  /// 纯新增块在左栏没有任何行、纯删除块在右栏也没有——那两种情况下
+  /// 接受是无事可做的（见 `accept_impl` 里 `!has_change` 的分支）。
+  /// 若箭头仍显示在那里，用户点了没反应，就会觉得“按钮坏了”。
+  /// 所以“能不能点”与“画不画箭头”必须是同一个判据。
+  [[nodiscard]] auto hunk_at_line(std::size_t line, bool new_side) const
+      -> std::optional<std::size_t>;
 
   /// 右栏内容被编辑（传最新全文）——宿主据它重算差异（“改了就自动对比”）。
   ///
@@ -339,6 +471,23 @@ class DiffView : public Element {
   bool show_header_{true};
   /// 是否画右缘变更缩略条（见 `set_show_overview`）。
   bool show_overview_{true};
+  /// 操作栏里放哪些按钮（位掩码，默认全开）。
+  ToolbarItem toolbar_items_{ToolbarItem::All};
+  /// 操作栏的真实按钮子元素（懒建，随开关与状态重建）。
+  ///
+  /// 为何存指针到自家子元素：它们在 `add_child` 后就归 `children_` 所有，
+  /// 位置由 `arrange` 手动摆（不是声明式），但**点击派发完全走框架**。
+  /// 这是本组件里唯一“手摆位置”的地方——因为它们不能参与左右两栏的平分。
+  struct ToolbarButtons {
+    Button* prev{nullptr};
+    Button* next{nullptr};
+    Button* swap{nullptr};
+  };
+  ToolbarButtons toolbar_{};
+  /// 操作栏里按钮占用的最左 x（摘要文字到此为止；无按钮时等于右内边距）。
+  float toolbar_right_edge_{0.0f};
+  /// 按当前开关/状态重建按钮（多了/少了按需增减）。`arrange` 首步调。
+  void rebuild_toolbar();
   float overview_width_{12.0f};
   /// 缩略条当前按下的状态（拖动中）：按下位置与当时的滚动值。
   bool overview_dragging_{false};
@@ -350,6 +499,17 @@ class DiffView : public Element {
   DiffLayout layout_{DiffLayout::SideBySide};
   bool show_line_numbers_{true};
   bool read_only_{true};
+  // —— IDEA 式交互的四项开关（均可配，默认全开）——
+  bool hunk_navigation_{true};
+  bool swappable_{true};
+  bool numbers_inside_{true};
+  bool accept_hunks_{true};
+  /// 已交换次数（单调递增；宿主据此感知“用户点了交换”）。
+  std::size_t swap_count_{0};
+  /// 接受/交换后的“通知宿主并重算”收尾（两条公共路径）。
+  ///
+  /// `full_text` 是**被写入那一侧**的新全文。
+  void finish_accept(bool applied_to_left, std::size_t hunk_index, std::string_view full_text);
   /// “待执行的滚动到某块”（行高未就绪时置位，`arrange` 消费）。
   std::size_t pending_scroll_hunk_{static_cast<std::size_t>(-1)};
   /// 左栏是否允许编辑（默认否；见 `set_read_only`）。

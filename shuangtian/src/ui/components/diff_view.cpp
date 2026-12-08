@@ -1,8 +1,9 @@
 #include "st/ui/components/diff_view.hpp"
 
+#include "st/ui/components/button.hpp"
+
 #include <algorithm>
 #include <cmath>
-#include <cstddef>
 #include <format>
 #include <optional>
 #include <string>
@@ -25,6 +26,13 @@ namespace {
 constexpr float kSeparatorHeight{22.0f};
 /// 头部高度（路径 + 增删统计）。
 constexpr float kHeaderHeight{26.0f};
+/// 操作栏的右内边距与按钮间距/尺寸。
+///
+/// 按钮比摘要文字矮一些（`kHeaderHeight - 8`）：它属于“工具条”而不是“标题”，
+/// 与内容拉开一档才不显得挤。
+constexpr float kHeaderPadding{8.0f};
+constexpr float kToolbarGap{6.0f};
+
 /// 分隔条左右的视觉边距（圆角底的边距；命中区仍是整行宽）。
 constexpr float kSeparatorInset{6.0f};
 /// 与 `CodeEditor` 的 `kTopPadding` 同值：算分隔条 y 时要和编辑器内容原点对齐。
@@ -586,6 +594,10 @@ void DiffView::apply_editor_config() {
   if (left_ != nullptr) {
     left_->set_language("diff");
     left_->set_show_line_numbers(show_line_numbers_);
+    // ③ 行号靠内：并列时两栏的行号都贴**中缝**（左栏贴右、右栏贴左），
+    // 不并列时保持左缘（那是普通编辑器的习惯）。
+    left_->set_gutter_side(numbers_inside_ && side_by_side ? CodeEditor::GutterSide::Right
+                                                           : CodeEditor::GutterSide::Left);
     left_->set_read_only(read_only_ || !left_writable);
     if (font_size_ > 0.0f) left_->set_font_size(font_size_);
     // 滚动同步：两栏必须一起滚，且不能互相唤醒（见 `sync_scroll_from`）。
@@ -606,11 +618,34 @@ void DiffView::apply_editor_config() {
     } else {
       left_->on_change = nullptr;
     }
+    // **接受差异（行内箭头）**：鼠标悬到差异行时，行号变成箭头，
+    // 点一下 = 把**左侧这一块推到右侧**。
+    //
+    // 语义（用户口径，2026-12-08）：箭头画在**源侧**，指向**目标侧**。
+    // 左栏的 `»` 就是“把左边这块往右推”，与它看起来的方向完全一致。
+    if (accept_hunks_) {
+      left_->set_gutter_action(
+          [this](std::size_t line) -> std::string {
+            if (!accept_hunks_ || !full_file_) return {};
+            return hunk_at_line(line, /*new_side=*/false).has_value() ? "\u00BB" : std::string{};
+          },
+          [this](std::size_t line) -> bool {
+            const auto index = hunk_at_line(line, /*new_side=*/false);
+            if (!index.has_value()) return false;
+            return accept_hunk_to_right(*index);
+          });
+    } else {
+      left_->set_gutter_action(nullptr, nullptr);
+    }
   }
   if (right_ != nullptr) {
     // 内联模式右栏不参与：给它空文本（它此时也 `set_visible(false)`）。
     right_->set_language("diff");
     right_->set_show_line_numbers(show_line_numbers_);
+    // ③ 行号靠内：右栏的行号本来就在左侧，所以**恒是 Inner 效果**；
+    // 关掉 `numbers_inside_` 时改回外缘（右栏贴右）。
+    right_->set_gutter_side(numbers_inside_ ? CodeEditor::GutterSide::Left
+                                            : CodeEditor::GutterSide::Right);
     // 可编辑的判据：**并列模式**且非只读。内联模式只有左栏在画，右栏不可见也不该可写。
     //
     // ⚠ 两侧都可写场景（空白文本对比）不能靠 `!allow_left_edit_` 反推：
@@ -632,6 +667,24 @@ void DiffView::apply_editor_config() {
       };
     } else {
       right_->on_change = nullptr;
+    }
+    // **接受差异（行内箭头，右栏）**：鼠标悬到差异行时行号变 `«`，
+    // 点一下 = 把**右侧这一块推到左侧**。
+    //
+    // 与左栏对称：箭头画在源侧、指向目标侧。右栏的 `«` 就是“把右边这块往左推”。
+    if (accept_hunks_ && side_by_side) {
+      right_->set_gutter_action(
+          [this](std::size_t line) -> std::string {
+            if (!accept_hunks_ || !full_file_) return {};
+            return hunk_at_line(line, /*new_side=*/true).has_value() ? "\u00AB" : std::string{};
+          },
+          [this](std::size_t line) -> bool {
+            const auto index = hunk_at_line(line, /*new_side=*/true);
+            if (!index.has_value()) return false;
+            return accept_hunk(*index);
+          });
+    } else {
+      right_->set_gutter_action(nullptr, nullptr);
     }
   }
 }
@@ -910,6 +963,53 @@ void DiffView::arrange(const RenderContext& context, math::Rect rect) {
           std::max(0.0f, rect.width - kSeparatorInset * 2.0f), kSeparatorHeight});
     }
   }
+
+  // —— 顶部操作栏的按钮（真实 `Button` 子元素，手摆位置）——
+  //
+  // 为何手摆：它们不能参与两栏平分（那是编辑器的事），也不在声明式树里。
+  // 但**命中与绘制全部走组件自身**——这就是“用真按钮”与“手画矩形”的区别。
+  rebuild_toolbar();
+  if (show_header_) {
+    const float btn_h = kHeaderHeight - 8.0f;
+    const float btn_y = rect.y + 4.0f;
+    float x = rect.x + rect.width - kHeaderPadding;
+    const auto place = [&](Button* button, float width) {
+      if (button == nullptr || !button->visible()) return;
+      x -= width;
+      Constraints constraints;
+      constraints.max_width = width;
+      constraints.max_height = btn_h;
+      constraints.available_width = width;
+      constraints.available_height = btn_h;
+      button->measure(context, constraints);
+      button->arrange(context, math::Rect{x, btn_y, width, btn_h});
+      button->apply_theme(context.theme);
+      x -= kToolbarGap;
+    };
+    // 从右往左摆（右对齐）：交换 → 下一处 → 上一处
+    //
+    // 按钮方形但**比栏高略宽**（`side + padding`）：符号（`↑ ↓ ⇄`）是文字，
+    // 贴着 18×18 方块的边缘会显得拘束；多给几像素内边距才有呼吸感。
+    const float side = btn_h + 8.0f;
+    place(toolbar_.swap, side);
+    place(toolbar_.swap, side);
+    place(toolbar_.next, side);
+    place(toolbar_.prev, side);
+    toolbar_right_edge_ = x;   // 摘要文字到这里为止
+  } else {
+    toolbar_right_edge_ = rect.x + rect.width - kHeaderPadding;
+  }
+
+  // —— 中缝接受按钮（IDEA 的 `»` / `«`）——
+  //
+  // 位置：**中线**（并列时是两栏交界，内联时是左缘），竖直对齐到该块首行。
+  // 两个约束：
+  // —— 中缝不再需要几何：接受改走**行内箭头**（`CodeEditor::set_gutter_action`）——
+  //
+  // 旧实现在这里算两个常驻按钮的矩形。它的问题不只是观感：
+  // 中缝位置与行号的对应关系要在这里重算一遍，而重算就要跟着行高/滚动/像素吸附跑，
+  // 一旦漂开就是“看上去在那一行、点下去接受的是另一块”。
+  // 现在箭头的位置由 `CodeEditor` 自己在画行号时决定（同一口径）。
 }
 
 auto DiffView::separator_rect(std::size_t index) const -> math::Rect {
@@ -922,20 +1022,30 @@ void DiffView::paint_content(const RenderContext& context, raster::Surface& canv
   if (show_header_) {
     canvas.fill_rect(math::Rect{bounds_.x, bounds_.y, bounds_.width, kHeaderHeight},
                      raster::Paint::solid(colors.surface_alt), 0.0f);
-    if (port != nullptr) {
+    // 摘要文字：只占**按钮左侧**剩下的那一块（`arrange` 已把边界算在 `toolbar_right_edge_`）。
+    //
+    // 按钮**不在这里画**：它们是 `Button` 子元素，由框架自己绘（含悬停/按下态）。
+    if (toolbar_has(ToolbarItem::Summary) && port != nullptr) {
       const float size = context.theme.metrics().font_sm;
       const std::string label = summary();
       const float text_y = bounds_.y + layout_line(*port, label, size, kHeaderHeight).origin_y;
-      port->draw(canvas, label, math::Point{bounds_.x + 8.0f, text_y}, size,
+      const float room =
+          std::max(0.0f, toolbar_right_edge_ - kToolbarGap - (bounds_.x + kHeaderPadding));
+      const std::string fitted = port->ellipsize(label, size, room);
+      port->draw(canvas, fitted, math::Point{bounds_.x + kHeaderPadding, text_y}, size,
                  diff_.binary ? colors.text_muted : colors.text, text::FontRole::Proportional);
     }
   }
 
   // 分隔条：`@@ … @@` 那条带子；当前所在的差异块加一道主色竖条。
+  //
+  // ⚠ 竖条的开关是 `hunk_navigation_`（① 差异导航），而不是“有没有当前块”：
+  // 宿主关掉导航时，`current_hunk_` 仍会因用户滚动而变（内部状态），
+  // 那时再画强调就成了“关不掉的高亮”。
   for (std::size_t index = 0; index < separator_rects_.size(); ++index) {
     const math::Rect& bar = separator_rects_[index];
     if (bar.y + bar.height < bounds_.y || bar.y > bounds_.y + bounds_.height) continue;
-    const bool active = index == current_hunk_ && current_hunk_ != kNoHunk;
+    const bool active = hunk_navigation_ && index == current_hunk_ && current_hunk_ != kNoHunk;
     canvas.fill_rect(bar,
                      raster::Paint::solid(colors.surface_hover.with_alpha_f(active ? 0.9F : 0.5F)),
                      3.0f);
@@ -944,6 +1054,28 @@ void DiffView::paint_content(const RenderContext& context, raster::Surface& canv
                        raster::Paint::solid(colors.primary), 1.5f);
     }
   }
+
+  // —— 中缝分隔线 ——
+  //
+  // 为何必须有（2026-12-08 用户反馈“无差异却看到 1 1”）：
+  // 行号靠内时，左栏的行号贴**右缘**、右栏的贴**左缘**，两个数字
+  // 隔着条中线并列（`… 1 │ 1 …`）。没有分隔线时它们看起来就像“同一个行号重复了”。
+  // 一条细竖线把“左边那个属于左栏”这个事实画出来，歧义就消失了。
+  if (layout_ == DiffLayout::SideBySide) {
+    const float mid_x = bounds_.x + std::floor(bounds_.width * 0.5f);
+    const float header_h = show_header_ ? kHeaderHeight : 0.0f;
+    const float line_y = bounds_.y + header_h;
+    const float line_h = std::max(0.0f, bounds_.height - header_h);
+    canvas.fill_rect(math::Rect{mid_x - 0.5f, line_y, 1.0f, line_h},
+                     raster::Paint::solid(colors.border.with_alpha_f(0.7F)), 0.0f);
+  }
+
+  // —— 中缝不再画常驻按钮（改用**行内箭头**）——
+  //
+  // 旧做法是在中线常驻 `»` / `«`：几十个差异块时整屏都是箭头，既吵又找不到重点，
+  // 而且它不告诉你“这一块属于哪一行”。现在改成 IDEA 的形态：
+  // 鼠标悬到哪一行，**行号位置**就变成箭头（见 `CodeEditor::set_gutter_action`）。
+  // 中缝保留给当前块的强调竖条（上面那段）。
 
   // —— 右缘缩略条（IDEA 同款）——
   //
@@ -1030,6 +1162,8 @@ auto DiffView::on_event(const RenderContext& context, Event& event) -> bool {
       return true;
     }
   }
+  // 点击**中缝接受按钮** → 把这块从对侧应用到本侧。
+  //
   // 点击分隔条 → 跳到该差异块（「点一下就去那里」是差异视图的基本手势）。
   if (event.kind == EventKind::Click) {
     for (std::size_t index = 0; index < separator_rects_.size(); ++index) {
@@ -1048,12 +1182,350 @@ void DiffView::set_show_overview(bool value) {
   mark_layout_dirty();
 }
 
+void DiffView::set_toolbar_items(ToolbarItem items) {
+  if (toolbar_items_ == items) return;
+  toolbar_items_ = items;
+  // 按钮是子元素，数量与可见性会变 → 重排。
+  mark_layout_dirty();
+}
+
+void DiffView::rebuild_toolbar() {
+  // 需要哪些按钮：由位掩码 + 组件当前能力共同决定。
+  //
+  // “能力”指：没有差异块就没有导航；非整文件模式不能交换。
+  // 把这些判在这里（而不是画的时候），才能保证“看得见的按钮都能点”。
+  //
+  // **没有“接受”按钮**：接受的入口是行内箭头（悬停在差异行时行号变箭头）。
+  // 顶部那个按钮缺乏“当前块”语义（当前块是滚动出来的而非选中的），容易误点。
+  const bool want_prev = show_header_ && toolbar_has(ToolbarItem::Navigation) &&
+                         hunk_navigation_ && !diff_.hunks.empty();
+  const bool want_swap = show_header_ && toolbar_has(ToolbarItem::Swap) && swappable_ && full_file_;
+
+  const auto ensure = [this](Button*& slot, bool needed, std::string glyph) -> void {
+    if (needed && slot == nullptr) {
+      // **符号常显、文字靠悬停提示**：工具栏里把标签都写出来会占掉一大段宽度，
+      // 而纯图标又没人认得——所以按钮面只用符号，文字走 `set_hint`。
+      //
+      // 为何用 `label` 放符号而不是 `set_icon`（实测 2026-12-08 用户反馈）：
+      // `icon.cpp` 里是 1.5~2px 描边的**线条**图标（chevron 那类），
+      // 在 18px 的小方块里显得细而简陋；而 `↑ ↓ ⇄` 这类实心符号
+      // 在小尺寸下墨量更足、更清楚——这就是“看着不简陋”的差别。
+      auto owned = std::make_unique<Button>(std::move(glyph), Button::Variant::Ghost,
+                                            Button::Size::Small);
+      slot = owned.get();
+      add_child(std::move(owned));
+    }
+  };
+  // 符号取自 Unicode 箭头/符号区（等宽字体都有，不靠 icon 表）。
+  ensure(toolbar_.prev, want_prev, "\u2191");    // ↑
+  ensure(toolbar_.next, want_prev, "\u2193");    // ↓
+  ensure(toolbar_.swap, want_swap, "\u21C4");    // ⇄
+
+  // 可见性随需求变（保留子元素但隐藏，避免频繁 add/remove 引起 id 漂移）。
+  const auto show = [](Button* button, bool needed) {
+    if (button != nullptr) button->set_visible(needed);
+  };
+  show(toolbar_.prev, want_prev);
+  show(toolbar_.next, want_prev);
+  show(toolbar_.swap, want_swap);
+
+  // 回调与悬停提示：`hint` 是框架级的共享气泡（只建一个，逐帧摆位），
+  // 不用每个按钮自己造 Tooltip。
+  if (toolbar_.prev != nullptr) {
+    toolbar_.prev->set_id("diff-prev");
+    toolbar_.prev->set_hint("上一处差异");
+    toolbar_.prev->on_click = [this] { (void)previous_hunk(); };
+  }
+  if (toolbar_.next != nullptr) {
+    toolbar_.next->set_id("diff-next");
+    toolbar_.next->set_hint("下一处差异");
+    toolbar_.next->on_click = [this] { (void)next_hunk(); };
+  }
+  if (toolbar_.swap != nullptr) {
+    toolbar_.swap->set_id("diff-swap");
+    toolbar_.swap->set_hint("交换两侧");
+    toolbar_.swap->on_click = [this] { (void)swap_sides(); };
+  }
+}
+
+// —— IDEA 式交互的四项开关 ——
+
+void DiffView::set_hunk_navigation(bool value) {
+  if (hunk_navigation_ == value) return;
+  hunk_navigation_ = value;
+  mark_dirty();   // 只影响强调竖条与属性面，不改几何
+}
+
+void DiffView::set_swappable(bool value) {
+  if (swappable_ == value) return;
+  swappable_ = value;
+  mark_dirty();
+}
+
+void DiffView::set_line_numbers_inside(bool value) {
+  if (numbers_inside_ == value) return;
+  numbers_inside_ = value;
+  // 行号栏贴内后**两侧编辑器的行号位置变了**，而 `CodeEditor` 自己不知道
+  // “我是不是并列对比的一半”——由本组件每帧重新推配置（`apply_editor_config`）。
+  apply_editor_config();
+  mark_layout_dirty();
+}
+
+void DiffView::set_accept_hunks(bool value) {
+  if (accept_hunks_ == value) return;
+  accept_hunks_ = value;
+  // 按钮是绘出来的，也要更新命中区（它们随 arrange 一起算）。
+  mark_layout_dirty();
+}
+
 void DiffView::set_overview_width(float value) {
   // 夹到合理范围：太窄看不见（且命中区抓不住），太宽就是在抢内容区。
   const float clamped = std::clamp(value, 4.0f, 40.0f);
   if (overview_width_ == clamped) return;
   overview_width_ = clamped;
   mark_layout_dirty();
+}
+
+// —— IDEA 式交互：接受一块差异 ——
+
+namespace {
+/// 把一段文本切成行（去掉行尾 `\r`；末尾无换行也算一行；空文本是一行空行）。
+///
+/// 与 `DiffView::split_lines_of` 同一口径：两边不一致会在 CRLF 文件上
+/// 把未改动的行当成改动。
+[[nodiscard]] auto split_into_lines(std::string_view text) -> std::vector<std::string> {
+  std::vector<std::string> out;
+  std::size_t begin = 0;
+  const auto push = [&](std::size_t from, std::size_t to) {
+    while (to > from && (text[to - 1] == '\r' || text[to - 1] == '\n')) --to;
+    out.emplace_back(text.substr(from, to - from));
+  };
+  for (std::size_t index = 0; index < text.size(); ++index) {
+    if (text[index] == '\n') {
+      push(begin, index);
+      begin = index + 1;
+    }
+  }
+  if (begin < text.size() || text.empty()) push(begin, text.size());
+  return out;
+}
+
+[[nodiscard]] auto join_lines(const std::vector<std::string>& lines) -> std::string {
+  std::string out;
+  for (std::size_t index = 0; index < lines.size(); ++index) {
+    if (index > 0) out.push_back('\n');
+    out += lines[index];
+  }
+  return out;
+}
+}  // namespace
+
+/// 接受一块差异的**共用实现**。
+///
+/// `to_left` = true：把右侧内容应用到左栏；false：反过来。
+/// 两个方向只差“拿谁的行、替谁的行”，组装逻辑同一套——所以只写一遍。
+auto DiffView::hunk_at_line(std::size_t line, bool new_side) const
+    -> std::optional<std::size_t> {
+  if (line == 0) return std::nullopt;
+  for (std::size_t index = 0; index < diff_.hunks.size(); ++index) {
+    const text::DiffHunk& hunk = diff_.hunks[index];
+    // 先看：“本侧”有没有本块的改动行。
+    bool side_has_change = false;
+    for (const text::DiffLine& item : hunk.lines) {
+      if (item.kind != text::DiffLineKind::Added && item.kind != text::DiffLineKind::Removed) {
+        continue;
+      }
+      if ((new_side ? item.new_line : item.old_line) != 0) {
+        side_has_change = true;
+        break;
+      }
+    }
+    if (side_has_change) {
+      // 常规：本侧有改动行 → 落在改动行上才返回。
+      for (const text::DiffLine& item : hunk.lines) {
+        if (item.kind != text::DiffLineKind::Added && item.kind != text::DiffLineKind::Removed) {
+          continue;
+        }
+        if ((new_side ? item.new_line : item.old_line) == line) return index;
+      }
+      continue;
+    }
+    // 本侧无改动行（纯新增/纯删除的对侧）：箭头挂**插入锚点**那行。
+    //
+    // 锚点算法必须与 `accept_impl` 里完全一致：本块内**本侧上下文行**中，
+    // 位于第一个源侧改动行之前的最大行号（`0` = 插到最前，此时第一行可点）。
+    std::size_t anchor = 0;
+    bool seen_source_change = false;
+    for (const text::DiffLine& item : hunk.lines) {
+      const bool changed = item.kind == text::DiffLineKind::Added ||
+                           item.kind == text::DiffLineKind::Removed;
+      const std::size_t side_number = new_side ? item.new_line : item.old_line;
+      const std::size_t other_number = new_side ? item.old_line : item.new_line;
+      if (changed) {
+        if (other_number != 0) seen_source_change = true;
+        continue;
+      }
+      if (!seen_source_change && side_number != 0) anchor = side_number;
+    }
+    if (anchor == 0 ? line == 1 : line == anchor) return index;
+  }
+  return std::nullopt;
+}
+
+auto DiffView::accept_impl(std::size_t hunk_index, bool to_left) -> bool {
+  if (!accept_hunks_ || !full_file_ || hunk_index >= diff_.hunks.size()) return false;
+  const text::DiffHunk& hunk = diff_.hunks[hunk_index];
+
+  // 目标侧（被写入的那一侧）与源侧。
+  const std::string& target_text = to_left ? full_old_ : full_new_;
+  std::vector<std::string> target_lines = split_into_lines(target_text);
+
+  // 目标侧被**替换**的行区间（0 起，半开）。
+  //
+  // ⚠ 只算**真正改动的行**（Added/Removed），不算上下文行（2026-12-08 实测踩到）。
+  // 早先拿“本块所有目标侧行号”的最小/最大算区间，于是 `span` 把上下文行也包了进去，
+  // 而 `replacement` 只含源侧内容——长度不匹配 → 接受后行数被改错，
+  // 画面会出现“无差异却行号重复”（实际上两侧长度已经不一样了）。
+  std::size_t target_first = 0;
+  std::size_t target_last = 0;
+  bool has_change = false;
+  for (const text::DiffLine& line : hunk.lines) {
+    if (line.kind != text::DiffLineKind::Added && line.kind != text::DiffLineKind::Removed) {
+      continue;   // 上下文行：不动它
+    }
+    const std::size_t number = to_left ? line.old_line : line.new_line;
+    if (number == 0) continue;   // 这一行在目标侧不存在（纯新增/纯删除的对侧）
+    if (target_first == 0 || number < target_first) target_first = number;
+    if (number > target_last) target_last = number;
+    has_change = true;
+  }
+
+  // 源侧要搬过来的行——**与目标侧完全同一口径：只取真正改动的行**。
+  //
+  // ⚠ 这一条是两侧行数不错位的关键（2026-12-08 实测踩到）：
+  // 早先源侧取“该侧所有行号”（含 Context），而目标侧只取改动行，于是：
+  //   目标侧 span = 1（只换那 1 行改动），源侧 replacement = 2（改动行 + 上下文）
+  //   ⇒ 接受后**多出一行**（用户截图：右栏 `YYY/111` 变成 `YYY/111/111`）。
+  std::vector<std::pair<std::size_t, std::string_view>> source_rows;
+  source_rows.reserve(hunk.lines.size());
+  for (const text::DiffLine& line : hunk.lines) {
+    if (line.kind != text::DiffLineKind::Added && line.kind != text::DiffLineKind::Removed) {
+      continue;   // 上下文行：两侧相同，不搬
+    }
+    const std::size_t number = to_left ? line.new_line : line.old_line;
+    if (number == 0) continue;   // 源侧没有这一行
+    source_rows.emplace_back(number, line.text);
+  }
+  // 按源侧行号排序（`build_rows` 出来的顺序左/右交错，不保证单侧递增）。
+  std::sort(source_rows.begin(), source_rows.end(),
+            [](const auto& a, const auto& b) { return a.first < b.first; });
+
+  std::vector<std::string> replacement;
+  replacement.reserve(source_rows.size());
+  for (const auto& [number, text] : source_rows) replacement.emplace_back(text);
+
+  // ⚠ 这里**不能**把“源侧没东西”当成“无事可做”（2026-12-08 实测踩到）：
+  // 纯新增块（右多出 X）从**左栏**点 “»” 是“左应用到右”，
+  // 此时源侧自然无内容，正确语义是**把右栏多的那段删掉**——
+  // 早先 `replacement.empty() → return false` 让这个方向彻底失效
+  //（看得见箭头、点下去没反应，并且事件落到“移光标”上）。
+  // 只有在“两侧都没东西”时才是真的无事可做。
+  if (!has_change && replacement.empty()) return false;
+
+  // ## 两种情形，一套算法
+  //
+  // ① **替换**：目标侧有改动行 → 替掉 `[target_first, target_last]` 那一段。
+  // ② **插入**：目标侧**没有**改动行 → 这是“纯新增/纯删除”的对侧,
+  //    本侧需要在某个位置**插入**这些行（用户口径："一侧有一侧没有，
+  //    纯新增的内容不能插入" → 必须能）。
+  //
+  // 插入点怎么定（关键，曾靠猜踩过坑）：用本块内**目标侧上下文行**的末行号。
+  // 实测数据（`probe_hunk_fields`）：
+  //   · 纯新增头部 `old_start=0`，上下文在 1..N → 插到 0（最前）
+  //   · 纯新增中间，插点前一个上下文 `old_line=k` → 插到 k（即 k 之后）
+  //   · 纯新增尾部，上下文末行 `old_line=N` → 插到 N（末尾）
+  // 三种情形统一为：**目标侧上下文行中 < 第一个改动行位置的最大行号**。
+  // 因为 `k` 是 1 起的行号，它恰好也就是“k 之后的 0 起下标”，无需±1。
+  std::size_t begin = 0;
+  std::size_t span = 0;
+  if (has_change) {
+    begin = target_first - 1;
+    span = target_last - target_first + 1;
+  } else {
+    // 找插入锚：本块内第一个**源侧**改动行之前的最后一个上下文行。
+    std::size_t anchor = 0;   // 0 = 插在最前
+    bool seen_source_change = false;
+    for (const text::DiffLine& line : hunk.lines) {
+      const std::size_t source_number = to_left ? line.new_line : line.old_line;
+      const std::size_t target_number = to_left ? line.old_line : line.new_line;
+      if (line.kind == text::DiffLineKind::Added || line.kind == text::DiffLineKind::Removed) {
+        if (source_number != 0) seen_source_change = true;
+        continue;
+      }
+      // 上下文行：只有在还没碰到“源侧改动行”时才推进锚点
+      // （之后的上下文行属于块尾，不该再往后挪插入点）。
+      if (!seen_source_change && target_number != 0) anchor = target_number;
+    }
+    begin = std::min(anchor, target_lines.size());
+    span = 0;
+  }
+
+  // 组装：目标侧前缀 + 源侧那块内容 + 目标侧后缀。
+  std::vector<std::string> merged;
+  merged.reserve(target_lines.size() + replacement.size());
+  const std::size_t safe_begin = std::min(begin, target_lines.size());
+  const std::size_t safe_end = std::min(begin + span, target_lines.size());
+  for (std::size_t index = 0; index < safe_begin; ++index) merged.push_back(target_lines[index]);
+  for (auto& line : replacement) merged.push_back(std::move(line));
+  for (std::size_t index = safe_end; index < target_lines.size(); ++index) {
+    merged.push_back(target_lines[index]);
+  }
+
+  finish_accept(to_left, hunk_index, join_lines(merged));
+  return true;
+}
+
+auto DiffView::accept_hunk(std::size_t hunk_index) -> bool {
+  return accept_impl(hunk_index, /*to_left=*/true);
+}
+
+auto DiffView::accept_hunk_to_right(std::size_t hunk_index) -> bool {
+  return accept_impl(hunk_index, /*to_left=*/false);
+}
+
+void DiffView::finish_accept(bool applied_to_left, std::size_t hunk_index,
+                            std::string_view full_text) {
+  // 装了回调 → **以宿主为准**（它可能要把结果写盘/暂存，再调 `set_full_texts`）；
+  // 没装 → 就地改快照并重算，形成“纯预览也能用”的自闭环。
+  if (on_accept_hunk) {
+    on_accept_hunk(hunk_index, applied_to_left, full_text);
+    return;
+  }
+  // ⚠ **不能先改 `full_old_`/`full_new_` 再调 `set_full_texts`**（2026-12-08 实测踩到）：
+  // 那个函数开头有“两侧全文与已存的相同就摆回”的守卫（声明式宿主每帧都调，
+  // 必须摆回），而这里先自己改完再传进去——传的参数与已存的**必然相等**，
+  // 于是整个重建被摆回：`diff_` 不重算、编辑器不重推，
+  // 而 `accept_impl` 已经 `return true`——症状是“接受报成功、画面一字不变”。
+  //
+  // 正确做法：只调 `set_full_texts`，让它自己把新全文写进去（它就是唯一写入口）。
+  if (applied_to_left) {
+    set_full_texts(std::string(full_text), full_new_, full_path_, keep_numbers_);
+  } else {
+    set_full_texts(full_old_, std::string(full_text), full_path_, keep_numbers_);
+  }
+}
+
+auto DiffView::swap_sides() -> bool {
+  // 差异块模式不交换：那里的“新旧”是宿主给的一对只读快照，
+  // 组件无权改写它们的语义（否则宿主下一次 set_diff 会把交换默默撤销）。
+  if (!swappable_ || !full_file_) return false;
+  std::swap(full_old_, full_new_);
+  ++swap_count_;
+  // 交换后整块重算（差异方向反了，块位置也全变）。
+  set_full_texts(full_old_, full_new_, full_path_, keep_numbers_);
+  // 宿主要知道“交换发生了”（它可能要把新方向写回磁盘/暂存区）。
+  if (on_swap_sides) on_swap_sides(std::string_view(full_old_), std::string_view(full_new_));
+  return true;
 }
 
 void DiffView::scroll_from_overview(float pointer_y) {
@@ -1097,6 +1569,15 @@ auto DiffView::get_property(std::string_view name) const -> std::optional<std::s
   // 编辑开关的**可观测面**：e2e 靠它断言“打开对比视图时右栏可改”。
   if (name == "editable") return read_only_ ? "false" : "true";
   if (name == "binary") return diff_.binary ? "true" : "false";
+  // IDEA 式交互的四项开关（宿主与 e2e 都要能读到当前的生效值）。
+  if (name == "hunk_navigation") return hunk_navigation_ ? "true" : "false";
+  if (name == "swappable") return swappable_ ? "true" : "false";
+  if (name == "line_numbers_inside") return numbers_inside_ ? "true" : "false";
+  if (name == "accept_hunks") return accept_hunks_ ? "true" : "false";
+  if (name == "swap_count") return std::to_string(swap_count_);
+  if (name == "toolbar_items") {
+    return std::to_string(static_cast<std::uint8_t>(toolbar_items_));
+  }
   if (name == "summary") return summary();
   if (name == "old_lines") return std::to_string(old_side_.lines);
   if (name == "new_lines") return std::to_string(new_side_.lines);
@@ -1194,6 +1675,56 @@ auto DiffView::set_property(std::string_view name, std::string_view value) -> bo
     }
     return true;
   }
+  if (name == "toolbar_items") {
+    // 支持两和写法：
+    //   数字（位掩码，如 "15" = 全开、"0" = 全关）
+    //   名字串（"summary|navigation"，便于声明式写）
+    if (!value.empty() && value.find_first_not_of("0123456789") == std::string_view::npos) {
+      try {
+        set_toolbar_items(static_cast<ToolbarItem>(
+            static_cast<std::uint8_t>(std::stoul(std::string(value)) & 0x0FU)));
+        return true;
+      } catch (...) {
+        return false;
+      }
+    }
+    std::uint8_t mask = 0;
+    for (const std::string_view part : st::split(value, '|')) {
+      const std::string_view token = st::trim(part);
+      if (token == "summary") mask |= static_cast<std::uint8_t>(ToolbarItem::Summary);
+      else if (token == "navigation" || token == "nav") {
+        mask |= static_cast<std::uint8_t>(ToolbarItem::Navigation);
+      } else if (token == "swap") mask |= static_cast<std::uint8_t>(ToolbarItem::Swap);
+      else if (token == "accept") mask |= static_cast<std::uint8_t>(ToolbarItem::Accept);
+      else if (token == "all") mask = static_cast<std::uint8_t>(ToolbarItem::All);
+      else if (token == "none") mask = 0;
+    }
+    set_toolbar_items(static_cast<ToolbarItem>(mask));
+    return true;
+  }
+  if (name == "hunk_navigation") {
+    set_hunk_navigation(value == "true" || value == "1");
+    return true;
+  }
+  if (name == "swappable") {
+    set_swappable(value == "true" || value == "1");
+    return true;
+  }
+  if (name == "line_numbers_inside") {
+    set_line_numbers_inside(value == "true" || value == "1");
+    return true;
+  }
+  if (name == "accept_hunks") {
+    set_accept_hunks(value == "true" || value == "1");
+    return true;
+  }
+  if (name == "current_hunk") {
+    try {
+      return goto_hunk(static_cast<std::size_t>(std::stoull(std::string(value))));
+    } catch (...) {
+      return false;
+    }
+  }
   if (name == "scroll") {
     if (left_ == nullptr) return false;
     try {
@@ -1214,7 +1745,13 @@ auto DiffView::property_names() const -> std::vector<std::string_view> {
           "logical_left", "logical_right",
           "numbers_old",
           "numbers_new", "left_text",         "right_text", "scroll",    "disabled_old_lines",
-          "disabled_new_lines", "current_hunk_line"});
+          "disabled_new_lines", "current_hunk_line",
+          // IDEA 式交互的四项（均可配，默认全开）
+          "hunk_navigation", "swappable", "line_numbers_inside", "accept_hunks",
+          // 交换次数（宿主与 e2e 断言“交换真的发生了”）
+          "swap_count",
+          // 操作栏细则（哪些按钮；默认全开）
+          "toolbar_items"});
 }
 
 auto DiffView::invoke_action(std::string_view action, std::string_view argument) -> bool {
@@ -1228,6 +1765,18 @@ auto DiffView::invoke_action(std::string_view action, std::string_view argument)
     }
   }
   if (action == "set_layout") return set_property("layout", argument);
+  if (action == "swap_sides") return swap_sides();
+  if (action == "accept_hunk") {
+    try {
+      return accept_hunk(static_cast<std::size_t>(std::stoull(std::string(argument))));
+    } catch (...) {
+      return false;
+    }
+  }
+  if (action == "accept_current_hunk") {
+    if (current_hunk_ == kNoHunk) return false;
+    return accept_hunk(current_hunk_);
+  }
   if (action == "clear") {
     clear();
     return true;

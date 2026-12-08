@@ -1791,7 +1791,23 @@ auto CodeEditor::gutter_width(const RenderContext& context) const -> float {
   const std::size_t digits = std::to_string(std::max<std::size_t>(line_count(), 1)).size();
   float width = port.measure_width(std::string(digits, '0'), font_size(),
                                    text::FontRole::Monospace) + kGutterPadding * 2.0f;
+  // **接受按钮单独占一列**（2026-12-08 用户口径）：不覆盖行号。
+  //
+  // 为何要单独留宽，而不是像早先那样“擦在行号上”：
+  // 擦掉行号后用户就失去了定位参照（不知道这是第几行），
+  // 而其字号与行号相同、位置也相同，看起来就像“行号变成了箭头”——
+  // 在长文件里滚动时很难判断自己在哪。
+  //
+  // 这一列加在**靠正文的一侧**（行号外侧），命中与绘制同一几何。
+  if (gutter_glyph_for_line_) width += gutter_action_width(context);
   return width;
+}
+
+auto CodeEditor::gutter_action_width(const RenderContext& context) const -> float {
+  // 一列等宽字符的宽度（箭头是单个字符，留固定一列避免逐行抖动）。
+  if (!gutter_glyph_for_line_) return 0.0f;
+  const TextPort& port = text_port_of(context);
+  return port.measure_width("M", font_size(), text::FontRole::Monospace) + kGutterPadding * 2.0f;
 }
 
 /// 指针形态**按位置细分**：正文给 I-beam，行号栏（gutter）给箭头。
@@ -1819,7 +1835,7 @@ auto CodeEditor::cursor_at(math::Point point) const noexcept -> MouseCursor {
   if (!last_h_bar_rect_.is_empty() && last_h_bar_rect_.contains(point)) {
     return MouseCursor::Scroll;
   }
-  if (show_line_numbers_ && point.x < bounds_.x + gutter_cache_) return MouseCursor::Arrow;
+  if (show_line_numbers_ && in_gutter(point)) return MouseCursor::Arrow;
   return MouseCursor::Text;
 }
 
@@ -1985,8 +2001,60 @@ auto CodeEditor::text_origin(const RenderContext& context) const -> math::Point 
   // ⚠ **必须含 `- scroll_x_`**：这是全部 x 坐标的量尺（`x_for_index` → 光标 /
   // 选区 / 查找高亮 / 缩进线 / 命中测试）。漏掉它的话正文会滚、而上述元素不滚
   //——用户报的“横向滚动光标偏移了”就是这个（文字滚了 384px，光标还停在原位）。
-  return math::Point{bounds_.x + gutter_cache_ + kGutterPadding - scroll_x_,
+  return math::Point{bounds_.x + content_left_inset() + kGutterPadding - scroll_x_,
                      bounds_.y + kTopPadding - scroll_y_};
+}
+
+auto CodeEditor::content_left_inset() const noexcept -> float {
+  // 行号栏在左 → 正文从“栏宽”之后开始；栏在右 → 正文从最左开始。
+  return gutter_side_ == GutterSide::Left ? gutter_cache_ : 0.0f;
+}
+
+auto CodeEditor::gutter_left() const noexcept -> float {
+  // 行号栏的左边界：栏在左就是 `bounds_.x`，栏在右则贴右缘。（两栏共用一套量尺，
+  // 否则“看得见的行号”与“点中行号的命中区”会在右侧模式下错开一整栏宽。）
+  return gutter_side_ == GutterSide::Left ? bounds_.x : bounds_.x + bounds_.width - gutter_cache_;
+}
+
+auto CodeEditor::gutter_columns(const RenderContext& context) const -> GutterColumns {
+  // 行号在**外侧**、按钮列在**内侧**（靠正文）：
+  //   GutterSide::Left  → [行号][按钮] 正文
+  //   GutterSide::Right → 正文 [按钮][行号]
+  // 两者共用同一套 x 计算，绘制与命中都读它，不会漂。
+  GutterColumns columns;
+  columns.action_w = gutter_action_width(context);
+  const float inner_reserve = gutter_cache_ - columns.action_w;   // 行号实际可用的宽度
+  if (gutter_side_ == GutterSide::Left) {
+    columns.number_x = gutter_left();
+    columns.action_x = gutter_left() + inner_reserve;
+  } else {
+    columns.action_x = gutter_left();
+    columns.number_x = gutter_left() + columns.action_w;
+  }
+  return columns;
+}
+
+auto CodeEditor::line_number_at_row(std::size_t row) const -> std::size_t {
+  // 三态与绘制完全一致（见 `paint_content` 里的“行号三态”注释）。
+  // 装饰是**稀疏**的（只给需要隐藏/改号的行建档），所以先二分找它。
+  if (row >= line_spans_.size()) return 0;
+  std::size_t declared = 0;
+  // `line_marks_` 按 `line` 升序（`set_line_decorations` 保证），二分即可。
+  const auto it = std::lower_bound(
+      line_marks_.begin(), line_marks_.end(), row + 1,
+      [](const LineDecoration& decoration, std::size_t line) { return decoration.line < line; });
+  if (it != line_marks_.end() && it->line == row + 1) declared = it->number;
+  if (declared == kNoNumber) return 0;
+  if (it != line_marks_.end() && it->line == row + 1 && it->mark == LineMark::Filler) return 0;
+  return declared != 0 ? declared : row + 1;
+}
+
+auto CodeEditor::in_gutter(math::Point point) const noexcept -> bool {
+  // 行号栏的命中区：按 `gutter_left()` 算，不假定它在左。
+  // 两侧模式（并列差异的右栏把行号贴到左侧）时，旧写法「`x < bounds_.x + 栏宽`」
+  // 会把**整段正文**当成行号区（光标变成箭头、点击变成选中整行）。
+  if (!show_line_numbers_ || gutter_cache_ <= 0.0f) return false;
+  return point.x >= gutter_left() && point.x < gutter_left() + gutter_cache_;
 }
 
 auto CodeEditor::content_height() const noexcept -> float {
@@ -2138,7 +2206,7 @@ auto CodeEditor::index_at_point(const RenderContext& context, math::Point point)
                                                   std::max(0.0f, std::floor((point.y - bounds_.y - kTopPadding + scroll_y_) / height)));
   const auto [begin, end] = line_range(line);
   const TextPort& port = text_port_of(context);
-  const float target = point.x - (bounds_.x + gutter_cache_ + kGutterPadding - scroll_x_);
+  const float target = point.x - (bounds_.x + content_left_inset() + kGutterPadding - scroll_x_);
   if (target <= 0.0f) return begin;
   // **先展开制表符再逐字量宽**（与绘制/x_for_index 同一量尺）：
   // 直接把 `\t` 当字形去量会让命中在含 Tab 的行上整体错位。
@@ -2176,7 +2244,7 @@ auto CodeEditor::hover_line_at(const RenderContext& context, math::Point point) 
 /// 水平滚动条矩形（内容溢出时贴在文本区底部；否则为空）。
 auto CodeEditor::h_scroll_bar_rect() const -> math::Rect {
   if (bounds_.is_empty()) return {};
-  const float track_x = bounds_.x + gutter_cache_;
+  const float track_x = bounds_.x + content_left_inset();
   const float track_w = std::max(0.0f, bounds_.width - gutter_cache_ - kScrollBarWidth - 4.0f);
   if (track_w <= 0.0f) return {};
   return math::Rect{track_x, bounds_.bottom() - kScrollBarWidth - 2.0f, track_w, kScrollBarWidth};
@@ -2378,7 +2446,7 @@ auto CodeEditor::caret_screen_rect() const noexcept -> math::Rect {
   // 本函数无 `RenderContext`（`noexcept`、供宿主在任意时点调），
   // 不能走 `text_origin(context)`，只能就地算——
   // 公式必须与 `text_origin` 一致（含 `- scroll_x_`），否则横向滚动后会偏。
-  const float x = bounds_.x + gutter_cache_ + kGutterPadding - scroll_x_ +
+  const float x = bounds_.x + content_left_inset() + kGutterPadding - scroll_x_ +
                   static_cast<float>(column) * char_width;
   return math::Rect{x, row_top, std::max(1.0f, char_width), line_height_cache_};
 }
@@ -2504,6 +2572,11 @@ void CodeEditor::set_hover_diagnostic(const DiagnosticMark* mark) {
 void CodeEditor::paint_content(const RenderContext& context, raster::Surface& canvas) const {
   if (bounds_.is_empty()) return;
   if (std::getenv("ST_SKIP_EDITOR_PAINT") != nullptr) return;   // 二分探针
+  // **每帧先清掉行内动作的命中区**（2026-12-08 实测驱动）：
+  // 它只在“真的画在了悬浮行上”时由下面的行循环重新写入。
+  // 不先清的话，鼠标离开行号栏后 `hover_line_` 变 -1、不再画箭头，
+  // 但上一帧的矩形还在——点击那块空白行号会**静默地接受一个差异**。
+  gutter_action_rect_ = math::Rect{};
   const SyntaxPalette& syntax = context.theme.syntax();
   const Palette& colors = context.theme.colors();
   rebuild_line_geometry(context);
@@ -2517,7 +2590,14 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
   // `origin_x` 含 `- scroll_x_`，滚到后面时文字会跑到行号栏区域。
   // 按需求：“编辑器滚动横向时不要滚动到行号下”。
   // 实际裁剪在 `draw_span` 里（只包正文，不包行号）——见那里的说明。
-  const float gutter_right = show_line_numbers_ ? bounds_.x + gutter_cache_ : bounds_.x;
+  // 正文裁剪区的**左边界**：
+  //  ・行号栏在左 → 栏的右缘（正文不能画到行号下方）；
+  //  ・行号栏在右 → 就是 `bounds_.x`（正文占整幅左侧，行号在右边不遮住正文）。
+  //
+  // ⚠ 不能一律用 `gutter_left() + gutter_cache_`（2026-12-08 实测）：
+  // 行号栏在右时那个值等于 `bounds.x + width`，裁剪区宽度为 0
+  //——**整栏正文全被裁掉**（画面只剩行号与装饰色块，属性面一切正常）。
+  const float gutter_right = show_line_numbers_ ? bounds_.x + content_left_inset() : bounds_.x;
   // **与 `x_for_index` 同一量尺**：绘制与光标/选区/命中都读 `text_origin`，
   // 两边各写一份公式就会漂（历史上“光标偏了 7.7px”就是这么来的）。
   const math::Point text_start = text_origin(context);
@@ -2531,7 +2611,7 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
   // （实测 #DCDCE5 vs 编辑区纯白）。现两边共用同一个 token，不可能再漂。
   const auto content_bg = colors.code_bg;
   if (show_line_numbers_ && gutter_cache_ > 0.0f) {
-    canvas.fill_rect(math::Rect{bounds_.x, bounds_.y, gutter_cache_, bounds_.height},
+    canvas.fill_rect(math::Rect{gutter_left(), bounds_.y, gutter_cache_, bounds_.height},
                      raster::Paint::solid(content_bg), 0.0f);
   }
 
@@ -2646,11 +2726,11 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
         canvas.fill_rect(math::Rect{bounds_.x, row_top, bounds_.width, height},
                          raster::Paint::solid(ink.with_alpha_f(0.16F)), 0.0f);
         if (show_line_numbers_ && gutter_cache_ > 0.0f) {
-          canvas.fill_rect(math::Rect{bounds_.x, row_top, gutter_cache_, height},
+          canvas.fill_rect(math::Rect{gutter_left(), row_top, gutter_cache_, height},
                            raster::Paint::solid(ink.with_alpha_f(0.16F)), 0.0f);
           if (decoration->gutter_bar) {
             // 槽内竖条：贴 gutter 右缘的 3px 实心条（IDEA/VSCode 同款位置；左侧让给勾选框）。
-            canvas.fill_rect(math::Rect{bounds_.x + gutter_cache_ - 3.0f, row_top, 3.0f, height},
+            canvas.fill_rect(math::Rect{gutter_left() + gutter_cache_ - 3.0f, row_top, 3.0f, height},
                              raster::Paint::solid(ink), 0.0f);
           }
         }
@@ -2665,7 +2745,7 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
       canvas.fill_rect(math::Rect{bounds_.x, row_top + band_top, bounds_.width, band_height},
                        raster::Paint::solid(syntax.current_line), 0.0f);
       if (show_line_numbers_ && gutter_cache_ > 0.0f) {
-        canvas.fill_rect(math::Rect{bounds_.x, row_top + band_top, gutter_cache_, band_height},
+        canvas.fill_rect(math::Rect{gutter_left(), row_top + band_top, gutter_cache_, band_height},
                          raster::Paint::solid(syntax.current_line), 0.0f);
       }
     }
@@ -2961,15 +3041,45 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
       const std::size_t shown = declared != 0 && declared != kNoNumber ? declared : line + 1;
       const std::string number = hide_number ? std::string{} : std::to_string(shown);
       const float number_width = port.measure_width(number, font_size(), text::FontRole::Monospace);
-              const math::Color number_color =
-          line == current ? syntax.plain : syntax.line_number;
-      // 行号也是等宽格子：必须与正文同一套像素吸附，否则列对齐在
-      // "行号宽度 + 正文起点"处累积 0.5px 级误差（长文件滚到后面会看出错位）。
-      port.draw(canvas, number,
-                math::Point{bounds_.x + gutter_cache_ - kGutterPadding - number_width,
-                            row_top + text_offset},
-                font_size(), number_color, text::FontRole::Monospace, 0.0f, false,
-                TextDrawOptions{.pixel_snap = TextDrawOptions::PixelSnap::On});
+      const math::Color number_color = line == current ? syntax.plain : syntax.line_number;
+      // **行号与接受按钮各占一列，互不覆盖**（2026-12-08 用户口径）。
+      //
+      // 早先的做法是“悬停时把行号擦掉、原位画出箭头”。它有两个问题：
+      //   ① 行号消失——长文件里滚动时失去了“这是第几行”的参照；
+      //   ② 箭头与行号同字号、同位置，看着就像“行号变成了箭头”。
+      // 现在按钮列固定占宽（由 `gutter_width` 预留），行号始终可见。
+      const GutterColumns columns = gutter_columns(context);
+      // 行号：贴**外侧**对齐（右栏贴左缘、左栏贴右缘）。
+      if (!hide_number && !number.empty()) {
+        const float number_right = columns.number_x + (gutter_cache_ - columns.action_w) -
+                                   kGutterPadding;
+        // 行号也是等宽格子：必须与正文同一套像素吸附，否则列对齐在
+        // "行号宽度 + 正文起点"处累积 0.5px 级误差（长文件滚到后面会看出错位）。
+        port.draw(canvas, number,
+                  math::Point{number_right - number_width, row_top + text_offset}, font_size(),
+                  number_color, text::FontRole::Monospace, 0.0f, false,
+                  TextDrawOptions{.pixel_snap = TextDrawOptions::PixelSnap::On});
+      }
+      // 接受按钮：只在**悬停那一行**且该行可接受时画（在它自己那一列里居中）。
+      if (gutter_glyph_for_line_ && columns.action_w > 0.0f) {
+        // ⚠ `hover_line_` 是 **0 起**行号（与 `hover_line_at` 同一口径）。
+        // 曾误当成 1 起去减 1，结果箭头永远停在上一行（实测踩到）。
+        if (hover_line_ >= 0 && line == static_cast<std::size_t>(hover_line_) && !hide_number) {
+          const std::string glyph = gutter_glyph_for_line_(shown);
+          if (!glyph.empty()) {
+            const float glyph_width =
+                port.measure_width(glyph, font_size(), text::FontRole::Monospace);
+            // 命中区 = 整列（含内边距），比字形本身大很多，好点。
+            gutter_action_rect_ =
+                math::Rect{columns.action_x, row_top, columns.action_w, height};
+            port.draw(canvas, glyph,
+                      math::Point{columns.action_x + (columns.action_w - glyph_width) * 0.5f,
+                                  row_top + text_offset},
+                      font_size(), colors.primary, text::FontRole::Monospace, 0.0f, false,
+                      TextDrawOptions{.pixel_snap = TextDrawOptions::PixelSnap::On});
+          }
+        }
+      }
       // 行号槽诊断标记：该行有诊断时在槽**最左侧**画一个圆点（VSCode 同款位置）。
       // 为什么不用波浪线替代：波浪线在长行上只覆盖出错的那一段，而"文件里哪几行有问题"
       // 需要一眼看全——槽标记是给"扫一眼"的，波浪线是给"看具体哪里"的。
@@ -3243,8 +3353,55 @@ void CodeEditor::mark_layout_dirty() {
 auto CodeEditor::on_event(const RenderContext& context, Event& event) -> bool {
   if (!enabled()) return false;
   switch (event.kind) {
+    // **鼠标离开控件**：清掉悬停行（否则行底纹与行内箭头会永久留在那里）。
+    //
+    // 为何必须显式处理：`hover_line_` 只在 `MouseMove` 里更新，而鼠标离开后
+    // 不会再有属于本控件的 move 事件——不在这里清，它就停在最后一次的值上。
+    case EventKind::HoverOut: {
+      if (hover_line_ >= 0) {
+        const auto line_band = [&](int index) -> math::Rect {
+          if (index < 0) return {};
+          if (line_height_cache_ <= 0.0f) return {};
+          const float top = bounds_.y + kTopPadding +
+                            static_cast<float>(index) * line_height_cache_ - scroll_y_;
+          return math::Rect{bounds_.x, top, bounds_.width, line_height_cache_};
+        };
+        record_damage_rect(line_band(hover_line_));
+        hover_line_ = -1;
+        gutter_action_rect_ = math::Rect{};
+        mark_dirty();
+      }
+      return false;   // 不消费：让祖先也收到（与普通悬停语义一致）
+    }
     case EventKind::MouseDown: {
       rebuild_line_geometry(context);
+      // 诊断计数（通过属性 `gutter_hit_count` 读，不依赖日志落盘）。
+      ++gutter_hit_probe_;
+      // **行号栏的行内动作**（接受差异箭头）先于“移光标”。
+      //
+      // 命中判据**不读 `gutter_action_rect_`**（2026-12-08 实测踩到）：
+      // 那个矩形是“上一帧画箭头时写的”，而点击可能发生在没画箭头的帧上
+      //（鼠标刚移过来、或重绘被合并）——那时它是空的，于是“看得见箭头、点不动”。
+      // 改成**按当前列几何现算**：只要落在按钮列内就交给调用方判可不可以接受。
+      if (gutter_action_activated_ && show_line_numbers_ && gutter_cache_ > 0.0f) {
+        const GutterColumns columns = gutter_columns(context);
+        gutter_probe_action_x_ = columns.action_x;
+        gutter_probe_action_w_ = columns.action_w;
+        if (columns.action_w > 0.0f && event.position.x >= columns.action_x &&
+            event.position.x < columns.action_x + columns.action_w) {
+          const float local = event.position.y - (bounds_.y + kTopPadding) + scroll_y_;
+          if (line_height_cache_ > 0.0f && local >= 0.0f) {
+            const auto row = static_cast<std::size_t>(local / line_height_cache_);
+            // 显示行 → 真实行号（`0` = 分隔/填充行，那些行没有行号也就没有箭头）。
+            const std::size_t number = line_number_at_row(row);
+            if (number != 0) {
+              // 交给调用方判：它返回“真的做了事”才消费事件；
+              // 否则落到下面的“移光标”逻辑（行号区点击本来就该能选行）。
+              if (gutter_action_activated_(number)) return true;
+            }
+          }
+        }
+      }
       // **右键不改光标**：它属于“上下文菜单”这条独立语义（主流编辑器同款）。
       // 先于滚动条判定——右键在滚动条上也不应触发拖拽滑块。
       if (event.button == 2) {
@@ -3752,6 +3909,11 @@ auto CodeEditor::get_property(std::string_view name) const -> std::optional<std:
   // 行盒几何（自动化核“文字/光标在行里坐得对不对”用）：直接从**框架的** LineGeometry 报出，
   // 与绘制同一份数据——量尺不必自己再算一遍。
   if (name == "line_height") return std::format("{:.2f}", line_height_cache_);
+  // 行内动作的诊断面（e2e 用）：点击是否到达本组件、按钮列算在哪里。
+  if (name == "gutter_hit_count") return std::to_string(gutter_hit_probe_);
+  if (name == "gutter_action_x") return std::format("{:.1f}", gutter_probe_action_x_);
+  if (name == "gutter_action_w") return std::format("{:.1f}", gutter_probe_action_w_);
+  if (name == "hover_line") return std::to_string(hover_line_);
   if (name == "text_offset") return std::format("{:.2f}", line_geometry_cache_.origin_y);
   if (name == "caret_top") return std::format("{:.2f}", line_geometry_cache_.ink_top);
   // 光标闪烁相位（0=隐 1=显 -1=没在闪）。
@@ -3960,7 +4122,9 @@ auto CodeEditor::property_names() const -> std::vector<std::string_view> {
               "find_active", "find_case",  "find_word", "line_height", "text_offset", "caret_top",
     "ink_height", "baseline", "caret_blink", "highlight_progress",
     "highlight_full_rebuilds", "diagnostics",
-    "diagnostic_errors", "hover_diagnostic", "end_annotations"});
+    "diagnostic_errors", "hover_diagnostic", "end_annotations",
+    // 行内动作的诊断面（e2e 用）
+    "gutter_hit_count", "gutter_action_x", "gutter_action_w", "hover_line"});
 }
 
 auto CodeEditor::property_schema() const -> std::span<const PropertyDesc> {
