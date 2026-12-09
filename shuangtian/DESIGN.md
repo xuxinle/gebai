@@ -8130,16 +8130,24 @@ Element* e = c.create_element(element_type_name<T>(), ...);   // → 运行时�
 3. **`-fPIC` 与 `-shared` 都必须在 `full_args` 快照之前追加**（见 `link()`
    那段“静默丢弃”的注释）。
 
-#### `shared` 的第一批用户：gbcode 的语法插件
+#### `shared` 的历史用户：gbcode 的 tree-sitter 语法插件（**已于 2026-12-09 移除**）
 
 tree-sitter 的语法表是**纯只读数据**，体积与语法复杂度成正比：C# 5.2MB /
 Swift 4.1MB / Kotlin 4.0MB / Ruby 2.1MB。21 种全链进 exe 时占 **26.5MB
 （一个 35.4MB exe 的 75%）**。
 
-于是分两层：**高频 8 种静态链接**（C/C++/Rust/TS/JS/Python/Markdown/JSON，
+当时的处置是分两层：**高频 8 种静态链接**（C/C++/Rust/TS/JS/Python/Markdown/JSON，
 零延迟），**其余 13 种打成 `grammars/<语言键>.dll`**，首次真用到才 `dlopen`。
 实测 exe 从 **35.44MB → 17.57MB（−50%）**，而 13 种语言的语法表已确认
 **不在 exe 里**（按字节指纹核对）。
+
+**这套链路后来整套下线**，原因不是它做得不对，而是**引擎换掉了**：
+改成 Monaco/VSCode 的 Monarch 算法后，语法定义变成纯文本 JSON
+（82 门语言合计 430KB，直接内嵌），既不需要共享库、也不需要 `dlopen` 降级链。
+完整记录见后面的「`st::text::monarch`：gbcode 的语法高亮引擎」。
+
+> `TargetSpec::plugins` 与 `st::dynlib` **保留在框架里**：它们是通用的
+> 「大体积只读数据按需加载」能力，与 tree-sitter 无关；只是 gbcode 不再用。
 
 #### 插件随应用一起构建（`TargetSpec::plugins`）
 
@@ -8272,6 +8280,108 @@ if (target_units != nullptr) direct_units.insert(direct_units.end(), ...);
 
 钉住它的用例：`tests/pkg_embed_optional_test.cpp` 五个（必顶存在/必顶缺失/可选缺失占位/
 可选部分存在/可选通配缺失跳过）。
+
+### 7.6.0 `st::text::monarch`：gbcode 的语法高亮引擎（2026-12-09）
+
+#### 为什么换
+
+gbcode 原用 **tree-sitter** 做结构高亮。它能给语义（`int` 是 `storage.type`、
+`std::string` 里谁是命名空间），但代价是每门语言一张几 MB 状态转移表：
+21 种语言合计 26.5MB，当时 35MB exe 的 75%；即使后来改成「8 静态 + 13 插件」，
+分发仍要多带一个 `grammars/` 目录。
+
+现在改成 **Monaco/VSCode 自己的算法：Monarch（正则 + 状态栈）**。
+它的根本优势是**数据与算法分离**：官方 81 门语言的语法就是纯 JSON，
+合计 430KB，能直接内嵌进 exe——**exe 里不再有任何语法二进制表**。
+
+| 维度 | tree-sitter（旧） | Monarch（新） |
+|---|---|---|
+| 内置语言数 | 21（其中 13 门要分发 dll） | **82，全部内置** |
+| 语法数据体积 | 26.5MB（或 8.3MB + dll） | **430KB** |
+| release exe | 10.06MB | **10.75MB**（+0.69MB） |
+| 单行词法（cpp） | 约 6 µs | **9.5 µs** |
+| 语义粒度 | 语法树（类型/命名空间） | 词法级（VSCode 编辑器同款） |
+| 可选依赖 | 是（`deps/` 不入库，缺了退回词法器） | **否**（数据内嵌） |
+
+体积**反而变大 0.69MB** 是预期的：原来那 8 门静态语法表是**压缩过的二进制**，
+而 430KB 的 JSON 是明文，再加上每种语言几十个状态的正则对象。
+换到的是「13 个 dll 不再存在」与「语言从 21 门变成 82 门」。
+
+#### 性能：先量，再决定算法形态
+
+Monarch 的匹配模型是「**从当前状态的第一条规则逐条试，取第一条命中**」。
+草率实现的代价是灾难性的（libstdc++ 的 `std::regex` 是 NFA 解释器，
+单次调用有约 400ns 的**固定**开销，与模式复杂度几乎无关）：
+
+| 实现形态 | cpp 每行 | 说明 |
+|---|---|---|
+| 朴素逐条试 | 62 µs | 每 token 平均试 160 条规则 |
+| + 首字节分桶 | 19 µs | 只试当前字节可能命中的那几条 |
+| + 字面量/简单模式手写匹配 | **9.5 µs** | 占 59% 的规则不再走 `std::regex` |
+| （对照）框架内置词法器 | 2.7 µs | 纯手写状态机 |
+| （对照）tree-sitter | 约 6 µs | 增量解析 |
+
+三项优化的具体做法：
+
+1. **首字节分桶**——编译期为每条规则算「首字符集合」（`FirstSet`），
+   再为每个状态建 256 个候选表。关键词：否定字符类 `[^...]` 也能算出**精确**集合
+   （取补）——这是收益最大的一类；`(?:\s*)(<)` 这种首原子可 0 次的情形
+   还要并入第二原子，否则 ` #  include <io.h>` 里的 `<` 会漏色。
+2. **字面量快路径**——实测 3475 条规则里 1270 条（37%）是纯字面量，
+   一次 `memcmp` 就该结束，不该动正则引擎。
+3. **简单模式手写器**——无分组/无交替/无前瞻的子集（773 条，22%）用
+   线状扫描匹配（`SimplePattern`），超出子集就回退 `std::regex`。
+
+#### 单条规则降级（与官方不同的一个刻意选择）
+
+Monarch 源里有裸 `{`/`}`（如 `{#`）、`\u{...}`、超 BMP 的
+`[\uE0100-\uE01EF]` 这类 ECMAScript 与 libstdc++ 理解不一致的写法，
+实测 **3475 条里 45 条（1.3%）** 编译不过。
+
+官方实现遇到就**整门语言抛错**——那对编辑器不可接受（一个字符的规则
+把整门 Python 的着色干掉）。所以这里**只降级那一条**（退成「首字符不吻合就不吃」），
+并把原因记进 `MonarchLexer::diagnostics()`。
+
+> 除一次踩坑：降级规则最初的实现是「不吻合也吃掉 1 字节以保证前进」，
+> 结果 cpp 的 `annotation` 状态里那条降级规则（能匹配任意文本）
+> 排在 `[a-zA-Z0-9_]+` **之前**，把每个字符都吃掉了——`int` 被拆成一堆
+> `annotation` token（一行 34 字节产出 20000 个 token）。
+> 前进性应由调用方的「没命中就吐单字符」分支保证，而不是降级规则带病前进。
+
+#### 踩过的两个真 bug（都只能靠量尺/对拍找到）
+
+1. **`SimplePattern::match` 失败返回 `npos` 而不是 0**——调用方只检查
+   `take == 0`，于是 `npos` 被当成匹配长度，`at += npos` 溢出，
+   症状是 **token 区间倒挂**（`[33,32)`）加乒乓刷满 token 上限。
+   修法：`match_rule` 里把 `npos` 归一成 0。
+2. **`@rematch` 的回拨要判「状态真的换了」**——否则同一位置无限重试。
+
+两个都靠 `tools/gbcode_syntax_shots.py` 与临时 trace 探针定位：
+**一色截图 = 高亮没生效**，这是这类改造最需要防的假成功。
+
+#### 接入层（`apps/gbcode/syntax_boost.*`）
+
+对外接口与 tree-sitter 时代**完全一致**（`SyntaxRefresher` / `resolve_now` /
+`notify_edit` / `pick_highlight_language`），所以 `page_build.cpp` /
+`page_actions.cpp` 的 9 个调用点**零改动**。内部只做三件事：
+
+1. 语言名映射（编辑器口径 `c`/`hpp`/`sh`/`md` → Monaco id `cpp`/`shell`/`markdown`）；
+2. 逐行驱动 `tokenize_line`，把行内相对 token 加上行首偏移变成全篇绝对区间；
+3. 把 Monarch 的 267 个点分类型名收敛到 19 个 `TokenKind`（`monarch_token_kind`）。
+
+`TokenKind` 为此新增三项：`Regexp`（正则字面量）、`Variable`（`$foo`/`{{ x }}`）、
+`Meta`（预处理指令体、`<?php` 标签）。三项都不新增主题色位，而是按 VSCode 的
+实际观感归并到既有色（正则→字符串色、变量→内建色、元信息→预处理器色）——
+主题的色位是一套要维护的契约，能不加就不加。
+
+#### 钉住它的东西
+
+- `tests/text_monarch_test.cpp`：17 个用例，覆盖官方期望对照（cpp/python/rust/
+  json/javascript 的 token 类型逐项比对）、引擎不变量（行内 token 无空洞、
+  状态可复现、块注释跨行）、类型映射（含 `TokenKind` 枚举顺序与整数常量的一致性）。
+- `tools/gbcode_syntax_shots.py`：无头截图四种语言并统计颜色种数，给人工过目。
+- `tests/gbcode_syntax_refresher_test.cpp` 等原有节流用例**不变也应通过**
+  （接口没变）。
 
 ### 7.6 CLI
 | 命令 | 作用 |

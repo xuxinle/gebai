@@ -146,6 +146,11 @@ inline constexpr std::size_t kMaxUndoDepth{256};
     case text::TokenKind::Tag: return palette.tag;
     case text::TokenKind::Inserted: return palette.inserted;
     case text::TokenKind::Deleted: return palette.deleted;
+    // monarch 引擎带来的三类。不新增色板字段（主题的色位是一套要维护的契约），
+    // 按 VSCode 的实际观感归并：正则字面量同字符串、变量名同内建、元信息同预处理器。
+    case text::TokenKind::Regexp: return palette.string;
+    case text::TokenKind::Variable: return palette.builtin;
+    case text::TokenKind::Meta: return palette.preprocessor;
   }
   return palette.plain;
 }

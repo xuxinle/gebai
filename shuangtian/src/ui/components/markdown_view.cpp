@@ -2150,6 +2150,11 @@ auto MarkdownView::role_of_token(st::md::TokenKind kind) -> ColorRole {
     case st::md::TokenKind::Tag: return ColorRole::CodeKeyword;
     case st::md::TokenKind::Inserted: return ColorRole::CodeString;
     case st::md::TokenKind::Deleted: return ColorRole::CodeComment;
+    // monarch 引擎带来的三类（正则字面量 / 变量名 / 元信息）：
+    // Markdown 代码块不另设角色，按「语义最接近的既有角色」归并。
+    case st::md::TokenKind::Regexp: return ColorRole::CodeString;
+    case st::md::TokenKind::Variable: return ColorRole::CodePlain;
+    case st::md::TokenKind::Meta: return ColorRole::CodePreprocessor;
   }
   return ColorRole::CodePlain;
 }

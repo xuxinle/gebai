@@ -40,6 +40,9 @@ enum class TokenKind : std::uint8_t {
   Tag,          ///< 标记语言标签名（HTML/XML `<div`）
   Inserted,     ///< Diff 新增行（`+ …`）
   Deleted,      ///< Diff 删除行（`- …`）
+  Regexp,       ///< 正则字面量（`/…/g`，JS/Ruby/Perl/Perl 风格）
+  Variable,     ///< 变量名（`$foo`、模板里的 `{{ x }}` 的 `x`）
+  Meta,         ///< 元信息（预处理指令体、`#!` 行、`<?php` 标签）
 };
 
 /// 类别短名（稳定：主题映射、日志、测试断言用）。
@@ -61,6 +64,9 @@ enum class TokenKind : std::uint8_t {
     case TokenKind::Tag: return "tag";
     case TokenKind::Inserted: return "inserted";
     case TokenKind::Deleted: return "deleted";
+    case TokenKind::Regexp: return "regexp";
+    case TokenKind::Variable: return "variable";
+    case TokenKind::Meta: return "meta";
   }
   return "unknown";
 }
