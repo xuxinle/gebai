@@ -691,6 +691,12 @@ const previewTool = readTool(
         type: "boolean",
         description: "true = 停掉当前 preview 实例（收尾用），不再启动",
       },
+      profile: {
+        type: "string",
+        description:
+          "构建档位（缺省跟随 run：dev）。缺省时按 dev → quick → release → debug 依次找已构建的产物；" +
+          "显式指定则只用那一档（没构建就报错并告诉你去 build）。",
+      },
     },
     [],
   ),
@@ -733,14 +739,35 @@ const previewTool = readTool(
       xml_path = await writePreviewXml(ctx, xmlArg)
     }
 
-    // —— 定位 preview.exe（源码形态先确保构建过） ——
-    const buildSubdir = "debug"
-    const binary = appBinary(framework, buildSubdir, target)
-    if (!existsSync(binary)) {
+    // —— 定位 preview.exe ——
+    //
+    // ⚠ **这里曾硬编码 "debug"**，与 `run` 的默认档位（`dev`）不一致，代价很实在：
+    // 改完框架源码只 `build --profile dev`，`preview` 却跑去跑两天前的 debug 产物——
+    // 界面一字不变，于是误判成“改了没生效/增量构建坏了”，查了八轮。
+    //
+    // 现在：档位**默认跟随 `run`（`dev`）**，`profile` 参数可显式指定；
+    // 若该档产物不存在，按 `dev → quick → release → debug` 依次回退
+    //（与 `xiangqi-launch.ts` 的 `XIANGQI_PROFILES` 同一口径，全产品只一套顺序）。
+    const requestedProfile = asString(args as Json, "profile", "").trim()
+    const profileOrder = requestedProfile
+      ? [requestedProfile]
+      : ["dev", "quick", "release", "debug"]
+    let binary = ""
+    for (const candidate of profileOrder) {
+      const path = appBinary(framework, candidate, target)
+      if (existsSync(path)) {
+        binary = path
+        break
+      }
+    }
+    if (!binary) {
+      const tried = profileOrder
+        .map((p) => `  ${appBinary(framework, p, target)}`)
+        .join("\n")
       return {
         output:
-          `未找到 ${target}：${binary}\n` +
-          `  先执行 run(action=build, target="${target}", profile="${buildSubdir}")` +
+          `未找到 ${target}，已依次查过：\n${tried}\n` +
+          `  先执行 run(action=build, target="${target}", profile="${profileOrder[0]}")` +
           `（或用 action=start 让它自动构建）`,
         data: { ok: false },
       }

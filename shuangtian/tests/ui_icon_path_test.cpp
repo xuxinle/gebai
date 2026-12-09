@@ -620,3 +620,89 @@ ST_TEST(ui_icon_cpp_glyph_has_c_body_and_two_plus_signs) {
   const auto c_lines = flatten("lang-c");
   ST_CHECK(polylines.size() > c_lines.size());
 }
+
+/// **剪贴板三件套与 JSON 图标必须真的存在且形状有意义**。
+///
+/// 背景（2026-12-08 用户报「粘贴图标都不对」）：全应用的粘贴按钮都借用
+/// `upload`（向上的箭头 = 上传），语义完全相反。根因是图标表里**没有**
+/// `paste`/`clipboard`，调用方只能拿一个“看起来像往框里放东西”的最近图标凑。
+///
+/// 所以这条测试守的不是“画得出像素”（那谁都过），而是**三件事**：
+///   ① 三个名字都注册了（否则调用方又只能借 `upload`）；
+///   ② `paste` 与 `copy` 是**不同**路径（否则界面上分不出复制/粘贴）；
+///   ③ `paste`/`clipboard` 有“板 + 顶部夹子”的结构（≥2 条子路径），
+///      `json` 是**一对**花括号（正好 2 条子路径，左右各一）。
+ST_TEST(ui_icon_clipboard_paste_and_json_exist_with_valid_shape) {
+  ST_CHECK(Icon::has("clipboard"));
+  ST_CHECK(Icon::has("paste"));
+  ST_CHECK(Icon::has("json"));
+
+  const Rect box{0.0f, 0.0f, 24.0f, 24.0f};
+  const Path paste_path = Icon::path("paste", box, 2.0f);
+  const Path copy_path = Icon::path("copy", box, 2.0f);
+  ST_CHECK(!paste_path.is_empty());
+  ST_CHECK(!copy_path.is_empty());
+
+  const auto paste_lines = paste_path.flatten(0.25f);
+  const auto copy_lines = copy_path.flatten(0.25f);
+  const auto clipboard_lines = Icon::path("clipboard", box, 2.0f).flatten(0.25f);
+  const auto json_lines = Icon::path("json", box, 2.0f).flatten(0.25f);
+
+  // ② 粘贴与复制是不同字形：子路径条数不同（copy=2 张纸；paste=夹子+板+箭头）
+  ST_CHECK(paste_lines.size() != copy_lines.size());
+
+  // ③ clipboard / paste 都是“板 + 顶部夹子”起步 => 至少 2 条子路径
+  ST_CHECK(clipboard_lines.size() >= 2U);
+  // paste 比 clipboard 多一支插入箭头 => 子路径数严格更多
+  ST_CHECK(paste_lines.size() > clipboard_lines.size());
+
+  // ④ json 是一对花括号：正好 2 条子路径（左括号 + 右括号）
+  ST_CHECK_EQ(json_lines.size(), 2U);
+
+  // ⑤ 左右括号必须**分居两侧**：左括号整体在右括号左侧（x/y 互换会破坏它）
+  float left_max_x = json_lines[0].points[0].x;
+  for (const auto& p : json_lines[0].points) left_max_x = std::max(left_max_x, p.x);
+  float right_min_x = json_lines[1].points[0].x;
+  for (const auto& p : json_lines[1].points) right_min_x = std::min(right_min_x, p.x);
+  ST_CHECK(left_max_x < right_min_x);
+
+  st::log::out("[icon-clip] paste {} 子路径 · clipboard {} · json {}\n", paste_lines.size(),
+               clipboard_lines.size(), json_lines.size());
+}
+
+/// **粘贴图标不能再用 `upload`**（用户报的那个具体现象）。
+///
+/// 判据：`paste` 的字形里有一支**朝下**的箭头（插入），而 `upload`
+/// 那支是**朝上**的（上传）。两者的竖直方向必须相反——
+/// 否则“粘贴”在图上看还是在“上传”。
+ST_TEST(ui_icon_paste_arrow_points_down_unlike_upload) {
+  const Rect box{0.0f, 0.0f, 24.0f, 24.0f};
+  const auto paste_lines = Icon::path("paste", box, 2.0f).flatten(0.25f);
+  const auto upload_lines = Icon::path("upload", box, 2.0f).flatten(0.25f);
+  ST_REQUIRE(!paste_lines.empty());
+  ST_REQUIRE(!upload_lines.empty());
+
+  // upload 的竖笔画：从下往上走（末点 y < 首点 y），且它是唯一一条竖直笔画
+  const auto& u = upload_lines[0].points;
+  const bool upload_goes_up = u.back().y < u.front().y;
+
+  // paste 的插入箭头主干：在**所有子路径里找**那条竖直笔画
+  // （不能取“最后一条”——最后一条是箭头两翼，它是水平的）。
+  bool paste_goes_down = false;
+  bool found_vertical = false;
+  for (const auto& line : paste_lines) {
+    const auto& pts = line.points;
+    if (pts.size() < 2) continue;
+    const float dx = std::abs(pts.back().x - pts.front().x);
+    const float dy = std::abs(pts.back().y - pts.front().y);
+    if (dx < 0.5f && dy > 2.0f) {   // 竖直且足够长 = 箭头主干
+      found_vertical = true;
+      paste_goes_down = pts.back().y > pts.front().y;
+      break;
+    }
+  }
+  ST_CHECK(found_vertical);
+
+  ST_CHECK(upload_goes_up);
+  ST_CHECK(paste_goes_down);
+}
