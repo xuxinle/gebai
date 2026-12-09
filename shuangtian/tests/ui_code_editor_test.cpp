@@ -1619,3 +1619,51 @@ ST_TEST(code_editor_max_line_width_is_lazy_and_cached) {
   ST_CHECK(cached_ms < 20.0);
 }
 
+
+ST_TEST(code_editor_right_gutter_does_not_overlap_content) {
+  // **行号靠内（`GutterSide::Right`）时，正文必须让出栏宽**。
+  //
+  // 缺陷本相（2026-12-08 用户截图报“行号与内容有重叠”）：
+  // 并列差异里两栏的行号都贴中缝，左栏因此走 `GutterSide::Right`；
+  // 而正文起点只由 `content_left_inset()` 决定（栏在右时它返回 0），
+  // 于是文字从最左一路铺到最右，行号栏整列**叠在文字上**。
+  //
+  // 判据用几何而不是像素：文字起点 + 行号栏左边界两个数直接暴露重叠。
+  Fixture fx;
+  if (!fx.has_font()) return;
+  fx.editor.set_text("one\ntwo\nthree\n");
+  fx.editor.set_show_line_numbers(true);
+  fx.editor.set_gutter_side(st::ui::CodeEditor::GutterSide::Right);
+  // 重新排一次：`Fixture` 构造时已 arrange 过，这里量的是**当前几何**。
+  fx.editor.arrange(fx.context, st::math::Rect{0.0f, 0.0f, 600.0f, 200.0f});
+
+  const st::math::Rect box = fx.editor.bounds();
+  // `gutter_cache_` 由几何重建写（不是 arrange 写的）——先跑一次重绘把缓存跑出来。
+  {
+    st::raster::Canvas canvas(600, 200);
+    canvas.clear(fx.theme.colors().surface);
+    fx.editor.paint_content(fx.context, canvas);
+  }
+  // 行号栏贴右缘：它的左边界 = 右缘 − 栏宽。
+  const float gutter = fx.editor.gutter_width_now();
+  ST_CHECK(gutter > 0.0f);
+  const float gutter_left = box.x + box.width - gutter;
+
+  // 正文最右可到位置 = 右缘 − 右侧留白。
+  const float content_right = fx.editor.content_right_limit();
+  ST_CHECK(content_right > box.x);
+  // **核心断言**：正文右界必须落在行号栏左边界之内（不重叠）。
+  ST_CHECK(content_right <= gutter_left + 0.01f);
+
+  // 反过来：栏在左时，正文左界必须在栏右边界之外（既有行为不能破）。
+  fx.editor.set_gutter_side(st::ui::CodeEditor::GutterSide::Left);
+  fx.editor.arrange(fx.context, st::math::Rect{0.0f, 0.0f, 600.0f, 200.0f});
+  {
+    st::raster::Canvas canvas(600, 200);
+    canvas.clear(fx.theme.colors().surface);
+    fx.editor.paint_content(fx.context, canvas);
+  }
+  fx.editor.set_cursor_index(0);
+  const float caret_x = box.x + fx.editor.caret_offset_x(fx.context);
+  ST_CHECK(caret_x >= box.x + fx.editor.gutter_width_now() - 0.01f);
+}

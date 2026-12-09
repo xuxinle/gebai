@@ -11,8 +11,6 @@
 #include <utility>
 #include <vector>
 
-#include <cstdio>
-
 #include "st/core/string.hpp"
 #include "st/core/fs.hpp"
 #include <chrono>
@@ -98,7 +96,9 @@ std::string& editor_clipboard() {
 // 剪贴板双轨的成员辅助（copy_selection_to_clipboard / paste_text_from_clipboard）
 // 声明在 hpp（它们要用 selected_text()/host()，必须是成员）。
 
-inline constexpr float kGutterPadding{12.0f};
+/// 行号栏左右内边距——**值定义在 `CodeEditor` 头文件**（内联几何要用它）。
+/// 这里只保留内部名字的别名，避免两处各自写一个常量。
+inline constexpr float kGutterPadding{CodeEditor::kGutterPadding};
 /// 行尾注解与正文之间的间隔（见 `LineDecoration::end_text`）。
 inline constexpr float kEndAnnotationGap{16.0f};
 /// 行尾注解与视口右缘的保留（它不该贴死在边上）。
@@ -106,7 +106,8 @@ inline constexpr float kEndAnnotationRightPad{12.0f};
 inline constexpr float kTopPadding{6.0f};
 inline constexpr float kBottomPadding{6.0f};
 inline constexpr float kCursorWidth{1.6f};
-inline constexpr float kScrollBarWidth{9.0f};
+/// 滚动条粗——定义在 `CodeEditor` 头文件（内联几何要用它）。
+inline constexpr float kScrollBarWidth{CodeEditor::kScrollBarWidth};
 inline constexpr std::int64_t kCoalesceWindowMs{600};
 inline constexpr std::size_t kMaxUndoDepth{256};
 
@@ -1805,9 +1806,15 @@ auto CodeEditor::gutter_width(const RenderContext& context) const -> float {
 
 auto CodeEditor::gutter_action_width(const RenderContext& context) const -> float {
   // 一列等宽字符的宽度（箭头是单个字符，留固定一列避免逐行抖动）。
+  //
+  // ⚠ 内边距取**小值**（2026-12-08 用户：列宽只需比按钮宽一点）：
+  // 早先按 `kGutterPadding * 2`（= 24px）留，那些像素全是从正文宽度里扣的——
+  // 而这一列实际只画一个箭头字符。左右各 2px 就够把字形与行号隔开。
   if (!gutter_glyph_for_line_) return 0.0f;
   const TextPort& port = text_port_of(context);
-  return port.measure_width("M", font_size(), text::FontRole::Monospace) + kGutterPadding * 2.0f;
+  constexpr float kActionSidePadding{2.0f};
+  return port.measure_width("M", font_size(), text::FontRole::Monospace) +
+         kActionSidePadding * 2.0f;
 }
 
 /// 指针形态**按位置细分**：正文给 I-beam，行号栏（gutter）给箭头。
@@ -2007,7 +2014,22 @@ auto CodeEditor::text_origin(const RenderContext& context) const -> math::Point 
 
 auto CodeEditor::content_left_inset() const noexcept -> float {
   // 行号栏在左 → 正文从“栏宽”之后开始；栏在右 → 正文从最左开始。
-  return gutter_side_ == GutterSide::Left ? gutter_cache_ : 0.0f;
+  //
+  // 另加垂直滚动条：它跟行号栏去**相反的一侧**（见 `v_scroll_bar_rect`），
+  // 所以栏在右时滚动条在左——正文必须再让出一条滚动条的宽，
+  // 否则文字会被滑块盖住（静止时看不出，一拖动就显形）。
+  const float bar_reserve = gutter_side_ == GutterSide::Right ? kScrollBarWidth + 2.0f : 0.0f;
+  return (gutter_side_ == GutterSide::Left ? gutter_cache_ : 0.0f) + bar_reserve;
+}
+
+auto CodeEditor::content_right_inset() const noexcept -> float {
+  // 行号栏在**右**时，正文右侧必须让出栏宽——否则行号会画在文字上面。
+  //
+  // ⚠ 这正是 2026-12-08 用户报的“行号与内容有重叠”的根因：
+  // 并列差异里两栏的行号都贴中缝（左栏 `GutterSide::Right`），
+  // 而正文此前只看 `content_left_inset()`（右栏时为 0）——
+  // 于是正文从最左铺到最右，行号栏整列叠在文字上。
+  return gutter_side_ == GutterSide::Right ? gutter_cache_ : 0.0f;
 }
 
 auto CodeEditor::gutter_left() const noexcept -> float {
@@ -2146,8 +2168,16 @@ auto CodeEditor::v_scroll_bar_rect(const RenderContext& context) const -> math::
   // 保证“有滑块、滑块能拖到到底”与“能否滚动”是同一个事实。
   if (max_scroll_y() <= 0.0f || bounds_.height <= 0.0f) return {};
   const float reserve = max_scroll_x(context) > 0.5f ? kScrollBarWidth : 0.0f;
-  return math::Rect{bounds_.right() - kScrollBarWidth - 2.0f, bounds_.y,
-                    kScrollBarWidth, std::max(1.0f, bounds_.height - reserve)};
+  // **垂直条放在没有行号栏的那一侧**（2026-12-08 用户口径）：
+  //
+  // 行号栏靠右时（并列差异的左栏），旧写法把滚动条放在 `bounds_.right()`，
+  // 于是它正好压在行号列上——两者互相遮挡，行号看不清、滑块也不好拖。
+  // 行号在哪边，滚动条就去另一边：这是编辑器的通例（行号与滚动条不抢同一条边）。
+  const float bar_x = gutter_side_ == GutterSide::Right
+                          ? bounds_.x
+                          : bounds_.right() - kScrollBarWidth - 2.0f;
+  return math::Rect{bar_x, bounds_.y, kScrollBarWidth,
+                    std::max(1.0f, bounds_.height - reserve)};
 }
 
 auto CodeEditor::v_scroll_thumb_rect(const RenderContext& context) const -> math::Rect {
@@ -2244,15 +2274,17 @@ auto CodeEditor::hover_line_at(const RenderContext& context, math::Point point) 
 /// 水平滚动条矩形（内容溢出时贴在文本区底部；否则为空）。
 auto CodeEditor::h_scroll_bar_rect() const -> math::Rect {
   if (bounds_.is_empty()) return {};
-  const float track_x = bounds_.x + content_left_inset();
-  const float track_w = std::max(0.0f, bounds_.width - gutter_cache_ - kScrollBarWidth - 4.0f);
-  if (track_w <= 0.0f) return {};
-  return math::Rect{track_x, bounds_.bottom() - kScrollBarWidth - 2.0f, track_w, kScrollBarWidth};
+  // 轨道横跨**正文区**（与文字/色块同一块区域）：
+  // 起点 = 正文左界（含行号栏 / 左侧滚动条的让位），宽 = `content_band()`。
+  const ContentBand band = content_band();
+  if (band.width <= 0.0f) return {};
+  return math::Rect{band.x, bounds_.bottom() - kScrollBarWidth - 2.0f, band.width,
+                    kScrollBarWidth};
 }
 
 auto CodeEditor::max_scroll_x(const RenderContext& context) const -> float {
   const float widest = max_line_width(context);
-  const float view_width = std::max(0.0f, bounds_.width - gutter_cache_ - kGutterPadding);
+  const float view_width = content_available_width() + kGutterPadding;
   return std::max(0.0f, widest + kGutterPadding - view_width + kGutterPadding +
                    kScrollBarWidth);
 }
@@ -2358,7 +2390,7 @@ void CodeEditor::ensure_cursor_visible(const RenderContext& context) {
   // 表现为“横向滚完后光标突然跑掉/消失”。
   const float gutter_right_now = show_line_numbers_ ? gutter_cache_ : 0.0f;
   const float caret_view_x = x_for_index(context, cursor_) - (bounds_.x + gutter_right_now + kGutterPadding);
-  const float view_width = std::max(0.0f, bounds_.width - gutter_cache_ - kGutterPadding * 2.0f);
+  const float view_width = content_available_width();
   if (caret_view_x < 0.0f) {
     scroll_x_ = std::max(0.0f, scroll_x_ + caret_view_x - 8.0f);
   } else if (caret_view_x > view_width) {
@@ -2382,7 +2414,7 @@ void CodeEditor::set_scroll_offset(float x, float y) {
 void CodeEditor::clamp_scroll(const RenderContext& context) {
   const float max_y = max_scroll_y();
   scroll_y_ = std::clamp(scroll_y_, 0.0f, max_y);
-  const float view_width = std::max(0.0f, bounds_.width - gutter_cache_ - kGutterPadding);
+  const float view_width = content_available_width() + kGutterPadding;
   const float max_x = std::max(0.0f, content_width(context) - gutter_cache_ - kGutterPadding * 2.0f -
                                          view_width + kScrollBarWidth);
   scroll_x_ = std::clamp(scroll_x_, 0.0f, max_x);
@@ -2598,6 +2630,10 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
   // 行号栏在右时那个值等于 `bounds.x + width`，裁剪区宽度为 0
   //——**整栏正文全被裁掉**（画面只剩行号与装饰色块，属性面一切正常）。
   const float gutter_right = show_line_numbers_ ? bounds_.x + content_left_inset() : bounds_.x;
+  // 正文裁剪区的**右界**：行号栏在右时必须扣掉那一栏，否则文字画在行号上面。
+  // （用户 2026-12-08 截图报的“行号与内容有重叠”就是这个：
+  //  并列差异的左栏走 `GutterSide::Right`，而裁剪区右界一直是 `bounds_.right()`。）
+  const float content_clip_right = bounds_.right() - content_right_inset();
   // **与 `x_for_index` 同一量尺**：绘制与光标/选区/命中都读 `text_origin`，
   // 两边各写一份公式就会漂（历史上“光标偏了 7.7px”就是这么来的）。
   const math::Point text_start = text_origin(context);
@@ -2639,6 +2675,14 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
   const float band_top = line_geometry.ink_top;
   const float band_height = line_geometry.ink_height;
   const std::size_t current = line_of_index(cursor_);
+  // 行号栏宽**循环外算一次**：差异带/底色每行都要用，而它基于 `context`
+  // （文本度量），不能读 `gutter_cache_`（那个值在本帧可能还没更新——见下方差异带处）。
+  const float gutter_now_px = show_line_numbers_ ? gutter_width(context) : 0.0f;
+  // 正文条带几何（悬停/当前行/差异带/选择/行内区间全用它）——
+  // **一律用刚算出的 `gutter_now_px`**，不读 `gutter_cache_`（它可能滞后一帧）。
+  const float band_left_now =
+      gutter_side_ == GutterSide::Left ? bounds_.x + gutter_now_px : bounds_.x;
+  const float band_width_now = std::max(0.0f, bounds_.width - gutter_now_px);
   const auto [sel_begin, sel_end] = selection();
   const auto brackets = focused_ ? matching_bracket() : std::nullopt;
   // —— 光标闪烁（协议见 `include/st/ui/blink.hpp`）——
@@ -2688,8 +2732,11 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
 
     // 悬停行底纹（最淡的一层；当前行与选择压在它上面）
     if (static_cast<int>(line) == hover_line_ && line != current) {
-      canvas.fill_rect(math::Rect{bounds_.x, row_top + band_top, bounds_.width, band_height},
-                       raster::Paint::solid(colors.surface_alt), 0.0f);
+      const ContentBand band{band_left_now, band_width_now};
+      if (band.width > 0.0f) {
+        canvas.fill_rect(math::Rect{band.x, row_top + band_top, band.width, band_height},
+                         raster::Paint::solid(colors.surface_alt), 0.0f);
+      }
     }
 
     // —— 行装饰（差异视图 / Git gutter）——
@@ -2723,29 +2770,60 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
       if (use_ink) {
         // 带**撑满行盒**（`0 .. height`），与选择底色同一口径：
         // 差异带是一条连续的条带，用行带（`ink_top/ink_height`）会在行间留缝，看着像“条纹”。
-        canvas.fill_rect(math::Rect{bounds_.x, row_top, bounds_.width, height},
-                         raster::Paint::solid(ink.with_alpha_f(0.16F)), 0.0f);
-        if (show_line_numbers_ && gutter_cache_ > 0.0f) {
-          canvas.fill_rect(math::Rect{gutter_left(), row_top, gutter_cache_, height},
+        //
+        // ⚠ 宽度**不含行号栏**（2026-12-08 用户截图）：并列差异的行号贴中缝，
+        // 带子铺满全宽时会把行号列一起染色，看上去就是“高亮压到了行号下面”。
+        //
+        // 边界用 `gutter_left()`——行号栏**自己绘制时用的同一个量**。
+        // 早期版本用 `content_left_inset()`，它依赖 `gutter_cache_`，
+        // 而横向滚动后的某几帧该值会为 0，于是带子整条盖到行号栏（实测踩到）。
+        // 边界**现场重算**，不读 `gutter_cache_`。
+        //
+        // ⚠ 这正是“高亮压到行号下面”没被彻底修掉的真因（2026-12-08，用户三次截图）：
+        // `gutter_cache_` 由 `rebuild_line_geometry` 写，而本函数在 **首帧**
+        // 与**横向滚动那一帧**里会以旧值（0）跑到这里——于是 row1 的带子从
+        // `bounds_.x` 开始，正好盖住行号列；后续行才用上 66.5。
+        // 现象就是“只有第一行被染色”，极容易误判成行内区间。
+        const float band_x = gutter_side_ == GutterSide::Left ? bounds_.x + gutter_now_px
+                                                              : bounds_.x;
+        const float band_w = std::max(0.0f, bounds_.width - gutter_now_px);
+        if (band_w > 0.0f) {
+          canvas.fill_rect(math::Rect{band_x, row_top, band_w, height},
                            raster::Paint::solid(ink.with_alpha_f(0.16F)), 0.0f);
-          if (decoration->gutter_bar) {
-            // 槽内竖条：贴 gutter 右缘的 3px 实心条（IDEA/VSCode 同款位置；左侧让给勾选框）。
-            canvas.fill_rect(math::Rect{gutter_left() + gutter_cache_ - 3.0f, row_top, 3.0f, height},
-                             raster::Paint::solid(ink), 0.0f);
-          }
+        }
+        // ⚠ **不要给行号栏也铺一层差异底色**（2026-12-08 用户两次截图指出）：
+        //
+        // 早先这里跟着正文又画了一条 `gutter_left() .. gutter_cache_` 的染色，
+        // 理由是“差异带要视觉上连续”。但行号是靠中缝时的定位参系，
+        // 一染色就变成了“高亮块盖在行号下面”——行号本身也看不清了。
+        // 用户口径：**行号区保持干净**，差异只体现在正文区与槽内竖条。
+        if (show_line_numbers_ && gutter_cache_ > 0.0f && decoration->gutter_bar) {
+          // 槽内竖条：贴 gutter 的**外侧**（远离正文那一侧）的 3px 实心条。
+          //
+          // 为何靠外：靠内会与“接受箭头列”挤在同一侧（那列就在内边），
+          // 两者叠在一起时分不清“这行改了”与“这里可以接受”。
+          // 行号在左时竖条贴最左，行号在右时贴最右——两栏各自贴自己那一侧的外缘。
+          const float bar_x = gutter_side_ == GutterSide::Left ? gutter_left()
+                                                                : gutter_left() + gutter_cache_ - 3.0f;
+          canvas.fill_rect(math::Rect{bar_x, row_top, 3.0f, height},
+                           raster::Paint::solid(ink), 0.0f);
         }
       }
     }
 
 
-    // 当前行底色 + 行号槽内的当前行指示（行号槽高亮 = VSCode 的“我在哪一行”锚点）
+    // 当前行底色（只铺**正文区**）。
+    //
+    // ⚠ 不给行号槽铺底（2026-12-08 用户口径）：早先这里额外画了一条
+    // `gutter_left() .. gutter_cache_` 的当前行底色（模仿 VSCode 的“我在哪一行”指示）。
+    // 但行号栏同时又承载接受箭头与差异竖条，叠上底色后：
+    //   ① 差异色带看不出边界（用户报的“高亮压到行号下面”就是这个叠加）；
+    //   ② 行号数字对比度下降。
+    // 现在行号区**恒定干净底**，当前行只靠正文区那条底色标识。
     if (line == current) {
-      // **贴合墨迹**（`band_top`/`band_height`）：撑满行盒会让文字上方空一截，
-      // 看着就是“背景偏下”（见 `band_top` 处的说明）。
-      canvas.fill_rect(math::Rect{bounds_.x, row_top + band_top, bounds_.width, band_height},
-                       raster::Paint::solid(syntax.current_line), 0.0f);
-      if (show_line_numbers_ && gutter_cache_ > 0.0f) {
-        canvas.fill_rect(math::Rect{gutter_left(), row_top + band_top, gutter_cache_, band_height},
+      const ContentBand band{band_left_now, band_width_now};
+      if (band.width > 0.0f) {
+        canvas.fill_rect(math::Rect{band.x, row_top + band_top, band.width, band_height},
                          raster::Paint::solid(syntax.current_line), 0.0f);
       }
     }
@@ -2786,10 +2864,23 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
       } else {
         ink = syntax.inserted;   // 无行级标记时（如宿主直接给行内区间）按“改动”色
       }
+      // 行内区间色块：**必须夹到正文区内**。
+      //
+      // ⚠ 不夹会横向溢出到行号栏（2026-12-08 用户两次截图 + 滚动后才现形）：
+      // `x_at()` 已经减了 `scroll_x_`，向右滚时色块整体左移，
+      // 于是**行号靠左的那一栏**（并列差异的右栏）会被色块盖住。
+      //
+      // 夹取边界用 `gutter_left()` / `gutter_left()+gutter_cache_`——
+      // 那是**行号栏自己绘制时用的同一个量**，不依赖 `content_*_inset()`
+      //（后者依赖的 `gutter_cache_` 在横向滚动后的某几帧会滞后为 0，
+      //  实测就是它导致色块整条盖到行号栏上）。
+      const float range_x0 = band_left_now;
+      const float range_x1 = band_left_now + band_width_now;
       for (const auto& [from, to] : decoration->inline_ranges) {
         if (to <= from || to > (end - begin)) continue;   // 越界区间直接跳过（不画半截）
-        const float x0 = x_at(from);
-        const float x1 = x_at(to);
+        const float x0 = std::max(x_at(from), range_x0);
+        const float x1 = std::min(x_at(to), range_x1);
+        if (x1 <= x0) continue;   // 已完全滚出可视正文区
         // 行盒高（不是墨迹高）：让底色连成一条，不然多段区间看着是“几个小方块”。
         canvas.fill_rect(math::Rect{x0, row_top, std::max(x1 - x0, 1.0f), height},
                          raster::Paint::solid(ink.with_alpha_f(0.32F)), 0.0f);
@@ -2806,8 +2897,12 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
         const float x0 = x_at(from < begin ? 0 : from - begin);
         const float x1 = x_at(to < begin ? 0 : to - begin);
         const float width = std::max(x1 - x0, (to == from && to < end) ? 2.0f : 0.0f);
-        if (width > 0.0f) {
-          canvas.fill_rect(math::Rect{x0, row_top, width, height},
+        // 与行内区间色块同理：横向滚动时也会溢出到行号栏，必须夹到正文区。
+        const ContentBand sel_band{band_left_now, band_width_now};
+        const float cx0 = std::max(x0, sel_band.x);
+        const float cx1 = std::min(std::max(x1, x0 + width), sel_band.x + sel_band.width);
+        if (cx1 > cx0) {
+          canvas.fill_rect(math::Rect{cx0, row_top, cx1 - cx0, height},
                            raster::Paint::solid(syntax.selection), 0.0f);
         }
       }
@@ -2896,11 +2991,12 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
       // gutter 竖条与本循环里的装饰是**交织绘制**的（同一个 for），一刀切会把
       // 行号也裁掉（实测：裁剪放在外层后行号整列消失）。这里只包住正文，
       // 代价是每段一次 push/pop（每行 token 数级别，十几项）。
-      const bool clip_text = gutter_right > bounds_.x;
-      if (clip_text) {
-        canvas.push_clip_rect(math::Rect{gutter_right, bounds_.y,
-                                         bounds_.right() - gutter_right, bounds_.height});
-      }
+        const bool clip_text = gutter_right > bounds_.x || content_right_inset() > 0.0f;
+  if (clip_text) {
+    canvas.push_clip_rect(math::Rect{gutter_right, bounds_.y,
+                                     std::max(0.0f, content_clip_right - gutter_right),
+                                     bounds_.height});
+  }
       // `PixelSnap::On`：等宽正文吸附到物理像素整数倍——同行字符相位恒定，
       // 每个字形只需一份位图（详见 `TextPort::DrawOptions` 的说明）。
       port.draw(canvas, slice, math::Point{pen, row_top + text_offset}, font_size(), color,
@@ -3235,14 +3331,17 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
 
   // —— 滚动条（两条都画；滑块长度与位置由内容/视口比例推出）——
   //
-  // 两条滚动条的几何都由 `v_scroll_bar_rect`/`h_scroll_bar_rect` 给出（与命中同一份）。
-  const float bar_x = bounds_.right() - kScrollBarWidth - 2.0f;
-  const float bar_h = std::max(1.0f, bounds_.height - (max_scroll_x(context) > 0.5f ? kScrollBarWidth : 0.0f));
+  // ⚠ 这里的几何**必须直接读 `v_scroll_bar_rect` / `h_scroll_bar_rect`**。
+  // 早先绘制自己写了一份 `bounds_.right() - kScrollBarWidth - 2.0f`，
+  // 与 `v_scroll_bar_rect`（命中用）**各算一套**——
+  // 于是把行号栏靠右时的滚动条改到左侧后，**看得见的那条还在右边**
+  //（正好压在行号栏/中缝上，用户看到的就是“中间有滚动条”）。
+  // 绘制与命中必须同一份几何（框架的既定铁律）。
   const math::Rect v_track = v_scroll_bar_rect(context);
   const math::Rect v_thumb = v_scroll_thumb_rect(context);
   if (v_track.width > 0.0f) {
-    canvas.fill_rect(math::Rect{bar_x, bounds_.y, kScrollBarWidth, bar_h},
-                     raster::Paint::solid(colors.surface_alt), kScrollBarWidth * 0.5f);
+    canvas.fill_rect(v_track, raster::Paint::solid(colors.surface_alt),
+                     kScrollBarWidth * 0.5f);
     canvas.fill_rect(math::Rect{v_thumb.x + kScrollBarWidth * 0.5f - 1.5f, v_thumb.y, 3.0f,
                                 v_thumb.height},
                      raster::Paint::solid(colors.border_strong), 1.5f);
@@ -3914,6 +4013,11 @@ auto CodeEditor::get_property(std::string_view name) const -> std::optional<std:
   if (name == "gutter_action_x") return std::format("{:.1f}", gutter_probe_action_x_);
   if (name == "gutter_action_w") return std::format("{:.1f}", gutter_probe_action_w_);
   if (name == "hover_line") return std::to_string(hover_line_);
+  // 行号栏 / 正文区的几何（e2e 与观感校对用：不必重编就能核对重叠）。
+  if (name == "gutter_width") return std::format("{:.1f}", gutter_cache_);
+  if (name == "content_left") return std::format("{:.1f}", bounds_.x + content_left_inset());
+  if (name == "content_right") return std::format("{:.1f}", content_right_limit());
+  if (name == "content_band_width") return std::format("{:.1f}", content_band().width);
   if (name == "text_offset") return std::format("{:.2f}", line_geometry_cache_.origin_y);
   if (name == "caret_top") return std::format("{:.2f}", line_geometry_cache_.ink_top);
   // 光标闪烁相位（0=隐 1=显 -1=没在闪）。
@@ -4124,7 +4228,9 @@ auto CodeEditor::property_names() const -> std::vector<std::string_view> {
     "highlight_full_rebuilds", "diagnostics",
     "diagnostic_errors", "hover_diagnostic", "end_annotations",
     // 行内动作的诊断面（e2e 用）
-    "gutter_hit_count", "gutter_action_x", "gutter_action_w", "hover_line"});
+    "gutter_hit_count", "gutter_action_x", "gutter_action_w", "hover_line",
+    // 行号栏 / 正文区几何
+    "gutter_width", "content_left", "content_right", "content_band_width"});
 }
 
 auto CodeEditor::property_schema() const -> std::span<const PropertyDesc> {

@@ -44,6 +44,8 @@ constexpr float kOverviewInset{4.0f};
 /// 取 2px：20 处改动在 600px 轨道里各占 3px 时就“连成一条虚线”，
 /// 看着像滚动条而不是分布图（实测截图就是这个观感）。
 constexpr float kOverviewMarkHeight{2.0f};
+/// 中缝拖动条的命中宽度（比视觉线宽得多，否则抓不住）。
+constexpr float kSplitHitWidth{10.0f};
 /// 缩略条最小可拖高度：长文件里可见比很小，再小就抓不住了。
 constexpr float kOverviewMinBox{12.0f};
 /// 缩略条与右栏竖向滚动条之间的间隙（避让热区冲突）。
@@ -813,71 +815,85 @@ void DiffView::arrange(const RenderContext& context, math::Rect rect) {
   const float header_height = show_header_ ? kHeaderHeight : 0.0f;
   const float body_y = rect.y + header_height;
   const float body_height = std::max(0.0f, rect.height - header_height);
-  const float half = side_by_side ? std::floor(rect.width * 0.5f) : rect.width;
+  // —— 左右两栏 = 框架 `SplitView` 的两个面板（小地图占最右侧一列） ——
+  //
+  // 用户口径（2026-12-08）：小地图放最右侧、编辑器外；**中间作为拖动调整宽度**。
+  // 拖动**不自己维护**（那是 `SplitView` 的能力：它有 ratio/min_ratio/handle_size，
+  // 且自带命中与光标）——组件库已有的东西不应该在业务层再写一遍。
+  const float overview_w = show_overview_ ? std::min(overview_width_, rect.width * 0.12f) : 0.0f;
+  const float content_w = std::max(0.0f, rect.width - overview_w);
+  const float track_h = std::max(0.0f, body_height - kOverviewInset * 2.0f);
+  overview_track_ = math::Rect{rect.x + content_w, body_y + kOverviewInset, overview_w, track_h};
 
   bool left_created = false;
   bool right_created = false;
 
+  // 编辑器**作为 SplitView 的面板子元素**存在（面板就是 children）：
+  // `SplitView` 负责两个面板的测量/布局/拖动，本组件不再自己算分栏矩形、
+  // 也不再自己处理拖动——那是组件库已有的能力（用户口径：不要自己维护）。
+  if (split_ == nullptr) {
+    auto owned = std::make_unique<SplitView>(SplitView::Orientation::Horizontal);
+    split_ = owned.get();
+    split_->set_id("diff-split");
+    split_->set_handle_size(6.0f);
+    // **常态不画分隔线**（2026-12-08 用户：拖动后中间留了一条黑线）。
+    // 两栏本来就靠行号栏分得清；静止时的竖线只是脏。
+    // 悬停/拖拽仍会亮出反馈线（由 `SplitView` 自己的判据保证）。
+    split_->set_idle_line_visible(false);
+    // 初始比例只在**创建时**设一次：之后一律以 SplitView 自己的值为准
+    //（它才是拖动的真相源，每帧回写会把用户的拖动抹掉）。
+    split_->set_ratio(split_ratio_, /*notify=*/false);
+    add_child(std::move(owned));
+  }
+  // 左栏：没有就现造并**直接接成第一面板**（一次性把所有权交代清楚）。
   if (left_ == nullptr) {
     auto owned = std::make_unique<CodeEditor>();
     left_ = owned.get();
     left_->set_id("diff-left");
-    add_child(std::move(owned));
+    split_->set_first(std::move(owned));
     left_created = true;
   }
-  if (side_by_side && right_ == nullptr) {
+  // 右栏：并列模式下需要。
+  if (side_by_side && split_->second() == nullptr) {
     auto owned = std::make_unique<CodeEditor>();
     right_ = owned.get();
     right_->set_id("diff-right");
-    add_child(std::move(owned));
+    split_->set_second(std::move(owned));
     right_created = true;
   }
-  // 编辑器新建：统一走 `push_to_editors` 把文本/装饰/只读位/回调**一次配齐**。
-  //
-  // ⚠ 以前在 `arrange` 里自己写了一份（`set_read_only(true)` 写死等），
-  // 与 `push_to_editors` 的口径分叉——后果是右栏永远是只读的：
-  // 组件自己的 `editable` 属性报“可编辑”，实际那个编辑器却拒绕所有输入。
-  // 两处都设“同一个量”就是这类缺陷的温床，所以只留一处。
-  //
-  // ⚠ **只在刚造出编辑器时推**：`arrange` 每帧都跑，而两栏文本的真值源是
-  // `set_diff`/`set_full_texts` 重建出的快照。宿主“用户编辑 → 重算 → 下一帧
-  // 重建”之间存在一个窗口，此时快照还是**上一帧**的；在 arrange 里无条件推
-  // 就会把用户刚打的字**回退**掉，且光标被夹回上一版行尾——现象是“在行尾
-  // 每输一个字光标就退回一个字符”（实测：编辑器 `abc1`、光标 4 → 快照 `abc`
-  // 覆盖后光标夹到 3）。
+  // 切回内联：右面板**隐藏但保留**（切回来时滚动位置/文本都还在）。
+  split_->set_second_hidden(!side_by_side);
+  if (right_ != nullptr) right_->set_visible(side_by_side);
+
   const bool created = left_created || right_created;
   if (created) push_to_editors();
-  if (right_ != nullptr) {
-    // 切模式只翻可见位（子元素与其状态保留，切回来时滚动位置还在）。
-    right_->set_visible(side_by_side);
-  }
 
-  const auto layout_editor = [&](CodeEditor& editor, math::Rect area) {
-    Constraints constraints;
-    constraints.max_width = area.width;
-    constraints.max_height = area.height;
-    constraints.available_width = area.width;
-    constraints.available_height = area.height;
-    editor.measure(context, constraints);
-    editor.arrange(context, area);
-    editor.apply_theme(context.theme);
-  };
-  layout_editor(*left_, math::Rect{rect.x, body_y, side_by_side ? half : rect.width, body_height});
-  if (side_by_side && right_ != nullptr) {
-    layout_editor(*right_,
-                  math::Rect{rect.x + half, body_y, rect.width - half, body_height});
-  }
-
-  // —— 右缘缩略条（覆盖层，**不挤窄编辑器**）——
+  // 分栏比与最小比例（`SplitView` 负责夹取与拖动）。
   //
-  // 位置：**右栏内缘**（滚动条左侧一点点）。两个约束：
-  //  ① 不能与右栏滚动条重叠——两者都是竖向拖动，抢同一个热区就是灾难；
-  //  ② 不能被裁到编辑器之外。
-  // 所以从右缘向左量“滚动条宽 + 间隙”。
-  const float overview_w = show_overview_ ? std::min(overview_width_, rect.width * 0.08f) : 0.0f;
-  const float track_h = std::max(0.0f, body_height - kOverviewInset * 2.0f);
-  overview_track_ = math::Rect{rect.x + rect.width - overview_w - kOverviewScrollbarGap,
-                               body_y + kOverviewInset, overview_w, track_h};
+  // ⚠ **不能用 `set_ratio(split_ratio_)` 每帧回写**（2026-12-08 实测踩到）：
+  // 拖动时 `SplitView` 改的是它自己的 `ratio_`，而这里每帧把旧值推回去，
+  // 于是“拖着拖着又弹回中间”——现象就是“分隔线拖不动”。
+  // 只在“本组件主动设过”时推一次，其余时间以 SplitView 当前的值为准。
+  split_->set_visible(true);
+  // 最小比例：给到框架下限（几乎可以拖到贴边）。
+  //
+  // 早先写 0.2，效果是“拖到 80% 就停住”；用户报“不能连续变化”实际就是
+  // 这个 clamp 上限（实测：左栏到 859px 就不再变，而 1074×0.8=859.2）——
+  // 不是事件不连续，是可达范围太窄。
+  // 0.02 足够宽（左右各留 2% ≈ 21px，还够把滑块拖回来）。
+  split_->set_min_ratio(0.02f);
+  Constraints split_constraints;
+  split_constraints.max_width = content_w;
+  split_constraints.max_height = body_height;
+  split_constraints.available_width = content_w;
+  split_constraints.available_height = body_height;
+  split_->measure(context, split_constraints);
+  split_->arrange(context, math::Rect{rect.x, body_y, content_w, body_height});
+  split_->apply_theme(context.theme);
+  // 拖动后把比例回读到本组件（下次重建/切模式保持用户调过的宽度）。
+  split_ratio_ = split_->ratio();
+
+  // —— 缩略条（最右侧、编辑器外的一列）——
   overview_box_valid_ = overview_w > 0.0f && track_h > 0.0f;
   // 可见区框：由滚动偏移与内容总高反算。**行数 × 行高 = 内容高**
   //（左栏是整份文件，行高已就绪后才能算；否则框不成立）。
@@ -972,30 +988,40 @@ void DiffView::arrange(const RenderContext& context, math::Rect rect) {
   if (show_header_) {
     const float btn_h = kHeaderHeight - 8.0f;
     const float btn_y = rect.y + 4.0f;
-    float x = rect.x + rect.width - kHeaderPadding;
-    const auto place = [&](Button* button, float width) {
+    // 按钮方形但**比栏高略宽**：符号（`↑ ↓ »`）是文字，贴着方块边缘会显得拘束。
+    const float side = btn_h + 8.0f;
+    const auto place_at = [&](Button* button, float left_x) {
       if (button == nullptr || !button->visible()) return;
-      x -= width;
       Constraints constraints;
-      constraints.max_width = width;
+      constraints.max_width = side;
       constraints.max_height = btn_h;
-      constraints.available_width = width;
+      constraints.available_width = side;
       constraints.available_height = btn_h;
       button->measure(context, constraints);
-      button->arrange(context, math::Rect{x, btn_y, width, btn_h});
+      button->arrange(context, math::Rect{left_x, btn_y, side, btn_h});
       button->apply_theme(context.theme);
-      x -= kToolbarGap;
     };
-    // 从右往左摆（右对齐）：交换 → 下一处 → 上一处
-    //
-    // 按钮方形但**比栏高略宽**（`side + padding`）：符号（`↑ ↓ ⇄`）是文字，
-    // 贴着 18×18 方块的边缘会显得拘束；多给几像素内边距才有呼吸感。
-    const float side = btn_h + 8.0f;
-    place(toolbar_.swap, side);
-    place(toolbar_.swap, side);
-    place(toolbar_.next, side);
-    place(toolbar_.prev, side);
-    toolbar_right_edge_ = x;   // 摘要文字到这里为止
+    // 布局（2026-12-08 用户口径）：
+    //   · **交换**在整条的**水平中心**；
+    //   · **上/下差异**靠右，且顺序为 **[↑ 上一个][↓ 下一个]**——
+    //     阅读方向自左向右，两个按钮也按“后退→前进”排。
+    float right_x = rect.x + rect.width - kHeaderPadding;
+    // 从右往左摆：先“下一个”（最右），再“上一个”（它左边）。
+    if (toolbar_.next != nullptr && toolbar_.next->visible()) {
+      right_x -= side;
+      place_at(toolbar_.next, right_x);
+      right_x -= kToolbarGap;
+    }
+    if (toolbar_.prev != nullptr && toolbar_.prev->visible()) {
+      right_x -= side;
+      place_at(toolbar_.prev, right_x);
+      right_x -= kToolbarGap;
+    }
+    // 交换：绝对居中（不依赖左右两侧已摆了多宽）。
+    if (toolbar_.swap != nullptr && toolbar_.swap->visible()) {
+      place_at(toolbar_.swap, rect.x + (rect.width - side) * 0.5f);
+    }
+    toolbar_right_edge_ = right_x;   // 摘要文字到这里为止
   } else {
     toolbar_right_edge_ = rect.x + rect.width - kHeaderPadding;
   }
@@ -1057,17 +1083,24 @@ void DiffView::paint_content(const RenderContext& context, raster::Surface& canv
 
   // —— 中缝分隔线 ——
   //
-  // 为何必须有（2026-12-08 用户反馈“无差异却看到 1 1”）：
-  // 行号靠内时，左栏的行号贴**右缘**、右栏的贴**左缘**，两个数字
-  // 隔着条中线并列（`… 1 │ 1 …`）。没有分隔线时它们看起来就像“同一个行号重复了”。
-  // 一条细竖线把“左边那个属于左栏”这个事实画出来，歧义就消失了。
-  if (layout_ == DiffLayout::SideBySide) {
-    const float mid_x = bounds_.x + std::floor(bounds_.width * 0.5f);
+  // 作用（2026-12-08 用户反馈“无差异却看到 1 1”）：行号靠内时，左栏行号贴**右缘**、
+  // 右栏贴**左缘**，两个数字隔着中线并列（`… 1 │ 1 …`）；没有分隔线就像“同一个号重复了”。
+  //
+  // ⚠ 位置必须取**真实栏边界**（`left_` 的右缘），不能算 `bounds_.width * 0.5`
+  // （2026-12-08 用户截图：拖动分栏后线留在原处，成了“中间多一条黑线”）。
+  // 分栏比例是可拖的，中线早就不在几何中心了。
+  if (layout_ == DiffLayout::SideBySide && left_ != nullptr) {
+    const math::Rect lb = left_->bounds();
+    const float mid_x = lb.x + lb.width;
     const float header_h = show_header_ ? kHeaderHeight : 0.0f;
     const float line_y = bounds_.y + header_h;
     const float line_h = std::max(0.0f, bounds_.height - header_h);
-    canvas.fill_rect(math::Rect{mid_x - 0.5f, line_y, 1.0f, line_h},
-                     raster::Paint::solid(colors.border.with_alpha_f(0.7F)), 0.0f);
+    // **不画在行号数字上**：仅当两栏之间确有可见间隙时才需要它。
+    // 行号内侧已经各占一列，挨得够近时线反而是噪点。
+    if (right_ != nullptr && right_->bounds().x - mid_x > 1.5f) {
+      canvas.fill_rect(math::Rect{mid_x + 0.25f, line_y, 1.0f, line_h},
+                       raster::Paint::solid(colors.border.with_alpha_f(0.55F)), 0.0f);
+    }
   }
 
   // —— 中缝不再画常驻按钮（改用**行内箭头**）——
@@ -1077,12 +1110,12 @@ void DiffView::paint_content(const RenderContext& context, raster::Surface& canv
   // 鼠标悬到哪一行，**行号位置**就变成箭头（见 `CodeEditor::set_gutter_action`）。
   // 中缝保留给当前块的强调竖条（上面那段）。
 
-  // —— 右缘缩略条（IDEA 同款）——
+  // —— 最右侧缩略条（编辑器之外的一列，IDEA 同款）——
   //
-  // 三层信息叠在一条 12px 宽的竖条上：
+  // 三层信息叠在一条窄竖条上：
   //   底：轨道（极淡，让“整体范围”可见）；
-  //   中：每个差异一行彩色短横（位置 = 比例映射，颜色区分增/删）；
-  //   顶：可见区框（半透明主色底 + 描边，可拖）。
+  //   中：每个差异一段彩色短横（位置 = 比例映射，颜色区分增/删）；
+  //   顶：可见区框（极淡底 + 四边描边，可拖）。
   //
   // 为何要画差异短横而不只是“位置框”：
   // 几千行的文件里，用户真正想知道的是“改动集中在哪一段”——
@@ -1093,10 +1126,13 @@ void DiffView::paint_content(const RenderContext& context, raster::Surface& canv
     const std::size_t total = left_ != nullptr ? left_->line_count() : 0U;
     if (total > 0U && !diff_.hunks.empty()) {
       const float span = static_cast<float>(total);
-      // 短横**不占满轨道宽**（缩进 3px）：满宽会读成“分段式滚动条”，
-      // 而缩进后的短横更像“标注”（IDEA 同）。
-      const float inner_w = std::max(2.0f, overview_track_.width - 6.0f);
-      const float inner_x = overview_track_.x + 3.0f;
+      // 标记**铺满轨道宽**（2026-12-08 用户：地图里看不出差异在哪）。
+      //
+      // 早先两侧各缩进 3px（想让它“像标注不像分段滚动条”），但轨道本身才
+      // 12px 宽——缩完只剩 6px，再叠上半透明的可见区框就看不清了。
+      // 小地图的首要职责是“让你看见改动分布”，先保证可读。
+      const float inner_w = overview_track_.width;
+      const float inner_x = overview_track_.x;
       for (const text::DiffHunk& hunk : diff_.hunks) {
         // 块的纵向范围：用它的**新侧起止行**（并列视图的对齐行号）。
         // 起止相同时（单行改动）给一个最小高度，否则它会被压成 0 像素而看不见。
@@ -1105,8 +1141,12 @@ void DiffView::paint_content(const RenderContext& context, raster::Surface& canv
         const float y0 = overview_track_.y +
                          overview_track_.height * std::min(1.0f, (begin - 1.0f) / span);
         const float y1 = overview_track_.y + overview_track_.height * std::min(1.0f, end / span);
-        const float mark_h = std::max(kOverviewMarkHeight, y1 - y0);
-        // 颜色：本块含新增 → 主色（绿系语义）；含删除 → 危险色；两者都含 → 主色。
+        // 单行改动也要**看得见**：最小 3px（2px 在高分屏上会被抹掉）。
+        const float mark_h = std::max(3.0f, y1 - y0);
+        // 颜色语义：新增=绿、删除=红、两边都有=蓝（主色）。
+        //
+        // ⚠ 必须用**不透明**色（之前的 0.85 透明度叠在轨道底色上会发灰）：
+        // 小地图只有十几像素宽，颜色的辨识度完全靠满强度。
         bool has_add = false;
         bool has_del = false;
         for (const text::DiffLine& line : hunk.lines) {
@@ -1114,27 +1154,27 @@ void DiffView::paint_content(const RenderContext& context, raster::Surface& canv
           if (line.kind == text::DiffLineKind::Removed) has_del = true;
         }
         const math::Color mark_color =
-            has_add ? colors.success : (has_del ? colors.danger : colors.text_muted);
-        canvas.fill_rect(math::Rect{inner_x, y0, inner_w, mark_h},
-                         raster::Paint::solid(mark_color.with_alpha_f(0.85F)), 1.0f);
+            (has_add && has_del) ? colors.primary : (has_add ? colors.success : colors.danger);
+        canvas.fill_rect(math::Rect{inner_x, y0, inner_w, mark_h}, raster::Paint::solid(mark_color),
+                         1.0f);
       }
     }
-    // 可见区框：半透明底 + 描边（拖动时它跟着动，是唯一的反馈）。
-    canvas.fill_rect(overview_box_, raster::Paint::solid(colors.primary.with_alpha_f(0.16F)),
-                     2.0f);
-    const float bw = 1.0f;
-    canvas.fill_rect(math::Rect{overview_box_.x, overview_box_.y, overview_box_.width, bw},
-                     raster::Paint::solid(colors.primary.with_alpha_f(0.55F)), 0.0f);
-    canvas.fill_rect(
-        math::Rect{overview_box_.x, overview_box_.y + overview_box_.height - bw,
-                   overview_box_.width, bw},
-        raster::Paint::solid(colors.primary.with_alpha_f(0.55F)), 0.0f);
+    // 可见区框（“我现在看到哪一段”）：**中性灰**，不跟差异标记抢颜色。
+    //
+    // 早先用 `colors.primary`（蓝）与差异标记同色系，于是小地图上出现
+    // “灰 / 蓝灰 / 亮蓝”三种都是蓝色深浅，读不出各自的意思（用户实测问过）。
+    // 现在分工清楚：
+    //   灰（轨道底）= 整份文件的范围；
+    //   中性灰（框） = 当前视口；
+    //   绿/红/蓝（标记）= 改动（绿=增、红=删、蓝=增+删）。
+    canvas.fill_rect(overview_box_,
+                     raster::Paint::solid(colors.text_muted.with_alpha_f(0.35f)), 0.0f);
   }
 }
 
 auto DiffView::on_event(const RenderContext& context, Event& event) -> bool {
   (void)context;
-  // —— 缩略条拖拽（优先于分隔条点击：它叠在最右侧，且意图更明确）——
+  // —— 缩略条拖拽（优先于分隔条点击：它在最右侧，意图更明确）——
   //
   // 两种手势：
   //   按在**框内** → 拖动（记住按点与框顶的差，拖起来不跳）；
@@ -1519,10 +1559,14 @@ auto DiffView::swap_sides() -> bool {
   // 差异块模式不交换：那里的“新旧”是宿主给的一对只读快照，
   // 组件无权改写它们的语义（否则宿主下一次 set_diff 会把交换默默撤销）。
   if (!swappable_ || !full_file_) return false;
-  std::swap(full_old_, full_new_);
+  // ⚠ **不能先 swap 再 `set_full_texts(full_old_, full_new_)`**（2026-12-08 实测踩到）：
+  // 那两行已经把两侧换完，再传进去就是“与已存值相同”——
+  // `set_full_texts` 开头的幂等守卫会摆回，于是 `swap_count_` 变了、**画面一字不动**。
+  // 正确做法：拿交换后的两份当**新入参**传给它，让它成为唯一写入口。
+  const std::string next_old = full_new_;
+  const std::string next_new = full_old_;
   ++swap_count_;
-  // 交换后整块重算（差异方向反了，块位置也全变）。
-  set_full_texts(full_old_, full_new_, full_path_, keep_numbers_);
+  set_full_texts(next_old, next_new, full_path_, keep_numbers_);
   // 宿主要知道“交换发生了”（它可能要把新方向写回磁盘/暂存区）。
   if (on_swap_sides) on_swap_sides(std::string_view(full_old_), std::string_view(full_new_));
   return true;
@@ -1560,6 +1604,14 @@ auto DiffView::semantics_text() const -> std::string { return summary(); }
 
 auto DiffView::get_property(std::string_view name) const -> std::optional<std::string> {
   if (name == "hunks") return std::to_string(diff_.hunks.size());
+  // 缩略条诊断面（e2e 用）：几何与绘制条件是否真的成立。
+  if (name == "overview_track_x") return std::format("{:.1f}", overview_track_.x);
+  if (name == "overview_track_w") return std::format("{:.1f}", overview_track_.width);
+  if (name == "overview_track_h") return std::format("{:.1f}", overview_track_.height);
+  if (name == "overview_valid") return overview_box_valid_ ? "true" : "false";
+  if (name == "overview_total") {
+    return std::to_string(left_ != nullptr ? left_->line_count() : 0U);
+  }
   if (name == "current_hunk") {
     return current_hunk_ == kNoHunk ? std::string("-1") : std::to_string(current_hunk_);
   }
@@ -1750,8 +1802,11 @@ auto DiffView::property_names() const -> std::vector<std::string_view> {
           "hunk_navigation", "swappable", "line_numbers_inside", "accept_hunks",
           // 交换次数（宿主与 e2e 断言“交换真的发生了”）
           "swap_count",
-          // 操作栏细则（哪些按钮；默认全开）
-          "toolbar_items"});
+              // 操作栏细则（哪些按钮；默认全开）
+    "toolbar_items",
+    // 缩略条诊断面（e2e / 观感校对）
+    "overview_track_x", "overview_track_w", "overview_track_h", "overview_valid",
+    "overview_total"});
 }
 
 auto DiffView::invoke_action(std::string_view action, std::string_view argument) -> bool {

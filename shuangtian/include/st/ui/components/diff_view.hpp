@@ -45,6 +45,7 @@
 #include "st/math/geometry.hpp"
 #include "st/text/diff.hpp"
 #include "st/ui/components/code_editor.hpp"
+#include "st/ui/components/split_view.hpp"
 #include "st/ui/element.hpp"
 
 namespace st::ui {
@@ -488,7 +489,13 @@ class DiffView : public Element {
   float toolbar_right_edge_{0.0f};
   /// 按当前开关/状态重建按钮（多了/少了按需增减）。`arrange` 首步调。
   void rebuild_toolbar();
-  float overview_width_{12.0f};
+  /// 缩略条宽：窄到不抢注意力，又能让差异标记分辨得出来。
+  /// 早先 16px 被反馈“太宽”；再窄于 8px 时 3px 的标记就贴不住了。
+  float overview_width_{10.0f};
+  /// 左右分栏比例（由 `SplitView` 拖动后回写；切模式/重建时用它保持用户调过的宽度）。
+  float split_ratio_{0.5f};
+  /// 框架的分隔视图：两个面板 = 左右两栏，中缝拖动由它负责。
+  SplitView* split_{nullptr};
   /// 缩略条当前按下的状态（拖动中）：按下位置与当时的滚动值。
   bool overview_dragging_{false};
   float overview_grab_dy_{0.0f};

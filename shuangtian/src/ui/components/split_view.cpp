@@ -77,6 +77,16 @@ void SplitView::set_ratio(float ratio, bool notify) {
   if (clamped == ratio_) return;
   ratio_ = clamped;
   mark_layout_dirty();
+  // ⚠ **必须同时上报损坏区**（2026-12-08 实测踩到）。
+  //
+  // `mark_layout_dirty` 刻意**不** `record_damage`（重排会挑动兄弟，窄脏区盖不住）——
+  // 它的设计是“flush 时用几何签名判整帧”。但 `paint_frame` 在**更早一步**就分流了：
+  //   `if (!full_flag && damage_list.empty() && ...) return false;  // 空帧不画`
+  // 于是拖动分隔条时：ratio 变了、子面板 bounds 变了，却因为
+  // 没 dirty 区、没 full_flag 而被当空帧**整帧跳过**——
+  // 表现是“拖动过程中画面不动，松手才重绘一下”。
+  // 这里报自身整块：拖分隔条时两侧面板与内容全都在变，整块重绘是正确口也最便宜的选择。
+  record_damage_rect(bounds_);
   if (notify && on_change) on_change(ratio_);
 }
 
@@ -454,7 +464,18 @@ void SplitView::paint_content(const RenderContext& context, raster::Surface& can
   // **有缝隙时不画线**（`gap_ > 0`）：缝本身就是分隔（透出外层壳色），
   // 再在缝中间叠一条线会变成“缝里有一条脏线”。仅在悬停/拖拽时画——
   // 那是“可以拖这里”的交互反馈，必须有。
-  const bool show_line = gap_ <= 0.0f || handle_hovered_ || dragging_;
+  //
+  // `idle_line_visible_ == false`（差异视图）时：**常态不画，悬停或拖动时画**。
+  //
+  // 为何常态不画：差异视图两栏本来就靠行号栏分得清，常驻一条线多余
+  //（用户 2026-12-08：“拖动把行号拖走、中间留了一条黑线”）。
+  // 但**悬停必须显示**（用户 2026-12-08 第二轮纠正）：它是“这里可以拖”的
+  // 唯一可见提示——只在拖的时候才出现，用户无从发现分隔条可拖。
+  // 悬停反馈不会“一直在闪”：`handle_hovered_` 只在指针落在命中区内才置位
+  //（见 MouseMove 那段的说明，不用基类 `hovered_`——那会被整个分栏区置位）。
+  const bool show_line = idle_line_visible_
+                             ? (gap_ <= 0.0f || handle_hovered_ || dragging_)
+                             : (handle_hovered_ || dragging_);
   if (!show_line) return;
   const auto& colors = context.theme.colors();
   const float width = context.theme.metrics().border_width;

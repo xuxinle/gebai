@@ -970,3 +970,123 @@ ST_TEST(split_view_cursor_is_resize_only_on_the_handle) {
 
   root.set_content(nullptr);
 }
+ST_TEST(ui_split_view_drag_reports_damage_so_frame_repaints) {
+  // **拖动分隔条必须上报损坏区**（2026-12-08 实测缺陷的回归）。
+  //
+  // 缺陷现象：拖动过程中画面完全不动，松手才重绘一下（`metrics.frames`
+  // 在拖动期间 +0、松手 +1；`capture_hash` 全程不变）。
+  //
+  // 根因：`set_ratio` 只调 `mark_layout_dirty()`，而它**刻意不 record_damage**
+  // （设计假设是“flush 时用几何签名判整帧”）。但 `paint_frame` 在更早一步就分流：
+  //   `if (!full_flag && damage_list.empty() && ...) return false;  // 空帧不画`
+  // ⇒ ratio 变了、bounds 变了，却因为“没脏区 + 没整帧标记”被当空帧整帧跳过。
+  //
+  // 这条用例钉住**不变量**：`set_ratio` 真改了值时，必须留下损坏区。
+  SplitFixture fixture(SplitView::Orientation::Horizontal, 0.5f, st::math::Size{800.0f, 400.0f});
+  auto& root = fixture.root;
+  SplitView* split = fixture.split;
+  ST_REQUIRE(split != nullptr);
+
+  // ① 先跑一帧把建树阶段的脏全部排干净（此时“不需要下一帧”= 静止）
+  st::raster::Canvas canvas(800, 400);
+  root.mark_dirty_all();
+  (void)root.paint_frame(canvas);
+  ST_REQUIRE(!root.needs_frame());
+  // 前提：组件已经过 arrange（`bounds_` 非空）——否则 `record_damage_rect`
+  // 会因“空矩形不登记”而什么都不报（那是保护，不是缺陷）。
+  ST_REQUIRE(!split->bounds().is_empty());
+
+  // ② 真改值 → 必须留下**待重绘的损坏区**（这正是“拖动帧会被画”的依据）。
+  //
+  // 判据用 `tree_damage_pending()` 而不是 `needs_frame()`：后者对布局脏也返回真
+  // （`layout_dirty_` 本来就会被 mark_dirty() 置上）——缺陷形态下它**照样为真**，
+  // 于是拿它当断言就是一个恒绿测试（实测踩到：改成回退版本也绿）。
+  // 真正的分水岭是“有没有损坏区”：`paint_frame` 的空帧早退只看 damage。
+  ST_REQUIRE(!split->bounds().is_empty());
+  ST_CHECK(!root.tree_damage_pending());
+  split->set_ratio(0.7F);
+  ST_REQUIRE(std::abs(split->ratio() - 0.7F) < 1e-4F);   // 确认真进到了函数体
+  ST_CHECK(root.tree_damage_pending());
+
+  // ③ 值没变 → 不该再留新损坏区（相等早退必须保留，否则每帧都在重绘）
+  root.mark_dirty_all();
+  (void)root.paint_frame(canvas);
+  ST_REQUIRE(!root.tree_damage_pending());
+  split->set_ratio(0.7F);
+  ST_CHECK(!root.tree_damage_pending());
+
+  // ④ 夹取后仍算“变了”（0.7 → 0.0 撞 min_ratio，实际值确实变了）
+  split->set_ratio(0.0F);
+  ST_CHECK(root.tree_damage_pending());
+
+  root.set_content(nullptr);
+}
+ST_TEST(ui_split_view_idle_line_hidden_but_hover_shows) {
+  // **`idle_line_visible == false` 时的三态契约**（2026-12-08 用户两轮口径）：
+  //   常态（指针不在手柄上）→ **不画**中缝线（常驻一条线多余）；
+  //   悬停手柄            → **画**（这是“这里可以拖”的唯一可见提示）；
+  //   拖动中              → **画**。
+  //
+  // 踩过的坑：第一轮按“只在拖动中画”实现，用户反问“悬浮时也要显示，不只是拖到才显示”
+  // ——只在拖的时候才出现，用户根本无从发现分隔条可拖。
+  //
+  // 判据用**像素**而不是属性：这条线是纯绘制产物，没有任何属性面能反映它。
+  SplitFixture fixture(SplitView::Orientation::Horizontal, 0.5f, st::math::Size{800.0f, 400.0f});
+  auto& root = fixture.root;
+  SplitView* split = fixture.split;
+  ST_REQUIRE(split != nullptr);
+
+  split->set_idle_line_visible(false);
+  split->set_gap(0.0F);   // 无缝：缝本身不构成分隔，线才是唯一分隔信号
+  root.layout(true);
+
+  const Rect handle = split->handle_rect();
+  ST_REQUIRE(!handle.is_empty());
+  const float mid_x = handle.center().x;
+  const float probe_y = handle.center().y;
+  // 前提：用来模拟悬停的点必须真在命中区内（否则 `handle_hovered_` 不会置位，
+  // 用例会变成“测了个空”——本用例已因此白跑过两次）。
+  ST_REQUIRE(handle.contains(Point{mid_x, probe_y}));
+
+  const st::ui::RenderContext ctx = root.render_context();
+  // 直接给 SplitView 派发（绕开 UiRoot 命中：夹具里两侧是空 Panel，
+  // `hit_test_pointer_move` 可能落到 Panel 上，而 MouseMove 靠冒泡才到 SplitView——
+  // 那样测的就不只是“悬停画不画线”了）。
+  const auto move_to = [&](Point p) {
+    st::ui::Event event;
+    event.kind = st::ui::EventKind::MouseMove;
+    event.position = p;
+    (void)split->on_event(ctx, event);
+  };
+
+  // 取中缝左右各 3px 的一窄条，汇总亮度。
+  const auto probe_brightness = [&]() -> int {
+    st::raster::Canvas canvas(800, 400);
+    // **直接画这个组件**（不走 `paint_frame`）：帧级分流（整帧/局部/空帧）
+    // 与本用例要验的“悬停画不画线”无关，绕开它才能把变量降到单一。
+    split->paint(ctx, canvas);
+    const std::span<const std::uint32_t> px = canvas.pixels();
+    int sum = 0;
+    for (int dy = -40; dy <= 40; ++dy) {
+      for (int dx = -3; dx <= 3; ++dx) {
+        const int x = static_cast<int>(mid_x) + dx;
+        const int y = static_cast<int>(probe_y) + dy;
+        if (x < 0 || y < 0 || x >= 800 || y >= 400) continue;
+        const std::uint32_t p = px[static_cast<std::size_t>(y) * 800U + static_cast<std::size_t>(x)];
+        sum += static_cast<int>((p >> 16U) & 0xFFU) + static_cast<int>((p >> 8U) & 0xFFU) +
+               static_cast<int>(p & 0xFFU);
+      }
+    }
+    return sum;
+  };
+  move_to(Point{80.0F, 80.0F});
+  const int idle_sum = probe_brightness();
+  move_to(Point{mid_x, probe_y});
+  const int hover_sum = probe_brightness();
+  ST_REQUIRE(hover_sum > idle_sum);   // 悬停必须比常态更亮（这才是“线出现了”）
+  move_to(Point{80.0F, 80.0F});
+  const int after_sum = probe_brightness();
+  ST_CHECK(after_sum == idle_sum);   // 移开后回到常态（不能“亮过就一直亮”）
+
+  root.set_content(nullptr);
+}

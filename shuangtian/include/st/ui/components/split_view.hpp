@@ -131,6 +131,20 @@ class SplitView : public Element {
   void set_gap_fill(std::optional<Surface> surface);
   [[nodiscard]] auto gap_fill() const noexcept -> std::optional<Surface> { return gap_fill_; }
 
+  /// 常态（未悬停/未拖拽）是否画分隔线。
+  ///
+  /// 默认 true。差异视图这类“两栏本来就有行号栏分隔”的场景设为 false：
+  /// 常态干净，**悬停/拖拽时仍会亮出反馈线**（可发现性不丢）。
+  ///
+  /// 为何不用 `set_gap(1) + set_gap_fill(...)` 达到同样效果：`gap` 会参与
+  /// 尺寸推导，实测在无界约束下把自身宽高推成 0（两栏全塌）。
+  void set_idle_line_visible(bool value) {
+    if (idle_line_visible_ == value) return;
+    idle_line_visible_ = value;
+    mark_dirty();
+  }
+  [[nodiscard]] auto idle_line_visible() const noexcept -> bool { return idle_line_visible_; }
+
   // —— 命中 ——
   /// 手柄区域归自己（**不是整块矩形**）：只有落在手柄内才算“点到了分割线”，
   /// 其余一律 false 交给子面板——否则 SplitView 会把里面所有按钮的点击都吃掉。
@@ -216,6 +230,8 @@ class SplitView : public Element {
   bool handle_hovered_{false};
   /// 缝隙填充（空 = 不画，透出外层壳色；见 `set_gap_fill`）。
   std::optional<Surface> gap_fill_{};
+  /// 常态（未悬停/未拖拽）是否画分隔线；见 `set_idle_line_visible`。
+  bool idle_line_visible_{true};
   /// 解析后的缝隙色（`apply_theme` 从 `gap_fill_` 算）。
   math::Color gap_fill_color_{};
   bool dragging_{false};

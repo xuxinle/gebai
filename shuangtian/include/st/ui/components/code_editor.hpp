@@ -697,6 +697,37 @@ class CodeEditor : public Element {
   [[nodiscard]] auto content_width(const RenderContext& context) const -> float;
   /// 正文起点的左侧内缩（行号栏在左时为栏宽，在右时为 0）。
   [[nodiscard]] auto content_left_inset() const noexcept -> float;
+  /// 正文右侧要留出的宽度（行号栏在右时为栏宽，否则 0）。
+  [[nodiscard]] auto content_right_inset() const noexcept -> float;
+  /// 行号栏左右内边距（绘制、宽度、命中同一套）。
+  static constexpr float kGutterPadding{12.0f};
+  /// 滚动条粗（垂直/水平共用）；内联的正文几何要用它。
+  static constexpr float kScrollBarWidth{9.0f};
+  /// 正文**最右可到位置**（绝对 x）——行号栏在右时必须落在栏内，否则重叠。
+  [[nodiscard]] auto content_right_limit() const noexcept -> float {
+    return bounds_.x + bounds_.width - content_right_inset() - kGutterPadding;
+  }
+  /// 行号栏当前宽度（`show_line_numbers_` 关闭时为 0）。
+  [[nodiscard]] auto gutter_width_now() const noexcept -> float { return gutter_cache_; }
+  /// 正文可用宽度（行号栏已扣除，再减两侧 padding）。
+  [[nodiscard]] auto content_available_width() const noexcept -> float {
+    return std::max(0.0f, bounds_.width - gutter_cache_ - kGutterPadding * 2.0f);
+  }
+  /// 行级底色的条带几何（绝对 x / 宽）——
+  /// **所有铺满一行的底色都必须走它**（悬停、当前行、选择、差异色带）。
+  ///
+  /// 为何要统一：行号贴中缝时，任何一条按 `bounds_.x .. bounds_.width`
+  /// 画的全宽底色都会把**行号列一起染色**——用户看到的就是
+  /// “差异高亮到了行号下面”（2026-12-08 实测，文字裁剪已修但仍会出现在这一层）。
+  struct ContentBand {
+    float x{0.0f};
+    float width{0.0f};
+  };
+  [[nodiscard]] auto content_band() const noexcept -> ContentBand {
+    const float left = content_left_inset();
+    const float right = content_right_inset();
+    return ContentBand{bounds_.x + left, std::max(0.0f, bounds_.width - left - right)};
+  }
   /// 行号栏的左边界（随 `gutter_side_` 变）。
   [[nodiscard]] auto gutter_left() const noexcept -> float;
   /// 行号栏里**接受按钮那一列**的宽度（无行内动作时为 0）。
