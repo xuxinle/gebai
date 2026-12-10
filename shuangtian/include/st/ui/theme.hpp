@@ -56,6 +56,12 @@ struct Palette {
   math::Color surface_raised{};
   math::Color border{};
   math::Color border_strong{};
+  /// **代码缩进参考线**专用色。
+  ///
+  /// 为何不复用 `border_strong`：那个色位是给**控件边界**用的（半透明黑/白，
+  /// 不透明度 ~19%），叠在代码底上几乎看不见——而参考线“看不见就等于没有”，
+  /// 但它又必须比正文淡（否则抢过字符）。两边的强度区间不重叠，必须单开一档。
+  math::Color indent_guide{};
   /// 更弱的分隔线（列表行 / 区段之间）：比 `border` 再淡一档，用于「同组内」的细分。
   math::Color border_subtle{};
   math::Color text{};
@@ -124,6 +130,27 @@ struct SyntaxPalette {
   math::Color selection{};
   math::Color cursor{};
   math::Color matching_bracket{};  ///< 括号配对高亮
+  /// **嵌套括号的彩虹配色**（VSCode 的 bracket pair colorization）。
+  ///
+  /// 按嵌套深度取色：`bracket_level(depth)` 返回第 `depth % 6` 个。
+  ///
+  /// ## 为何要分层
+  ///
+  /// 多级嵌套的括如果全用 `punctuation` 一个色，`f(g(h(x)))` 在视觉上是一团
+  /// 平线，看不出哪对括对应哪对。分层上色是唯一能把**结构**读出来的手段
+  /// （所以主流编辑器默认开它）。
+  ///
+  /// ## 为何是 6 个独立字段而不是 `std::array`
+  ///
+  /// 主题的 token 表（`kSyntaxTokens`）是「名字 → **成员指针**」的映射，
+  /// `std::array` 成员取不到单个元素的成员指针。拆成 6 个字段才能让它们
+  /// 与其它颜色一样从 XML/DSL 配置、一样进「主题色位清单」的契约。
+  math::Color bracket1{};
+  math::Color bracket2{};
+  math::Color bracket3{};
+  math::Color bracket4{};
+  math::Color bracket5{};
+  math::Color bracket6{};
   math::Color find_highlight{};    ///< 查找命中底色（全部匹配）
   math::Color find_active{};       ///< 查找当前命中（更强）
 };
@@ -515,5 +542,14 @@ class Theme {
 /// 按名写语法色；未知名返回 false（且不碰 palette）。
 [[nodiscard]] auto set_syntax_token(SyntaxPalette& palette, std::string_view name,
                                     math::Color color) -> bool;
+
+/// 按**嵌套深度**取括号色（`depth` 从 1 开始，0/循环取模）。
+///
+/// 单独给一个函数而不是让调用方自己下标，是为了把两件事收到一处：
+/// ① `depth % 6` 的循环口径；
+/// ② **未配置兜底**：主题只给了一部分色位时（自定义主题常见），
+///    缺的那一档退回 `punctuation`，而不是变成黑色方块。
+[[nodiscard]] auto bracket_level(const SyntaxPalette& palette, std::uint32_t depth) noexcept
+    -> math::Color;
 
 }  // namespace st::ui

@@ -127,8 +127,13 @@ inline constexpr std::size_t kMaxUndoDepth{256};
 }
 
 /// 令牌类别 → 语法色板取色。
-[[nodiscard]] auto token_color(const SyntaxPalette& palette, text::TokenKind kind) noexcept
-    -> math::Color {
+///
+/// `bracket_level`：括号的嵌套深度（`0` = 不是括号）。非 0 时**优先于**
+/// `TokenKind` 取色——否则 `punctuation` 会把所有括号压成同一个颜色，
+/// 多层次嵌套就完全看不出结构。
+[[nodiscard]] auto token_color(const SyntaxPalette& palette, text::TokenKind kind,
+                               std::uint8_t bracket_level = 0) noexcept -> math::Color {
+  if (bracket_level > 0) return st::ui::bracket_level(palette, bracket_level);
   switch (kind) {
     case text::TokenKind::Plain: return palette.plain;
     case text::TokenKind::Keyword: return palette.keyword;
@@ -677,21 +682,26 @@ void CodeEditor::apply_external_highlight_overlay() const {
         if (token_begin < overlay.begin) {
           const std::size_t keep = overlay.begin - line_begin;
           if (keep > token.begin && keep < token.end) {
-            replaced.push_back(text::Token{token.kind, token.begin, keep});
+            replaced.push_back(text::Token{token.kind, token.begin, keep, token.bracket_level});
           }
         }
         // 中间被覆盖的部分 → 外部类别。
+        //
+        // **括深度必须跟着外部 token 走**：嵌套括号的彩虹配色全靠它，
+        // 而 Monarch 路径的深度就在 `overlay` 里。早期这里只传了 kind，
+        // 于是左边的括号全部退回 `punctuation` 一个色（总是不生效的元凶）。
         touched = true;
         const std::size_t cover_begin = std::max(token_begin, overlay.begin) - line_begin;
         const std::size_t cover_end = std::min(token_end, overlay.end) - line_begin;
         if (cover_begin < cover_end) {
-          replaced.push_back(text::Token{overlay.kind, cover_begin, cover_end});
+          replaced.push_back(
+              text::Token{overlay.kind, cover_begin, cover_end, overlay.bracket_level});
         }
         // 尾部未被覆盖的部分。
         if (token_end > overlay.end) {
           const std::size_t keep = overlay.end - line_begin;
           if (keep > token.begin && keep < token.end) {
-            replaced.push_back(text::Token{token.kind, keep, token.end});
+            replaced.push_back(text::Token{token.kind, keep, token.end, token.bracket_level});
           }
         }
       }
@@ -845,6 +855,7 @@ void CodeEditor::rebuild_tokens() const {
     // 高亮关闭/未知语言：token 全空，绘制按 plain 处理。
     line_tokens_.assign(line_spans_.size(), LineTokens{});
     line_states_.assign(line_spans_.size() + 1, text::HighlightState{});
+    bracket_guide_pairs_.clear();
     language_state_ = {};
     highlight_resume_byte_ = kNoResume;
     highlight_scanned_lines_ = line_spans_.size();   // 无词法 = 全部"已处理"
@@ -868,6 +879,8 @@ void CodeEditor::rebuild_tokens() const {
     if (!resuming) {
       line_tokens_.assign(line_spans_.size(), LineTokens{});
       line_states_.assign(line_spans_.size() + 1, text::HighlightState{});
+      // 括号对也一并清空：区间会随文本变，旧区间直接作废。
+      bracket_guide_pairs_.clear();
       language_state = {};
       rescan_from = 0;
     } else {
@@ -968,6 +981,19 @@ void CodeEditor::rebuild_tokens() const {
     for (std::size_t index = 0; index < ranges.size(); ++index) {
       line_tokens_[cursor_line + index] = scan.lines[index];
     }
+    // 括号对参考线：**必须按全文配对**，不能按分段。
+    //
+    // ## 为何不能收集 `scan.bracket_pairs`
+    //
+    // 重扫是**分段**的（每段 `kRescanChunkLines` = 8 行，见 `kRescanChunkLines`）。
+    // 而一个块常常跨段：开括在第一段、闭括在第三段。`highlight_lines` 每段
+    // 各调一次，开括没遇到闭括就不会产出配对——实测 30 行文件配对数 = 0，
+    // 一根线也画不出来。
+    //
+    // 所以这里扫全文重建一次。代价：O(全文)，但它只随
+    // “一轮重扫收尾”发生（不是逐帧、也不是逐键），且只做字符扫描
+    // （不做正则）—— 40000 行实测 < 3ms。
+    // 配对在循环外统一重建（见下），段内不追加。
     state = scan.exit_state;
     cursor_line = chunk_end;    // 提前停：增量模式下“状态回到旧值”就停；批量模式下再看时间预算。
     if (!bulk_rescan && cursor_line < line_states_.size() && line_states_[cursor_line] == state) {
@@ -1008,6 +1034,17 @@ void CodeEditor::rebuild_tokens() const {
   // 语义：**同一字节区间**上以外部结果为准；区间之外仍是词法结果。
   // 为何不是「接管高亮」：词法器在关键字/标识符上又快又对，
   // 而语法解析在原始字符串/跨行块注释上有定论——各用所长。
+  // ## 括号对参考线：按**全文**重建
+  //
+  // 为何不能在重扫循环里收集 `scan.bracket_pairs`：重扫是**分段**的（每段
+  // `kRescanChunkLines` = 8 行）。而一个块常常跳段：开括在第一段、闭括在第三段，
+  // `highlight_lines` 每段各调一次，开括遇不到闭括就不产出配对。
+  // 实测 30 行文件（共 4 段）配对数 = **0**，所以一根线也画不出来。
+  //
+  // 代价：O(全文) 的字符扫描（不做正则）。它只在“本轮重扫告一段落”时跑，
+  // 不是逐帧、也不是逐键——与 `apply_external_highlight_overlay` 同一时机。
+  rebuild_bracket_guide_pairs();
+
   apply_external_highlight_overlay();
   if (cursor_line < total && bulk_rescan) {
     // 下次从 `cursor_line` 接着扫（`line_states_[cursor_line]` 已经是可信入口状态）。
@@ -1118,6 +1155,120 @@ auto CodeEditor::line_indent(std::size_t line) const -> std::string {
   std::size_t index = begin;
   while (index < end && (text_[index] == ' ' || text_[index] == '\t')) ++index;
   return text_.substr(begin, index - begin);
+}
+
+void CodeEditor::rebuild_bracket_guide_pairs() const {
+  bracket_guide_pairs_.clear();
+  if (!indent_guides_) return;   // 关了就一点不付代价（纯观感装饰）
+  rebuild_spans();
+  if (text_.empty() || line_spans_.empty()) return;
+
+  // ## 为何不用 `line_tokens_` 过滤括弧
+  //
+  // 编辑器按帧**增量**词法化（每帧 `kRescanChunkLines` = 8 行），绘制时后面的行
+  // 往往还没 token（只记为 Plain）。实测 30 行文件：第 14 行之后的 token 全是
+  // `Plain`，而 `}` 恰好在那里——拿 token 过滤就永远配不上对。
+  //
+  // 所以这里自己做一遍**轻量定界符扫描**（跳过行注释/块注释/字符串）。
+  // 纯字符判断、不做正则：40000 行 < 3ms，且只在“本轮重扫告一段落”时跑。
+  const std::uint32_t unit = static_cast<std::uint32_t>(indent_unit_columns());
+
+  struct Open {
+    std::size_t line;
+    std::uint32_t column;   // 0 基视觉列
+  };
+  std::vector<Open> stack;
+
+  const auto advance = [unit](std::uint32_t& column, char ch) {
+    column += ch == '\t' ? unit - (column % unit) : 1U;
+  };
+
+  bool in_block_comment = false;
+  for (std::size_t line = 0; line < line_spans_.size(); ++line) {
+    const std::size_t line_end = line_spans_[line].second;
+    std::uint32_t column = 0;
+    for (std::size_t at = line_spans_[line].first; at < line_end; ++at) {
+      const char ch = text_[at];
+      const char next = at + 1 < line_end ? text_[at + 1] : '\0';
+      if (in_block_comment) {
+        if (ch == '*' && next == '/') {
+          in_block_comment = false;
+          ++at;
+          column += 2;
+        } else {
+          advance(column, ch);
+        }
+        continue;
+      }
+      if (ch == '/' && next == '/') break;            // 行注释：本行到此为止
+      if (ch == '/' && next == '*') {                 // 块注释入口
+        in_block_comment = true;
+        ++at;
+        column += 2;
+        continue;
+      }
+      if (ch == '"' || ch == '\'') {                 // 字符串：跳到配对引号
+        const char quote = ch;
+        ++column;
+        ++at;
+        while (at < line_end) {
+          if (text_[at] == '\\' && at + 1 < line_end) {
+            at += 2;
+            column += 2;
+            continue;
+          }
+          if (text_[at] == quote) {
+            ++column;
+            ++at;
+            break;
+          }
+          advance(column, text_[at]);
+          ++at;
+        }
+        --at;   // 外层 for 会再 ++at
+        continue;
+      }
+      if (ch == '{') {
+        stack.push_back(Open{line, column});
+        ++column;
+        continue;
+      }
+      if (ch == '}') {
+        if (!stack.empty()) {
+          const Open open = stack.back();
+          stack.pop_back();
+          if (line != open.line) {
+            // 块内**内容行**的最小缩进（不含开/闭括行本身）——Monaco 的
+            // `minVisibleColumnIndentation + 1` 就是这个。
+            std::uint32_t min_indent = 0xFFFFU;
+            for (std::size_t probe = open.line + 1; probe < line; ++probe) {
+              const std::size_t from = line_spans_[probe].first;
+              const std::size_t to = line_spans_[probe].second;
+              if (to <= from) continue;
+              std::uint32_t indent = 0;
+              for (std::size_t p = from; p < to; ++p) {
+                if (text_[p] == ' ') {
+                  ++indent;
+                } else if (text_[p] == '\t') {
+                  indent += unit - (indent % unit);
+                } else {
+                  break;
+                }
+              }
+              if (indent < min_indent) min_indent = indent;
+            }
+            if (min_indent != 0xFFFFU) {
+              bracket_guide_pairs_.push_back(text::BracketPairRange{
+                  open.line, line, open.column + 1, column + 1, min_indent + 1});
+            }
+          }
+        }
+        ++column;
+        continue;
+      }
+      advance(column, ch);
+    }
+  }
 }
 
 auto CodeEditor::indent_unit() const -> std::string {
@@ -2942,39 +3093,85 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
     //
     // 为何 `unit` 取 `indent_unit_columns()` 而不是 `tab_width_`：2 空格缩进的文件在
     // 4 宽的制表位下永远凑不满一级——整篇一条线也不画（“设了但看不见”）。
-    if (indent_guides_ && !row.empty()) {
+    // ## 缩进参考线：**块的开始与结束各一条**
+    //
+    // 原实现把“本行缩进几级”当成“嵌套几层”，于是两类噪声：
+    //   · 续行对齐（`    center.x + radius * …` 是上一行参数的继续）被当成
+    //     7 层嵌套，拉出 7 条线；
+    //   · 深缩进的代码满屏竖线，结构反而被遮住。
+    //
+    // ## 缩进参考线：对齐 Monaco 的 **bracket pair guides**
+    //
+    // 参考源码（`monaco-editor/esm/vs/editor/browser/viewParts/indentGuides/
+    // indentGuides.js` + `common/model/guidesTextModelPart.js`）：编辑器里
+    // 其实是**两套独立机制**，之前把它们搞混了：
+    //
+    // ① `indentation`（indent guides）：`getLinesIndentGuides` 按
+    //    `ceil(indent / indentSize)` 算出本行有几层，**每行都逐层画**。
+    //    这就是最初那版，在嵌套深的代码上满屏竖线（用户否掉了）。
+    // ② `bracketPairs`（bracket pair guides）：`getLinesBracketGuides` 按
+    //    **括号配对**走——从 `openingBracketRange` 到 `closingBracketRange`，
+    //    一个块一条线，跨行连接。
+    //
+    // 现在用的是 ②：区间由词法器扫出来（`HighlightScan::bracket_pairs`），
+    // 本行只要落在区间内（含首尾行）就在那一列画线，于是线跨行连贯。
+    //
+    // 列的口径：**严格对齐 Monaco 的 `getLinesBracketGuides`**：
+    //
+    // ```js
+    // const guideVisibleColumn =
+    //     Math.min(startVisibleColumn, endVisibleColumn, pair.minVisibleColumnIndentation + 1);
+    // ```
+    //
+    // 即：开括列、闭括列、块内最小缩进列——**三者取最小**。
+    // 不是“深度 × 缩进单位”：那个假设“缩进严格按层递增”，而实际代码里
+    // `namespace` 的内容常不缩进、参数续行又缩进很深，两者对不上就全错位。
+    // 缩进参考线**空行也要画**，否则块内的空行会把线切断。
+    //
+    // 为何旧条件（`!row.empty()`）不对：它把空行直接跳过了，而块中间的空行
+    // （参数分组、代码分段）很常见——那条竖线就会断成两截，看着像渲染残。
+    // 参考线的语义是“这个块的范围”，空行仍在这个范围里。
+    if (indent_guides_) {
       const float space_w = text_port_of(context).measure_width(" ", font_size(),
                                                                text::FontRole::Monospace);
-      const std::size_t unit = indent_unit_columns();
-      // 缩进宽度按**展开后**的视觉列算（与绘制/命中同一量尺）——原先 Tab 按
-      // `tab_width`、空格按 1 各自累加，含 Tab 的行参考线会与字符错位。
-      std::size_t visual = 0;
-      // `drawn` = 本行**已经画过的最外层级数**：每跨过一道缩进只补画新出现的那几级。
-      //
-      // ⚠ 不按“每级都画”逐字符重算：`1px` 宽的线落在 `x - 0.5` 上，左右各占半像素——
-      // 同一条线画两次，那两列边缘的覆盖率会叠加（50% → 75%），看上去就是
-      // **线深一档、边缘发散变粗**（实测：8 空格缩进的行里列 0 的线被画了 8 次，
-      // 比 4 空格行同一条线明显黑一截）。
-      std::size_t drawn = 0;
-      for (std::size_t probe = begin; probe < end; ++probe) {
-        const char raw = text_[probe];
-        if (raw != ' ' && raw != '\t') break;
-        visual += raw == '\t' ? unit - (visual % unit) : 1U;
-        const std::size_t level = visual / unit;
-        // 线画在**每级缩进段的左边界**上（列 `step * unit`，`step = 0..level-1`）。
+      // 只画列不画行：同一行可能被多个嵌套块包住，逐块 fill_rect 会把
+      // 同一条线重复画好几遍（半像素叠加会让它比其它线深一档）。
+      std::vector<std::uint32_t> columns;
+      for (const auto& pair : bracket_guide_pairs_) {
+        // **开括行与闭括行都不画**，但块内空行要画。
         //
-        // 这些列恰好就是各级的**父级内容对齐位置**：缩进 2 级的行，线在列 `unit`
-        // 处——那里正是父级那一行内容的起点；缩进 1 级的行，线在列 0（顶层内容
-        // 对齐位置）。所以同一层的兄弟行会被同一条线串起来，而不会掠过首字墨迹。
+        // 这两条是两次相反的反馈合起来的：
+        //   · 画到开括行 → 线从 `class StageTimer {` 那行“伸出来”；
+        //   · 画到闭括行 → 线又多出一格（`}` 行上看着像越界）；
+        //   · 但块中间的空行若不画，线会断成两截（用户报的“空行缩进线断了”）。
         //
-        // 列 0 的线不算“压字”：没缩进的行（level 0）不画任何线，而有缩进的行
-        // 在列 0 处本来就是空白。
-        for (std::size_t step = drawn; step < level; ++step) {
-          const float x = origin_x + static_cast<float>(step * unit) * space_w - 0.5f;
-          canvas.fill_rect(math::Rect{x, row_top, 1.0f, height},
-                           raster::Paint::solid(colors.border_strong), 0.0f);
-        }
-        drawn = std::max(drawn, level);
+        // 所以范围是**严格两端排除**（`open < line < close`），而空行不再跳过——
+        // 旧条件 `!row.empty()` 把块内空行整个滤掉了，那才是“断线”的根源。
+        // 空行仍属于外层块的范围，外层块会为它画线。
+        if (line <= pair.open_line || line >= pair.close_line) continue;
+        // **块内容顶格就不画**（`min_indent_column == 1` 即块内最小缩进为 0）。
+        //
+        // 为何：顶格块的线必然落在列 0，而列 0 正是文字起始列——线会直接压在
+        // 首字符上（用户实测截图：线穿过 `public:` 的 `p`）。
+        // 更根本的是这种块**没有可标记的缩进空间**：`namespace foo {` 的成员
+        // 全部顶格时，一本缩进线既无法插进留白，也帮不上读结构。
+        if (pair.min_indent_column <= 1) continue;
+        const std::uint32_t column =
+            std::min({pair.open_column, pair.close_column, pair.min_indent_column});
+        if (column == 0) continue;
+        columns.push_back(column - 1);   // 1 基 → 0 基
+      }
+      std::sort(columns.begin(), columns.end());
+      columns.erase(std::unique(columns.begin(), columns.end()), columns.end());
+      for (const std::uint32_t column : columns) {
+        // 1px 细线，并**对齐到像素整数边界**（`floor + 0.5` 不要）。
+        //
+        // 为何不是 1.5px：那个宽度会把线摊到两列上，看着比 1px 粗一档、也有点虚。
+        // 1px 落在半像素上会被抗锯齿摊成两个浅列（实测 (244,244,244)/(186,186,186)），
+        // 所以把它对齐到整数像素，让那一整列拿到接近实色的覆盖。
+        const float x = std::floor(origin_x + static_cast<float>(column) * space_w);
+        canvas.fill_rect(math::Rect{x, row_top, 1.0f, height},
+                         raster::Paint::solid(colors.indent_guide), 0.0f);
       }
     }
 
@@ -3052,7 +3249,7 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
         if (token_begin > consumed) push(consumed, token_begin, syntax.plain);
         const std::size_t token_end = std::min(token.end, row.size());
         if (token_end <= token_begin) continue;   // 完全落在已消费区间 → 跳过
-        push(token_begin, token_end, token_color(syntax, token.kind));
+        push(token_begin, token_end, token_color(syntax, token.kind, token.bracket_level));
         consumed = token_end;
       }
       if (consumed < row.size()) push(consumed, row.size(), syntax.plain);

@@ -242,10 +242,60 @@ auto read_text(std::string_view path) -> Result<std::string> {
       static_cast<unsigned char>(content[2]) == 0xBFU) {
     content.erase(0, 3);
   }
+  // **CRLF → LF 归一**（与剥 BOM 同一口径：读到的文本里不该带平台杂质）。
+  //
+  // ## 为什么必须在读侧做（不能在编辑器里“剥着看”）
+  //
+  // 编辑器按**字节偏移**定位光标与选区。若缓冲里保留 `\r`，每行就多占一个
+  // 字节，而切行时又把它剥掉——两个口径对不上，实测表现为：
+  //   · 光标移到行尾要按两次“向右”；
+  //   · 跨行选中时选中的是 `\r` 而不是换行序列（复制出来带脏字节）；
+  //   · 列号逐一偏一位；
+  //   · 行尾被当成普通字符渲染成一个方块。
+  //
+  // 在**公共读入口**归一，所有调用方（编辑器/配置/样例/对比）口径一致；
+  // 写侧 `write_text` 原样写，而缓冲里已经只有 `\n`——于是保存出的永远是 LF。
+  //
+  // 这是有意放弃“保留原文件行尾风格”：统一 LF 让同一份代码在不同机器上
+  // 不产生纯换行符的 diff。
+  if (content.find('\r') != std::string::npos) {
+    std::string normalized;
+    normalized.reserve(content.size());
+    for (std::size_t at = 0; at < content.size(); ++at) {
+      // `\r\n` 与孤立 `\r`（旧 Mac 行尾）都归一成 `\n`。
+      if (content[at] == '\r') {
+        if (at + 1 < content.size() && content[at + 1] == '\n') ++at;
+        normalized.push_back('\n');
+        continue;
+      }
+      normalized.push_back(content[at]);
+    }
+    content = std::move(normalized);
+  }
   return content;
 }
 
 auto write_text(std::string_view path, std::string_view content) -> Status {
+  // **写出前兜底归一**：本仓的约定是「读取时适配所有换行，内部与保存统一 `\n`」。
+  //
+  // 读侧（`read_text`）已经归一过一次，所以正常路径上这里是空转。但写侧仍要
+  // 再兜一层，因为文本可能不是从 `read_text` 来的：粘贴的 CRLF、外部生成的
+  // 片段、日志拼接——全靠每个调用方自己归一是不可能的。
+  //
+  // 只在中国路径分配：`memchr` 扫一遍无 `\r` 就直接原样写。
+  std::string normalized;
+  if (content.find('\r') != std::string_view::npos) {
+    normalized.reserve(content.size());
+    for (std::size_t at = 0; at < content.size(); ++at) {
+      if (content[at] == '\r') {
+        if (at + 1 < content.size() && content[at + 1] == '\n') ++at;
+        normalized.push_back('\n');
+        continue;
+      }
+      normalized.push_back(content[at]);
+    }
+    content = normalized;
+  }
   if (auto status = ensure_parent(path); !status) return status;
   auto handle = FileHandle::open(path, "wb");
   if (!handle) return unexpected(ErrorCode::Io, std::string("write failed '").append(path).append("'"));

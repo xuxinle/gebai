@@ -71,6 +71,12 @@ auto Theme::light() -> Theme {
   // 改成 `rgba(0,0,0,.11)` 后：1.27~1.28（**离散 0.006**），且平均强度不变。
   palette.border = hex(0x0000001AU);         // rgba(0,0,0,26/255)  合成 1.276
   palette.border_strong = hex(0x00000030U);  // rgba(0,0,0,48/255)  合成 1.552
+  // 缩进参考线：比 `border_strong` 明显一档（≈ 35% 黑）。
+  //
+  // 为什么不干脆用 `border_strong`：它在浅色底上几乎看不见（实测截图里
+  // 只能看到极淡的痕迹），而参考线“看不见就等于没有”。但也不能再深：
+  // 再深就与正文同量级，抢读者注意力。这里是“一眼能看出但不会盖上文字”的中间值。
+  palette.indent_guide = hex(0x0000005AU);  // rgba(0,0,0,90/255)
   // 细分隔线：**比 `border` 更淡**（护栏：`subtle` 强度 < `border`）——
   // 它的职责是“同组内”的弱分隔，不能抢过控件边界。
   // 半透明后两个条件同时满足：平均 1.16 < 1.27，且对每个底色都 ≥ 1.15。
@@ -165,6 +171,14 @@ auto Theme::light() -> Theme {
   theme.syntax_.selection = hex(0x0069CC40U);
   theme.syntax_.cursor = hex(0x202020FFU);
   theme.syntax_.matching_bracket = hex(0x0069CC40U);
+  // 嵌套括号彩虹色（浅色主题）：VSCode Light+ 的六色（金/紫/蓝/橙/绿/粉）。
+  // 这六个在**白底**上都满足对比度（回归用例锁 ≥4.5:1）。
+  theme.syntax_.bracket1 = hex(0x0431FAFFU);  // 蓝
+  theme.syntax_.bracket2 = hex(0x319331FFU);  // 绿
+  theme.syntax_.bracket3 = hex(0x7B3814FFU);  // 赭红
+  theme.syntax_.bracket4 = hex(0xAF00DBFFU);  // 紫
+  theme.syntax_.bracket5 = hex(0x098658FFU);  // 青绿
+  theme.syntax_.bracket6 = hex(0xB35A00FFU);  // 橙棕
   theme.syntax_.find_highlight = hex(0x0069CC40U);
   theme.syntax_.find_active = hex(0x0069CCAAU);
   // 终端色板（浅色）：**白底 + 暗色 16 色**。
@@ -342,6 +356,9 @@ auto Theme::dark() -> Theme {
   // 所以取 32：它给量化误差留了 ~0.01 的余量（离散度按**逐通道取整后**的值算，
   // 浮点直算会少算 ~0.004——实测就是这个差把 alpha 34 误判成"能过"）。
   palette.border_strong = hex(0xFFFFFF20U);  // rgba(255,255,255,32/255)  合成 1.427
+  // 缩进参考线（深色）：≈ 44% 白，比 `border_strong` 明显一档。
+  // 深色底上细线更吃亏（暗线的暗色差不可见），所以百分比比浅色主题高。
+  palette.indent_guide = hex(0xFFFFFF6AU);  // rgba(255,255,255,112/255)
   palette.border_subtle = hex(0xFFFFFF12U);  // rgba(255,255,255,18/255)  合成 1.220
   palette.text = hex(0xF2F2F5FFU);
   palette.text_muted = hex(0xB4B4BEFFU);
@@ -433,6 +450,13 @@ auto Theme::dark() -> Theme {
   theme.syntax_.selection = hex(0x276782DDU);
   theme.syntax_.cursor = hex(0xBBBEBFFFU);
   theme.syntax_.matching_bracket = hex(0x3994BC55U);
+  // 嵌套括号彩虹色（深色主题）：VSCode Dark+ 的六色（金/紫/蓝/橙/绿/粉）。
+  theme.syntax_.bracket1 = hex(0xFFD700FFU);  // 金
+  theme.syntax_.bracket2 = hex(0xDA70D6FFU);  // 紫
+  theme.syntax_.bracket3 = hex(0x179FFFFFU);  // 蓝
+  theme.syntax_.bracket4 = hex(0xFF8C00FFU);  // 橙
+  theme.syntax_.bracket5 = hex(0x7CFC00FFU);  // 绿
+  theme.syntax_.bracket6 = hex(0xFF69B4FFU);  // 粉
   theme.syntax_.find_highlight = hex(0x27678290U);
   theme.syntax_.find_active = hex(0x3994BCAAU);
   // 终端色板（深色）：经典终端黑 `#0C0C0C` + 亮 16 色。
@@ -636,6 +660,7 @@ constexpr ColorToken kColorTokens[] = {
     {"surface_raised", &Palette::surface_raised},
     {"border", &Palette::border},
     {"border_strong", &Palette::border_strong},
+    {"indent_guide", &Palette::indent_guide},
     {"border_subtle", &Palette::border_subtle},
     {"border_hover", &Palette::border_hover},
     {"text", &Palette::text},
@@ -793,6 +818,13 @@ constexpr SyntaxToken kSyntaxTokens[] = {
     {"selection", &SyntaxPalette::selection},
     {"cursor", &SyntaxPalette::cursor},
     {"matching_bracket", &SyntaxPalette::matching_bracket},
+    // 嵌套括号彩虹色（按深度循环，见 `bracket_level`）
+    {"bracket1", &SyntaxPalette::bracket1},
+    {"bracket2", &SyntaxPalette::bracket2},
+    {"bracket3", &SyntaxPalette::bracket3},
+    {"bracket4", &SyntaxPalette::bracket4},
+    {"bracket5", &SyntaxPalette::bracket5},
+    {"bracket6", &SyntaxPalette::bracket6},
     {"find_highlight", &SyntaxPalette::find_highlight},
     {"find_active", &SyntaxPalette::find_active},
 };
@@ -842,6 +874,19 @@ auto set_syntax_token(SyntaxPalette& palette, std::string_view name, math::Color
     }
   }
   return false;
+}
+
+auto bracket_level(const SyntaxPalette& palette, std::uint32_t depth) noexcept -> math::Color {
+  // `depth` 从 **1** 开始（最外层），而数组从 0 开始，所以要减 1；
+  // 不减的话最外层会取到第二个色（第一个色永远用不上）。
+  const auto index = depth == 0 ? 0U : (depth - 1U) % 6U;
+  const math::Color levels[] = {palette.bracket1, palette.bracket2, palette.bracket3,
+                                palette.bracket4, palette.bracket5, palette.bracket6};
+  const math::Color picked = levels[index];
+  // 未配置的主题（自定义主题只给了一部分色位）要有兜底：alpha 为 0 就是全透明，
+  // 画出来什么都没有。退回标点色至少可读。
+  if (picked.a == 0) return palette.punctuation;
+  return picked;
 }
 
 auto set_metric_token(Metrics& metrics, std::string_view name, float value) -> bool {

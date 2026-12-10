@@ -248,6 +248,66 @@ ST_TEST(fs_read_text_strips_utf8_bom) {
   std::filesystem::remove(path, ignored);
 }
 
+ST_TEST(fs_read_text_normalizes_all_line_endings_to_lf) {
+  // **读取时适配各种换行，内部与保存统一用 `\n`**。
+  //
+  // 为什么必须在读侧做（用户实测驱动）：编辑器按**字节偏移**定位光标与选区。
+  // 若缓冲里保留 `\r`，每行多占一个字节，而切行时又把它剥掉——两个口径
+  // 对不上，表现为光标移不到行尾、跨行选中选中的是 `\r`、列号偏一位，
+  // 以及行尾被当普通字符画成一个方块。
+  //
+  // 要覆盖三种换行：CRLF（Windows）、LF（Unix）、CR（旧 Mac）。
+  const std::string path = "st_eol_probe.txt";
+  struct Case {
+    const char* name;
+    std::string raw;
+    std::string expect;
+  };
+  const Case cases[] = {
+      {"CRLF", "a\r\nb\r\n", "a\nb\n"},
+      {"LF", "a\nb\n", "a\nb\n"},
+      {"CR", "a\rb\r", "a\nb\n"},
+      // 混合行尾（编辑器拼接/部分转换后常见）也要收_clean
+      {"mixed", "a\r\nb\nc\rd", "a\nb\nc\nd"},
+      // 行尾符不能“多吞一个字节”：`\r\n` 归一成一个 `\n`，不是两个
+      {"CRLF-single", "x\r\n", "x\n"},
+      // 空文件不受影响
+      {"empty", "", ""},
+  };
+  for (const auto& item : cases) {
+    {
+      std::ofstream out(path, std::ios::binary | std::ios::trunc);
+      ST_REQUIRE(out.good());
+      out.write(item.raw.data(), static_cast<std::streamsize>(item.raw.size()));
+    }
+    const auto text = st::fs::read_text(path);
+    ST_REQUIRE(text.has_value());
+    ST_CHECK_EQ(*text, item.expect);
+    // 字节级无 `\r` 残留（不能出现“看起来对但里面还藏着 `\r`”）
+    ST_CHECK(text->find('\r') == std::string::npos);
+  }
+  std::error_code ignored;
+  std::filesystem::remove(path, ignored);
+}
+
+ST_TEST(fs_write_text_never_emits_carriage_return) {
+  // 写侧兜底：内容可能不是从 `read_text` 来的（粘贴的 CRLF / 外部生成 / 日志拼接），
+  // 所以 `write_text` 自己要保证“写出去的水远是 LF”。
+  const std::string path = "st_eol_write_probe.txt";
+  const auto status = st::fs::write_text(path, "a\r\nb\rc\n");
+  ST_CHECK(status.has_value());
+
+  // 用**字节**方式读回来验（不能走 `read_text`，那会再归一一次，就把 bug 盖住了）
+  std::ifstream in(path, std::ios::binary);
+  ST_REQUIRE(in.good());
+  const std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  ST_CHECK_EQ(raw, std::string("a\nb\nc\n"));
+  ST_CHECK(raw.find('\r') == std::string::npos);
+
+  std::error_code ignored;
+  std::filesystem::remove(path, ignored);
+}
+
 ST_TEST(fs_read_bytes_and_span_roundtrip_through_ftell_fseek) {
   // 覆盖 read_bytes / read_span 的实现路径：它们经 `std::ftell` / `std::fseek` 取尺寸与定位，
   // 而这两个 C 标准函数的参数/返回值类型是平台相关的 `long`（LP64 64 位 / LLP64 32 位）。

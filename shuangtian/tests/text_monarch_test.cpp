@@ -287,6 +287,137 @@ ST_TEST(monarch_state_is_repeatable) {
   }
 }
 
+ST_TEST(monarch_bracket_depth_increments_per_nesting_level) {
+  // 嵌套括号的彩虹配色靠**深度**，而深度必须由词法器给出：
+  // 光凭 TokenKind 只知道“这是标点”，分不出 `f(g(h(x)))` 里哪对括对应哪对。
+  //
+  // 本用例钉住三件事：
+  //  ① 开括号深度递增（最外层 = 1），闭括号与对应的开括号同层；
+  //  ② 深度跨行延续（函数体跨几十行时不能逐行归零，否则颜色逐行乱跳）；
+  //  ③ `<>` **不参与**（C++ 模板实参与尖括号词法上无法区分，
+  //    算进去会让 `#include <map>` 上色）。
+  const auto cpp = require_lexer("cpp");
+  ST_REQUIRE(cpp != nullptr);
+
+  MonarchState state{};
+  const auto line1 = cpp->tokenize_line("f(g(h(x)))", state, true);
+  state = line1.end_state;
+  std::vector<std::uint8_t> levels;
+  for (const auto& token : line1.tokens) {
+    if (token.bracket_level > 0) levels.push_back(token.bracket_level);
+  }
+  // `f( g( h( x ) ) )` → 开 1 2 3，闭 3 2 1
+  ST_REQUIRE(levels.size() == 6U);
+  ST_CHECK_EQ(levels[0], static_cast<std::uint8_t>(1));
+  ST_CHECK_EQ(levels[1], static_cast<std::uint8_t>(2));
+  ST_CHECK_EQ(levels[2], static_cast<std::uint8_t>(3));
+  ST_CHECK_EQ(levels[3], static_cast<std::uint8_t>(3));
+  ST_CHECK_EQ(levels[4], static_cast<std::uint8_t>(2));
+  ST_CHECK_EQ(levels[5], static_cast<std::uint8_t>(1));
+
+  // 跨行延续：上面结束时深度回到 0；这里开一个不复位的层级验证延续
+  MonarchState open{};
+  const auto a = cpp->tokenize_line("void f() {", open, true);
+  open = a.end_state;
+  ST_CHECK_EQ(open.bracket_depth, static_cast<std::uint16_t>(1));   // `{` 还开着
+  const auto b = cpp->tokenize_line("  if (x) { y(); }", open, true);
+  // `(` 应接在第 2 层（外层 `{` + 本行 `(`）
+  std::vector<std::uint8_t> inner;
+  for (const auto& token : b.tokens) {
+    if (token.bracket_level > 0) inner.push_back(token.bracket_level);
+  }
+  ST_REQUIRE(!inner.empty());
+  ST_CHECK_EQ(inner[0], static_cast<std::uint8_t>(2));   // `(` 在 `{` 里
+  ST_CHECK_EQ(b.end_state.bracket_depth, static_cast<std::uint16_t>(1));
+
+  // `<>` 不参与：include 行不应产出任何带深度（level > 0）的 token
+  MonarchState angle{};
+  const auto inc = cpp->tokenize_line("#include <map>", angle, true);
+  for (const auto& token : inc.tokens) {
+    ST_CHECK_EQ(token.bracket_level, static_cast<std::uint8_t>(0));
+  }
+}
+
+ST_TEST(monarch_include_splits_into_four_segments_and_pops) {
+  // `#include <x>` 必须分成四段：指令 / `<` / 文件名 / `>`。
+  //
+  // 这条规则的形式是**组动作 + 组内元素自带 `next: "@pop"`**：
+  //   ["(\\s*)(<)([^<>]*)(>)",
+  //    ["", "keyword.directive.include.begin", "string.include.identifier",
+  //     {"token": "keyword.directive.include.end", "next": "@pop"}]]
+  //
+  // 早期实现有两个缺陷，都是用户实测报出来的：
+  //  ① 组内元素的 `next` 被丢掉 → 状态卡在 `include` 里，
+  //     从**第二条** `#include` 起整行被逐字节打成 plain；
+  //  ② 行尾 `\r` 落回未覆盖区间 → 渲染成可见方块。
+  const auto cpp = require_lexer("cpp");
+  ST_REQUIRE(cpp != nullptr);
+
+  MonarchState state{};
+  const char* lines[] = {
+      // 用 LF 行尾：归一后的正常形态（`read_text` 已不允许 `\r` 进缓冲）
+      "#include <cstdint>", "#include <optional>", "#include <span>",
+      "#include <string>", "#include <string_view>", "#include <vector>",
+  };
+  for (const char* line : lines) {
+    const std::string_view text(line);
+    const auto out = cpp->tokenize_line(text, state, true);
+    state = out.end_state;
+
+    // 四段都必须在（且顺序/边界正确）
+    const auto type_at = [&out, cpp](std::size_t column) -> std::string {
+      for (const auto& token : out.tokens) {
+        if (token.begin == column) return std::string(cpp->type_name(token.type));
+      }
+      return "<missing>";
+    };
+    // 列位置按官方定义的实际语义：`#include` 是 8 字符，
+    // 然后 `(\s*)` 吃到空格（1 字节），`<` 因此从第 9 列开始。
+    ST_CHECK_EQ(type_at(0), std::string("keyword.directive.include.cpp"));
+    ST_CHECK_EQ(type_at(8), std::string(""));  // `(\\s*)` 这组 token 为空
+    ST_CHECK_EQ(type_at(9), std::string("keyword.directive.include.begin.cpp"));
+    ST_CHECK_EQ(type_at(10), std::string("string.include.identifier.cpp"));
+    const std::size_t close_at = text.size() - 1;  // 最后一个字符就是 `>`
+    ST_CHECK_EQ(type_at(close_at), std::string("keyword.directive.include.end.cpp"));
+
+    // **整行必须被覆盖满**，不留空洞（空洞会让渲染侧凭空画点什么）。
+    std::size_t covered = 0;
+    for (const auto& token : out.tokens) {
+      ST_CHECK_EQ(token.begin, covered);
+      covered = token.end;
+    }
+    ST_CHECK_EQ(covered, text.size());
+  }
+}
+
+ST_TEST(monarch_crlf_line_endings_do_not_break_dollar_rules) {
+  // CRLF 文件的每一行都带着尾部的 `\r`。若引擎把它原样交给匹配器，
+  // 所有以 `$` 结尾的规则（注释、行长断言等）都会失配——症状是
+  // 「注释没颜色 + 中文逐字节变白」，而词法状态看起来完全正常。
+  // 实测踩过：`include/st/core/fs.hpp`（CRLF）整片注释不着色。
+  const auto cpp = require_lexer("cpp");
+  ST_REQUIRE(cpp != nullptr);
+
+  MonarchState state{};
+  const std::string_view text = "/// 文件系统与路径工具\r";
+  const auto out = cpp->tokenize_line(text, state, true);
+  ST_REQUIRE(!out.tokens.empty());
+  ST_CHECK_EQ(std::string(cpp->type_name(out.tokens[0].type)), std::string("comment.cpp"));
+  // 整行只应有**一个** token：注释本体。
+  //
+  // 不允许多出占位 token：真正的修法在 `st::fs::read_text` 把 CRLF 归一成 LF，
+  // 缓冲里根本不会有 `\r`。引擎这里剥 `\r` 只是防御（防止别的调用方漏归一），
+  // 但在被剥掉的位置**不补占位**——补了就是掩盖「文本没归一」这个真问题。
+  ST_CHECK_EQ(out.tokens.size(), static_cast<std::size_t>(1));
+
+  MonarchState probe{};
+  const std::string_view text2 = "// 说明\r";
+  const auto line2 = cpp->tokenize_line(text2, probe, true);
+  ST_REQUIRE(!line2.tokens.empty());
+  ST_CHECK_EQ(std::string(cpp->type_name(line2.tokens[0].type)), std::string("comment.cpp"));
+  ST_CHECK_EQ(line2.tokens.size(), static_cast<std::size_t>(1));
+}
+
 ST_TEST(monarch_block_comment_carries_across_lines) {
   // 跨行块注释：状态必须带到下一行——这正是内置词法器会判错、
   // 需要结构高亮补的地方（本次改造存在的理由之一）。

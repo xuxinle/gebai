@@ -9,6 +9,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <optional>
 
@@ -898,6 +899,48 @@ auto highlight_lines(std::string_view text, const std::vector<LineRange>& lines,
   const std::vector<Token> tokens = lexer.run();
   scan.exit_state = lexer.exit_state();
 
+  // ## 括号嵌套深度（给渲染侧的彩虹配色用）
+  //
+  // 为什么在这里算而不是在词法器里：内建词法器把连续的标点打成**一个**
+  // `Punctuation` token（`is_punct_char` 的 `run_of`），单个括号的边界在里面
+  // 已经丢了；而 Monarch 那边是按字符逐个出 token。两边口径不同，
+  // 所以深度必须是**对 token 序列的独立一遍标注**，才能让两条路径一致。
+  //
+  // 规则：把整个 `span` 里落在 `Punctuation`/非文本类之外的括号字符找出来，
+  // 开符号前自增、闭符号后自减（最外层 = 1）。只在 token 范围内数，
+  // 字符串/注释里的同名字符自然被排除。
+  std::unordered_map<std::size_t, std::uint8_t> bracket_levels;
+  {
+    std::uint32_t depth = entry_state.bracket_depth;
+    // 块深度（`{` `[`）：与 bracket_depth 分开是因为用途不同——
+    // 后者要覆盖 `(`（`f(g(h(x)))` 分层配色靠它），而**缩进参考线只该反映块**。
+    std::uint32_t block_depth = entry_state.block_depth;
+
+    for (const Token& token : tokens) {
+      if (token.kind != TokenKind::Punctuation) continue;
+      for (std::size_t at = token.begin; at < token.end && at < span.size(); ++at) {
+        const char ch = span[at];
+        // 只认 `()[]{}`：**不包含 `<>`**。
+        //
+        // C++ 模板实参与“尖括号”在词法上无法区分，把它算进去会让
+        // `#include <map>` 变成第 1 层、`std::map<a, b>` 也上色——
+        // 而模板参数并不是“嵌套”，VSCode 的默认括号配色同样不处理 `<>`。
+        if (ch == '(' || ch == '[' || ch == '{') {
+          ++depth;
+          if (ch == '{' || ch == '[') ++block_depth;
+          bracket_levels.emplace(at, static_cast<std::uint8_t>(depth > 255 ? 255 : depth));
+        } else if (ch == ')' || ch == ']' || ch == '}') {
+          bracket_levels.emplace(at, static_cast<std::uint8_t>(depth > 255 ? 255 : depth));
+          if (depth > 0) --depth;
+          if ((ch == '}' || ch == ']') && block_depth > 0) --block_depth;
+        }
+      }
+    }
+    scan.exit_state.bracket_depth = static_cast<std::uint16_t>(depth > 0xFFFFU ? 0xFFFFU : depth);
+    scan.exit_state.block_depth =
+        static_cast<std::uint16_t>(block_depth > 0xFFFFU ? 0xFFFFU : block_depth);
+  }
+
   // 按行切分（偏移回到**行内相对**口径）。
   std::size_t token_index = 0;
   for (std::size_t index = 0; index < lines.size(); ++index) {
@@ -910,8 +953,20 @@ auto highlight_lines(std::string_view text, const std::vector<LineRange>& lines,
       const std::size_t slice_begin = std::max(token.begin, begin);
       const std::size_t slice_end = std::min(token.end, end);
       if (slice_end > slice_begin) {
+        // 取本段内第一个括号的深度作为整段的层级。
+        //
+        // `Punctuation` token 可能把 `(){` 这种一串括合成一段，此时取首字符
+        // 的层级——因为渲染侧接下来会按色块合并，同色不会因为这一选择而错乱；
+        // 真正需要逐字符分级的情况（Monarch 路径）那边本来就是一个括号一个 token。
+        std::uint8_t level = 0;
+        for (std::size_t probe_at = slice_begin; probe_at < slice_end; ++probe_at) {
+          if (const auto found = bracket_levels.find(probe_at); found != bracket_levels.end()) {
+            level = found->second;
+            break;
+          }
+        }
         scan.lines[index].push_back(
-            Token{token.kind, slice_begin - begin, slice_end - begin});
+            Token{token.kind, slice_begin - begin, slice_end - begin, level});
       }
       ++probe;
     }

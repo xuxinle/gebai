@@ -84,6 +84,15 @@ struct MonarchToken {
   std::size_t begin{0};
   std::size_t end{0};
   TokenTypeId type{kNoType};
+  /// **括号嵌套深度**（0 = 不是括号，1 = 最外层）。
+  ///
+  /// 只对 `delimiter.bracket` 类 token 有意义，而嵌套括号的彩虹配色就靠它：
+  /// 光凭 `TokenKind` 只能知道“这是个标点”，分不出 `f(g(h(x)))` 里哪对括
+  /// 对应哪对——而那正是这个字段存在的全部理由。
+  ///
+  /// 深度由引擎在逐字符扫描时维护（存在 `MonarchState` 里跨行传递），
+  /// 而不是由渲染侧事后配对：后者需要逆序回溯，且遇到不配对的括就无从定层。
+  std::uint8_t bracket_level{0};
 };
 
 /// 行间传递的词法状态。
@@ -104,6 +113,13 @@ struct MonarchState {
   std::uint32_t embedded_language{0};
   /// 嵌入语言自己的状态（同样是 `MonarchState` 的打包形式，递归一层）。
   std::uint64_t embedded_state{0};
+  /// **当前括号嵌套深度**（跨行保持）。
+  ///
+  /// 括号深度与词法状态是**两回事**：它只取决于文本里实际的括号字符，
+  /// 与当前在哪个 tokenizer 状态无关（注释/字符串里的括不算——那些由调用方
+  /// 按 token 类型过滤）。放在这里是为了跨行延续：
+  /// 一个函数体可能跨几十行，每行都从 0 开始数的话，括号颜色会逐行乱跳。
+  std::uint16_t bracket_depth{0};
 
   auto operator==(const MonarchState& other) const -> bool = default;
 };

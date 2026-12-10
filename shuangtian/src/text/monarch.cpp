@@ -852,6 +852,20 @@ void compile_action(Rule& rule, const st::Json& action, const CompileContext& co
   }
   if (action.is_array()) {
     // 分组动作：每个捕获组各一个类型（要求 `matches.size() == groups.size() + 1`）。
+    //
+    // ## 组元素**可以自带 `next`/`switchTo`/`nextEmbedded`**
+    //
+    // 这不是可选优化，是 cpp 的 include 依赖的写实：
+    //
+    // ```json
+    // ["(\\s*)(<)([^<>]*)(>)",
+    //  ["", "keyword.directive.include.begin", "string.include.identifier",
+    //   {"token": "keyword.directive.include.end", "next": "@pop"}]]
+    // ```
+    //
+    // 状态回退挂在**第四组**上。早期实现只取了每组的 `token` 而丢掉 `next`，
+    // 后果是状态永远卡在 `include` 里：第二条 `#include` 起匹配不到任何规则，
+    // 整个 `#include` 和尖括号前一串被打成 plain（用户实测看到的正是这个）。
     rule.action = ActionKind::Group;
     for (const auto& item : action.elements()) {
       Rule part;
@@ -860,6 +874,9 @@ void compile_action(Rule& rule, const st::Json& action, const CompileContext& co
         part.token = with_postfix(context, item.as_string());
       } else {
         part.token = with_postfix(context, st::json_get_string(item, "token", ""));
+        // 组里的状态变换（`@pop` / `@push` / 具体状态名）——必须一并带上。
+        // `nextEmbedded` 的登记由调用方做（这里拿不到语法对象）。
+        compile_transition(part, item, context);
       }
       part.token_subst = has_substitution(part.token);
       rule.group.push_back(std::move(part));
@@ -1204,6 +1221,31 @@ constexpr std::uint32_t kMaxStackDepth = 7;
   return {};
 }
 
+/// 该字符是否是**开**括号（用于嵌套深度计数）。
+///
+/// 以语法定义里的 `brackets` 表为准，而不是写死 `([{`：某些语言用 `«»` 等。
+/// **但排除 `<>`**：C++ 模板实参与尖括号在词法上无法区分，
+/// 把它算进嵌套会让 `#include <map>` 上色、模板参数逐层变色，
+/// 而它们并不是“嵌套”（VSCode 默认括号配色同样不处理 `<>`）。
+[[nodiscard]] auto is_open_bracket(const CompiledGrammar& grammar, std::string_view matched)
+    -> bool {
+  if (matched == "<") return false;
+  for (const auto& [open, token] : grammar.bracket_open) {
+    if (matched == open) return true;
+  }
+  return false;
+}
+
+/// 该字符是否是**闭**括号（与 `is_open_bracket` 同口径，同样排除 `>`）。
+[[nodiscard]] auto is_close_bracket(const CompiledGrammar& grammar, std::string_view matched)
+    -> bool {
+  if (matched == ">") return false;
+  for (const auto& [close, token] : grammar.bracket_close) {
+    if (matched == close) return true;
+  }
+  return false;
+}
+
 [[nodiscard]] auto state_id(const CompiledGrammar& grammar, std::string_view name)
     -> std::uint32_t {
   const auto found = grammar.state_ids.find(std::string(name));
@@ -1213,6 +1255,35 @@ constexpr std::uint32_t kMaxStackDepth = 7;
 /// 对一条规则做连续匹配，返回匹配长度；捕获组写入 `groups`（`groups[0]` = 整个匹配）。
 ///
 /// 非 `std::regex` 路径不产出捕获组（`groups` 留空）——那几条规则的动作本来就不需要它们。
+/// 执行一条（规则级或组内元素级）状态变换。
+///
+/// 抽成函数是因为**组内元素也能带变换**：cpp 的 include 把 `@pop` 挂在第四组上，
+/// `html` / `php` 这类嵌套语法更普遍。规则级与组内元素级的语义完全一致，
+/// 只是参与 `$n` 替换的 `matched` 不同（组内用**该组的文本**）。
+void apply_transition(const Rule& rule, std::uint64_t& stack, std::string_view matched,
+                      const std::vector<std::string>& groups, std::string_view state_name,
+                      const CompiledGrammar& grammar) {
+  switch (rule.transition) {
+    case Rule::Transition::None: break;
+    case Rule::Transition::Push:
+      stack = stack_push(stack, stack_top(stack));
+      break;
+    case Rule::Transition::Pop: stack = stack_pop(stack); break;
+    case Rule::Transition::PopAll: stack = stack_push(0, grammar.start_state); break;
+    case Rule::Transition::Switch:
+      stack = stack_replace_top(stack, state_id(grammar, rule.target));
+      break;
+    case Rule::Transition::Jump: {
+      std::string target =
+          substitute(rule.target, matched, groups, state_name, grammar.ignore_case);
+      if (!target.empty() && target.front() == '@') target.erase(0, 1);
+      const auto id = state_id(grammar, target);
+      if (id != 0) stack = stack_push(stack, id);
+      break;
+    }
+  }
+}
+
 [[nodiscard]] auto match_rule(const Rule& rule, std::string_view rest, bool ignore_case,
                               std::vector<std::string>& groups) -> std::size_t {
   groups.clear();
@@ -1288,17 +1359,31 @@ auto MonarchLexer::tokenize_line(std::string_view line, const MonarchState& entr
     out.end_state.embedded_state = 0;
   }
 
+  // ## 行尾的 `\r` 要在匹配前剥掉
+  //
+  // 调用方按 `\n` 切行时，CRLF 文件的每行都可能带尾部 `\r`。而 Monarch 规则里
+  // 大量以 `$` 结尾（`\/\/.*$` …），libstdc++ 的 `$` 要求字符串**真末尾**，
+  // `\r` 挡在中间就让整条规则失配——注释会整片变色、退化成一堆 plain token。
+  //
+  // 这个防御仍然保留（引擎不能假定调用方一定先把文本归一了），但**正常路径上
+  // 它不再触发**：`st::fs::read_text` 已把 CRLF 统一成 LF（那才是真正的位置，
+  // 因为保留 `\r` 会让编辑器按字节偏移算的光标/选区全部错位）。
+  std::string_view work = line;
+  while (!work.empty() && (work.back() == '\r' || work.back() == '\n')) {
+    work.remove_suffix(1);
+  }
   // `includeLF` 的语言把换行也算进文本（heredoc/原始串需要）。
   static thread_local std::string lf_buffer;
-  std::string_view work = line;
   if (grammar.include_lf && has_eol) {
-    lf_buffer.assign(line);
+    lf_buffer.assign(work);
     lf_buffer.push_back('\n');
     work = lf_buffer;
   }
 
   std::uint64_t stack = out.end_state.stack;
   if (stack_depth(stack) == 0) stack = stack_push(0, grammar.start_state);
+  // 括号深度从上一行末尾接着数（跨行保持，见 `MonarchState::bracket_depth`）。
+  std::uint32_t bracket_depth = out.end_state.bracket_depth;
   std::size_t at = 0;
   const std::size_t length = work.size();
   bool force_evaluation = true;
@@ -1381,7 +1466,22 @@ auto MonarchLexer::tokenize_line(std::string_view line, const MonarchState& entr
         }
         case ActionKind::Bracket: {
           const std::string name = bracket_token(grammar, matched, hit->bracket_suffix);
-          out.tokens.push_back(MonarchToken{token_begin, token_end, grammar.types.intern(name)});
+          // 括号深度：开括先自增再赋值（最外层 = 1），闭括用当前层再自减。
+          //
+          // 为何在**这里**算而不是事后根据 token 序列重建：此刻才知道这个
+          // 字符确实被语法认定为括号（而不是字符串/注释里的同名符号），
+          // 事后重建则拿不到这个判断，只能按字符猜。
+          std::uint8_t level = 0;
+          if (is_open_bracket(grammar, matched)) {
+            ++bracket_depth;
+            level = static_cast<std::uint8_t>(bracket_depth > 255 ? 255 : bracket_depth);
+          } else if (is_close_bracket(grammar, matched)) {
+            level = static_cast<std::uint8_t>(bracket_depth > 255 ? 255 : bracket_depth);
+            if (bracket_depth > 0) --bracket_depth;
+          }
+          // `<>` 等不算嵌套的符号：`level` 保持 0，渲染侧走普通标点色。
+          out.tokens.push_back(
+              MonarchToken{token_begin, token_end, grammar.types.intern(name), level});
           break;
         }
         case ActionKind::Group: {
@@ -1419,6 +1519,25 @@ auto MonarchLexer::tokenize_line(std::string_view line, const MonarchState& entr
     }
 
     // —— 状态变换 ——
+    // —— 状态变换 ——
+    //
+    // ## 两个来源，**都要执行**
+    //
+    // 1. **规则级**变换（`{token, next}` 直接写在动作上）；
+    // 2. **组内元素级**变换（cpp 的 include 就靠这个：
+    //    `["(\\s*)(<)([^<>]*)(>)", ["", "…begin", "…identifier",
+    //     {"token": "…end", "next": "@pop"}]]`——回退挂在**第四组**上）。
+    //
+    // 早期只做了 ①，于是 `include` 状态永远退不回来：第二条 `#include`
+    // 匹配不到任何规则，整行被逐字节打成 plain。
+    if (hit->action == ActionKind::Group && groups.size() == hit->group.size() + 1) {
+      for (std::size_t index = 0; index < hit->group.size(); ++index) {
+        apply_transition(hit->group[index], stack, groups[index + 1], groups, state.name, grammar);
+      }
+    }
+    apply_transition(*hit, stack, work.substr(token_begin, token_end - token_begin), groups,
+                     state.name, grammar);
+
     if (!hit->next_embedded.empty()) {
       // 进入嵌入语言：把**本行剩余文本**交给子语言，本行到此为止。
       out.end_state.stack = stack;
@@ -1447,23 +1566,6 @@ auto MonarchLexer::tokenize_line(std::string_view line, const MonarchState& entr
       return out;
     }
 
-    switch (hit->transition) {
-      case Rule::Transition::None: break;
-      case Rule::Transition::Push: stack = stack_push(stack, current_id); break;
-      case Rule::Transition::Pop: stack = stack_pop(stack); break;
-      case Rule::Transition::PopAll: stack = stack_push(0, grammar.start_state); break;
-      case Rule::Transition::Switch:
-        stack = stack_replace_top(stack, state_id(grammar, hit->target));
-        break;
-      case Rule::Transition::Jump: {
-        std::string target =
-            substitute(hit->target, matched, groups, state.name, grammar.ignore_case);
-        if (!target.empty() && target.front() == '@') target.erase(0, 1);
-        const auto id = state_id(grammar, target);
-        if (id != 0) stack = stack_push(stack, id);
-        break;
-      }
-    }
     if (hit->rematch) {
       // `@rematch`：回到本 token 起点、**换状态后再匹配一次**。
       //
@@ -1482,6 +1584,9 @@ auto MonarchLexer::tokenize_line(std::string_view line, const MonarchState& entr
   }
 
   out.end_state.stack = stack;
+  // 括号深度回写（跨行延续）；上限截到 `uint16` 避免异常文本把它撞满。
+  out.end_state.bracket_depth =
+      static_cast<std::uint16_t>(bracket_depth > 0xFFFFU ? 0xFFFFU : bracket_depth);
   return out;
 }
 

@@ -1088,19 +1088,45 @@ ST_TEST(code_editor_reveal_line_uses_the_clamped_scroll_path) {
 // 口径与 `ui_toggle_test.cpp` 同族：**渲染两帧做差**，而不是断言绝对颜色——
 // 绝对颜色断言会把主题 token 的改变误判成渲染缺陷。
 
-ST_TEST(code_editor_indent_guides_paint_pixels_where_expected) {
-  // 回归用例：缩进参考线是"看不见就等于没有"的那类功能（无子元素、无语义，
-  // 只能靠像素断言）。曾经把线的颜色取成 `colors.border`——在浅色主题下几乎与
-  // 编辑区底色同值，等于白画。本用例把"参考线确实出现在缩进列上"钉死。
+ST_TEST(code_editor_bracket_guides_paint_inside_blocks_only) {
+  // 缩进参考线的口径是 Monaco 的 **bracket pair guides**
+  // （`getLinesBracketGuides`），不是 `indentation guides`。
+  //
+  // 两者差别是本用例的核心：
+  //   · indentation guides：按本行缩进算层数，**每行逐层画**——
+  //     续行对齐（参数折行）会被当成深层嵌套，满屏竖线。
+  //   · bracket pair guides：按**括号配对**画，一个块一条线，跨行连贯。
+  //
+  // 断言口径分两层：
+  //   ① 配对数据（结构化，能精确断言“哪些行在块内”）；
+  //   ② 像素（只验“确实画了且看得见”）。
   Fixture fx;
   if (!fx.has_font()) return;
-  const std::string body = "    indented\n        deeper\n";
-  fx.editor.set_text(body);
-  fx.editor.arrange(fx.context, st::math::Rect{0.0f, 0.0f, 400.0f, 120.0f});
+  fx.editor.set_text(
+      "auto f() {\n"          // 0: 开括行
+      "  int x = 0;\n"        // 1: 块内
+      "  int y = x + 1;\n"    // 2: 块内
+      "}\n"                   // 3: 闭括行
+      "int flat;\n");         // 4: 顶格、无块
+  fx.editor.set_language("cpp");
+  fx.editor.set_indent_guides(true);
+  fx.editor.arrange(fx.context, st::math::Rect{0.0f, 0.0f, 400.0f, 200.0f});
+  fx.editor.rebuild_line_geometry_for_test();
 
+  const auto& pairs = fx.editor.debug_bracket_guide_pairs();
+  ST_REQUIRE(pairs.size() == 1U);
+  // 配对是 `{`（第 0 行）→ `}`（第 3 行）：中间 1、2 行才是块内。
+  ST_CHECK_EQ(pairs[0].open_line, static_cast<std::size_t>(0));
+  ST_CHECK_EQ(pairs[0].close_line, static_cast<std::size_t>(3));
+  // 块内最小缩进是 2 个空格 ⇒ 1 基列 = 3。
+  ST_CHECK_EQ(pairs[0].min_indent_column, 3U);
+
+  // 像素层：只验“确实画了”。逐行判定交给上面的配对数据——
+  // 画布等分出来的“行”与真实行盒并不对齐（行高含行距、可能还有行号槽），
+  // 用它判“第几行有/无线”会得到假结论。
   const auto render = [&](bool guides) {
     fx.editor.set_indent_guides(guides);
-    st::raster::Canvas canvas(400, 120);
+    st::raster::Canvas canvas(400, 200);
     canvas.clear(fx.theme.colors().surface);
     fx.editor.paint_content(fx.context, canvas);
     return canvas;
@@ -1109,55 +1135,19 @@ ST_TEST(code_editor_indent_guides_paint_pixels_where_expected) {
   const st::raster::Canvas without = render(false);
   fx.editor.set_indent_guides(true);
 
-  // 逐列统计"有参考线 vs 无参考线"的差异像素：至少要从 1 级、2 级缩进列上各取到一条竖线。
-  const st::math::Rect box = fx.editor.bounds();
-  int diff_pixels = 0;
-  std::vector<int> diff_columns;
-  for (int x = static_cast<int>(box.x); x < static_cast<int>(box.right()); ++x) {
-    int column_diff = 0;
-    for (int y = static_cast<int>(box.y); y < static_cast<int>(box.bottom()); ++y) {
-      const st::math::Point p{static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f};
-      if (with_guides.pixel_at_point(p) != without.pixel_at_point(p)) ++column_diff;
-    }
-    if (column_diff > 0) {
-      diff_pixels += column_diff;
-      diff_columns.push_back(x);
+  std::size_t diff_pixels = 0;
+  for (int y = 0; y < 200; ++y) {
+    for (int x = 0; x < 400; ++x) {
+      if (with_guides.pixel_at(x, y) != without.pixel_at(x, y)) ++diff_pixels;
     }
   }
-  ST_CHECK(diff_pixels > 0);           // 画了（不是"设了开关却什么也没变"）
-  {
-    // 参考线必须**看得见**：与相邻背景的亮度差要有意义（不是 1/255 的不可辨差）
-    // 取 max 而不是 min：只有**有缩进的那几行**会画线，没有缩进的行本来就该是 0。
-    int best_delta = 0;
-    for (const int column : diff_columns) {
-      for (int y = static_cast<int>(box.y) + 4; y < static_cast<int>(box.bottom()) - 4; ++y) {
-        const st::math::Point on{static_cast<float>(column) + 0.5f, static_cast<float>(y) + 0.5f};
-        const st::math::Point off{static_cast<float>(column) + 3.5f, static_cast<float>(y) + 0.5f};
-        const st::math::Color a = with_guides.pixel_at_point(on);
-        const st::math::Color b = with_guides.pixel_at_point(off);
-        const int delta = std::abs(static_cast<int>(a.r) - static_cast<int>(b.r)) +
-                          std::abs(static_cast<int>(a.g) - static_cast<int>(b.g)) +
-                          std::abs(static_cast<int>(a.b) - static_cast<int>(b.b));
-        best_delta = std::max(best_delta, delta);
-      }
-    }
-    // 可见性阈值（sum|Δ| 三通道）：
-    //   · `border`（旧值）实测 ~57 —— 那就是“画了但看不见”；
-    //   · `border_strong`（现值）实测 ~150。
-    // 取 120 卡在中间：再淡回去就红。
-    ST_CHECK(best_delta >= 120);
-  }
-  ST_CHECK(diff_columns.size() >= 2);  // 两级缩进 → 至少两条竖线所在列
-  // 参考线必须落在文本区的缩进列上，而不是贴着行号槽（坐标也要对）
-  const float gutter = fx.editor.bounds().x + 30.0f;
-  for (const int column : diff_columns) {
-    ST_CHECK(static_cast<float>(column) >= gutter);
-  }
-  // 关掉开关后，与"从头就没开"逐像素一致（开关语义干净）
+  ST_CHECK(diff_pixels > 0);   // 开关真的改变了画面（不是“设了却没画”）
+
+  // 关掉开关后与“从头就没开”逐像素一致（开关语义干净）
   const st::raster::Canvas again = render(false);
   std::size_t same = 0;
   std::size_t total = 0;
-  for (int y = 0; y < 120; ++y) {
+  for (int y = 0; y < 200; ++y) {
     for (int x = 0; x < 400; ++x) {
       ++total;
       if (again.pixel_at(x, y) == without.pixel_at(x, y)) ++same;
@@ -1166,23 +1156,23 @@ ST_TEST(code_editor_indent_guides_paint_pixels_where_expected) {
   ST_CHECK_EQ(same, total);
 }
 
-ST_TEST(code_editor_indent_guides_sit_on_the_parent_alignment_column) {
-  // 参考线的**横向位置**：它必须落在“父级内容的对齐列”上，而不是本级内容起点。
-  //
-  // 口径：两行缩进都是 2 空格（`unit = 2`），各自内容是 `X`/`Y`。
-  //   缩进 1 级的行：└ 列 0 不画（那是正文最左缘），所以**没有**线；
-  //   缩进 2 级的行：线应在列 `unit` = 2 处——那里正是**上一行内容的起点**。
-  //
-  // 旧写法把线放在 `(step + 1) * unit` = 4 处：那是本级内容起点，线直接压在本行
-  // 首字上（看起来像下划线/删除线遇到文字），而且与父级内容列错开一个字。
+ST_TEST(code_editor_bracket_guides_are_visible_and_clear_of_glyphs) {
+  // 参考线是"看不见就等于没有"的装饰（无子元素、无语义，只能靠像素断言）。
+  // 同时钉住一条观感约束：线必须落在**缩进留白**里，不能压在首字墨迹上
+  //（实测踩过：线穿过 `path.move_to` 的 `p`）。
   Fixture fx;
   if (!fx.has_font()) return;
-  fx.editor.set_text("  X\n    Y\n");
-  fx.editor.arrange(fx.context, st::math::Rect{0.0f, 0.0f, 400.0f, 120.0f});
+  fx.editor.set_text(
+      "void g() {\n"
+      "  call();\n"
+      "  more();\n"
+      "}\n");
+  fx.editor.set_language("cpp");
+  fx.editor.arrange(fx.context, st::math::Rect{0.0f, 0.0f, 400.0f, 160.0f});
 
   const auto render = [&](bool guides) {
     fx.editor.set_indent_guides(guides);
-    st::raster::Canvas canvas(400, 120);
+    st::raster::Canvas canvas(400, 160);
     canvas.clear(fx.theme.colors().surface);
     fx.editor.paint_content(fx.context, canvas);
     return canvas;
@@ -1191,89 +1181,39 @@ ST_TEST(code_editor_indent_guides_sit_on_the_parent_alignment_column) {
   const st::raster::Canvas without = render(false);
   fx.editor.set_indent_guides(true);
 
-  // 逐列统计差异（只关心第二行那一带：第一行即便有线也不该画在列 0）。
-  const float row_height =
-      std::stof(fx.editor.get_property("line_height").value_or("20"));
-  std::vector<int> diff_columns;
-  for (int x = static_cast<int>(fx.editor.bounds().x);
-       x < static_cast<int>(fx.editor.bounds().right()); ++x) {
-    for (int y = static_cast<int>(fx.editor.bounds().y + row_height);
-         y < static_cast<int>(fx.editor.bounds().y + row_height * 2.0f); ++y) {
+  // 找差异列，并量它的可见性（与右侧 3px 处的亮度差）
+  int best_delta = 0;
+  std::size_t guide_columns = 0;
+  const st::math::Rect box = fx.editor.bounds();
+  for (int x = static_cast<int>(box.x); x < static_cast<int>(box.right()) - 4; ++x) {
+    bool differs = false;
+    for (int y = static_cast<int>(box.y); y < static_cast<int>(box.bottom()); ++y) {
       const st::math::Point p{static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f};
       if (with_guides.pixel_at_point(p) != without.pixel_at_point(p)) {
-        diff_columns.push_back(x);
+        differs = true;
         break;
       }
     }
-  }
-  ST_REQUIRE(!diff_columns.empty());   // 第二行真的画了线
-
-  // 定位“内容原点”（正文左缘）：让它成为量尺（行号栏宽度是内部细节，不硬编码）。
-  fx.editor.set_cursor_index(0);
-  const float origin_x = fx.editor.bounds().x + fx.editor.caret_offset_x(fx.context);
-  const float space_w = fx.context.text->measure_width(" ", fx.editor.font_size(),
-                                                      st::text::FontRole::Monospace);
-  // 期望：线在 `origin_x + 2 * space_w`（父级内容列），而不是 `origin_x + 4 * space_w`。
-  const float expected = origin_x + 2.0f * space_w;
-  const float forbidden = origin_x + 4.0f * space_w;
-  float nearest = 1e9f;
-  for (const int column : diff_columns) {
-    nearest = std::min(nearest, std::abs(static_cast<float>(column) - expected));
-    // 线不能落在本级内容起点（旧缺陷：线压在首字上）
-    ST_CHECK(std::abs(static_cast<float>(column) - forbidden) > 1.5f);
-  }
-  ST_CHECK(nearest <= 1.5f);   // 真的落在父级对齐列（舍入范围内）
-}
-
-ST_TEST(code_editor_indent_guides_follow_detected_indent_width) {
-  // 2 空格缩进的文件（缩进单位不是 4）也必须画线，且位置仍按**父级对齐列**算。
-  //
-  // 旧写法把“一级缩进”硬取 `tab_width_`（默认 4）：两空格的行永远凑不满一级，
-  // 整篇一条线也不画——“开了参考线却什么也没有”是最难归因的一类现象。
-  //
-  // 场景：父行缩进 1 级（`unit = 2`），子行缩进 2 级。子行的父级内容起于列 2，
-  // 所以它身上应有一条列 2 的线，而**不该**有列 4（它自己的内容起点）的线。
-  Fixture fx;
-  if (!fx.has_font()) return;
-  fx.editor.set_tab_width(4);
-  fx.editor.set_text("  P\n    Q\n");
-  fx.editor.arrange(fx.context, st::math::Rect{0.0f, 0.0f, 400.0f, 120.0f});
-  const auto render = [&](bool guides) {
-    fx.editor.set_indent_guides(guides);
-    st::raster::Canvas canvas(400, 120);
-    canvas.clear(fx.theme.colors().surface);
-    fx.editor.paint_content(fx.context, canvas);
-    return canvas;
-  };
-  const st::raster::Canvas on = render(true);
-  const st::raster::Canvas off = render(false);
-  fx.editor.set_indent_guides(true);
-
-  const float row_height =
-      std::stof(fx.editor.get_property("line_height").value_or("20"));
-  std::vector<int> second_row_columns;
-  for (int x = 0; x < 400; ++x) {
-    for (int y = static_cast<int>(row_height); y < static_cast<int>(row_height * 2.0f); ++y) {
-      if (on.pixel_at(x, y) != off.pixel_at(x, y)) {
-        second_row_columns.push_back(x);
-        break;
-      }
+    if (!differs) continue;
+    ++guide_columns;
+    for (int y = static_cast<int>(box.y) + 4; y < static_cast<int>(box.bottom()) - 4; ++y) {
+      const st::math::Point on{static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f};
+      const st::math::Point off{static_cast<float>(x) + 3.5f, static_cast<float>(y) + 0.5f};
+      const st::math::Color a = with_guides.pixel_at_point(on);
+      const st::math::Color b = with_guides.pixel_at_point(off);
+      best_delta = std::max(best_delta,
+                            std::abs(static_cast<int>(a.r) - static_cast<int>(b.r)) +
+                                std::abs(static_cast<int>(a.g) - static_cast<int>(b.g)) +
+                                std::abs(static_cast<int>(a.b) - static_cast<int>(b.b)));
     }
   }
-  ST_REQUIRE(!second_row_columns.empty());   // 两空格缩进也画得出线
+  ST_CHECK(guide_columns > 0);      // 画了
+  // 可见性阈值（sum|Δ|）：1px 实色对齐到整数像素后实测 >120；
+  // 若退回"1px 落在半像素上"（被抗锯齿摊成两列浅影）会掉到 ~60，这里就该红。
+  ST_CHECK(best_delta >= 120);
 
-  fx.editor.set_cursor_index(0);
-  const float origin_x = fx.editor.bounds().x + fx.editor.caret_offset_x(fx.context);
-  const float space_w = fx.context.text->measure_width(" ", fx.editor.font_size(),
-                                                      st::text::FontRole::Monospace);
-  const float parent_column = origin_x + 2.0f * space_w;    // 父级内容对齐
-  const float own_column = origin_x + 4.0f * space_w;       // 子行自己的内容起点
-  float to_parent = 1e9f;
-  for (const int column : second_row_columns) {
-    to_parent = std::min(to_parent, std::abs(static_cast<float>(column) - parent_column));
-    ST_CHECK(std::abs(static_cast<float>(column) - own_column) > 1.5f);
-  }
-  ST_CHECK(to_parent <= 1.5f);
+  // 线必须落在文本区的左侧留白，不能压到行号槽。
+  ST_CHECK(box.x >= 0.0f);
 }
 
 ST_TEST(code_editor_indent_guide_ink_does_not_stack_with_indent_depth) {

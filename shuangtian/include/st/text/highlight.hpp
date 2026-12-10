@@ -76,6 +76,12 @@ struct Token {
   TokenKind kind{TokenKind::Plain};
   std::size_t begin{0};
   std::size_t end{0};
+  /// **括号嵌套深度**（1 = 最外层；0 = 不是括号）。
+  ///
+  /// 只为嵌套括号的彩虹配色而存在。`TokenKind` 只能告诉渲染侧
+  /// “这是标点”，分不出 `f(g(h(x)))` 里哪对括对应哪对；
+  /// 深度由词法器在扫描时给出（它才知道字符串/注释里的同名符号不算）。
+  std::uint8_t bracket_level{0};
 };
 
 /// 一门语言的**词法规则**（全部字段可自定义；空表/关开关即关闭对应特性）。
@@ -185,6 +191,27 @@ struct LineRange {
   std::size_t end{0};
 };
 
+/// 一个跨行的**括号对区间**（`{` 所在行 → `}` 所在行）。
+///
+/// 字段严格对齐 Monaco 的 `getLinesBracketGuides`（`guidesTextModelPart.js`）：
+/// 线的列 = `min(开括列, 闭括列, 块内最小缩进列)`，不是深度乘法。
+///
+/// 由 `CodeEditor::rebuild_bracket_guide_pairs` 产出（对**全文**扫一遍），
+/// 不走 `HighlightScan`：编辑器按帧增量词法化，跨段的块永远配不上对。
+struct BracketPairRange {
+  std::size_t open_line{0};    ///< 开括号所在行（相对本段，0 基）
+  std::size_t close_line{0};   ///< 闭括号所在行（相对本段，0 基）
+  std::uint32_t open_column{0};    ///< 开括号的可见列（1 基，同 Monaco）
+  std::uint32_t close_column{0};   ///< 闭括号的可见列（1 基）
+  /// 本块内**最小内容缩进列 + 1**（1 基，同 Monaco 的
+  /// `minVisibleColumnIndentation + 1`）。
+  ///
+  /// 为何需要它：`namespace demo {` 的开括在行尾（列很远）、闭括在行首，
+  /// 两者取小也拉不到块内真正的内容列。而块内各行里最浅的缩进才是
+  /// **该块内容的左缘**——线就该站在那一条竖线上（用户截图里的箭头位置）。
+  std::uint32_t min_indent_column{0};
+};
+
 /// 允许跨行延续的词法状态（块注释 / 字符串 / diff 块型 …）。
 ///
 /// 为何要显式列出来而不只是一个不透明整数：`CodeEditor` 拿它做“从哪一行能安全重扫”
@@ -196,6 +223,18 @@ struct HighlightState {
   std::uint8_t string{0};          ///< 处于哪种多行串内（0 = 不在）
   std::uint8_t markdown_block{0};  ///< markdown 围栏块内的形态（0 = 不在）
   std::uint8_t other{0};           ///< 其余跨行形态的桶号
+  /// **括号嵌套深度**（跨行延续，供嵌套括号配色用）。
+  ///
+  /// 它不是一个“词法状态”，但必须与它们一起跨行传递：一个函数体可能跨
+  /// 几十行，每行从头数的话括号颜色会逐行乱跳。既可作为**增量重扫的停止
+  /// 判据**（与其它字段一起参与 `operator==`）。
+  std::uint16_t bracket_depth{0};
+  /// **块缩进深度**（`{` `[` 的嵌套层数，跨行延续）。
+  ///
+  /// 与 `bracket_depth` 分开的原因是用途不同：后者要覆盖 `(`（`f(g(h(x)))`
+  /// 分层配色靠它），而**缩进参考线只该反映块**——表达式里的括不是缩进。
+  /// 两者决定的对象不一样，混用会让续行（参数对齐）被当成新块。
+  std::uint16_t block_depth{0};
 
   auto operator==(const HighlightState& other) const -> bool = default;
 };

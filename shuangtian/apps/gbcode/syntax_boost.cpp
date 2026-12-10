@@ -234,7 +234,8 @@ auto SyntaxRefresher::compute() -> std::vector<st::text::Token> {
       const auto kind = static_cast<st::text::TokenKind>(
           st::text::monarch_token_kind(state_->lexer->type_name(token.type)));
       if (kind == st::text::TokenKind::Plain) continue;  // Plain 不覆盖（省内存、也让词法器说话）
-      tokens.push_back(st::text::Token{kind, line_begin + token.begin, line_begin + token.end});
+      tokens.push_back(st::text::Token{kind, line_begin + token.begin, line_begin + token.end,
+                                       token.bracket_level});
     }
 
     if (!has_eol) break;

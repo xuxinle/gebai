@@ -8359,6 +8359,120 @@ Monarch 源里有裸 `{`/`}`（如 `{#`）、`\u{...}`、超 BMP 的
 两个都靠 `tools/gbcode_syntax_shots.py` 与临时 trace 探针定位：
 **一色截图 = 高亮没生效**，这是这类改造最需要防的假成功。
 
+3. **CRLF 的行尾 `\r` 会让所有以 `$` 结尾的规则失配**（用户实测报障）。
+
+   调用方按 `\n` 切行，CRLF 文件于是每行都带着尾部 `\r`；而 libstdc++ 的 `$`
+   要求字符串**真末尾**，`\r` 挡在那里 → `\/\/.*$` 这类注释规则整条失配，
+   退而命中 `@symbols` 吃掉开头几个 `/`，剩下每个字节吐一个 plain token。
+   画面是「**注释没颜色 + 中文串成一片白**」，而词法状态完全正常、
+   单行单独拿字符串测也是对的——所以这个 bug 只在「按 `\n` 切行的 CRLF 文件」
+   里出现，极易误判成「引擎不支持中文」。
+
+   修在**引擎入口**（`tokenize_line` 开头剥掉行尾的 `\r`/`\n`），不是要求
+   每个调用方自己切干净——Monaco 官方也没这问题，因为它拿到的是 editor model
+   的行内容，本来就不含行尾符。对齐它的语义才是对的位置。
+   钉住它的用例：`monarch_crlf_line_endings_do_not_break_dollar_rules`。
+
+   **但剥掉 `\r` 只是防御，不是真修法**。真正的根在 `st::fs::read_text`：
+   它剥 BOM 却不归一换行，于是 `\r` 原样进了文本缓冲，而编辑器按**字节偏移**
+   定位光标与选区——每行多一个字节，光标移不到行尾、跨行选中选中的是 `\r`、
+   列号整体偏一位，行尾还会被当普通字符画出一个方块。
+
+   现在的口径：**读取时适配 CRLF / LF / CR 三种换行，内部与保存统一用 `\n`**。
+   读侧（`read_text`）归一，写侧（`write_text`）再兜一层（内容可能不是从
+   `read_text` 来的：粘贴的 CRLF、外部生成片段、日志拼接）。
+   钉住它的用例：`fs_read_text_normalizes_all_line_endings_to_lf` /
+   `fs_write_text_never_emits_carriage_return`。
+
+   ⚠ **不要在引擎里给剥掉的 `\r` 补占位 token**。那样确实让渲染不再画出方块，
+   但同时也把「文本没归一」这个真问题盖住了——光标/选区的错位依旧存在。
+   引擎侧的防护应当是**无副作用**的。
+
+#### 嵌套括号的彩虹配色
+
+多级嵌套的括如果全用 `punctuation` 一个色，`f(g(h(x)))` 在视觉上是一团平线，
+看不出哪对括对应哪对。分层上色是唯一能把**结构**读出来的手段。
+
+实现分三层，每层只做一件小事：
+
+1. **引擎给深度**（`Token::bracket_level`，1 = 最外层）。
+   存在 `HighlightState::bracket_depth` 里跨行延续——函数体可能跨几十行，
+   每行从头数的话颜色会逐行乱跳。
+
+   为何不按 token 类型事后重建：内建词法器把连续标点打成**一个** `Punctuation`
+   token（`is_punct_char` 的 `run_of`），单个括号的边界在里面已经丢了。
+   所以深度是**对 token 序列的独立一遍标注**（`highlight_lines` 尾部），
+   让内建与 Monarch 两条路径口径一致。
+
+2. **主题给色**（`SyntaxPalette::bracket1..6` + `st::ui::bracket_level()`）。
+   6 档是因为**深度差 1 必须异色**；3 档时相邻两层会撞色，看起来像没生效。
+
+3. **渲染取色**（`token_color` 遇 `bracket_level > 0` 优先于 `TokenKind`）。
+
+两个必须知道的坑：
+
+- **`<>` 不参与嵌套**。C++ 模板实参与尖括号在词法上无法区分，算进去会让
+  `#include <map>` 变成第 1 层、`std::map<a, b>` 逐层变色——而模板参数并不是
+  “嵌套”（VSCode 默认括号配色同样不处理 `<>`）。引擎侧用
+  `is_open_bracket` / `is_close_bracket` 两个函数统一排除。
+
+- **外部覆盖要传递深度**。gbcode 走 `apply_external_highlight_overlay`：
+  用 Monarch 的 token 覆盖内建词法器结果，且为了幂等会**重新切碎** token
+  （分前导/中段/尾部三段重建）。那三处 `text::Token{...}` 构造必须带上
+  `bracket_level`，否则左边的括号全部退回 `punctuation`——这是“改了不生效”
+  在本次改造里出现过的**唯一**原因（排查绕了很久：引擎对、主题对、渲染对，
+  错在中间那个搬运环节）。
+
+钉住它的用例：`monarch_bracket_depth_increments_per_nesting_level`。
+
+#### 缩进参考线（bracket pair guides）
+
+**先分清两套机制**——这是返工四次的根源，它们不是一件事：
+
+| | 依据 | 画法 |
+|---|---|---|
+| `indentation` | 本行缩进 `ceil(indent / indentSize)` | **每行逐层画** |
+| `bracketPairs` | 括号配对 | **一个块一条线，跨行连贯** |
+
+前者在嵌套深的代码上满屏竖线，而且续行对齐（参数折行）会被当成深层嵌套。
+本仓用的是后者。
+
+**列的位置**（`getLinesBracketGuides` 原文）：
+
+```js
+const guideVisibleColumn =
+    Math.min(startVisibleColumn, endVisibleColumn, pair.minVisibleColumnIndentation + 1);
+```
+
+即开括列、闭括列、块内最小缩进列——三者取最小。**不是**“深度 × 缩进单位”：
+后者假设缩进严格按层递增，而实际代码里 `namespace` 的成员常顶格、参数续行又缩进很深，
+算出的列整体错位（实测：线全画在文字上）。
+
+四条观感约束（都是用户逐张截图提的，全部有用例钉住）：
+
+1. **只在块内部画**（`open_line < line < close_line`）——首尾行不画，
+   否则线“伸出来”，看起来像指着 `{` 或 `}`。
+2. **块内容顶格就不画**（`min_indent_column <= 1`）——顶格块的线必然落在列 0，
+   直接压住首字符，而且这种块也没缩进留白可站。
+3. **左让一列**（`column - 1`，1 基→0 基）——正好落在缩进留白里；
+   再左移一列就会飘到上一个字符的空白中。
+4. **1px + 对齐整数像素**（`std::floor`）——1.5px 会摊到两列显得虚而粗；
+   1px 若落在半像素上会被抗锯齿摊成两个浅列（实测 244/186/141），对齐后才拿到实色。
+
+**配对必须在编辑器侧对全文扫**，不能复用 `HighlightScan`：编辑器按帧**增量**
+词法化（每帧 `kRescanChunkLines` = 8 行），绘制时后面的行往往还没 token；
+而一个块常常跨段（开括在第一段、闭括在第三段），分段收集永远配不上对
+（实测 30 行文件配对数 = 0，一根线也画不出来）。
+所以 `rebuild_bracket_guide_pairs()` 自己跑一遍轻量定界符扫描（跳过行/块注释与字符串），
+只在“本轮重扫告一段落”时跑，40000 行 < 3ms。
+
+颜色单开一个主题色位 `indent_guide`：`border_strong` 是给控件边界用的（不透明度 ~19%），
+叠在代码底上几乎看不见——而参考线“看不见就等于没有”，但它又必须比正文淡。
+两个强度区间不重叠，必须独立一档。
+
+钉住它的用例：`code_editor_bracket_guides_paint_inside_blocks_only` /
+`code_editor_bracket_guides_are_visible_and_clear_of_glyphs`。
+
 #### 接入层（`apps/gbcode/syntax_boost.*`）
 
 对外接口与 tree-sitter 时代**完全一致**（`SyntaxRefresher` / `resolve_now` /

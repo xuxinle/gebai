@@ -24,6 +24,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -745,8 +746,22 @@ class CodeEditor : public Element {
   [[nodiscard]] auto gutter_columns(const RenderContext& context) const -> GutterColumns;
   /// 点是否落在行号栏里（跟随 `gutter_side_`，不假定栏在左）。
   [[nodiscard]] auto in_gutter(math::Point point) const noexcept -> bool;
+  /// 按**全文**重建括号对参考线区间（缩进参考线的数据源）。
+  ///
+  /// 为何不是从分段扫描结果收集：重扫按 `kRescanChunkLines` 分段，
+  /// 跨段的块（开括在前段、闭括在后段）永远配不上对。详见调用点的说明。
+  void rebuild_bracket_guide_pairs() const;
+
   /// 最宽行的宽度（惰性 + 按世代缓存，`content_width` 的底层）。
   [[nodiscard]] auto max_line_width(const RenderContext& context) const -> float;
+  /// **诊断入口**（测试用）：逐行的块参考线列（字节列，升序，空 = 不画）。
+  ///
+  /// 为何要暴露：缩进参考线是“看不见就等于没有”的装饰，实际算出的列若错了，
+  /// 画面上只会表现为“线很少”或“位置怪”，拿不到可断言的量化证据。
+  [[nodiscard]] auto debug_bracket_guide_pairs() const
+      -> const std::vector<text::BracketPairRange>& {
+    return bracket_guide_pairs_;
+  }
 
  private:
   /// 一行的 token 切片（偏移相对行起点）。
@@ -865,6 +880,7 @@ class CodeEditor : public Element {
   /// 而 `tab_width_` 是“按 Tab 展开到哪”的渲染口径（默认 4）。两者混用会让
   /// 2 空格缩进的文件一条参考线也不画（不满一级）。
   [[nodiscard]] auto indent_unit_columns() const -> std::size_t;
+  /// 逐行的**块参考线列**（字节/视觉列，升序，空 = 本行不画）。
   [[nodiscard]] auto indent_columns(const std::string& line) const -> std::size_t;
 
   std::string text_{};
@@ -984,6 +1000,15 @@ mutable bool geometry_dirty_{true};
 /// 尺寸 = 行数 + 1（末项是文件尾的状态）。增量重扫靠它判“从哪行重扫”与
 /// “扫到哪就可以停”（重扫后的出口状态与旧记录相等 ⇒ 后续行一字不差）。
 mutable std::vector<text::HighlightState> line_states_{};
+/// **括号对参考线区间**（绝对行号；来自 `HighlightScan::bracket_pairs`）。
+///
+/// 口径对齐 Monaco 的 `bracketPairGuides`（`getLinesBracketGuides`）：
+/// 一个跨行块一条线，从开括行连到闭括行，列 = `(depth - 1) * indentUnit`。
+///
+/// 不是“每层一条”：那是 Monaco 的 indentation guides
+/// （`getLinesIndentGuides`，按 `ceil(indent / indentSize)` 逐层画），
+/// 在嵌套深的代码上满屏竖线。两套机制是独立的，不能混。
+mutable std::vector<text::BracketPairRange> bracket_guide_pairs_{};
 /// 全文末行的词法状态（换文件/换语言时作 baseline）。
 mutable text::HighlightState language_state_{};
 /// 外部结构高亮结果（语法解析器给的）。
