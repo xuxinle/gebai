@@ -54,7 +54,8 @@ def main():
     env["ST_HOME"] = str(home)
     proc = subprocess.Popen(
         [BINARY, "--st-headless", "--st-control-port", "0", "--st-control-file", str(ctl),
-         "--workspace", str(target.parent)],
+         "--workspace", str(target.parent)] +
+        (["--st-theme", os.environ["GBCODE_SHOT_THEME"]] if os.environ.get("GBCODE_SHOT_THEME") else []),
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
     try:
         for _ in range(400):

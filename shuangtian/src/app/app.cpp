@@ -234,9 +234,16 @@ auto optional_float(std::string_view value) -> std::optional<float> {
 }
 /// 把**文字渲染参数**写进渲染器。
 ///
-/// 默认**亮暗一致**（与 Skia 同取向）：对比度 `kLightContrast` = 0.5（= `SK_GAMMA_CONTRAST`）、
-/// 后置 gamma = 1.0（= 不做任何额外工序，整段计算被短路）。两个旋钮保留为
-/// **手动逃生舱**（`--st-text-skia-contrast` / `--st-text-post-gamma`），但默认不分档。
+/// 职责：锐度、对比度、后置 gamma、字符浓度覆盖。全部**与主题无关**：
+///
+/// · **锐度**：默认 1.0（原版 Skia）。调的是几何，与明暗无关。
+/// · **字符浓度**：默认交给渲染器自己判（按位图的实际文字色分流，见
+///   `TextRenderer::glyph_bitmap`），本函数只处理显式覆盖。
+///   **为何不在这里按主题分档**：对比是相对的（深字在亮底 vs 亮字在暗底），
+///   靠宿主传全局值就得在启动/亮暗切换/选主题库/改色/读配置每个入口重施，
+///   漏一个就是“切了主题但墨量没变”——而位图那层拿到的文字色才是真依据。
+/// · **对比度 / 后置 gamma**：默认亮暗一致（与 Skia 同取向），
+///   保留为手动逃生舱（`--st-text-skia-contrast` / `--st-text-post-gamma`）。
 ///
 /// 为何要能**重施**：主题可在运行期切换（控制通道 `theme`），参数一变就得重写
 /// 进渲染器（它会清字形缓存）。
@@ -260,10 +267,42 @@ auto optional_float(std::string_view value) -> std::optional<float> {
 /// 对比度在暗底失效是硬语义：`adjustedContrast = contrast · linDst`，而暗底白字的
 /// `linDst = to_luma(1 − 0.949) = 0.004`——乘上去就没了（实测连 `contrast = −100`
 /// 也不改一个字节）。
-void apply_theme_text_params(st::text::TextRenderer& renderer, st::ui::ThemeMode mode,
-                             const st::app::AppOptions& options) {
-  // 主题**不参与默认值**（`mode` 仅保留给签名：调用点包括运行期切主题与启动两条）。
-  (void)mode;
+void apply_text_params(st::text::TextRenderer& renderer, const st::app::AppOptions& options) {
+  // —— 字形锐利度（FIR 混合权重）——
+  //
+  // **保持原版 Skia**（`1.0` 不做锐化）。
+  //
+  // 曾经默认 0.35（把高斯核摊开的边缘收回去）。当时确实解决了“字发虚”，
+  // 但那是**在两个真 bug 存在的前提下调出来的**：
+  //   · 超采样用 `lround`，1.25x 屏被舍成 1x，覆盖率精度严重不足；
+  //   · 加墨补过头（重复掩盖采样不足）。
+  // 两个 bug 修完后采样精度翻倍，0.35 的锐化就变成“边缘发硬、有台阶感”。
+  // 所以回调到 1.0——**先让渲染本身正确，再谈要不要额外锐化**。
+  //
+  // 宏仍保留（`ST_TEXT_SHARPNESS`）：遇到特定屏幕/字体想微调时不必改代码。
+  float sharpness = 1.0f;
+  if (const auto value = fs::read_env("ST_TEXT_SHARPNESS");
+      value.has_value() && !value->empty()) {
+    if (const auto parsed = optional_float(*value); parsed.has_value()) sharpness = *parsed;
+  }
+  renderer.set_subpixel_sharpness(sharpness);
+
+  // —— 笔画浓度 ——
+  //
+  // **不再按主题分档**：方向（加墨 / 减墨）由字形位图按**实际文字色**自己定
+  // （见 `TextRenderer::glyph_bitmap`）。理由：对比是相对的，深字在亮底与
+  // 亮字在暗底需要的量相反；靠宿主传全局值，就得在启动、亮暗切换、选主题库、
+  // 改色、读配置每个入口都记得重施——漏一个就是“切了主题但墨量没变”。
+  //
+  // 宿主只保留**显式覆盖**（环境变量 / 命令行），供现场对照与应急；
+  // 没设就交给自动判据（那里按文字色亮度分流）。
+  if (const auto value = fs::read_env("ST_TEXT_STEM_DARKENING");
+      value.has_value() && !value->empty()) {
+    if (const auto parsed = optional_float(*value); parsed.has_value()) {
+      renderer.set_stem_darkening(*parsed);
+    }
+  }
+
   // —— 对比度 ——
   float contrast = kLightContrast;
   if (const auto value = fs::read_env("ST_TEXT_SKIA_CONTRAST");
@@ -1286,7 +1325,7 @@ void Application::set_theme_mode(ui::ThemeMode mode) {
   options_.theme = mode;
   // 按主题分档的文字参数要重施（见 `apply_theme_text_params`）。
   if (impl_->renderer != nullptr) {
-    apply_theme_text_params(*impl_->renderer, mode, options_);
+    apply_text_params(*impl_->renderer, options_);
   }
 }
 
@@ -1308,6 +1347,14 @@ auto Application::set_theme_name(std::string_view name) -> Status {
   }
   custom_theme_ = *composed;
   root_.set_theme(custom_theme_);
+  // **文字参数必须重施**（与 `set_theme_mode` 同口径）。
+  //
+  // 这个入口漏过一次：切内置主题只重设了调色板，而字形渲染的加墨/锐度
+  // 是按**明暗**分档的（浅色加墨、暗底减墨）——不重施就成了
+  // “背景换成暗色、字的墨量还是白底那套”，比不换主题更刺眼。
+  if (impl_->renderer != nullptr) {
+    apply_text_params(*impl_->renderer, options_);
+  }
   return ok();
 }
 
@@ -2095,12 +2142,13 @@ auto Application::start() -> Status {
     impl_->renderer = std::make_unique<st::text::TextRenderer>(*impl_->fonts, resolved_scale);
     // 文字形态：命令行 > 环境变量 > 默认。
     impl_->renderer->set_subpixel(resolve_text_lcd(options_.text_lcd));
-    apply_theme_text_params(*impl_->renderer, options_.theme, options_);
+    apply_text_params(*impl_->renderer, options_);
     if (fs::read_env("ST_TEXT_DEBUG").has_value()) {
-      st::log::out("[text] skia pipeline · subpixel={} contrast={:.2f} supersample={:.1f}\n",
+      st::log::out("[text] skia pipeline · subpixel={} contrast={:.2f} supersample={:.1f} stem={:.2f}\n",
                    impl_->renderer->subpixel() ? "on" : "off",
                    static_cast<double>(impl_->renderer->coverage_contrast()),
-                   static_cast<double>(impl_->renderer->supersample()));
+                   static_cast<double>(impl_->renderer->supersample()),
+                   static_cast<double>(impl_->renderer->stem_darkening()));
   }
   // **彩色 emoji**：`--st-text-color-emoji` > 默认开。
   if (options_.text_color_emoji == "off") {

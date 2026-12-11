@@ -229,7 +229,23 @@ inline constexpr std::array<std::array<std::uint32_t, kFirTaps>, kLcdPerPixel>
 /// `src` 为横轴 4 采样的覆盖率缓冲（长度 sample_width），像素 px 的窗口起于 4·px。
 /// 每通道用各自的系数，取自己的输出并丢弃其余 3/4——这就是三组 FIR 的含义。
 /// BGR 排列属于绘制层的字节布局，不在此处交换（否则两处都改会抵消）。
-[[nodiscard]] inline auto fir_pixel(const std::uint8_t* src, int sample_width, int px) noexcept
+///
+/// `sharpness`：FIR 与“只看自己”的**混合权重**，`[0, 1]`，默认 `1.0`。
+///
+/// ## 为何需要它
+///
+/// 这组系数是按高斯核算的（5 采样 ≈ 3σ），本质是一个**横向模糊核**：
+/// 每个输出像素会读到左右各 1 个像素的邻近采样。原子化的意图是“让笔画浓度连续”，
+/// 代价是边缘被摊开——低 DPI 上看起来就是“字边缘发虚”。它与笔画加墨不同：
+/// 加墨改**深浅**，这里涂开的是**几何**。
+///
+/// `1.0` = 原版 Skia 行为（默认，保证可逐位对照）；
+/// 小于 `1.0` 时把结果拉向“本像素自己的 4 采样均值”，边缘随之收紧。
+///
+/// 为何用混合而不直接改系数：改系数会破坏“每组和为 0x110”的定标语义，
+/// 而那个定标同时决定墨水量（超过 1 的部分就是模拟的墨水扩散）。
+[[nodiscard]] inline auto fir_pixel(const std::uint8_t* src, int sample_width, int px,
+                                    float sharpness = 1.0f) noexcept
     -> std::array<std::uint8_t, kLcdPerPixel> {
   const int sample_x = px * kSamplesPerPixel;
   std::array<int, kLcdPerPixel> acc{0, 0, 0};
@@ -249,9 +265,24 @@ inline constexpr std::array<std::array<std::uint32_t, kFirTaps>, kLcdPerPixel>
           value;
     }
   }
+  // “只看自己”：本输出像素覆盖的 4 个采样均值（无横向卷积，边缘就是真边缘）。
+  int local_sum = 0;
+  int local_count = 0;
+  for (int i = sample_x; i < sample_x + kSamplesPerPixel && i < sample_width; ++i) {
+    local_sum += src[i];
+    ++local_count;
+  }
+  const int local = local_count > 0 ? local_sum / local_count : 0;
+
   std::array<std::uint8_t, kLcdPerPixel> out{};
   for (int c = 0; c < kLcdPerPixel; ++c) {
-    const int v = acc[static_cast<std::size_t>(c)] / 0x100;  // 整数除法，向下取整
+    const int fir = acc[static_cast<std::size_t>(c)] / 0x100;  // 整数除法，向下取整
+    int v = fir;
+    if (sharpness < 1.0f) {
+      // 线性混合：`1.0` 完全用 FIR，`0.0` 完全用本像素。
+      v = static_cast<int>(static_cast<float>(fir) * sharpness +
+                           static_cast<float>(local) * (1.0f - sharpness) + 0.5f);
+    }
     out[static_cast<std::size_t>(c)] = static_cast<std::uint8_t>(v < 255 ? v : 255);
   }
   return out;
@@ -264,8 +295,9 @@ inline constexpr std::array<std::array<std::uint32_t, kFirTaps>, kLcdPerPixel>
 /// （`SkScalerContext.cpp:430-435`：`a = (r+g+b)/3; a = maskPreBlend.fG[a];`）。
 template <typename GreenLut>
 [[nodiscard]] inline auto fir_pixel_to_a8(const std::uint8_t* src, int sample_width, int px,
-                                          GreenLut&& green_lut) noexcept -> std::uint8_t {
-  const auto rgb = fir_pixel(src, sample_width, px);
+                                          GreenLut&& green_lut, float sharpness = 1.0f) noexcept
+    -> std::uint8_t {
+  const auto rgb = fir_pixel(src, sample_width, px, sharpness);
   const auto mean = static_cast<std::uint8_t>((rgb[0] + rgb[1] + rgb[2]) / 3);
   return green_lut(mean);
 }

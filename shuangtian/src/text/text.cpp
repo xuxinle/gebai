@@ -478,7 +478,8 @@ inline constexpr float kMaxSizeForLcd = 48.0f;
 ///   3. 灰度路径取 `(r+g+b)/3` 再只查**绿**表。
 [[nodiscard]] auto rasterize_skia_lcd(const std::vector<std::uint8_t>& samples,
                                       int sample_width, int out_width, int out_height,
-                                      const skia::MaskGamma::PreBlend& preblend)
+                                      const skia::MaskGamma::PreBlend& preblend,
+                                      float sharpness)
     -> std::vector<float> {
   std::vector<float> coverage(
       static_cast<std::size_t>(out_width) * static_cast<std::size_t>(out_height) * 3, 0.0f);
@@ -487,7 +488,7 @@ inline constexpr float kMaxSizeForLcd = 48.0f;
     for (int x = 0; x < out_width; ++x) {
       const auto rgb = skia::fir_pixel(
           samples.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(sample_width),
-          sample_width, x);
+          sample_width, x, sharpness);
       const std::size_t base =
           (static_cast<std::size_t>(y) * static_cast<std::size_t>(out_width) +
            static_cast<std::size_t>(x)) *
@@ -509,7 +510,7 @@ inline constexpr float kMaxSizeForLcd = 48.0f;
 /// 采样口径与 `rasterize_skia_lcd` 完全相同（每像素 `kSpp · supersample` 列 × `supersample` 行）。
 [[nodiscard]] auto rasterize_skia_gray(const std::vector<std::uint8_t>& samples,
                                        int sample_width, int out_width, int out_height,
-                                       const skia::MaskGamma::PreBlend& preblend)
+                                       const skia::MaskGamma::PreBlend& preblend, float sharpness)
     -> std::vector<float> {
   constexpr int kSpp = skia::kSamplesPerPixel;
   (void)kSpp;
@@ -522,7 +523,8 @@ inline constexpr float kMaxSizeForLcd = 48.0f;
       const std::uint8_t* const lut = preblend.gray();
       const std::uint8_t a = skia::fir_pixel_to_a8(
           samples.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(sample_width),
-          sample_width, x, [lut](std::uint8_t v) { return lut != nullptr ? lut[v] : v; });
+          sample_width, x, [lut](std::uint8_t v) { return lut != nullptr ? lut[v] : v; },
+          sharpness);
       coverage[static_cast<std::size_t>(y) * static_cast<std::size_t>(out_width) +
                static_cast<std::size_t>(x)] = static_cast<float>(a) / 255.0f;
     }
@@ -706,6 +708,14 @@ struct TextRenderer::Cache {
 TextRenderer::TextRenderer(const FontStack& stack, float supersample)
     : stack_(&stack), supersample_(supersample < 1.0f ? 1.0f : supersample),
       cache_(std::make_unique<Cache>()) {
+  // 加墨与锐度的**保底值**（与 `set_supersample` 同口径）：
+  // 具体档位由宿主按主题明暗设定，环境变量覆盖也在那边统一处理——
+  // 这里不重复读环境变量，否则“两处各自解析”迟早会不一致。
+  //
+  // 两者保底都取 `1.0` = **完全不变**：渲染器自己不预设任何观感取向，
+  // 那样“改了主题/宿主参数却没生效”才容易被发现。
+  stem_darkening_ = 1.0f;
+  subpixel_sharpness_ = 1.0f;
   // 彩色 emoji 同样留一个对照开关（`ST_TEXT_COLOR_EMOJI=0`）：彩色与单色是
   // 两种产品取向（单色跟主题色、彩色信息更丰富），得能一次切换对比。
   if (const auto value = fs::read_env("ST_TEXT_COLOR_EMOJI"); value.has_value()) {
@@ -732,6 +742,20 @@ auto glyph_class_of(char32_t codepoint) noexcept -> GlyphClass {
 
 void TextRenderer::set_supersample(float factor) {
   supersample_ = factor < 1.0f ? 1.0f : factor;
+  // ## 这里是**切 DPI 的唯一入口**，但不该碰加墨
+  //
+  // `stem_darkening_` 的取值归宿主（`apply_theme_text_params`）按主题明暗定，
+  // 而**物理字号补偿在 `glyph_bitmap` 里按 `size × supersample_` 现算**——
+  // 两者都不需要在这里重置。
+  //
+  // ⚠ 这里曾经写过 `stem_darkening_ = 1.0f`，造成一个很难查的缺陷：
+  // 启动时序是“构造 → apply_theme_text_params（设好 0.45）→ set_supersample
+  // （冲回 1.0）”，于是**初始画面不加墨**；而手动切一次 DPI 会再走一遍
+  // `apply_theme_text_params`，加墨又回来了——用户看到的就是
+  // “初始太黑/太淡，切一下 DPI 就正常”。
+  //
+  // 锐度同理：不在切 DPI 时重置。它是宿主的旋钮（`ST_TEXT_SHARPNESS`），
+  // 渲染器擅自写值会重现上面那个“切 DPI 后画面变了”的问题。
   const std::scoped_lock lock(cache_->mutex);
   cache_->glyphs.clear();
   cache_->lru_order.clear();
@@ -1169,6 +1193,39 @@ void TextRenderer::set_coverage_post_gamma(float gamma) noexcept {
   cache_->glyph_bytes = 0;
 }
 
+void TextRenderer::set_stem_darkening(float exponent) noexcept {
+  // 取值范围 `[0.05, 2.0]`，**中心 1.0 = 关闭**：
+  //   · `< 1.0` → 加墨（抬高中间调，笔画变实）
+  //   · `= 1.0` → 不做任何事
+  //   · `> 1.0` → **减墨**（压低中间调，笔画变轻）
+  //
+  // 两个方向的曲线不同（见 `glyph_bitmap` 里的施加处），但参数同一套刻度：
+  // 加墨用 `1-(1-c)^(1/k)`，减墨用 `c^k`——两者在 `k=1` 处重合且连续。
+  //
+  // 下界 0.05：再小会把 50% 覆盖率推到 1.0，整字变纯黑块（不是“加墨”而是否掉灰阶）。
+  // 上界 2.0：再大笔画会细到断线，不是可用档位。
+  const float clamped = std::clamp(exponent, 0.05f, 2.0f);
+  if (clamped == stem_darkening_) return;
+  stem_darkening_ = clamped;
+  // 加墨改的是**位图内容**，与对比度/gamma 同理：旧条目必须作废。
+  // 漏了会让新旧强度混用（位图按强度分键，但旧键的条目还占着缓存预算）。
+  const std::scoped_lock lock(cache_->mutex);
+  cache_->glyphs.clear();
+  cache_->lru_order.clear();
+  cache_->glyph_bytes = 0;
+}
+
+void TextRenderer::set_subpixel_sharpness(float sharpness) noexcept {
+  const float clamped = std::clamp(sharpness, 0.0f, 1.0f);
+  if (clamped == subpixel_sharpness_) return;
+  subpixel_sharpness_ = clamped;
+  // 锐度改的是 FIR 核的输出，同样是**位图内容**——旧条目必须作废。
+  const std::scoped_lock lock(cache_->mutex);
+  cache_->glyphs.clear();
+  cache_->lru_order.clear();
+  cache_->glyph_bytes = 0;
+}
+
 auto TextRenderer::glyph_bitmap_of(char32_t codepoint, float pixel_size, FontRole role,
                                     int embolden_steps, bool bold, std::uint32_t text_color) const
     -> std::shared_ptr<const GlyphBitmap> {
@@ -1263,12 +1320,20 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
       (static_cast<std::uint64_t>((text_color & 0xFFU) >> 5U) << 6U);
   // **合成加粗步数必须进键**：它是同一字形的不同笔画宽度版本，
   // 混用等于把 Regular 的位图当成 SemiBold 的（症状："字重一会儿生效一会儿不生效"）。
+  //
+  // **笔画加墨也必须进键**（同理由）：它改变的是位图内容，不是绘制方式；
+  // 漏了会让新旧强度混用——症状是“部分字锐、部分字糊”。
+  const auto darkening_bucket = static_cast<std::uint64_t>(std::lround(stem_darkening_ * 100.0f));
+  // 锐度也改位图内容（FIR 混合比例），同理由进键。
+  const auto sharpness_bucket =
+      static_cast<std::uint64_t>(std::lround(subpixel_sharpness_ * 100.0f));
   std::uint64_t key = st::hash::fnv1a64(face.path());
   for (const std::uint64_t field :
        {static_cast<std::uint64_t>(face.face_index()), static_cast<std::uint64_t>(glyph),
         static_cast<std::uint64_t>(size_bucket), supersample_bucket, contrast_bucket,
         gamma_bucket, post_gamma_bucket, lcd ? std::uint64_t{1} : std::uint64_t{0},
-        static_cast<std::uint64_t>(steps), subpixel_bucket, luminance_bucket}) {
+        static_cast<std::uint64_t>(steps), subpixel_bucket, luminance_bucket,
+        darkening_bucket, sharpness_bucket}) {
     key = mix(key, field);
   }
   {
@@ -1290,7 +1355,19 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
   const FontMetrics& metrics = face.metrics();
   const float units = metrics.units_per_em > 0.0f ? metrics.units_per_em : 1000.0f;
   const float effective_size = static_cast<float>(size_bucket) / 4.0f;
-  const int supersample = std::max(1, static_cast<int>(std::lround(supersample_)));
+  // ## 采样密度**向上取整**，不能 `lround`
+  //
+  // `supersample_` 是**真实浮点缩放**（Windows 的 125% 就是 1.25），而垂直采样数
+  // 只能是整数。旧代码用 `lround`：1.25 会变成 **1**——于是字号按 1.25 倍算
+  //（`size_bucket` 来自 `pixel_size = size × 1.25`）、采样却只有 1x，
+  // **覆盖率精度不足以表现出那个放大后字形的细节**，笔画被摊成一片灰。
+  //
+  // 而手动切一次 DPI 后缩放变成 1.5/2.0 → `lround` 得 2，采样翻倍、画面立刻变干净。
+  // 这正是用户报的“1.25x 初始太黑，切一下 DPI 又很好”。
+  //
+  // 向上取整的代价是内存（超采样²）与光栅化时间，但**正确性优先**：
+  // 宁可多采一点，也不要“声明了缩放却没按那个密度采样”。
+  const int supersample = std::max(1, static_cast<int>(std::ceil(supersample_ - 0.001f)));
   // —— Skia 的校正表（`SkTMaskGamma<3,3,3>`）——
   //
   // 参数取 Skia 的量化口径（gamma 2.6 定点、contrast 8bit），建表用**量化后**还原的值，
@@ -1486,10 +1563,11 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
       }
       if (lcd) {
         bitmap->format = raster::CoverageFormat::Lcd;
-        bitmap->coverage = rasterize_skia_lcd(samples, sample_width, out_width, out_height, preblend);
+        bitmap->coverage = rasterize_skia_lcd(samples, sample_width, out_width, out_height, preblend,
+                                              subpixel_sharpness_);
       } else {
-        bitmap->coverage =
-            rasterize_skia_gray(samples, sample_width, out_width, out_height, preblend);
+        bitmap->coverage = rasterize_skia_gray(samples, sample_width, out_width, out_height,
+                                               preblend, subpixel_sharpness_);
       }
       // —— LUT 之后的覆盖率 gamma（`c^g`）——
       //
@@ -1511,6 +1589,124 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
         const float exponent = coverage_post_gamma_;
         for (float& value : bitmap->coverage) {
           value = std::pow(std::clamp(value, 0.0f, 1.0f), exponent);
+        }
+      }
+      // —— 笔画浓度：**由实际文字色自己决定方向** ——
+      //
+      // ## 为什么不再由宿主按主题传值
+      //
+      // 这套补偿补的是“字与背景的对比”。而对比是**相对的**：深字在亮底、
+      // 亮字在暗底，需要的量完全相反。靠宿主传一个全局值，必然出现
+      // “切主题后墨量没变”——宿主得在每个主题变更点都记得重施，
+      // 而入口有好几个（启动 / 亮暗切换 / 选主题库 / 改色 / 读配置），漏一个就错。
+      //
+      // 所以把判据放到**字形位图这一层**：`text_color` 是绘制时真实用的颜色，
+      // 它自己就说明“这是深字还是亮字”。位图本来就按颜色亮度分桶缓存
+      //（`luminance_bucket`），所以两种文字色天然是不同位图，不存在混用。
+      //
+      // ## 判据
+      //
+      // 用**感知亮度**（线性亮度开 1/2.2 次幂近似 sRGB 中段观感），阈值 0.5：
+      //   · 深字（< 0.5，白底黑字）：加墨 0.80，再乘 size_factor
+      //   · 亮字（≥ 0.5，暗底白字）：减墨 1.25，再乘 size_factor
+      //
+      // 亮字要减墨而不是“少加墨”，因为暗底上 Skia 的对比度补偿会失效：
+      // `adjustedContrast = contrast × linDst`，而暗底白字的 `linDst ≈ 0.004`
+      // 乘上去就归零——白底那层“压淡”在暗底完全不存在，同一份覆盖率自然更实。
+      const auto to_linear_luma = [](std::uint32_t rgb) noexcept -> float {
+        const auto channel = [](std::uint32_t v) noexcept -> float {
+          const float c = static_cast<float>(v) / 255.0f;
+          return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+        };
+        return 0.2126f * channel((rgb >> 16U) & 0xFFU) + 0.7152f * channel((rgb >> 8U) & 0xFFU) +
+               0.0722f * channel(rgb & 0xFFU);
+      };
+      const float perceptual_luma =
+          std::pow(std::clamp(to_linear_luma(text_color), 0.0f, 1.0f), 1.0f / 2.2f);
+      const bool light_text = perceptual_luma >= 0.5f;
+
+      // 物理字号 = `effective_size`（它已含 `device_scale`）。
+      //
+      // ⚠ 别写成 `effective_size * supersample`：`supersample` 是**采样密度**
+      //（`ceil` 后的整数），不是 DPI。那样算会让 1.25x 屏上“物理字号 27px”，
+      // 于是判定“字够大、不需补偿”，补偿整体失效。
+      const float physical_size = effective_size;
+      const float size_factor = std::clamp(physical_size / 20.0f, 0.80f, 1.0f);
+
+      // ## 两个方向的系数：共用基准 0.8，靠 `sf` 翻到各自一侧
+      //
+      // `size_factor` 从 0.80（≤16px）到 1.00（≥20px），越小表示字越小、
+      // 笔画越糊在一起分不清，越需要拉开对比。
+      //
+      //   深字（白底）加墨：`k = 0.80 × sf`         ⇒ sf=0.80→0.640、sf=1.00→0.800
+      //   亮字（暗底）减墨：`k = 0.80 × (2.25 − sf)` ⇒ sf=0.80→1.160、sf=1.00→1.000
+      //
+      // 两式都是 `0.8` 的线性缩放，只是括号里一个 `sf`、一个 `2.25 − sf`：
+      // 后者把 `sf` 从“小于 1 一侧”翻到“大于 1 一侧”，因为 `k → 1` 才是“不调”：
+      //   · 加墨侧 `k < 1` 才加 ⇒ sf 越小、k 越小、加得越多；
+      //   · 减墨侧 `k > 1` 才减 ⇒ sf 越小、k 越大、减得越多。
+      //
+      // 常数 `2.25` 不是随手取的：它让 `sf = 1.0`（大字）时 `k = 1.000`，
+      // 即**大字在暗底上回到原版渲染**——大字笔画已经够宽（≥20px 时竖笔约 2 像素），
+      // 不需要人为干预。小字则拿到 1.16，轻减一档让笔画之间分得开。
+      //
+      // ## 两个很容易搞错的写法
+      //
+      // ⚠ 两侧同乘 `sf`：`1.25 × 0.80 = 1.0`，而 `c^1.0` 是恒等——
+      // 等于**小字直接退回原版**，而那恰恰是最糊、最需要减墨的一档。
+      //
+      // ⚠ 减墨写 `1.0 / sf` 或 `1.25 / sf`：分母形式在大字（sf 被夹到 1.0）时
+      // 要么归零、要么固定 1.25，两端斜率接不上，不如线性式好调。
+      //
+      // 实测（`c=0.5` 处）：
+      //
+      //   物理字号  sf    加墨k   加墨输出   减墨k   减墨输出
+      //   13.5px    0.80  0.640   0.661     1.160   0.448
+      //   16.9px    0.84  0.676   0.641     1.124   0.459
+      //   20px+     1.00  0.800   0.580     1.000   0.500  ← 减墨侧即原版
+      const float auto_darkening = light_text ? 0.8f * (2.25f - size_factor) : 0.8f * size_factor;
+      // `stem_darkening_` 现在是**调试口**（`ST_TEXT_STEM_DARKENING`）：
+      // 非 1.0 时强制覆盖自动判据，便于现场对照。
+      const float darkening = stem_darkening_ == 1.0f ? auto_darkening : stem_darkening_;
+
+      // 为何放在**最后**（post_gamma 之后）：它是一道“给小字号细笔画收窄”的
+      // 观感修正，应当作用在完整链路算出的最终覆盖率上。若放在前面，
+      // post_gamma 会把刚抬上去的中间调又压回来，两个旋钮互相抵消。
+      //
+      // ## 曲线取 `1 - (1-c)^k`（k > 1），不是 `c^(1/k)`
+      //
+      // 两者都叫“gamma”，方向相反：
+      //   · `c^k`（k<1）或 `c^(1/k)`（k>1）在 `c∈(0,1)` 上 **降低**覆盖率——
+      //     那是**减墨**（把字打薄），实测墨迹从 299 直接掉到 0。
+      //   · `1-(1-c)^k`（k>1）才是**加墨**：`c=0.55, k=2` → `0.80`。
+      // 我第一版写成了前者，结果字整个消失——方向搞反比参数调错难查得多。
+      //
+      // 凸函数的两端不动：`c=1` 恒为 1（已满覆盖的像素不碰，不把笔画变胖）、
+      // `c=0` 恒为 0（不凭空造墨）。所以字的轮廓宽度不变，
+      // 只是把“摊到两像素上的 55%+55%”推成“主像素 80% + 邻像素少量”。
+      //
+      // ## 反向：`> 1.0` 是**减墨**
+      //
+      // 加墨用 `1-(1-c)^k`（凸函数，抬中间调），减墨用 `c^k`（凹函数，压中间调）。
+      // 两者在 `k=1` 处都退化为恒等，所以刻度是连续的一条线：
+      // `0.80` ↔ 加墨，`1.0` ↔ 不动，`1.25` ↔ 减墨。
+      //
+      // 为何不能用同一个公式把 k 推过 1 来实现反方向：
+      // `1-(1-c)^k` 在 k>1 时仍然是加墨（只是越来越平），永远不会变成减墨——
+      // 两个方向必须以 `1-c` 翻转镜像。
+      if (darkening > 1.0f) {
+        // 减墨：压低中间调。`k` 直接取参数（大于 1 ⇒ 覆盖率变小）。
+        const float exponent = std::min(4.0f, darkening);
+        for (float& value : bitmap->coverage) {
+          if (value <= 0.0f || value >= 1.0f) continue;   // 两端不动
+          value = std::pow(value, exponent);
+        }
+      } else if (darkening < 1.0f) {
+        const float exponent = 1.0f / std::max(0.05f, darkening);
+        for (float& value : bitmap->coverage) {
+          if (value <= 0.0f || value >= 1.0f) continue;   // 两端不动（省 pow，也避开边界）
+          const float complement = 1.0f - value;
+          value = 1.0f - std::pow(complement, exponent);
         }
       }
     }
