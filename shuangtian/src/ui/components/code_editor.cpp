@@ -156,6 +156,10 @@ inline constexpr std::size_t kMaxUndoDepth{256};
     case text::TokenKind::Regexp: return palette.string;
     case text::TokenKind::Variable: return palette.builtin;
     case text::TokenKind::Meta: return palette.preprocessor;
+    // 语言自指关键字（`this`/`self`）：单开一档色位（VSCode 的 `variable.language.this`）。
+    // 主题没给（alpha=0）时退回 `builtin`——旧主题文件不写这个键，不能因此变色。
+    case text::TokenKind::Self:
+      return palette.self.a > 0U ? palette.self : palette.builtin;
   }
   return palette.plain;
 }
@@ -2997,10 +3001,29 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
         const std::size_t to = std::min(hit_end, end);
         const float x0 = x_at(from - begin);
         const float x1 = x_at(to - begin);
-        canvas.fill_rect(math::Rect{x0, row_top, std::max(x1 - x0, 2.0f), height},
-                         raster::Paint::solid(m == find_active_ ? syntax.find_active
-                                                                : syntax.find_highlight),
+        // 查找命中：底色 + 当前命中补一圈**不透明描写**。
+        //
+        // 为何需要描写（用户口径：完整对齐 VSCode 2026 两套配色）：
+        // 两档底色都是低不透明度的蓝（亮色 10% / 25%、暗色 15% / 17%），
+        // 在代码底上只有 1.2~1.5:1——“当前是哪个命中”靠底色分不出来。
+        // VSCode 的做法就是给当前命中补 `editor.findMatchBorder`。
+        const bool active_hit = m == find_active_;
+        const float hit_x0 = x0 - (active_hit ? 1.0f : 0.0f);
+        const float hit_x1 = std::max(x1, x0 + 2.0f) + (active_hit ? 1.0f : 0.0f);
+        const math::Rect hit_box{hit_x0, row_top, hit_x1 - hit_x0, height};
+        canvas.fill_rect(hit_box,
+                         raster::Paint::solid(active_hit ? syntax.find_active
+                                                         : syntax.find_highlight),
                          2.0f);
+        if (active_hit && syntax.find_active_border.a > 0U) {
+          // 描写画在**底边上**（`fill_rect` 另一个重载画上/下两缘，见 `raster::`），
+          // 而不画整圈：代码行高只有 ~19px，上下各 1px 已足够标识边界，
+          // 左右竖边会压在字符墨迹上（VSCode 自己也没画左右边）。
+          const math::Rect top_edge{hit_box.x, hit_box.y, hit_box.width, 1.0f};
+          const math::Rect bottom_edge{hit_box.x, hit_box.bottom() - 1.0f, hit_box.width, 1.0f};
+          canvas.fill_rect(top_edge, raster::Paint::solid(syntax.find_active_border), 0.0f);
+          canvas.fill_rect(bottom_edge, raster::Paint::solid(syntax.find_active_border), 0.0f);
+        }
       }
     }
 
@@ -3136,7 +3159,21 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
                                                                text::FontRole::Monospace);
       // 只画列不画行：同一行可能被多个嵌套块包住，逐块 fill_rect 会把
       // 同一条线重复画好几遍（半像素叠加会让它比其它线深一档）。
-      std::vector<std::uint32_t> columns;
+      //
+      // 每列除了位置还要记**是否活动块**（光标所在的那个块）：活动块用
+      // `indent_guide_active`（比常规档亮一档），与 VSCode 的
+      // `editorIndentGuide.activeBackground1` 同一语义。
+      //
+      // 为何“活动块”取**最内层包含光标的那个块**：嵌套时外层块也会为这一行
+      // 画线，两档同时点亮就分不出“我在哪一层”——VSCode 同样只高亮当前作用域。
+      std::int64_t active_open{-1};
+      for (const auto& pair : bracket_guide_pairs_) {
+        if (static_cast<std::size_t>(current) > pair.open_line &&
+            static_cast<std::size_t>(current) < pair.close_line) {
+          active_open = std::max(active_open, static_cast<std::int64_t>(pair.open_line));
+        }
+      }
+      std::vector<std::pair<std::uint32_t, bool>> columns;
       for (const auto& pair : bracket_guide_pairs_) {
         // **开括行与闭括行都不画**，但块内空行要画。
         //
@@ -3159,11 +3196,23 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
         const std::uint32_t column =
             std::min({pair.open_column, pair.close_column, pair.min_indent_column});
         if (column == 0) continue;
-        columns.push_back(column - 1);   // 1 基 → 0 基
+        const bool active =
+            active_open >= 0 && static_cast<std::int64_t>(pair.open_line) == active_open;
+        columns.emplace_back(column - 1, active);   // 1 基 → 0 基
       }
-      std::sort(columns.begin(), columns.end());
-      columns.erase(std::unique(columns.begin(), columns.end()), columns.end());
-      for (const std::uint32_t column : columns) {
+      // 去重时**活动位取“或”**：同一列既被活动块、又被其它块占用时（嵌套对齐），
+      // 取活动那一档——否则“当前块”会被外层块的淡线盖掉。
+      // 做法：先按（列、活动优先）排，再按列做 unique——这样每组的第一条必定是活动那条。
+      std::sort(columns.begin(), columns.end(), [](const auto& a, const auto& b) {
+        if (a.first != b.first) return a.first < b.first;
+        return a.second && !b.second;
+      });
+      columns.erase(std::unique(columns.begin(), columns.end(),
+                                [](const auto& a, const auto& b) {
+                                  return a.first == b.first;
+                                }),
+                    columns.end());
+      for (const auto& [column, active] : columns) {
         // 1px 细线，并**对齐到像素整数边界**（`floor + 0.5` 不要）。
         //
         // 为何不是 1.5px：那个宽度会把线摊到两列上，看着比 1px 粗一档、也有点虚。
@@ -3171,7 +3220,9 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
         // 所以把它对齐到整数像素，让那一整列拿到接近实色的覆盖。
         const float x = std::floor(origin_x + static_cast<float>(column) * space_w);
         canvas.fill_rect(math::Rect{x, row_top, 1.0f, height},
-                         raster::Paint::solid(colors.indent_guide), 0.0f);
+                         raster::Paint::solid(active ? syntax.indent_guide_active
+                                                     : syntax.indent_guide),
+                         0.0f);
       }
     }
 

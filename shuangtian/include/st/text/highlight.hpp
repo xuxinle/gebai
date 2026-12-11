@@ -43,6 +43,15 @@ enum class TokenKind : std::uint8_t {
   Regexp,       ///< 正则字面量（`/…/g`，JS/Ruby/Perl/Perl 风格）
   Variable,     ///< 变量名（`$foo`、模板里的 `{{ x }}` 的 `x`）
   Meta,         ///< 元信息（预处理指令体、`#!` 行、`<?php` 标签）
+  /// **语言自指关键字**（`this` / `self` / `$this`）。
+  ///
+  /// 为何要从 `Builtin` 里分出来：VSCode 的 C++ 给它 `variable.language.this`，
+  /// 暗色下是 `#79C0FF`，而常量 `true`/`nullptr` 是 `#569CD6`——亮一档，并排看得很清楚。
+  /// 与 `Builtin` 共用一档色位就永远对齐不了。
+  ///
+  /// 加在**末尾**（而不是插在中间）：`monarch_token_kind` 用整数常量表达这些取值
+  /// （见 `src/text/monarch.cpp`），插在中间会让那批常量集体错位。
+  Self,
 };
 
 /// 类别短名（稳定：主题映射、日志、测试断言用）。
@@ -67,6 +76,7 @@ enum class TokenKind : std::uint8_t {
     case TokenKind::Regexp: return "regexp";
     case TokenKind::Variable: return "variable";
     case TokenKind::Meta: return "meta";
+    case TokenKind::Self: return "self";
   }
   return "unknown";
 }
@@ -100,6 +110,12 @@ struct LanguageSpec {
   std::vector<std::string> types{};
   /// 内建常量/函数（`true`/`nullptr`/`len`…）。
   std::vector<std::string> builtins{};
+  /// **语言自指关键字**（`this`/`self`/`super`…）——与 `builtins` 分开成表。
+  ///
+  /// 为何要拆：audit 发现 VSCode 给 C++ 的 `this` 是 `variable.language.this`
+  /// （暗色 `#79C0FF`），而 `true`/`nullptr` 是 `constant.language`（`#569CD6`）——
+  /// 两者在深色主题下亮度差一档，并排看得很清楚。混在一张表里就永远对齐不了。
+  std::vector<std::string> self_keywords{};
   /// 定义关键字：其后紧跟的标识符视为**函数/类型名**（如 `fn`/`def`/`func`/`class`）。
   std::vector<std::string> definition_keywords{};
   /// 属性/装饰器起始符（如 `@`）——置空即关闭该特性。
@@ -126,6 +142,16 @@ struct LanguageSpec {
   bool multiline_quoted{false};  ///< 普通引号串是否允许跨行（否则未闭合止于行尾）
   bool escape_in_single{true};   ///< 单引号串内 `\` 是否转义（Shell 单引号不转义）
   bool preprocessor{false};      ///< `#` 行首视为预处理指令
+  /// **预处理指令名表**（`include`/`define`/`ifdef`…，不含 `#`）。
+  ///
+  /// 为何要单独列而不是"整行都是指令"：VSCode 的 C++ 语法里，指令**本身**
+  /// （`#include` / `#define`）是 `keyword.control.directive.*`，而同一行里的
+  /// 头文件名/宏名分别是 `string.quoted.*.include` / `entity.name.function.preprocessor`
+  /// ——**两种不同的颜色**。整行涂成一个色在真实编辑器里是错的。
+  ///
+  /// 置空（默认）= 旧行为（`#` 起到行尾整行 `Preprocessor`），
+  /// 因为其他语言的 `#` 行（Shebang、`<?php`、Shell 注释）确实就是整行一类。
+  std::vector<std::string> preprocessor_directives{};
   bool function_call{true};      ///< 标识符后随 `(` 视为函数名
   bool case_insensitive{false};  ///< 关键字/类型/内建匹配是否忽略大小写（SQL/HTML）
   bool key_value_keys{false};    ///< 标识符后随 `:`（或 `=`）视为对象键 → `Key`
@@ -278,6 +304,9 @@ struct HighlightScan {
 auto with_keywords(LanguageSpec& spec, std::initializer_list<std::string_view> words) -> LanguageSpec&;
 auto with_types(LanguageSpec& spec, std::initializer_list<std::string_view> words) -> LanguageSpec&;
 auto with_builtins(LanguageSpec& spec, std::initializer_list<std::string_view> words) -> LanguageSpec&;
+/// 追加语言自指关键字（`this`/`self`）——与 `builtins` 分开成表（配置与着色都不同）。
+auto with_self_keywords(LanguageSpec& spec, std::initializer_list<std::string_view> words)
+    -> LanguageSpec&;
 auto with_definition_keywords(LanguageSpec& spec, std::initializer_list<std::string_view> words)
     -> LanguageSpec&;
 auto with_aliases(LanguageSpec& spec, std::initializer_list<std::string_view> names) -> LanguageSpec&;

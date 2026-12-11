@@ -1984,6 +1984,7 @@ auto monarch_token_kind(std::string_view type_name) -> std::uint8_t {
     kRegexp = 16,
     kVariable = 17,
     kMeta = 18,
+    kSelf = 19,
   };
 
   if (type_name.empty()) return kPlain;
@@ -2016,7 +2017,12 @@ auto monarch_token_kind(std::string_view type_name) -> std::uint8_t {
   if (head == "annotation") return kAttribute;
   if (head == "predefined") return kBuiltin;
   if (head == "constant") return kBuiltin;
-  if (head == "variable" || head == "variableName") return kVariable;
+  if (head == "variable" || head == "variableName") {
+    // `variable.language.*` 是**语言自指关键字**（`this`/`self`/`super`），
+    // 在 VSCode 里与普通变量不同色（暗色 `#79C0FF` vs `#C9D1D9`），单开一档。
+    if (type_name.starts_with("variable.language")) return kSelf;
+    return kVariable;
+  }
   if (head == "key" || head == "atoms") return kKey;
   if (head == "white" || head == "whitespace") return kPlain;
   if (head == "invalid") return kBuiltin;

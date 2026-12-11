@@ -26,6 +26,11 @@
 /// - **颜色取 `#RRGGBB` / `#RRGGBBAA` / `rgb()` / `rgba()`**：设计令牌一律 8 位十六进制
 ///   （`Color::from_rgba_hex` 的口径，见 `theme.hpp` 的说明）。`rgba()` 是为了让
 ///   从 CSS（如歌白的主题文件）搬过来的值能直接粘——半透明描边靠它表达。
+/// - **`syntax` 段**与 `colors` 同一套语义（稀疏覆盖、未知名报错），字段是
+///   `keyword`/`string`/`comment`/… 以及代码编辑器专用的 `find_highlight`/
+///   `find_active`/`find_active_border`/`indent_guide`/`indent_guide_active`。
+///   后者四个是**编辑器专属**色位：不要拿 `colors.indent_guide`（通用代码块）冒充，
+///   两者服务对象不同（见 `SyntaxPalette` 的说明）。
 /// - **`base` 是必需的概念**：`Theme` 的 `mode()` 决定了很多派生行为（文本 gamma、卡片描边强度），
 ///   一个自定义亮色主题不能被当成暗色。
 ///

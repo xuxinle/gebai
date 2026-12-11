@@ -452,6 +452,7 @@ ST_TEST(monarch_token_kind_mapping) {
   ST_CHECK(kind_of("number.hex.cpp") == TokenKind::Number);
   ST_CHECK(kind_of("regexp.js") == TokenKind::Regexp);
   ST_CHECK(kind_of("variable.other.php") == TokenKind::Variable);
+  ST_CHECK(kind_of("variable.language.this.cpp") == TokenKind::Self);
   ST_CHECK(kind_of("meta.preprocessor.php") == TokenKind::Meta);
   ST_CHECK(kind_of("delimiter.parenthesis.cpp") == TokenKind::Punctuation);
   ST_CHECK(kind_of("operator.sql") == TokenKind::Operator);
@@ -486,6 +487,7 @@ ST_TEST(monarch_enum_order_matches_highlight) {
   ST_CHECK_EQ(static_cast<int>(TokenKind::Regexp), 16);
   ST_CHECK_EQ(static_cast<int>(TokenKind::Variable), 17);
   ST_CHECK_EQ(static_cast<int>(TokenKind::Meta), 18);
+  ST_CHECK_EQ(static_cast<int>(TokenKind::Self), 19);
 }
 
 ST_TEST(monarch_token_kind_names) {
@@ -493,4 +495,5 @@ ST_TEST(monarch_token_kind_names) {
   ST_CHECK_EQ(std::string(st::text::to_string(TokenKind::Regexp)), std::string("regexp"));
   ST_CHECK_EQ(std::string(st::text::to_string(TokenKind::Variable)), std::string("variable"));
   ST_CHECK_EQ(std::string(st::text::to_string(TokenKind::Meta)), std::string("meta"));
+  ST_CHECK_EQ(std::string(st::text::to_string(TokenKind::Self)), std::string("self"));
 }

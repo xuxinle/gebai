@@ -5,6 +5,7 @@
 /// 因此「内置语言」与「自定义语言」能力完全等价（新增内置语言不需要改引擎）。
 #include "st/text/highlight.hpp"
 
+#include <algorithm>
 #include <initializer_list>
 #include <string>
 #include <string_view>
@@ -65,7 +66,10 @@ using WordList = std::initializer_list<std::string_view>;
                "friend", "goto", "if", "inline", "mutable", "namespace", "new", "noexcept",
                "not", "nullptr", "operator", "or", "override", "private", "protected", "public",
                "register", "reinterpret_cast", "requires", "restrict", "return", "sizeof",
-               "static", "static_assert", "static_cast", "struct", "switch", "template", "this",
+               "static", "static_assert", "static_cast", "struct", "switch", "template",
+               // ⚠ `this` **不在这里**：它是语言自指关键字，VSCode 给的是
+               // `variable.language.this`（暗色 `#79C0FF`，比关键字的 `#569CD6` 亮）。
+               // 放在 `builtins` 里会让它拿到 `constant.language` 的色（同 `true`/`nullptr`）。
                "thread_local", "throw", "try", "typedef", "typename", "union", "using",
                "virtual", "volatile", "while"},
       WordList{"array", "bool", "char", "char16_t", "char32_t", "char8_t", "double", "float",
@@ -78,6 +82,18 @@ using WordList = std::initializer_list<std::string_view>;
   spec.string_prefixes = {"R\"(", "u8\"", "L\""};
   with_c_comments(spec);
   spec.preprocessor = true;
+  // 预处理指令名表：让 `#include` / `#define` **只占指令本身**，
+  // 行内其余部分按常规规则着色（VSCode 里 `#include "x.h"` 是三种颜色：
+  // 指令 = keyword.control.directive、头文件 = string、`#` = punctuation）。
+  // 不填这张表就是“整行一个色”——那是错的，但只对 C/C++ 成立，
+  // 所以放进语言配置而不是全局改动。
+  spec.preprocessor_directives = {"define", "elif", "else", "endif", "error", "if",
+                                  "ifdef", "ifndef", "include", "include_next", "line",
+                                  "pragma", "undef", "warning"};
+  // `this` 归 Self 而不是 Keyword/Builtin：VSCode 的 C++ 给它
+  // `variable.language.this`（暗色 `#79C0FF`，比关键字的 `#569CD6` 亮一档）。
+  spec.self_keywords = {"this"};
+  std::ranges::sort(spec.preprocessor_directives);
   return spec;
 }
 

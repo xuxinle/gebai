@@ -123,47 +123,72 @@ auto Theme::light() -> Theme {
   // 编辑器/内容区底（浅色）：VSCode Light Modern 的 `editor.background` 就是**纯白**。
   palette.code_bg = hex(0xFFFFFFFFU);
   palette.code_border = hex(0xE5E5E5FFU);   // VSCode `panel.border`
-  // 语法色板（浅色）：**逐项对齐 VSCode「2026 浅色」主题**（用户指定的目标）。
+  // 语法色板（浅色）：**逐项对齐 VSCode「2026 Light」主题的生效值**。
   //
-  // 取值来源：顺着 `include` 链拉的官方 json：
-  //   `2026-light.json` → `light_modern.json` → `light_plus.json` → `light_vs.json`
+  // ## 这张表怎么来的（2026-12-11 重建，别再用“猜 include 链”的办法）
   //
-  // 2026 这套主题大量**覆盖**了下层的值，所以必须按“后者覆盖前者”叠：
+  // 取值的唯一权威来源是 VSCode **安装目录里的那份主题**（它才是编辑器实际渲染的）：
   //
-  // | 类别 | 来源 scope | 生效值 | 覆盖层 |
+  //   <VSCode>/resources/app/extensions/theme-defaults/themes/2026-light.json
+  //   include 链：2026-light → light_modern → light_plus → light_vs
+  //
+  // 两个必须同时做对的动作（否则量出来的就不是 VSCode 看到的东西）：
+  //
+  // 1. **按链逐层合并**：`colors` 按键覆盖、`tokenColors` 按文件顺序**累加**
+  //    （后出现的规则优先）。只看 `2026-*.json` 会漏掉下层提供的大部分取值
+  //    （number / operator / builtin 全在 `light_vs` 里）。
+  // 2. **按 TextMate 的真实匹配语义求值**：规则里的 scope 是**前缀**匹配
+  //    （`keyword` 命中 `keyword.control.directive.include.cpp`），同 scope 命中多条时
+  //    取 **specificity 最高**的那条（段数优先、同类取更长）。
+  //    直接把某个 scope 的色当成“这个 token 的色”是错的——同一个 scope 在不同
+  //    语法里落到的规则经常不同。
+  //
+  // ## 曾经的错误（两次，代价在这记着）
+  //
+  // ① 声称对齐 2026，值却是估的（keyword 写成深蓝）；
+  // ② 只读 `2026-light.json` 单文件，把里面的 `keyword → #CF222E` 当成 C++ 的
+  //    keyword 色 —— 实际 C++ 的 `#include` 打的是
+  //    `keyword.control.directive.include.cpp`，在**完整链**里命中的是
+  //    `2026-light.json` 里 `keyword.control` 那条 `#0550AE`。
+  //    症状：编辑器里 `#include` / `namespace` / `class` / `public:` 全部是红的。
+  //
+  // 回归：`tests/ui_syntax_palette_matches_vscode_test.cpp` 把整张表逐项钉住。
+  //
+  // | 字段 | 真实 scope | 生效值 | 命中规则 |
   // |---|---|---|---|
-  // | plain | `colors.foreground` | `#202020` | 2026 |
-  // | comment | `comment` | `#6E7781` | 2026 |
-  // | string | `string` | `#0A3069` | 2026 |
-  // | keyword | `keyword` / `storage` | `#CF222E` | 2026 |
-  // | type | `entity.name` | `#953800` | 2026 |
-  // | function | `entity.name.function` | `#8250DF` | 2026 |
-  // | number | `constant.numeric` | `#098658` | light_vs（未覆盖） |
-  // | builtin | `constant.language` | `#0000FF` | light_vs（未覆盖） |
-  // | preprocessor | `meta.preprocessor` | `#0000FF` | light_vs（未覆盖） |
-  // | tag | `entity.name.tag` | `#116329` | 2026 |
-  // | attribute | `entity.other.attribute-name` | `#E50000` | light_vs（未覆盖） |
-  // | inserted | `markup.inserted` | `#116329` | 2026 |
-  // | deleted | `markup.deleted` | `#82071E` | 2026 |
-  //
-  // ⚠ 这张表是**解析出来的**，不是估的。此前本块写过两版都不对：
-  // ① 声称对齐「2026 Light」但值是从别处估的（keyword 写成深蓝）；
-  // ② 按 light_vs 链对齐（keyword 蓝、comment 绿）——那是**没有 2026 覆盖**的
-  //    结果，而用户要的是 2026，它的 keyword 是**红**的。
-  theme.syntax_.plain = hex(0x202020FFU);         // 2026: colors.foreground
-  theme.syntax_.keyword = hex(0xCF222EFFU);       // 2026: keyword / storage
-  theme.syntax_.type = hex(0x267F99FFU);          // light_plus: entity.name.type（实测青绿）
+  // | plain | `variable.other.cpp`（正文默认） | `#1F2328` | 2026: variable.other |
+  // | keyword | `keyword.*` / `storage.type.*` | `#0550AE` | 2026: keyword.control / keyword / storage.type |
+  // | type | `entity.name.type` | `#267F99` | light_plus: entity.name.type |
+  // | string | `string` | `#0A3069` | 2026: string |
+  // | number | `constant.numeric` | `#098658` | light_vs: constant.numeric |
+  // | comment | `comment` | `#6E7781` | 2026: comment |
+  // | function | `entity.name.function` | `#8250DF` | 2026: entity.name.function |
+  // | operator | `keyword.operator` | `#000000` | light_vs: keyword.operator |
+  // | punctuation | VSCode 不给标点单独上色 | `#202020` | 默认前景 |
+  // | preprocessor | `keyword.control.directive` | `#0550AE` | 2026: keyword.control |
+  // | builtin | `constant.language` | `#0000FF` | light_vs: constant.language |
+  // | attribute | `entity.other.attribute-name` | `#267F99` | light_plus |
+  // | tag | `entity.name.tag` | `#116329` | 2026: entity.name.tag |
+  // | inserted | `markup.inserted` | `#116329` | 2026: markup.inserted |
+  // | deleted | `markup.deleted` | `#82071E` | 2026: markup.deleted |
+  theme.syntax_.plain = hex(0x1F2328FFU);         // 2026: variable.other（正文默认 = #1F2328，不是 colors.foreground #202020）
+  theme.syntax_.keyword = hex(0x0550AEFFU);       // 2026: keyword.control / keyword / storage.type
+  theme.syntax_.type = hex(0x267F99FFU);          // light_plus: entity.name.type（青绿）
   theme.syntax_.string = hex(0x0A3069FFU);        // 2026: string
   theme.syntax_.number = hex(0x098658FFU);        // light_vs: constant.numeric
   theme.syntax_.comment = hex(0x6E7781FFU);       // 2026: comment
   theme.syntax_.function = hex(0x8250DFFFU);      // 2026: entity.name.function
   theme.syntax_.operator_ = hex(0x000000FFU);     // light_vs: keyword.operator
-  theme.syntax_.punctuation = hex(0x000000FFU);   // VSCode 不给标点单独上色
-  theme.syntax_.preprocessor = hex(0xAF00DBFFU);  // light_plus: keyword.control（实测：紫）
+  theme.syntax_.punctuation = hex(0x202020FFU);   // 默认前景（VSCode 不给标点单独上色）
+  theme.syntax_.preprocessor = hex(0x0550AEFFU);  // 2026: keyword.control（`#include`/`#define` 指令本身）
   theme.syntax_.builtin = hex(0x0000FFFFU);       // light_vs: constant.language
-  theme.syntax_.attribute = hex(0x267F99FFU);     // light_plus: entity.name.type（实测：[[nodiscard]] 青绿）
+  theme.syntax_.attribute = hex(0x267F99FFU);     // light_plus: entity.name.type
   theme.syntax_.key = hex(0x0451A5FFU);           // light_vs: meta.structure...key
   theme.syntax_.tag = hex(0x116329FFU);           // 2026: entity.name.tag
+  // `this` / `self`：VSCode 的 `variable.language.this`。
+  // 亮色下与关键字的 `#0550AE` **恰好同值**（2026 的 `variable.language` 那条），
+  // 但它是独立色位——暗色档两者不同，不能共用一个字段。
+  theme.syntax_.self = hex(0x0550AEFFU);
   theme.syntax_.inserted = hex(0x116329FFU);      // 2026: markup.inserted
   theme.syntax_.deleted = hex(0x82071EFFU);       // 2026: markup.deleted
   theme.syntax_.line_number = hex(0x606060FFU);
@@ -179,8 +204,23 @@ auto Theme::light() -> Theme {
   theme.syntax_.bracket4 = hex(0xAF00DBFFU);  // 紫
   theme.syntax_.bracket5 = hex(0x098658FFU);  // 青绿
   theme.syntax_.bracket6 = hex(0xB35A00FFU);  // 橙棕
-  theme.syntax_.find_highlight = hex(0x0069CC40U);
-  theme.syntax_.find_active = hex(0x0069CCAAU);
+  theme.syntax_.find_highlight = hex(0x0069CC1AU);
+  theme.syntax_.find_active = hex(0x0069CC40U);
+  // `editor.findMatchBorder`：亮色档 2026 主题**没给**这个键（只有暗色有），
+  // 而 `findMatchBackground` 降到 25% 后与“全部命中”的 10% 只差一档，
+  // 单靠底色分不出“当前是哪一个”。这里取亮色主题的主色（`#0069CC`，与
+  // `focusBorder`/`list.focusOutline` 同源）做那道描写——不凭空造色。
+  theme.syntax_.find_active_border = hex(0x0069CCFFU);
+  // 缩进参考线：取 VSCode `editorIndentGuide.background1`。
+  //
+  // ⚠ 亮色档**有意偏离**：2026 给的是 `#F7F7F740`，合成到白底上只有 1.02:1
+  //（等于看不见）——VSCode 那边靠编辑器底更深 + 高 DPI 细线弥补，霜天是
+  // 1px 整数对齐实线，照搬就变成“设了等于没设”。所以亮色沿用原可见值。
+  // 暗色档照搬 `#8384854D`（对 `#121314` 1.51:1，可见）。
+  theme.syntax_.indent_guide = hex(0x0000005AU);
+  // 活动块：`editorIndentGuide.activeBackground1`（亮色 `#EEEEEE` 对白底 1.16:1
+  // 比常规的 1.02 高，是同一量级的加深）。本组件的“活动”指光标所在块。
+  theme.syntax_.indent_guide_active = hex(0x000000C0U);
   // 终端色板（浅色）：**白底 + 暗色 16 色**。
   //
   // 为何不能沿用深底那套：ANSI 色是**协议固定语义**（`31` 永远是红），
@@ -397,52 +437,47 @@ auto Theme::dark() -> Theme {
   // 而本仓的外壳阶梯要求凹槽比面板暗 ≥1.10——两条约束不能同时套一层 token）。
   palette.code_bg = hex(0x121314FFU);
   palette.code_border = hex(0x2A2B2CFFU);   // 2026 Dark `textBlockQuote.border` 同族
-  // 语法色板（深色）：**逐项对齐 VSCode「2026 Dark」默认深色主题**。
+  // 语法色板（深色）：**逐项对齐 VSCode「2026 Dark」的生效值**。
   //
-  // 色值来自 vscode 仓库 `extensions/theme-defaults/themes/`，按 include 链
-  // `2026-dark.json` → `dark_modern.json` → `dark_plus.json` → `dark_vs.json`
-  // 叠出**最终生效值**（同 scope 后出现者覆盖），不是凭记忆写。
+  // 取值方式与亮色档**完全相同**（权威源、逐层合并、TextMate 求出）——
+  // 那三条的详细说明与曾经的两次错误记在 `Theme::light()` 里，这里不重复。
   //
-  // ## Scope → TokenKind 的映射（本组件没有 semantic token，只能按词法类别靠）
-  //
-  // 取值来源：顺着 `include` 链拉的官方 json：
-  //   `2026-dark.json` → `dark_modern.json` → `dark_plus.json` → `dark_vs.json`
-  //
-  // 2026 这套主题大量**覆盖**了下层的值，必须按“后者覆盖前者”叠：
-  //
-  // | 本组件 | VSCode scope | 生效值 | 覆盖层 |
+  // | 字段 | 真实 scope | 生效值 | 命中规则 |
   // |---|---|---|---|
-  // | `plain` | `colors.foreground` | `#BFBFBF` | 2026 |
-  // | `comment` | `comment` | `#8B949E` | 2026 |
-  // | `string` | `string` | `#A5D6FF` | 2026 |
-  // | `keyword` | `keyword` / `storage` | `#FF7B72` | 2026 |
-  // | `type` | `entity.name` | `#FFA657` | 2026 |
-  // | `function` | `entity.name.function` | `#D2A8FF` | 2026 |
-  // | `number` | `constant.numeric` | `#B5CEA8` | dark_vs（未覆盖） |
-  // | `builtin` | `constant.language` | `#569CD6` | dark_vs（未覆盖） |
-  // | `preprocessor` | `meta.preprocessor` | `#569CD6` | dark_vs（未覆盖） |
-  // | `tag` | `entity.name.tag` | `#7EE787` | 2026 |
-  // | `attribute` | `entity.other.attribute-name` | `#9CDCFE` | dark_vs（未覆盖） |
-  // | `inserted` | `markup.inserted` | `#7EE787` | 2026 |
-  // | `deleted` | `markup.deleted` | `#FFA198` | 2026 |
+  // | plain | `variable.other`（正文默认） | `#C9D1D9` | 2026: variable.other |
+  // | keyword | `keyword.*` / `storage.type.*` | `#569CD6` | 2026: keyword.control / keyword / storage.type |
+  // | type | `entity.name.type` | `#4EC9B0` | dark_plus: entity.name.type |
+  // | string | `string` | `#A5D6FF` | 2026: string |
+  // | number | `constant.numeric` | `#B5CEA8` | dark_vs: constant.numeric |
+  // | comment | `comment` | `#8B949E` | 2026: comment |
+  // | function | `entity.name.function` | `#D2A8FF` | 2026: entity.name.function |
+  // | operator | `keyword.operator` | `#D4D4D4` | dark_vs: keyword.operator |
+  // | punctuation | VSCode 不给标点单独上色 | `#BFBFBF` | 默认前景 |
+  // | preprocessor | `keyword.control.directive` | `#569CD6` | 2026: keyword.control |
+  // | builtin | `constant.language` | `#569CD6` | dark_vs: constant.language |
+  // | attribute | `entity.other.attribute-name` | `#FFA657` | 2026: entity.name |
+  // | tag | `entity.name.tag` | `#7EE787` | 2026: entity.name.tag |
+  // | inserted | `markup.inserted` | `#7EE787` | 2026: markup.inserted |
+  // | deleted | `markup.deleted` | `#FFA198` | 2026: markup.deleted |
   //
-  // 行号/当前行/选择/光标也取同主题的 `editorLineNumber.*`、`editor.lineHighlightBackground`、
-  // `editor.selectionBackground`、`editorCursor.foreground`（透明度原样保留——
-  // 它们本来就是 RGBA，本组件也是 RGBA）。
-  theme.syntax_.plain = hex(0xBFBFBFFFU);         // 2026: colors.foreground
-  theme.syntax_.keyword = hex(0xFF7B72FFU);       // 2026: keyword / storage
+  // 行号/当前行/选择/光标取同主题的 `editorLineNumber.*`、`editor.lineHighlightBackground`、
+  // `editor.selectionBackground`、`editorCursor.foreground`（透明度原样保留）。
+  theme.syntax_.plain = hex(0xC9D1D9FFU);         // 2026: variable.other（正文默认 = #C9D1D9，不是 colors.foreground #BFBFBF）
+  theme.syntax_.keyword = hex(0x569CD6FFU);       // 2026: keyword.control / keyword / storage.type
   theme.syntax_.type = hex(0x4EC9B0FFU);          // dark_plus: entity.name.type
   theme.syntax_.string = hex(0xA5D6FFFFU);        // 2026: string
   theme.syntax_.number = hex(0xB5CEA8FFU);        // dark_vs: constant.numeric
   theme.syntax_.comment = hex(0x8B949EFFU);       // 2026: comment
   theme.syntax_.function = hex(0xD2A8FFFFU);      // 2026: entity.name.function
   theme.syntax_.operator_ = hex(0xD4D4D4FFU);     // dark_vs: keyword.operator
-  theme.syntax_.punctuation = hex(0x808080FFU);   // dark_vs: punctuation.definition.tag
-  theme.syntax_.preprocessor = hex(0xC586C0FFU);  // dark_plus: keyword.control（实测粉紫）
+  theme.syntax_.punctuation = hex(0xBFBFBFFFU);   // 默认前景（VSCode 不给标点单独上色）
+  theme.syntax_.preprocessor = hex(0x569CD6FFU);  // 2026: keyword.control（`#include`/`#define` 指令本身）
   theme.syntax_.builtin = hex(0x569CD6FFU);       // dark_vs: constant.language
-  theme.syntax_.attribute = hex(0xFFA657FFU);     // 2026: entity.name（实测 [[nodiscard]] 橙）
+  theme.syntax_.attribute = hex(0xFFA657FFU);     // 2026: entity.name
   theme.syntax_.key = hex(0x9CDCFEFFU);           // dark_plus: meta.object-literal.key
   theme.syntax_.tag = hex(0x7EE787FFU);           // 2026: entity.name.tag
+  // `this` / `self`：`variable.language.this` = `#79C0FF`，比常量 `#569CD6` 亮一档。
+  theme.syntax_.self = hex(0x79C0FFFFU);
   theme.syntax_.inserted = hex(0x7EE787FFU);      // 2026: markup.inserted
   theme.syntax_.deleted = hex(0xFFA198FFU);       // 2026: markup.deleted
   theme.syntax_.line_number = hex(0x858889FFU);
@@ -457,8 +492,14 @@ auto Theme::dark() -> Theme {
   theme.syntax_.bracket4 = hex(0xFF8C00FFU);  // 橙
   theme.syntax_.bracket5 = hex(0x7CFC00FFU);  // 绿
   theme.syntax_.bracket6 = hex(0xFF69B4FFU);  // 粉
-  theme.syntax_.find_highlight = hex(0x27678290U);
-  theme.syntax_.find_active = hex(0x3994BCAAU);
+  theme.syntax_.find_highlight = hex(0x27678280U);
+  theme.syntax_.find_active = hex(0x27678290U);
+  // `editor.findMatchBorder`（2026 Dark 给了这一键）：它是“当前命中”的唯一硬边。
+  // 暗色下两个底色（15% / 17% 的蓝）几乎同强度，没有它就读不出当前项。
+  theme.syntax_.find_active_border = hex(0x3994BCFFU);
+  // 缩进参考线：`editorIndentGuide.background1` / `activeBackground1`。
+  theme.syntax_.indent_guide = hex(0x8384854DU);
+  theme.syntax_.indent_guide_active = hex(0x838485FFU);
   // 终端色板（深色）：经典终端黑 `#0C0C0C` + 亮 16 色。
   // 底取经典黑而不是 `surface_sunken`（`#050507`）：后者是**通用凹槽语义**
   //（输入框/代码底共用），奇黑偏沉；`#0C0C0C` 才是“一块屏幕”应当的观感。
@@ -811,6 +852,7 @@ constexpr SyntaxToken kSyntaxTokens[] = {
     {"attribute", &SyntaxPalette::attribute},
     {"key", &SyntaxPalette::key},
     {"tag", &SyntaxPalette::tag},
+    {"self", &SyntaxPalette::self},
     {"inserted", &SyntaxPalette::inserted},
     {"deleted", &SyntaxPalette::deleted},
     {"line_number", &SyntaxPalette::line_number},
@@ -827,6 +869,9 @@ constexpr SyntaxToken kSyntaxTokens[] = {
     {"bracket6", &SyntaxPalette::bracket6},
     {"find_highlight", &SyntaxPalette::find_highlight},
     {"find_active", &SyntaxPalette::find_active},
+    {"find_active_border", &SyntaxPalette::find_active_border},
+    {"indent_guide", &SyntaxPalette::indent_guide},
+    {"indent_guide_active", &SyntaxPalette::indent_guide_active},
 };
 
 auto metric_token_names() -> const std::vector<std::string_view>& {

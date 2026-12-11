@@ -2155,6 +2155,9 @@ auto MarkdownView::role_of_token(st::md::TokenKind kind) -> ColorRole {
     case st::md::TokenKind::Regexp: return ColorRole::CodeString;
     case st::md::TokenKind::Variable: return ColorRole::CodePlain;
     case st::md::TokenKind::Meta: return ColorRole::CodePreprocessor;
+    // 语言自指关键字（`this`/`self`）：Markdown 代码块不另设角色，
+    // 归到最接近的 `CodeBuiltin`（编辑器那边另有专色 `CodeEditor` 的 `syntax.self`）。
+    case st::md::TokenKind::Self: return ColorRole::CodeBuiltin;
   }
   return ColorRole::CodePlain;
 }

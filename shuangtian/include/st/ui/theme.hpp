@@ -123,6 +123,11 @@ struct SyntaxPalette {
   math::Color attribute{};
   math::Color key{};
   math::Color tag{};
+  /// **语言自指关键字**（`this` / `self`）——对应 VSCode 的 `variable.language.this`。
+  ///
+  /// 为何单开一档：暗色下它（`#79C0FF`）比关键字与常量（`#569CD6`）亮一档，
+  /// 共用一个色位就永远对齐不了 VSCode。透明（alpha=0）= 退回 `builtin`（兼容旧主题）。
+  math::Color self{};
   math::Color inserted{};   ///< Diff 新增行
   math::Color deleted{};    ///< Diff 删除行
   math::Color line_number{};
@@ -153,6 +158,22 @@ struct SyntaxPalette {
   math::Color bracket6{};
   math::Color find_highlight{};    ///< 查找命中底色（全部匹配）
   math::Color find_active{};       ///< 查找当前命中（更强）
+  /// **查找当前命中的描边**（VSCode 的 `editor.findMatchBorder`）。
+  ///
+  /// 为何需要它：`find_highlight` / `find_active` 都是**低不透明度底色**
+  ///（2026 主题里分别是 10% / 25% 的蓝），在代码底上只有 1.2~1.5:1——
+  /// “当前命中是哪一个”靠底色分不出来。VSCode 的做法是给当前命中补一圈
+  /// 不透明描边（`editor.findMatchBorder`），本组件照它做。
+  /// 透明（alpha=0）= 不画描边（兼容只写底色的自定义主题）。
+  math::Color find_active_border{};
+  /// **缩进参考线**（括号配对引导线，等价 VSCode 的 bracket pair guides）。
+  ///
+  /// 为何不复用 `Palette::indent_guide`：那个色位的服务对象是**通用**代码块底
+  ///（Markdown 代码块等），而编辑器还要再画一层**活动块**（当前光标所在的块）
+  ///——两档强度必须成对给出，单独一档做不出“当前块更亮”。
+  math::Color indent_guide{};
+  /// 活动块（光标所在括号对）的参考线：比 `indent_guide` 明显一档。
+  math::Color indent_guide_active{};
 };
 
 /// 尺度 token（间距/圆角/字号/动效）。
@@ -479,6 +500,7 @@ class Theme {
   }
   return "default";
 }
+
 /// 色调的浅底（徽标/Chip 背景）。
 [[nodiscard]] auto tone_soft_color(const Theme& theme, Tone tone) -> math::Color;
 

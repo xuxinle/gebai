@@ -1165,6 +1165,7 @@ ANSI 色是**协议固定语义**（`31` 永远是红、`93` 永远是亮黄，�
 | 注册表 | `LanguageRegistry`：`register_language(spec, replace)`（`replace=true` 可覆盖内置）、`unregister`、`find`（返回 `shared_ptr`，**取到手后即使被注销也依然有效**）。进程级实例 + 可自建实例（测试隔离 / 按工程定制语言集） |
 | 扫描语义 | 单趟线性扫描，输出**升序、互不重叠**的 token 区间；跨行状态（块注释/三引号串/多行串）天然正确；未闭合构造吃到文末（编辑器"正在输入"的常态）；非法 UTF-8 只按普通字节处理，不截断区间 |
 | 词法类别（16） | plain/keyword/type/string/number/comment/function/operator/punctuation/preprocessor/builtin/attribute/key/tag/inserted/deleted（后四类服务标记语言、配置格式与 Diff） |
+| 预处理行 | `preprocessor=true` 时行首 `#` 进预处理分支。**`preprocessor_directives` 为空 = 整行一类**（Shebang / `<?php` / Shell 注释确实就是一整行）；**非空**（C/C++：`include`/`define`/`ifdef`…）= **拆行**：`#`+指令名归 `Preprocessor`，行内其余部分继续走常规规则。必须拆的理由：VSCode 里 `#include "x.h"` 是**三种颜色**（指令 `keyword.control.directive`、头文件 `string`、`#` `punctuation`），整行一个色就是错的 |
 | 性能 | 实测 1000 行 C++ ≈ 1.7 ms、8000 行 ≈ 13 ms（纯词法，单趟） |
 
 **代码编辑器组件（`ui::CodeEditor`）**——面向"文件编辑器"场景，不折行 + 垂直/水平滚动 + 固定行号槽：
@@ -8470,8 +8471,85 @@ const guideVisibleColumn =
 叠在代码底上几乎看不见——而参考线“看不见就等于没有”，但它又必须比正文淡。
 两个强度区间不重叠，必须独立一档。
 
+**两档强度**（`syntax.indent_guide` / `syntax.indent_guide_active`，对齐 VSCode 的
+`editorIndentGuide.background1` / `activeBackground1`）：
+
+- 常规块用 `indent_guide`；
+- **活动块**（光标所在的**最内层**括号对）用 `indent_guide_active`，比常规档明显深一档。
+  为何只点亮最内层：嵌套时外层块也会为同一行画线，两档同时点亮就分不出“我在哪一层”
+  （与 VSCode 只高亮当前作用域同口径）。
+- 同一列被活动块与其它块共占时**取活动那档**（去重时按“列 + 活动优先”排序后 unique）。
+
+值得记下的取舍：VSCode 亮色档的 `background1` 是 `#F7F7F740`，合成到白底上只有 **1.02:1**
+（等于看不见）——VSCode 那边靠更深的编辑器底 + 高 DPI 细线弥补。霜天是 1px 整数对齐实线，
+照搬就变成“设了等于没设”，所以亮色沿用原先的 `#0000005A`（合成后 1.55:1），暗色照搬
+`#8384854D`（对 `#121314` 1.51:1）。活动档同理取“可见”的下限。
+
+同理，**查找两档的底色**（`find_highlight` / `find_active`）在 2026 主题里是 10% / 25% 的蓝，
+在代码底上只有 1.2~~1.5:1——“当前是哪个命中”靠底色分不出来。所以当前命中额外画一道
+**不透明描写** `syntax.find_active_border`（VSCode 的 `editor.findMatchBorder`），
+画在命中盒的上下两缘（左右竖边会压在字符墨迹上）。
+
 钉住它的用例：`code_editor_bracket_guides_paint_inside_blocks_only` /
-`code_editor_bracket_guides_are_visible_and_clear_of_glyphs`。
+`code_editor_bracket_guides_are_visible_and_clear_of_glyphs` /
+`code_editor_indent_guide_active_is_stronger_than_plain` /
+`code_editor_find_active_draws_border_the_others_do_not`。
+
+#### 对齐 VSCode 配色的**唯一正确做法**（2026-12-11，两次返工的代价）
+
+“把编辑器颜色做成 VSCode 那个主题”听起来是照抄 JSON 就行，实际连错两轮，
+两轮的根因不同，而**都能靠一条做法避免**：
+
+1. **只读主题 JSON 是不够的——必须按 include 链逐层合并**。
+   `2026-light.json` 只覆盖了一部分，`number`/`operator`/`builtin` 全在更底层的
+   `light_vs.json` 里。合并规则：`colors` 按键覆盖，`tokenColors` 按文件顺序**累加**
+   （后出现的规则优先）。
+2. **必须按 TextMate 的匹配语义求值，不能把“某个 scope 的色”当成“某个 token 的色”**。
+   规则里的 scope 是**前缀**匹配（`keyword` 命中
+   `keyword.control.directive.include.cpp`），同 scope 命中多条时取 **specificity 最高**
+   的那条（段数优先、同类取更长）。实际的错法是：看到 `2026-light.json` 里
+   `keyword → #CF222E`，就把它当成 C++ 关键字的色——而 C++ 的 `#include` 打的是
+   `keyword.control.directive.include.cpp`，在完整链里命中 `keyword.control → #0550AE`。
+   症状：`#include` / `namespace` / `class` / `public:` 全部是红的。
+3. **权威源用 VSCode 安装目录里那份，不要用别处拷来的副本**。实测：拷来的
+   `2026-light.json` 里 `keyword` 那条是 `#CF222E`，安装目录里的同名文件是
+   `keyword, keyword.control → #0550AE`——两个文件渲染出来完全不是一回事。
+   Windows 路径（带版本哈希子目录）：
+   `<VSCode>/<hash>/resources/app/extensions/theme-defaults/themes/`。
+
+**这三件事已经写成了一个脚本**：`tools/vscode_theme_truth.py`。它自动找安装目录、
+展开 include 链、按 TextMate 语义求值，输出“token → scope → 生效色 → 命中的规则”
+四列表（带来源文件，可回溯）。`--c-check` 直接读 `src/ui/theme.cpp` 的赋值逐项比对，
+不一致就打印差值与退出码 1——可当 CI 护栏。
+
+**两边无法一一对应的地方要显式记下来**（比硬凑更值钱）。后来已补齐的两处（2026-12-11）：
+
+- **`this` → `TokenKind::Self`**（新类别 + `SyntaxPalette::self` 色位）：
+  VSCode 给它 `variable.language.this`（暗色 `#79C0FF`，比常量 `#569CD6` 亮一档）。
+  原先归 `Builtin`，暗色下与 `true`/`nullptr` 同色，永远对齐不了。
+  现在：内置词法器用 `LanguageSpec::self_keywords` 分表，Monarch 侧在 `cpp.json` 的
+  标识符 `cases` 里加了字面量分支 `this → variable.language.this`，
+  `monarch_token_kind` 把 `variable.language.*` 首段前缀判为 `Self`。
+  主题未给该色位（alpha=0）时**退回 `builtin`**——旧主题文件不写这个键，不能因此变色。
+- **函数名**：Monarch 的 `cpp.json` 把**所有**非关键字标识符都打成 `identifier`，
+  而 `monarch_token_kind("identifier")` → `Plain`，调用方又把 `Plain` **整条丢弃**——
+  于是 `mark(` / `StageTimer(` 在编辑器里是**正文色**，VSCode 里是紫色 `#8250DF`。
+  修法在 `apps/gbcode/syntax_boost.cpp`：拿到行文本后补一条**词法级**判定——
+  `identifier` 后随 `(` 即 `Function`（与内建词法器 `Spec::function_call` 同一条规则，
+  不靠语义猜测）。为何不放进 `monarch_token_kind`：那个函数是**纯映射**，
+  拿不到匹配文本与行上下文；把它改成收行文本会污染所有调用方的契约。
+
+> 宏名（`#define` 的名字，VSCode 是 `entity.name.function.preprocessor`）**仍未单开色位**：
+> 引擎拆行后它落在 `Plain`。要完全一致需再开一个 `TokenKind`——
+> 为一条 `#define` 扩契约不划算，**有意保留**。
+
+钉住它的用例：`syntax_palette_matches_vscode_2026_light` /
+`syntax_palette_matches_vscode_2026_dark`（逐项对表，含“命中哪条规则”一列）、
+`syntax_preprocessor_directive_shares_keyword_color`（**正是那次 include 全红的直接判据**）、
+`syntax_plain_follows_variable_other_not_foreground`（正文色不等于 `colors.foreground`）。
+
+> 这条方法论不只管配色：任何“把另一个实现的取值搬过来”的活，都要先确认
+> **那个实现在运行时的求值规则**，而不是读它的配置文件就完事。
 
 #### 接入层（`apps/gbcode/syntax_boost.*`）
 

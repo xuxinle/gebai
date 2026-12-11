@@ -198,7 +198,7 @@ class Lexer {
     }
     // 预处理
     if (spec_.preprocessor && raw == '#' && at_line_start()) {
-      line_of(TokenKind::Preprocessor, true);
+      preprocessor_line();
       return true;
     }
     // 标记语言标签
@@ -278,6 +278,51 @@ class Lexer {
   }
 
   void line_comment() { line_of(TokenKind::Comment, false); }
+
+  /// 预处理行：`#` 起。
+  ///
+  /// ## 两种形态（由 `LanguageSpec::preprocessor_directives` 决定）
+  ///
+  /// - **表为空**（默认，其它语言的 Shebang / `<?php` / Shell 注释）→ 整行
+  ///   `Preprocessor`（旧行为，零改动）。
+  /// - **表非空**（C/C++，表里是 `include`/`define`/`ifdef`…）→ 逐段分类：
+  ///   · `#` 与指令名（含两者之间的空白）→ `Preprocessor`（VSCode 的
+  ///     `keyword.control.directive.*`，`#include` / `#define` 都是这个）；
+  ///   · 行内其余部分交给**常规规则**（所以头文件名是字符串、宏名是普通标识符）
+  ///     ——否则整行一个色，而真实编辑器里 `#include "x.h"` 是**三种颜色**。
+  ///   · 续行（行尾 `\`）跟着一起走，避免把第二行当成普通代码。
+  void preprocessor_line() {
+    if (spec_.preprocessor_directives.empty()) {
+      line_of(TokenKind::Preprocessor, true);
+      return;
+    }
+    const std::size_t begin = pos_;
+    const std::size_t line_end = [&] {
+      std::size_t at = code_.find('\n', pos_);
+      return at == npos ? code_.size() : at;
+    }();
+    // `#` + 其后的空白 + 指令名（三者合起来才是“指令本身”）。
+    std::size_t at = pos_ + 1;
+    while (at < line_end && (code_[at] == ' ' || code_[at] == '\t')) ++at;
+    const std::size_t name_begin = at;
+    while (at < line_end && is_ident_continue(code_[at])) ++at;
+    const std::string_view name = code_.substr(name_begin, at - name_begin);
+    if (name.empty()) {
+      // `#` 后面没有指令名（单行 `#` 或 `#!`）：整行归 Preprocessor，按旧口径。
+      line_of(TokenKind::Preprocessor, true);
+      return;
+    }
+    // 只对**认识的指令**拆开（未知的 `#foo` 仍整行上色，与旧行为一致）。
+    const bool known = in_table(spec_.preprocessor_directives, name, false);
+    if (!known) {
+      line_of(TokenKind::Preprocessor, true);
+      return;
+    }
+    pos_ = at;
+    emit(TokenKind::Preprocessor, begin, at);
+    // 行内其余部分由主循环接着处理（它会走常规规则：字符串/标识符/标点…）
+    (void)line_end;
+  }
 
   void block_comment() {
     const std::size_t begin = pos_;
@@ -516,6 +561,11 @@ class Lexer {
     }
     if (in_table(spec_.types, word, fold)) {
       emit(TokenKind::Type, begin, pos_);
+      last_keyword_ = {};
+      return;
+    }
+    if (in_table(spec_.self_keywords, word, fold)) {
+      emit(TokenKind::Self, begin, pos_);
       last_keyword_ = {};
       return;
     }
@@ -1047,6 +1097,12 @@ auto with_types(LanguageSpec& spec, std::initializer_list<std::string_view> word
 
 auto with_builtins(LanguageSpec& spec, std::initializer_list<std::string_view> words) -> LanguageSpec& {
   append_words(spec.builtins, words);
+  return spec;
+}
+
+auto with_self_keywords(LanguageSpec& spec, std::initializer_list<std::string_view> words)
+    -> LanguageSpec& {
+  append_words(spec.self_keywords, words);
   return spec;
 }
 

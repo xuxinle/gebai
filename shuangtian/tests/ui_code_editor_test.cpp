@@ -10,11 +10,13 @@
 #include "st/ui/components/code_editor.hpp"
 #include "st/ui/theme.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
 
@@ -1606,4 +1608,128 @@ ST_TEST(code_editor_right_gutter_does_not_overlap_content) {
   fx.editor.set_cursor_index(0);
   const float caret_x = box.x + fx.editor.caret_offset_x(fx.context);
   ST_CHECK(caret_x >= box.x + fx.editor.gutter_width_now() - 0.01f);
+}
+
+// ————————————————————————————————————————————————————————————————————————————
+// 编辑器配色（对齐 VSCode 2026 那套的两处**新增视觉**）
+// ————————————————————————————————————————————————————————————————————————————
+
+ST_TEST(code_editor_find_active_draws_border_the_others_do_not) {
+  // 2026 两套主题的查找底色都是**低不透明度**的蓝（亮色 10%/25%，暗色 15%/17%），
+  // 在代码底上只有 1.2~1.5:1——光靠底色读不出“当前是哪个命中”。
+  // VSCode 的做法是给当前命中补 `editor.findMatchBorder`，本用例把它钉住。
+  //
+  // 判据用**像素**而不是属性：底色与描写都是 `fill_rect` 直接往画布上涂，
+  // 属性面完全看不到它们（`find_active` 只报下标）。
+  Fixture fx;
+  if (!fx.has_font()) return;
+  fx.editor.set_text("x = 1\nx = 1\n");   // 两个同形命中，分居两行
+  fx.editor.set_find("x = 1");
+  ST_REQUIRE(fx.editor.find_match_count() == 2U);
+  ST_REQUIRE(fx.editor.find_next(false) == 0U);   // 当前命中 = 第 0 个（第 1 行）
+
+  const auto render = [&] {
+    st::raster::Canvas canvas(600, 120);
+    canvas.clear(fx.theme.colors().code_bg);
+    fx.editor.paint_content(fx.context, canvas);
+    return canvas;
+  };
+  const st::raster::Canvas canvas = render();
+
+  // 当前命中的描写色（不透明）必须真的出现在画面上；
+  // 另一条命中所在行**不能**出现那种像素（它只有低不透明度底色）。
+  const st::math::Color border = fx.theme.syntax().find_active_border;
+  ST_CHECK(border.a > 0U);   // 主题里必须给了这个色位
+  const auto row_has_border = [&](int y0, int y1) {
+    for (int y = y0; y < y1; ++y) {
+      for (int x = 0; x < 600; ++x) {
+        const st::math::Color p = canvas.pixel_at(x, y);
+        if (p.r == border.r && p.g == border.g && p.b == border.b) return true;
+      }
+    }
+    return false;
+  };
+  // 行高固定，但行盒起点受 `kTopPadding` 影响：扫整个上半 / 下半比猜 y 可靠。
+  const int mid = canvas.height() / 2;
+  ST_CHECK(row_has_border(0, mid));    // 当前命中那行画了描写
+  ST_CHECK(!row_has_border(mid, canvas.height()));   // 另一行没有
+}
+
+ST_TEST(code_editor_indent_guide_active_is_stronger_than_plain) {
+  // 活动块（光标所在的括号对）的引导线要比其它块**深一档**，否则读不出“我在哪一层”。
+  // 对应 VSCode 的 `editorIndentGuide.activeBackground1`。
+  //
+  // ## 为何用“颜色精确匹配 + 行数阀值”而不是“±2 容差”
+  //
+  // 第一版用“本列最偏离底色的像素”做强度，结果**量到的是文字墨迹**（列里既有参考线
+  // 又有字符），前置断言直接失败。
+  //
+  // 第二版改成“±2 容差的颜色匹配”，结果**逆向验证没变红**——文字抗锯齿的灰度
+  // 总能凑近参考线的合成灰度，于是“活动档从未被画”也能判绿。
+  // 现在的判据要求**逐通道精确相等**且同一列上至少 `kMinRows` 行命中：
+  // 参考线是 1px 整数对齐的实线（同一列上几十行都是同一个值），而文字墨迹
+  // 不可能在几十行上重复同一个颜色。
+  //
+  // ## 为何内层块要用“三行以上”的块
+  //
+  // 两根线都要出现：外层 `while` 的线在列 0，内层 `if` 的线在列 1。而块**闭括行顶格**时
+  // 该块的 `min_indent_column` 会算出 1（`Design` 的“顶格不画”规则）——那样整块一根线也不画。
+  // 所以文本里每个块内部都留至少两行、且闭括行自身缩进。
+  Fixture fx;
+  if (!fx.has_font()) return;
+  fx.editor.set_text(
+      "while (a) {\n"      // 0: 外层开括
+      "  if (b) {\n"        // 1: 内层开括
+      "    run();\n"        // 2: 光标这行 → 内层是活动块
+      "    more();\n"       // 3: 内层块内
+      "  }\n"              // 4: 内层闭括（自身有缩进）
+      "  tail();\n"         // 5: 外层块内
+      "}\n");              // 6: 外层闭括
+  fx.editor.set_language("cpp");
+  fx.editor.set_indent_guides(true);
+  fx.editor.arrange(fx.context, st::math::Rect{0.0f, 0.0f, 500.0f, 240.0f});
+  fx.editor.set_cursor_index(fx.editor.text().find("run"));
+
+  const st::math::Color bg = fx.theme.colors().code_bg;
+  const auto composite = [&bg](st::math::Color ink) {
+    const float a = static_cast<float>(ink.a) / 255.0f;
+    const auto mix = [a](std::uint8_t top, std::uint8_t bottom) {
+      return static_cast<std::uint8_t>(static_cast<float>(top) * a +
+                                       static_cast<float>(bottom) * (1.0f - a) + 0.5f);
+    };
+    return st::math::Color{mix(ink.r, bg.r), mix(ink.g, bg.g), mix(ink.b, bg.b), 255U};
+  };
+  const st::math::Color plain_ink = composite(fx.theme.syntax().indent_guide);
+  const st::math::Color active_ink = composite(fx.theme.syntax().indent_guide_active);
+  // 两档必须真的不同色，且各自明显弱于正文（是装饰不是文本）。
+  ST_REQUIRE(plain_ink.r != active_ink.r || plain_ink.g != active_ink.g ||
+             plain_ink.b != active_ink.b);
+
+  st::raster::Canvas canvas(500, 240);
+  canvas.clear(bg);
+  fx.editor.paint_content(fx.context, canvas);
+
+  // 每列上“精确等于某个参考线色”的行数。
+  constexpr int kMinRows = 12;   // 块内至少这么多行同色（行高 ~18px，远不到 12 行文本）
+  const auto exact_rows = [&](int x, const st::math::Color& want) {
+    int rows = 0;
+    for (int y = 0; y < 240; ++y) {
+      const st::math::Color p = canvas.pixel_at(x, y);
+      if (p.r == want.r && p.g == want.g && p.b == want.b) ++rows;
+    }
+    return rows;
+  };
+  std::vector<int> plain_columns;
+  std::vector<int> active_columns;
+  for (int x = 0; x < 500; ++x) {
+    if (exact_rows(x, plain_ink) >= kMinRows) plain_columns.push_back(x);
+    if (exact_rows(x, active_ink) >= kMinRows) active_columns.push_back(x);
+  }
+  // 两档都必须真的被画出来（不是“设了没生效”）。
+  ST_CHECK(!plain_columns.empty());    // 其它块用常规幅度
+  ST_CHECK(!active_columns.empty());   // 活动块用加强档
+  // 同一个列不能同时是两档（否则说明去重/取活动位的逻辑没生效）。
+  for (const int x : active_columns) {
+    ST_CHECK(std::find(plain_columns.begin(), plain_columns.end(), x) == plain_columns.end());
+  }
 }

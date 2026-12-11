@@ -2,14 +2,59 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <optional>
+#include <string_view>
 #include <utility>
 
 #include "st/core/json.hpp"
+#include "st/text/highlight.hpp"
 #include "st/text/monarch.hpp"
 
 namespace gbcode {
 namespace {
+
+/// 该语言的 `identifier` 是否应按“后随 `(` ⇒ 函数名”上色。
+///
+/// 只给 **C 系家族**（`cpp` / `c` / `objective-c` / `csharp` / `java` / `kotlin` …）开：
+/// 这些语言的 Monarch 定义把标识符全打成 `identifier`，而 VSCode 的 TextMate 语法
+/// 能把定义处的名字认成 `entity.name.function`——不补这一下，函数名就永远只是正文色。
+///
+/// 不普适到所有语言：`json` / `yaml` / `ini` 里的 `foo(` 不是函数，`markdown` 同理。
+[[nodiscard]] auto wants_function_identifier(std::string_view language_id) noexcept -> bool {
+  return language_id == "cpp" || language_id == "c" || language_id == "objective-c" ||
+         language_id == "csharp" || language_id == "java" || language_id == "kotlin" ||
+         language_id == "swift" || language_id == "go" || language_id == "rust";
+}
+
+/// 判断一个 `identifier` token 是否其实是**函数名**（后随 `(`），是则返回 Function。
+///
+/// ## 为何判据必须放在这里（而不是 `monarch_token_kind`）
+///
+/// `monarch_token_kind` 是**纯函数**：只收类型名、拿不到匹配文本与行上下文。
+/// 而“这是不是函数名”需要两个它没有的信息：token 的类型名是 `identifier`、
+/// 以及它后面紧跟着什么。把它们强塞进 `monarch_token_kind` 会破坏它的契约
+/// （那会影响所有调用方）。
+///
+/// 所以分两层：`monarch_token_kind` 继续只做“类型名 → 类别”的无状态映射，
+/// **行上下文相关的归类**在调用方（本文件）做——这也与内建词法器
+/// `Spec::function_call` 的层次一致（它也是扫描器里拿得到后续字符才判）。
+[[nodiscard]] auto function_identifier_kind(std::string_view language_id, std::string_view type_name,
+                                            std::string_view line, std::size_t token_end)
+    -> st::text::TokenKind {
+  constexpr auto kPlain = st::text::TokenKind::Plain;
+  if (!wants_function_identifier(language_id)) return kPlain;
+  // 只接管“裸标识符”：`delimiter` / `keyword` / `string` 等其它类型不动。
+  // 首段判定与 `monarch_token_kind` 同一口径（到第一个 `.` 为止）。
+  const std::size_t dot = type_name.find('.');
+  const std::string_view head = type_name.substr(0, dot);
+  if (head != "identifier") return kPlain;
+  // 名字后跳过空白，看是不是 `(`。
+  std::size_t at = token_end;
+  while (at < line.size() && (line[at] == ' ' || line[at] == '\t')) ++at;
+  if (at < line.size() && line[at] == '(') return st::text::TokenKind::Function;
+  return kPlain;
+}
 
 /// 编辑器语言名 → Monarch 语言 id 的别名表。
 ///
@@ -231,9 +276,22 @@ auto SyntaxRefresher::compute() -> std::vector<st::text::Token> {
     const auto scanned = state_->lexer->tokenize_line(line, state, has_eol);
     state = scanned.end_state;
     for (const auto& token : scanned.tokens) {
-      const auto kind = static_cast<st::text::TokenKind>(
-          st::text::monarch_token_kind(state_->lexer->type_name(token.type)));
-      if (kind == st::text::TokenKind::Plain) continue;  // Plain 不覆盖（省内存、也让词法器说话）
+      const std::string_view type = state_->lexer->type_name(token.type);
+      auto kind = static_cast<st::text::TokenKind>(st::text::monarch_token_kind(type));
+      // **`identifier` 后随 `(` ⇒ 函数名**（只对 C/C++ 系列生效，见 `function_identifier_kind`）。
+      //
+      // 为何必须在这里补：Monarch 的 `cpp.json` 把**所有**非关键字标识符都打成
+      // `identifier`，而 `monarch_token_kind("identifier")` → `Plain`——
+      // 下一行就会把它整条丢掉，于是 `mark(` / `StageTimer(` 在编辑器里是**正文色**，
+      // 而 VSCode 里它们是紫色 `#8250DF`（`entity.name.function`）。
+      //
+      // 这是个**词法上可判的事实**（名字后紧跟 `(`），与内建词法器
+      // `Spec::function_call` 同一条规则——不靠语义猜测。
+      if (kind == st::text::TokenKind::Plain) {
+        kind = function_identifier_kind(state_->lexer->language_id(), type, line, token.end);
+        // 仍为 Plain：不覆盖（省内存、也让词法器说话）。
+        if (kind == st::text::TokenKind::Plain) continue;
+      }
       tokens.push_back(st::text::Token{kind, line_begin + token.begin, line_begin + token.end,
                                        token.bracket_level});
     }
