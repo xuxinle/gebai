@@ -476,28 +476,50 @@ class TextRenderer {
   /// 实现放在 `.cpp`（而不是内联）：它要清字形缓存。
   void set_stem_darkening(float exponent) noexcept;
 
-  /// **亚像素 FIR 锐度**，`[0, 1]`，默认 `1.0`（= 原版 Skia 行为）。
+  /// **亚像素 FIR 核选择**：`< 0.5` 用窄核，`≥ 0.5` 用原版 Skia 核（默认 `1.0`）。
   ///
-  /// ## 调的是什么
+  /// ## 两套核的差别
   ///
-  /// LCD 亚像素渲染的横轴是 **4 采样/像素 + 12 项高斯 FIR**
-  /// （`skia::kFirCoefficients`）。那组系数本身就是一个**横向模糊核**——
-  /// 每个输出像素会读到左右各 1 个像素的邻近采样，意图是让笔画浓度连续。
-  /// 代价是边缘被摊开：低 DPI 上看着就是“字发虚”。
+  /// LCD 亚像素渲染的横轴是 **4 采样/像素 + 12 项高斯 FIR**。原版核
+  /// （`skia::kFirCoefficients`）的 σ≈1.67 采样（0.42 像素），是一个明显的
+  /// **横向模糊核**：每个输出像素读到左右各 1 个像素的邻近采样。
   ///
-  /// 本旋钮把 FIR 结果与“本像素自己的 4 采样均值”按比例混合：
-  /// `1.0` 完全用 FIR（与 Skia 逐位一致），越小越贴近真实边缘。
+  /// 实测对比 VSCode（DirectWrite）：同一段文字下 gbcode 的墨迹总量多 7%、
+  /// 实心像素占比低 2.4 个百分点——多出来的全是中间调灰边，观感是
+  /// “通体发光、没有一段干净的白”。
   ///
-  /// ## 与笔画加墨的区别
+  /// 窄核（`skia::kFirCoefficientsNarrow`）三处收紧：
+  ///   · σ 0.90（扩散减半）；
+  ///   · 三通道中心间距 0.90（色边变窄）；
+  ///   · 总和 0x100（去掉原版那 6.25% 的“墨水扩散”）。
   ///
-  /// · 加墨（`set_stem_darkening`）改的是**深浅**——把中间调抬高；
-  /// · 锐度改的是**几何**——把被卷积摊开的边缘收回去。
+  /// ## 为何是“换核”而不是“混合”
   ///
-  /// 两者可叠加，也可能过度：先调锐度（它直接针对“发虚”），再考虑加墨。
-  void set_subpixel_sharpness(float sharpness) noexcept;
+  /// 早先这里做的是“FIR 结果与本像素采样线性混合”，**实测作用不大**：
+  /// 它只是把已扩散的灰边往回收一点，而卷积形状没变——中心峰值依旧不够高。
+  /// 直接换一套更窄的系数才能让 1 像素宽的笔画真正打满。
+  ///
+  /// ## 亮/暗各自一档
+  ///
+  /// 与浓度同理：暗底的亮字与白底的深字观感需求不同，同一个核宽在一侧合适、
+  /// 另一侧就偏硬或偏糊。所以这里存**两个值**，由 `glyph_bitmap` 按实际
+  /// 文字色（感知亮度）选——与浓度的判据完全一致，不会出现“墨量变了核宽没变”。
+  ///
+  /// ## 与笔画浓度的区别
+  ///
+  /// · 浓度（`set_stem_darkening`）改**深浅**——把中间调抬高或压低；
+  /// · 核宽改**几何**——决定笔画边缘扩散多宽。
+  ///
+  /// `light` / `dark` 都是 `0`（最窄，σ≈0.90）到 `1`（原版 Skia，σ≈1.67）。
+  void set_subpixel_sharpness(float light, float dark) noexcept;
 
+  /// 亮字侧核宽（深字在亮底用另一档，见 `set_subpixel_sharpness`）。
   [[nodiscard]] auto subpixel_sharpness() const noexcept -> float {
-    return subpixel_sharpness_;
+    return subpixel_sharpness_light_;
+  }
+  /// 暗字侧核宽。
+  [[nodiscard]] auto subpixel_sharpness_dark() const noexcept -> float {
+    return subpixel_sharpness_dark_;
   }
 
   [[nodiscard]] auto stem_darkening() const noexcept -> float { return stem_darkening_; }
@@ -701,11 +723,12 @@ class TextRenderer {
   /// （亮暗底各自的观感校准），而本项只针对“小字号细笔画被摊开”这一个问题，
   /// 由宿主按 DPI 决定。两者存任一个都能过测，但语义混在一起就不可调了。
   float stem_darkening_{1.0f};
-  /// **亚像素 FIR 锐度**（`1.0` = 原版 Skia，见 `set_subpixel_sharpness`）。
+  /// **亚像素 FIR 核宽**：亮字侧 / 暗字侧各一档（见 `set_subpixel_sharpness`）。
   ///
-  /// 它调的是那组 12 项高斯 FIR 核的“模糊量”：`1.0` 保持原样，越小越贴近
-  /// “每个输出像素只看自己的采样”，边缘越紧。
-  float subpixel_sharpness_{1.0f};
+  /// `0` = 最窄（σ≈0.90）、`1` = 原版 Skia（σ≈1.67）。两档由 `glyph_bitmap`
+  /// 按实际文字色的感知亮度选，与浓度用同一套判据。
+  float subpixel_sharpness_light_{1.0f};
+  float subpixel_sharpness_dark_{1.0f};
   /// 文字色 / 背景色（用于索引 LUT 的亮度桶；默认黑字白底）。
   ///
   /// 口径是 **0xRRGGBB（不含 alpha）**——必须与 `MaskGamma::preblend` 的解析

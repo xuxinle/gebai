@@ -268,24 +268,39 @@ auto optional_float(std::string_view value) -> std::optional<float> {
 /// `linDst = to_luma(1 − 0.949) = 0.004`——乘上去就没了（实测连 `contrast = −100`
 /// 也不改一个字节）。
 void apply_text_params(st::text::TextRenderer& renderer, const st::app::AppOptions& options) {
-  // —— 字形锐利度（FIR 混合权重）——
+  // —— 亚像素 FIR 核宽（每侧一个连续旋钮）——
   //
-  // **保持原版 Skia**（`1.0` 不做锐化）。
+  // `0` = 最窄（σ≈0.90 采样）、`1` = 原版 Skia（σ≈1.67）。中间值按**系数插值**
+  //（见 `mixed_fir_coefficients`），所以这是连续的观感旋钮，不是开关。
   //
-  // 曾经默认 0.35（把高斯核摊开的边缘收回去）。当时确实解决了“字发虚”，
-  // 但那是**在两个真 bug 存在的前提下调出来的**：
-  //   · 超采样用 `lround`，1.25x 屏被舍成 1x，覆盖率精度严重不足；
-  //   · 加墨补过头（重复掩盖采样不足）。
-  // 两个 bug 修完后采样精度翻倍，0.35 的锐化就变成“边缘发硬、有台阶感”。
-  // 所以回调到 1.0——**先让渲染本身正确，再谈要不要额外锐化**。
+  // **亮/暗各一档**：与浓度同理——暗底亮字与白底深字的观感需求不同，同一个
+  // 核宽在一侧合适、另一侧就偏硬或偏糊。选哪档由 `glyph_bitmap` 按实际文字色
+  //（感知亮度）自己判，与浓度**同一套判据**，所以不会出现
+  // “墨量变了但核宽没变”这类不一致。
   //
-  // 宏仍保留（`ST_TEXT_SHARPNESS`）：遇到特定屏幕/字体想微调时不必改代码。
-  float sharpness = 1.0f;
+  // 现场试：`ST_TEXT_SHARPNESS=<亮字值>` / `ST_TEXT_SHARPNESS_DARK=<暗字值>`。
+  // **亮字用小核（窄、锐），暗字用大核（宽、柔）**。
+  //
+  // `0` = 最窄（σ≈0.90）、`1` = 原版 Skia（σ≈1.67），**值越大核越宽**。
+  //
+  // 为何这么分：暗底亮字的笔画天生发“胖”，磨得太锐反而刺眼；而白底深字
+  // 的笔画看着本就偏窄，核收窄一点才立得起来。
+  //
+  // 亮字取 `0.0` = **最窄核**（σ≈0.90）：它的墨量已改为原版不变，
+  // 清晰度全靠这个核——收到最窄才立得住。
+  float sharpness_light = 0.0f;    // 亮字：最窄核
+  float sharpness_dark = 0.55f;    // 暗字：宽核（柔）
   if (const auto value = fs::read_env("ST_TEXT_SHARPNESS");
       value.has_value() && !value->empty()) {
-    if (const auto parsed = optional_float(*value); parsed.has_value()) sharpness = *parsed;
+    if (const auto parsed = optional_float(*value); parsed.has_value()) {
+      sharpness_light = *parsed;
+    }
   }
-  renderer.set_subpixel_sharpness(sharpness);
+  if (const auto value = fs::read_env("ST_TEXT_SHARPNESS_DARK");
+      value.has_value() && !value->empty()) {
+    if (const auto parsed = optional_float(*value); parsed.has_value()) sharpness_dark = *parsed;
+  }
+  renderer.set_subpixel_sharpness(sharpness_light, sharpness_dark);
 
   // —— 笔画浓度 ——
   //

@@ -476,19 +476,84 @@ inline constexpr float kMaxSizeForLcd = 48.0f;
 ///   2. **三通道各自查表**，且表由**文字色**选（`maskPreBlend.fR/fG/fB`）——
 ///      不是用整像素均值去反推同一个增益，也不是按覆盖率选桶。
 ///   3. 灰度路径取 `(r+g+b)/3` 再只查**绿**表。
+/// 卷积用的系数表类型（与 `skia::kFirCoefficients` 同形）。
+using FirCoeffs = std::array<std::array<std::uint32_t, skia::kFirTaps>, skia::kLcdPerPixel>;
+
+/// 用**任意系数表**算一个输出像素的三通道 FIR 值。
+///
+/// 为何不直接用 `skia::fir_pixel`：那个函数绑定在两张 `constexpr` 表上
+///（原版 / 窄核），而核宽需要**连续可调**。把卷积搬到这里，就能传入
+/// 运行时插值出来的系数，同时给头文件的常量表做参照。
+[[nodiscard]] auto fir_pixel_mixed(const std::uint8_t* src, int sample_width, int px,
+                                   const FirCoeffs& coeffs) noexcept
+    -> std::array<std::uint8_t, skia::kLcdPerPixel> {
+  constexpr int kSpp = skia::kSamplesPerPixel;
+  const int sample_x = px * kSpp;
+  std::array<int, skia::kLcdPerPixel> acc{0, 0, 0};
+  const int begin = sample_x - kSpp;
+  const int first = begin < 0 ? 0 : begin;
+  const int last = sample_x + 2 * kSpp < sample_width ? sample_x + 2 * kSpp : sample_width;
+  for (int i = first; i < last; ++i) {
+    const int coeff_index = i - begin;
+    if (coeff_index < 0 || coeff_index >= skia::kFirTaps) continue;
+    const int value = src[i];
+    for (int c = 0; c < skia::kLcdPerPixel; ++c) {
+      acc[static_cast<std::size_t>(c)] +=
+          static_cast<int>(coeffs[static_cast<std::size_t>(c)]
+                                 [static_cast<std::size_t>(coeff_index)]) *
+          value;
+    }
+  }
+  std::array<std::uint8_t, skia::kLcdPerPixel> out{};
+  for (int c = 0; c < skia::kLcdPerPixel; ++c) {
+    const int v = acc[static_cast<std::size_t>(c)] / 0x100;
+    out[static_cast<std::size_t>(c)] = static_cast<std::uint8_t>(v < 255 ? v : 255);
+  }
+  return out;
+}
+
+/// **核宽插值**：在“窄核”与“原版 Skia 核”之间按 `t ∈ [0,1]` 取中间态。
+///
+/// `t = 0` → 窄核（`kFirCoefficientsNarrow`，σ≈0.90）
+/// `t = 1` → 原版核（`kFirCoefficients`，σ≈1.67）
+///
+/// ## 为何是插值系数，而不是“两张位图再混”
+///
+/// 卷积是线性的：`t·(A*c) + (1-t)·(B*c) = (t·A + (1-t)·B)*c`。
+/// 所以把**系数**先混好再卷积一次，与算两遍再混结果精确相等，
+/// 但只花一遍的开销。
+///
+/// ## 为何不改头文件里那两张表
+///
+/// 核宽是**连续量**，用户会来回试。若每试一档就往头文件里加一张常量表，
+/// 每次都要重编大半个工程。插值让“核宽”变成一个单精度旋钮：改 `.cpp` 的一个
+/// 常量即可，也只重编一个单元。
+[[nodiscard]] auto mixed_fir_coefficients(float t) -> FirCoeffs {
+  const float clamped = std::clamp(t, 0.0f, 1.0f);
+  FirCoeffs out{};
+  for (std::size_t c = 0; c < skia::kLcdPerPixel; ++c) {
+    for (std::size_t i = 0; i < skia::kFirTaps; ++i) {
+      const auto narrow = static_cast<float>(skia::kFirCoefficientsNarrow[c][i]);
+      const auto wide = static_cast<float>(skia::kFirCoefficients[c][i]);
+      out[c][i] = static_cast<std::uint32_t>(narrow + (wide - narrow) * clamped + 0.5f);
+    }
+  }
+  return out;
+}
+
 [[nodiscard]] auto rasterize_skia_lcd(const std::vector<std::uint8_t>& samples,
                                       int sample_width, int out_width, int out_height,
                                       const skia::MaskGamma::PreBlend& preblend,
-                                      float sharpness)
+                                      const FirCoeffs& coeffs)
     -> std::vector<float> {
   std::vector<float> coverage(
       static_cast<std::size_t>(out_width) * static_cast<std::size_t>(out_height) * 3, 0.0f);
 
   for (int y = 0; y < out_height; ++y) {
     for (int x = 0; x < out_width; ++x) {
-      const auto rgb = skia::fir_pixel(
+      const auto rgb = fir_pixel_mixed(
           samples.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(sample_width),
-          sample_width, x, sharpness);
+          sample_width, x, coeffs);
       const std::size_t base =
           (static_cast<std::size_t>(y) * static_cast<std::size_t>(out_width) +
            static_cast<std::size_t>(x)) *
@@ -510,7 +575,8 @@ inline constexpr float kMaxSizeForLcd = 48.0f;
 /// 采样口径与 `rasterize_skia_lcd` 完全相同（每像素 `kSpp · supersample` 列 × `supersample` 行）。
 [[nodiscard]] auto rasterize_skia_gray(const std::vector<std::uint8_t>& samples,
                                        int sample_width, int out_width, int out_height,
-                                       const skia::MaskGamma::PreBlend& preblend, float sharpness)
+                                       const skia::MaskGamma::PreBlend& preblend,
+                                       const FirCoeffs& coeffs)
     -> std::vector<float> {
   constexpr int kSpp = skia::kSamplesPerPixel;
   (void)kSpp;
@@ -521,10 +587,11 @@ inline constexpr float kMaxSizeForLcd = 48.0f;
       // 灰度路径：平均后只查绿表（Skia `SkScalerContext.cpp:430-435`）。
       // 绿表同样由**文字色**选（`maskPreBlend.fG`），不是由覆盖率选。
       const std::uint8_t* const lut = preblend.gray();
-      const std::uint8_t a = skia::fir_pixel_to_a8(
+      const auto rgb = fir_pixel_mixed(
           samples.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(sample_width),
-          sample_width, x, [lut](std::uint8_t v) { return lut != nullptr ? lut[v] : v; },
-          sharpness);
+          sample_width, x, coeffs);
+      const auto mean = static_cast<std::uint8_t>((rgb[0] + rgb[1] + rgb[2]) / 3);
+      const std::uint8_t a = lut != nullptr ? lut[mean] : mean;
       coverage[static_cast<std::size_t>(y) * static_cast<std::size_t>(out_width) +
                static_cast<std::size_t>(x)] = static_cast<float>(a) / 255.0f;
     }
@@ -715,7 +782,8 @@ TextRenderer::TextRenderer(const FontStack& stack, float supersample)
   // 两者保底都取 `1.0` = **完全不变**：渲染器自己不预设任何观感取向，
   // 那样“改了主题/宿主参数却没生效”才容易被发现。
   stem_darkening_ = 1.0f;
-  subpixel_sharpness_ = 1.0f;
+  subpixel_sharpness_light_ = 1.0f;
+  subpixel_sharpness_dark_ = 1.0f;
   // 彩色 emoji 同样留一个对照开关（`ST_TEXT_COLOR_EMOJI=0`）：彩色与单色是
   // 两种产品取向（单色跟主题色、彩色信息更丰富），得能一次切换对比。
   if (const auto value = fs::read_env("ST_TEXT_COLOR_EMOJI"); value.has_value()) {
@@ -1215,11 +1283,15 @@ void TextRenderer::set_stem_darkening(float exponent) noexcept {
   cache_->glyph_bytes = 0;
 }
 
-void TextRenderer::set_subpixel_sharpness(float sharpness) noexcept {
-  const float clamped = std::clamp(sharpness, 0.0f, 1.0f);
-  if (clamped == subpixel_sharpness_) return;
-  subpixel_sharpness_ = clamped;
-  // 锐度改的是 FIR 核的输出，同样是**位图内容**——旧条目必须作废。
+void TextRenderer::set_subpixel_sharpness(float light, float dark) noexcept {
+  const float clamped_light = std::clamp(light, 0.0f, 1.0f);
+  const float clamped_dark = std::clamp(dark, 0.0f, 1.0f);
+  if (clamped_light == subpixel_sharpness_light_ && clamped_dark == subpixel_sharpness_dark_) {
+    return;
+  }
+  subpixel_sharpness_light_ = clamped_light;
+  subpixel_sharpness_dark_ = clamped_dark;
+  // 核宽改的是 FIR 核的输出，同样是**位图内容**——旧条目必须作废。
   const std::scoped_lock lock(cache_->mutex);
   cache_->glyphs.clear();
   cache_->lru_order.clear();
@@ -1288,6 +1360,33 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
   // `SkScalerContext.cpp:1156-1176`）：超过该字号时亚像素的提升不可觉察，
   // 却总是更占内存、画得更慢。
   const bool lcd = subpixel_ && pixel_size < kMaxSizeForLcd;
+  // **核宽**：`subpixel_sharpness_` 当连续旋钮用，`0` = 最窄、`1` = 原版 Skia。
+  //
+  // 中间值走“系数插值”（见 `mixed_fir_coefficients`）：卷积是线性的，
+  // 先把两张表的系数混好再卷一次，与算两遍再混结果精确相等但只花一遍开销。
+  //
+  // 这样核宽可**连续调**，而且每次只想改观感不必往头文件里加常量表。
+  // **实际文字色 → 感知亮度**：浓度与核宽都靠它分流（两处判据必须同源，
+  // 否则会出现“墨量变了但核宽没变”这类不一致）。
+  const auto to_linear_luma = [](std::uint32_t rgb) noexcept -> float {
+    const auto channel = [](std::uint32_t v) noexcept -> float {
+      const float c = static_cast<float>(v) / 255.0f;
+      return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+    };
+    return 0.2126f * channel((rgb >> 16U) & 0xFFU) + 0.7152f * channel((rgb >> 8U) & 0xFFU) +
+           0.0722f * channel(rgb & 0xFFU);
+  };
+  const float perceptual_luma =
+      std::pow(std::clamp(to_linear_luma(text_color), 0.0f, 1.0f), 1.0f / 2.2f);
+  const bool light_text = perceptual_luma >= 0.5f;
+
+  // **核宽**：亮字/暗字各一档（`0` = 最窄、`1` = 原版 Skia），中间值按系数插值
+  //（见 `mixed_fir_coefficients`）。卷积是线性的，先把两张表的系数混好再卷一次，
+  // 与算两遍再混结果精确相等但只花一遍开销。
+  const float sharpness_now =
+      light_text ? subpixel_sharpness_light_ : subpixel_sharpness_dark_;
+  // 核宽改的是位图内容，**必须进缓存键**（见下面的 `sharpness_bucket`）。
+  const FirCoeffs fir_coeffs = mixed_fir_coefficients(sharpness_now);
   // **对比度进键**：它改的是位图映射（不同 contrast = 不同 LUT = 不同位图）。
   const auto contrast_bucket =
       static_cast<std::uint64_t>(std::lround(coverage_contrast_ * 100.0f));
@@ -1324,9 +1423,11 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
   // **笔画加墨也必须进键**（同理由）：它改变的是位图内容，不是绘制方式；
   // 漏了会让新旧强度混用——症状是“部分字锐、部分字糊”。
   const auto darkening_bucket = static_cast<std::uint64_t>(std::lround(stem_darkening_ * 100.0f));
-  // 锐度也改位图内容（FIR 混合比例），同理由进键。
+  // **核宽也必须进键**（同上理由）：它改的是卷积系数 ⇒ 位图内容。
+  // 用实际选中的那一档（按文字色分流后的值），这样同一个字形在亮/暗两侧
+  // 各有一份位图，互不复用。
   const auto sharpness_bucket =
-      static_cast<std::uint64_t>(std::lround(subpixel_sharpness_ * 100.0f));
+      static_cast<std::uint64_t>(std::lround(sharpness_now * 1000.0f));
   std::uint64_t key = st::hash::fnv1a64(face.path());
   for (const std::uint64_t field :
        {static_cast<std::uint64_t>(face.face_index()), static_cast<std::uint64_t>(glyph),
@@ -1563,11 +1664,11 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
       }
       if (lcd) {
         bitmap->format = raster::CoverageFormat::Lcd;
-        bitmap->coverage = rasterize_skia_lcd(samples, sample_width, out_width, out_height, preblend,
-                                              subpixel_sharpness_);
+        bitmap->coverage = rasterize_skia_lcd(samples, sample_width, out_width, out_height,
+                                              preblend, fir_coeffs);
       } else {
         bitmap->coverage = rasterize_skia_gray(samples, sample_width, out_width, out_height,
-                                               preblend, subpixel_sharpness_);
+                                               preblend, fir_coeffs);
       }
       // —— LUT 之后的覆盖率 gamma（`c^g`）——
       //
@@ -1613,17 +1714,7 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
       // 亮字要减墨而不是“少加墨”，因为暗底上 Skia 的对比度补偿会失效：
       // `adjustedContrast = contrast × linDst`，而暗底白字的 `linDst ≈ 0.004`
       // 乘上去就归零——白底那层“压淡”在暗底完全不存在，同一份覆盖率自然更实。
-      const auto to_linear_luma = [](std::uint32_t rgb) noexcept -> float {
-        const auto channel = [](std::uint32_t v) noexcept -> float {
-          const float c = static_cast<float>(v) / 255.0f;
-          return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
-        };
-        return 0.2126f * channel((rgb >> 16U) & 0xFFU) + 0.7152f * channel((rgb >> 8U) & 0xFFU) +
-               0.0722f * channel(rgb & 0xFFU);
-      };
-      const float perceptual_luma =
-          std::pow(std::clamp(to_linear_luma(text_color), 0.0f, 1.0f), 1.0f / 2.2f);
-      const bool light_text = perceptual_luma >= 0.5f;
+
 
       // 物理字号 = `effective_size`（它已含 `device_scale`）。
       //
@@ -1633,38 +1724,51 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
       const float physical_size = effective_size;
       const float size_factor = std::clamp(physical_size / 20.0f, 0.80f, 1.0f);
 
-      // ## 两个方向的系数：共用基准 0.8，靠 `sf` 翻到各自一侧
+      // ## 暗字（白底深字）：小字加墨，大字归原版
       //
-      // `size_factor` 从 0.80（≤16px）到 1.00（≥20px），越小表示字越小、
-      // 笔画越糊在一起分不清，越需要拉开对比。
+      // `size_factor` 从 0.80（≤16px）到 1.00（≥20px），归一化成
+      // `t = (sf − 0.80) / 0.20 ∈ [0, 1]`，两端插值：
       //
-      //   深字（白底）加墨：`k = 0.80 × sf`         ⇒ sf=0.80→0.640、sf=1.00→0.800
-      //   亮字（暗底）减墨：`k = 0.80 × (2.25 − sf)` ⇒ sf=0.80→1.160、sf=1.00→1.000
+      //   `k = kInkSmallDark + (1 − kInkSmallDark) × t`
       //
-      // 两式都是 `0.8` 的线性缩放，只是括号里一个 `sf`、一个 `2.25 − sf`：
-      // 后者把 `sf` 从“小于 1 一侧”翻到“大于 1 一侧”，因为 `k → 1` 才是“不调”：
-      //   · 加墨侧 `k < 1` 才加 ⇒ sf 越小、k 越小、加得越多；
-      //   · 减墨侧 `k > 1` 才减 ⇒ sf 越小、k 越大、减得越多。
+      // `t = 0`（小字）→ `k = 0.50`（强加墨）；`t = 1`（大字）→ `k = 1.0`。
       //
-      // 常数 `2.25` 不是随手取的：它让 `sf = 1.0`（大字）时 `k = 1.000`，
-      // 即**大字在暗底上回到原版渲染**——大字笔画已经够宽（≥20px 时竖笔约 2 像素），
-      // 不需要人为干预。小字则拿到 1.16，轻减一档让笔画之间分得开。
+      // **大字归原版**是有意的：≥20px 时竖笔约 2 像素宽，笔画自己立得住，
+      // 再动覆盖率只会改变观感而无补于清晰度。
       //
-      // ## 两个很容易搞错的写法
+      // ## 为何用“两端插值”而不是某个乘法式
       //
-      // ⚠ 两侧同乘 `sf`：`1.25 × 0.80 = 1.0`，而 `c^1.0` 是恒等——
-      // 等于**小字直接退回原版**，而那恰恰是最糊、最需要减墨的一档。
+      // 早先写过 `0.8 × (2.25 − sf)`：那个常数同时承担“归零点”和“斜率”两个
+      // 职责——想把小字加重点就必须动 `0.8`，而那会把大字一起推离 1.0
+      //（实测 `0.74 × 1.0 = 0.74`，大字平白变淡）。
       //
-      // ⚠ 减墨写 `1.0 / sf` 或 `1.25 / sf`：分母形式在大字（sf 被夹到 1.0）时
-      // 要么归零、要么固定 1.25，两端斜率接不上，不如线性式好调。
+      // 现在参数各管一件事：
+      //   · `kInkSmallDark` = 小字端的强度；
+      //   · 大字端永远是 1.0，不受它影响。
       //
-      // 实测（`c=0.5` 处）：
+      // ⚠ 别写成“两侧都乘 `sf`”`（如 `1.25 × 0.80 = 1.0`）——那会让小字
+      // 恰好等于恒等，等于**最糊的一档反而没调**。
       //
-      //   物理字号  sf    加墨k   加墨输出   减墨k   减墨输出
-      //   13.5px    0.80  0.640   0.661     1.160   0.448
-      //   16.9px    0.84  0.676   0.641     1.124   0.459
-      //   20px+     1.00  0.800   0.580     1.000   0.500  ← 减墨侧即原版
-      const float auto_darkening = light_text ? 0.8f * (2.25f - size_factor) : 0.8f * size_factor;
+      // ## 最终取值
+      //
+      //   · **亮字（暗底）**：`k = 1.0` 恒定——直接用原版墨量，不做任何增减。
+      //     观感交给**核宽**负责（亮字小核、更窄），两条通路不叠加，
+      //     否则“核窄了→变细”与“减墨→更淡”会互相放大，越调越淡。
+      //   · **暗字（白底）**：小字加墨、大字归 1.0（笔量不足要靠墨量补）。
+      //
+      // 实测（`c = 0.5` 处）：
+      //
+      //   物理字号  sf     暗字k   输出      亮字k   输出
+      //   13.5px    0.80   0.620   0.673     1.000   0.500   ← 亮字恒原版
+      //   16.9px    0.84   0.705   0.626     1.000   0.500
+      //   20px+     1.00   1.000   0.500     1.000   0.500
+      constexpr float kInkSmallDark = 0.62f;   // 暗字小字端（加墨，斜率随之变缓）
+      constexpr float kSizeFloor = 0.80f;      // 小字端对应的 size_factor
+      const float span = 1.0f - kSizeFloor;
+      const float t = std::clamp((size_factor - kSizeFloor) / span, 0.0f, 1.0f);
+      // 亮字侧不做墨量调整：`1.0` 是恒等，走哪条分支都不改一个字节。
+      const float auto_darkening = light_text ? 1.0f
+                                              : kInkSmallDark + (1.0f - kInkSmallDark) * t;
       // `stem_darkening_` 现在是**调试口**（`ST_TEXT_STEM_DARKENING`）：
       // 非 1.0 时强制覆盖自动判据，便于现场对照。
       const float darkening = stem_darkening_ == 1.0f ? auto_darkening : stem_darkening_;

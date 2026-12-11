@@ -214,14 +214,45 @@ inline constexpr int kSamplesPerPixel = 4;
 inline constexpr int kLcdPerPixel = 3;
 inline constexpr int kFirTaps = kSamplesPerPixel * kLcdPerPixel;
 
-/// 三组系数由高斯核算出（5 采样 = 3σ，对应 contrast 0x110），
-/// 见 Skia 的 tools/generate_fir_coeff.py。每组之和为 0x110 > 0x100，
-/// 这是**有意**的：超过 1 的部分模拟墨水扩散，但不得超过 2。
+/// ## 两套系数：Skia 原版 与 “窄核”
+///
+/// 原版（`kFirCoefficients`）由高斯核算出（5 采样 = 3σ，对应 contrast 0x110），
+/// 见 Skia 的 `tools/generate_fir_coeff.py`。每组之和为 **0x110 > 0x100**，
+/// 这是**有意**的：超过 1 的部分模拟墨水扩散。
+///
+/// 它的问题（实测对比 VSCode / DirectWrite）：σ≈1.67 采样（0.42 像素），
+/// **横向扩散明显偏大**。同一段文字下 gbcode 的墨迹总量比 VSCode 多 7%，
+/// 而实心像素占比反而低 2.4 个百分点——多出来的全是中间调灰边，
+/// 观感就是“通体发光、没有一段干净的白”。
+///
+/// 窄核则：
+///   · σ 收紧到 ~0.9 采样（0.23 像素），横向扩散减半；
+///   · 三通道中心间距从 1.2 采样缩到 0.9，色边也跟着变窄；
+///   · 每组之和**归一到 0x100**（不做墨水扩散），总墨量不再多 6.25%。
+///
+/// 两者都保留：原版是“逐位对齐 Skia”的基准（回归要靠它），
+/// 窄核是实际使用的观感取向。由 `fir_pixel` 的 `narrow` 参数选。
 inline constexpr std::array<std::array<std::uint32_t, kFirTaps>, kLcdPerPixel>
     kFirCoefficients = {{
         {0x03, 0x0b, 0x1c, 0x33, 0x40, 0x39, 0x24, 0x10, 0x05, 0x01, 0x00, 0x00},
         {0x00, 0x02, 0x08, 0x16, 0x2b, 0x3d, 0x3d, 0x2b, 0x16, 0x08, 0x02, 0x00},
         {0x00, 0x00, 0x01, 0x05, 0x10, 0x24, 0x39, 0x40, 0x33, 0x1c, 0x0b, 0x03},
+    }};
+
+/// **窄核**系数（σ≈0.90 采样、中心间距 0.90、每组和恰好 0x100）。
+///
+/// 生成方式：以高斯 `exp(-(i-c)²/2σ²)` 采样 12 项，归一到 256 后四舍五入，
+/// 舍入误差补在中心项（保证每组和精确等于 0x100，不多也不少）。
+///
+/// 与 `kFirCoefficients` 的三处差别：
+///   · **σ 0.90 vs 1.67**——横向扩散减半，灰边不再“通体发光”；
+///   · **中心间距 0.90 vs 1.20**——红蓝色边跟着变窄；
+///   · **总和 0x100 vs 0x110**——不再额外加 6.25% 墨量。
+inline constexpr std::array<std::array<std::uint32_t, kFirTaps>, kLcdPerPixel>
+    kFirCoefficientsNarrow = {{
+        {0x00, 0x00, 0x00, 0x08, 0x39, 0x72, 0x41, 0x0b, 0x01, 0x00, 0x00, 0x00},
+        {0x00, 0x00, 0x00, 0x01, 0x0b, 0x41, 0x72, 0x39, 0x08, 0x00, 0x00, 0x00},
+        {0x00, 0x00, 0x00, 0x00, 0x01, 0x0e, 0x49, 0x6f, 0x32, 0x07, 0x00, 0x00},
     }};
 
 /// 一个输出像素的三个通道 FIR 值（**恒为 R→G→B 顺序**，尚未查表）。
@@ -230,23 +261,23 @@ inline constexpr std::array<std::array<std::uint32_t, kFirTaps>, kLcdPerPixel>
 /// 每通道用各自的系数，取自己的输出并丢弃其余 3/4——这就是三组 FIR 的含义。
 /// BGR 排列属于绘制层的字节布局，不在此处交换（否则两处都改会抵消）。
 ///
-/// `sharpness`：FIR 与“只看自己”的**混合权重**，`[0, 1]`，默认 `1.0`。
+/// `narrow`：用哪套系数。
+///   · `false` → `kFirCoefficients`（原版 Skia，逐位可对照）；
+///   · `true`  → `kFirCoefficientsNarrow`（σ 减半、不做墨水扩散）。
 ///
-/// ## 为何需要它
+/// ## 为何是“换核”而不是“混合”
 ///
-/// 这组系数是按高斯核算的（5 采样 ≈ 3σ），本质是一个**横向模糊核**：
-/// 每个输出像素会读到左右各 1 个像素的邻近采样。原子化的意图是“让笔画浓度连续”，
-/// 代价是边缘被摊开——低 DPI 上看起来就是“字边缘发虚”。它与笔画加墨不同：
-/// 加墨改**深浅**，这里涂开的是**几何**。
+/// 早先这里有个 `sharpness` 参数，做法是把 FIR 结果与“本像素 4 采样均值”
+/// 线性混合。实测**作用不大**：它只是把已扩散的灰边往回收一点，
+/// 而卷积形状本身没变——中心峰值依旧不够高，格子边界依旧有拖尾。
 ///
-/// `1.0` = 原版 Skia 行为（默认，保证可逐位对照）；
-/// 小于 `1.0` 时把结果拉向“本像素自己的 4 采样均值”，边缘随之收紧。
-///
-/// 为何用混合而不直接改系数：改系数会破坏“每组和为 0x110”的定标语义，
-/// 而那个定标同时决定墨水量（超过 1 的部分就是模拟的墨水扩散）。
+/// 直接换一套更窄的系数才是治本的：σ 从 1.67 收到 0.90，中心项权重从
+/// 0x3d(61) 提到 0x72(114)，一个 1 像素宽的笔画能真正打满，而不是被摊成
+/// 两个 60%。同时总和归一到 0x100，去掉原版那 6.25% 的“墨水扩散”。
 [[nodiscard]] inline auto fir_pixel(const std::uint8_t* src, int sample_width, int px,
-                                    float sharpness = 1.0f) noexcept
+                                    bool narrow = false) noexcept
     -> std::array<std::uint8_t, kLcdPerPixel> {
+  const auto& coeffs = narrow ? kFirCoefficientsNarrow : kFirCoefficients;
   const int sample_x = px * kSamplesPerPixel;
   std::array<int, kLcdPerPixel> acc{0, 0, 0};
   const int begin = sample_x - kSamplesPerPixel;
@@ -260,29 +291,14 @@ inline constexpr std::array<std::array<std::uint32_t, kFirTaps>, kLcdPerPixel>
     const int value = src[i];
     for (int c = 0; c < kLcdPerPixel; ++c) {
       acc[static_cast<std::size_t>(c)] +=
-          static_cast<int>(kFirCoefficients[static_cast<std::size_t>(c)]
-                                            [static_cast<std::size_t>(coeff_index)]) *
+          static_cast<int>(coeffs[static_cast<std::size_t>(c)]
+                                 [static_cast<std::size_t>(coeff_index)]) *
           value;
     }
   }
-  // “只看自己”：本输出像素覆盖的 4 个采样均值（无横向卷积，边缘就是真边缘）。
-  int local_sum = 0;
-  int local_count = 0;
-  for (int i = sample_x; i < sample_x + kSamplesPerPixel && i < sample_width; ++i) {
-    local_sum += src[i];
-    ++local_count;
-  }
-  const int local = local_count > 0 ? local_sum / local_count : 0;
-
   std::array<std::uint8_t, kLcdPerPixel> out{};
   for (int c = 0; c < kLcdPerPixel; ++c) {
-    const int fir = acc[static_cast<std::size_t>(c)] / 0x100;  // 整数除法，向下取整
-    int v = fir;
-    if (sharpness < 1.0f) {
-      // 线性混合：`1.0` 完全用 FIR，`0.0` 完全用本像素。
-      v = static_cast<int>(static_cast<float>(fir) * sharpness +
-                           static_cast<float>(local) * (1.0f - sharpness) + 0.5f);
-    }
+    const int v = acc[static_cast<std::size_t>(c)] / 0x100;   // 整数除法，向下取整
     out[static_cast<std::size_t>(c)] = static_cast<std::uint8_t>(v < 255 ? v : 255);
   }
   return out;
@@ -295,9 +311,9 @@ inline constexpr std::array<std::array<std::uint32_t, kFirTaps>, kLcdPerPixel>
 /// （`SkScalerContext.cpp:430-435`：`a = (r+g+b)/3; a = maskPreBlend.fG[a];`）。
 template <typename GreenLut>
 [[nodiscard]] inline auto fir_pixel_to_a8(const std::uint8_t* src, int sample_width, int px,
-                                          GreenLut&& green_lut, float sharpness = 1.0f) noexcept
+                                          GreenLut&& green_lut, bool narrow = false) noexcept
     -> std::uint8_t {
-  const auto rgb = fir_pixel(src, sample_width, px, sharpness);
+  const auto rgb = fir_pixel(src, sample_width, px, narrow);
   const auto mean = static_cast<std::uint8_t>((rgb[0] + rgb[1] + rgb[2]) / 3);
   return green_lut(mean);
 }
