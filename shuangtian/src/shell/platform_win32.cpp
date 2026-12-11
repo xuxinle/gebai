@@ -2066,14 +2066,39 @@ class Win32Backend final : public Backend {
     if (!::OpenClipboard(window_)) {
       return unexpected(ErrorCode::Io, "打开剪贴板失败（可能被其它进程占用）");
     }
-    (void)::EmptyClipboard();
+    // ## 每一步都必须检查返回值（2026-12-09 修）
+    //
+    // 旧实现把 `EmptyClipboard` 与 `SetClipboardData` 的返回值一律 `(void)` 丢掉，
+    // 最后无条件 `return ok()`。后果不是“失败报不明显”而是**报成功、实际没写进去**：
+    //   · `EmptyClipboard` 成功后若 `GlobalAlloc` 失败 → 剪贴板变成**空的**；
+    //   · `SetClipboardData` 失败 → 剪贴板仍然是空的（已 Empty）。
+    // 两种情形下调用方都以为写好了，接着发 Ctrl+V → 目标贴不出东西，
+    // 而它读到的可能是**上一次**的遗留内容——这正是“频繁粘到上一段”的成因之一。
+    if (::EmptyClipboard() == 0) {
+      const DWORD error = ::GetLastError();
+      ::CloseClipboard();
+      return unexpected(ErrorCode::Io, std::format("清空剪贴板失败（错误码 {}）", error));
+    }
     const std::size_t bytes = (wide.size() + 1) * sizeof(wchar_t);
-    if (HGLOBAL memory = ::GlobalAlloc(GMEM_MOVEABLE, bytes); memory != nullptr) {
-      if (void* target = ::GlobalLock(memory); target != nullptr) {
-        std::memcpy(target, wide.c_str(), bytes);
-        ::GlobalUnlock(memory);
-        ::SetClipboardData(CF_UNICODETEXT, memory);
-      }
+    HGLOBAL memory = ::GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (memory == nullptr) {
+      ::CloseClipboard();
+      return unexpected(ErrorCode::Io, "为剪贴板分配内存失败");
+    }
+    void* target = ::GlobalLock(memory);
+    if (target == nullptr) {
+      (void)::GlobalFree(memory);
+      ::CloseClipboard();
+      return unexpected(ErrorCode::Io, "锁定剪贴板内存失败");
+    }
+    std::memcpy(target, wide.c_str(), bytes);
+    ::GlobalUnlock(memory);
+    // `SetClipboardData` 成功后内存所有权交给系统，**不能**再 GlobalFree。
+    if (::SetClipboardData(CF_UNICODETEXT, memory) == nullptr) {
+      const DWORD error = ::GetLastError();
+      (void)::GlobalFree(memory);   // 失败时所有权还在我们手上
+      ::CloseClipboard();
+      return unexpected(ErrorCode::Io, std::format("设置剪贴板数据失败（错误码 {}）", error));
     }
     ::CloseClipboard();
     return ok();
