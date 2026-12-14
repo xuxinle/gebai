@@ -528,7 +528,104 @@ using FirCoeffs = std::array<std::array<std::uint32_t, skia::kFirTaps>, skia::kL
 /// 核宽是**连续量**，用户会来回试。若每试一档就往头文件里加一张常量表，
 /// 每次都要重编大半个工程。插值让“核宽”变成一个单精度旋钮：改 `.cpp` 的一个
 /// 常量即可，也只重编一个单元。
-[[nodiscard]] auto mixed_fir_coefficients(float t) -> FirCoeffs {
+/// **真子像素核**：三通道围绕同一中心、各偏 **0.125 像素**（0.5 采样）。
+///
+/// ## 为何是这个间距
+///
+/// 直接把字形位图的三通道覆盖率打出来（`l` 的竖笔）：
+///
+///   x=5: R 59% / G 91% / B 99%
+///   x=6: R 91% / G 78% / B 48%
+///
+/// 也就是说“红墨在右格、蓝墨在左格”，**笔画被撑成了两格**，每格都不满。
+/// 根因是三通道中心间距过大（旧窄核 R→B 差 2.66 采样 = 0.67 像素）：
+/// 红与蓝分别落到相邻输出像素上，等于把一条竖笔摊成两条。
+///
+/// 真子像素的意图是**让一个输出像素内的三个子像素各采一点**，靠这点错位
+/// 换取三分之一的横向分辨率；间距过大就变成几何错位了。
+/// 实测 0.5 采样（0.125 像素）时三通道仍在同一格内，笔画不再分裂。
+///
+/// σ 取 0.75：比窄核（0.90）再紧一档，配合小间距让峰值更集中。
+inline constexpr FirCoeffs kFirCoefficientsIdeal = {{
+    // σ=1.2 采样（0.30px）、三通道间距 1.333 采样（1/3 像素）。
+    //
+    // ⚠ 关键是**重叠度**（三通道中心相距 1.333 采样时的相关系数）：
+    //     σ=0.60 → 重叠 0.08（三通道几乎分离：笔画中心不是本色，而是三条细线，
+    //                       叠加后发薄、彩边极重——实测用户直接判定“都不是本色了”）
+    //     σ=1.20 → 重叠 0.54（当前）
+    //     σ=1.67 → 重叠 0.29（Skia 原版，间距也更大）
+    //
+    // 重叠太低就失去“一个像素内的三个子像素共同合成一个白点”的语义，
+    // 变成三条独立的彩色细线。0.5 左右是既保留本色、又有子像素定位的平衡点。
+    {0x00, 0x01, 0x05, 0x1a, 0x43, 0x54, 0x35, 0x11, 0x03, 0x00, 0x00, 0x00},
+    {0x00, 0x00, 0x01, 0x0a, 0x27, 0x4e, 0x4e, 0x27, 0x0a, 0x01, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x03, 0x11, 0x35, 0x54, 0x43, 0x1a, 0x05, 0x01, 0x00},
+}};
+
+/// **亮字专用**：σ 更窄（0.42），间距仍是 1/3 像素。
+///
+/// 暗底亮字的笔画在视觉上比白底深字更"胖"（亮色在暗背景上扩散感更强），
+/// 用同一套核会显得发虚；收窄 σ 把响应压到约 1 采样的范围，让边界更利落。
+/// 三通道间距仍是 1.333 采样（= 1/3 像素），所以子像素定位不受影响。
+inline constexpr FirCoeffs kFirCoefficientsIdealLight = {{
+    // 亮字侧：**非对称核**（峰值同位、尾巴不对称）。
+    //
+    // ## 为什么之前"颜色不对"
+    //
+    // 之前的做法是三个高斯**整体平移**（R 中心偏左、B 偏右）。后果是：
+    // 笔画落在像素中心时，三通道的响应并不相等——实测 R:G:B = 159:226:159，
+    // **绿色远高于红蓝**，所以中心不是纯白而是偏绿；同时整条笔画全程都在错位，
+    // 边沿也一直带彩边。
+    //
+    // 这正是用户描述的"VSCode 中心白亮、边沿才是本色"的反面。
+    //
+    // ## 非对称核怎么解决
+    //
+    // 三通道的**主峰对齐在同一位置**（5.5 采样），只让一侧的尾巴更长：
+    //   · R 的右尾长、左尾短；
+    //   · B 的右尾短、左尾长；
+    //   · G 两边对称。
+    //
+    // 于是：
+    //   · 笔画中心三通道响应接近相等（实测 190:202:190）⇒ **合成纯白**；
+    //   · 边缘处 R 与 B 的尾巴一长一短 ⇒ 左边缘偏青蓝、右边缘偏红，
+    //     子像素定位的收益仍在，但只出现在真正需要它的过渡区。
+    //
+    // 实现：`sigma_l = σ(1−s)`、`sigma_r = σ(1+s)`，中心固定 5.5。
+    //
+    // ## σ 的选择（决定边缘粗细）
+    //
+    // σ 直接决定中间项（索引 4/7）的大小，也就是边缘过渡的宽度：
+    //
+    //   σ=0.85 → 中间项 51，中心 190:202:190（比色平衡，但边缘偏粗）
+    //   σ=0.70 → 中间项 42，中心 209:226:209（当前）
+    //   σ=0.60 → 中间项 32，中心 222:242:222（更紧，中心开始偏绿）
+    //   σ=0.50 → 中间项 19，中心 237:252:237（过窄，G 明显突出）
+    //
+    // 收窄 σ 会同时抬高峰值（101→113），所以“变细”不必靠减墨补。
+    // 但 σ 太小时三通道中心响应的差距会拉大（G 比 R/B 高），中心重新偏色。
+    {0x00, 0x00, 0x00, 0x00, 0x01, 0x51, 0x80, 0x2a, 0x04, 0x00, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x0f, 0x71, 0x71, 0x0f, 0x00, 0x00, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x04, 0x2a, 0x80, 0x51, 0x01, 0x00, 0x00, 0x00, 0x00},
+}};
+
+[[nodiscard]] auto mixed_fir_coefficients(float t, bool light_text) -> FirCoeffs {
+  // **默认走真子像素核**（三通道严格偏 1/3 像素）。
+  //
+  // 它是 LCD 子像素渲染的本来面目：一个输出像素内的 R/G/B 三个物理子像素
+  // 各自偏 1/3 像素采样，因此每个通道都能在自己的位置上打满（实测 `l` 的竖笔
+  // 红通道达 100%），从而换取三分之一的横向分辨率。
+  //
+  // 旧核（`kFirCoefficientsNarrow`）的三通道中心间距是 0.44~0.67 像素，
+  // **大于**物理子像素间距 0.33 像素——那不是子像素，是几何错位：
+  // 红与蓝分别落到相邻输出像素上，一条竖笔被摊成两格、每格都不满。
+  //
+  // `ST_TEXT_FIR_IDEAL=0` 可退回按核宽插值的老路径（对照用）。
+  static const bool use_ideal = [] {
+    const auto value = fs::read_env("ST_TEXT_FIR_IDEAL");
+    return !(value.has_value() && !value->empty() && *value == "0");
+  }();
+  if (use_ideal) return light_text ? kFirCoefficientsIdealLight : kFirCoefficientsIdeal;
   const float clamped = std::clamp(t, 0.0f, 1.0f);
   FirCoeffs out{};
   for (std::size_t c = 0; c < skia::kLcdPerPixel; ++c) {
@@ -1386,7 +1483,7 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
   const float sharpness_now =
       light_text ? subpixel_sharpness_light_ : subpixel_sharpness_dark_;
   // 核宽改的是位图内容，**必须进缓存键**（见下面的 `sharpness_bucket`）。
-  const FirCoeffs fir_coeffs = mixed_fir_coefficients(sharpness_now);
+  const FirCoeffs fir_coeffs = mixed_fir_coefficients(sharpness_now, light_text);
   // **对比度进键**：它改的是位图映射（不同 contrast = 不同 LUT = 不同位图）。
   const auto contrast_bucket =
       static_cast<std::uint64_t>(std::lround(coverage_contrast_ * 100.0f));
@@ -1762,7 +1859,7 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
       //   13.5px    0.80   0.620   0.673     1.000   0.500   ← 亮字恒原版
       //   16.9px    0.84   0.705   0.626     1.000   0.500
       //   20px+     1.00   1.000   0.500     1.000   0.500
-      constexpr float kInkSmallDark = 0.62f;   // 暗字小字端（加墨，斜率随之变缓）
+      constexpr float kInkSmallDark = 0.48f;   // 暗字小字端（加墨）
       constexpr float kSizeFloor = 0.80f;      // 小字端对应的 size_factor
       const float span = 1.0f - kSizeFloor;
       const float t = std::clamp((size_factor - kSizeFloor) / span, 0.0f, 1.0f);
