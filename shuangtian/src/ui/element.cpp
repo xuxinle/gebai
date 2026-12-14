@@ -2295,6 +2295,43 @@ void Element::paint_box(const RenderContext& context, raster::Surface& canvas) c
                                                      backdrop_tint});
     painted_gradient = true;
   }
+  // ── 「整块行」视觉（`RowVisual`）──
+  //
+  // 画在底色**之前**：它是“行底”（选中/悬浮），而行自己的 `background` 若也设了
+  // 应当盖住它（与 CSS 里 `div` 的背景、内部元素的背景同一层次关系）。
+  //
+  // 画的对象是 `box`（= 本帧生效的整个元素矩形，含 hover 上浮偏移），
+  // 所以"整行"天然成立——这就是要的“HTML div 效果”：
+  // 不需要嵌套、不依赖 `variant`、鼠标落在哪个子元素上都算本行。
+  //
+  // 优先级：选中 > 悬浮（与 `ListItem` 同口径）。
+  if (row_visual().enabled) {
+    const RowVisual& rv = row_visual();
+    // 主题默认色（声明方没显式给时）。与 `ListItem` 取同一对 token，
+    // 这样同一个列表里“用 ListItem 的行”与“自定义 RowVisual 的行”色调一致。
+    const math::Color sel_fill = rv.selected_fill.a != 0U
+                                     ? rv.selected_fill
+                                     : colors.primary_soft;
+    const math::Color hov_fill = rv.hover_fill.a != 0U ? rv.hover_fill : colors.surface_alt;
+    if (row_selected()) {
+      canvas.fill_rect(box, raster::Paint::solid(sel_fill), radius,
+                       raster::DrawOptions{.opacity = style.opacity});
+      // 左侧强调竖条（`ListItem` 的 `kIndicatorWidth` 同形态）。
+      if (rv.indicator_width > 0.0f) {
+        const float bar_height = std::max(0.0f, box.height - metrics.space_lg);
+        const math::Rect bar{box.x + 1.0f, box.y + (box.height - bar_height) * 0.5f,
+                             rv.indicator_width, bar_height};
+        canvas.fill_rect(bar, raster::Paint::solid(colors.primary), rv.indicator_width * 0.5f,
+                         raster::DrawOptions{.opacity = style.opacity});
+      }
+    } else if (hovering) {
+      // 悬浮：用 `hover_t` 做淡入，与其它悬浮反馈的节奏一致（不瞬间闪）。
+      math::Color fill = hov_fill;
+      fill.a = static_cast<std::uint8_t>(static_cast<float>(hov_fill.a) * hover_t);
+      canvas.fill_rect(box, raster::Paint::solid(fill), radius,
+                       raster::DrawOptions{.opacity = style.opacity});
+    }
+  }
   if (!painted_gradient && background.a != 0U) {
     canvas.fill_rect(box, raster::Paint::solid(background), radius,
                      raster::DrawOptions{.opacity = style.opacity * backdrop_tint});
@@ -2527,7 +2564,7 @@ void Element::paint(const RenderContext& context, raster::Surface& canvas) const
   if (context.painted_elements != nullptr) ++*context.painted_elements;
   // **元素级剖析**（关闭时只多两次判空，不读时钟）：计时包住整个 `paint_impl`，
   // 于是子类的绘制与它重写的流程都在这里面。自身耗时 = 子树 − 直接子元素
-  // （子元素自己也调 `paint`，所以 `paint_cost_ns_` 已是含子孙的量）。
+  // （子元素自己也调 `paint`，所以 `paint_cost_ns()` 已是含子孙的量）。
   perf::FrameProfiler* profiler =
       ::st::perf::enabled() ? ::st::perf::active_frame_profiler() : nullptr;
   if (profiler == nullptr) {
@@ -2545,8 +2582,9 @@ void Element::paint(const RenderContext& context, raster::Surface& canvas) const
     if (child->paint_cost_serial() == serial) children_ns += child->paint_cost_ns();
   }
   const std::int64_t self_ns = subtree_ns > children_ns ? subtree_ns - children_ns : 0;
-  paint_cost_ns_ = subtree_ns;  // 供父元素相减（**必须记含子孙的量**）
-  paint_cost_serial_ = serial;
+  RenderExtras& state = extras();
+  state.paint_cost_ns = subtree_ns;  // 供父元素相减（**必须记含子孙的量**）
+  state.paint_cost_serial = serial;
   profiler->record_element(type(), id_, self_ns, subtree_ns);
 }
 

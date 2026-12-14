@@ -705,6 +705,33 @@ class Application final : public control::Host, public ui::WindowControl {
   /// 详见 `shell::Backend::release_modifiers`。
   [[nodiscard]] auto release_modifiers() -> Status;
 
+  // ── 前台窗口交接（2026-12-15）──
+  //
+  // 用途：“把历史条目粘回我刚才在用的窗口”——必须先记住目标、
+  // 再最小化自己、再把前台交回目标、最后才发键。
+  // 否则 `SendInput` 会送给“系统随便给的下一窗”。
+  [[nodiscard]] auto remember_foreground_window() -> Status;
+  [[nodiscard]] auto focus_remembered_window() -> Status;
+
+  // ── 剪贴板历史（2026-12-09）──
+  //
+  // 与 `simulate_keystroke` / `release_modifiers` 同一姿态：应用层不暴露
+  // `Shell*`（后端类型属于实现细节，且无头/真窗口要能互换），而是把
+  // 剪贴板历史需要的那几个能力逐个转发。
+  //
+  // 为何不直接 `shell()`：一旦返回引用，调用方就会开始向后端类型里写东西，
+  // 而后端的接口面本来就是为了“上层不依赖平台”而存在的。
+  [[nodiscard]] auto clipboard_listener_supported() const noexcept -> bool;
+  [[nodiscard]] auto start_clipboard_listener() -> Status;
+  void stop_clipboard_listener();
+  [[nodiscard]] auto take_clipboard_changes() -> std::uint32_t;
+  [[nodiscard]] auto clipboard_files() -> Result<std::vector<std::string>>;
+  [[nodiscard]] auto set_clipboard_files(std::span<const std::string> paths) -> Status;
+  [[nodiscard]] auto clipboard_rich_text() -> Result<shell::Backend::RichText>;
+  [[nodiscard]] auto set_clipboard_rich_text(std::string_view kind,
+                                             std::string_view content) -> Status;
+  [[nodiscard]] auto clipboard_capabilities() const noexcept -> std::uint32_t;
+
   /// 注册一个全局热键。`key` 支持单字母/数字与 `F1`..`F24`。
   ///
   /// **必须带修饰键**（无修饰的全键位会被系统拒，见后端实现里的说明）。

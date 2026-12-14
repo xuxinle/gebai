@@ -1937,9 +1937,10 @@ auto UiRoot::needs_frame() const noexcept -> bool {
   // **相位驱动中的动画**也要下一帧。
   //
   // ⚠ 漏了它的症状（实测 2026-12-08，用户原话「鼠标移走动画才刷新」）：
-  // `drive_phase` 在绘制期只置 `phase_running_`，真正的 `request_animation` 要等
-  // **下一帧帧首**的 `flush_pending_phase()`。而「下一帧来不来」由本函数决定——
-  // 看不到 `phase_running_` 就形成死锁：**续帧请求要下一帧才发，
+  // `drive_phase` 在绘制期只置 `RenderExtras::phase_running`，真正的
+  // `request_animation` 要等 **下一帧帧首**的 `flush_pending_phase()`。
+  // 而「下一帧来不来」由本函数决定——
+  // 看不到 `phase_running` 就形成死锁：**续帧请求要下一帧才发，
   // 而下一帧来不来要等这个请求**。于是主循环直接睡过去，
   // 醒来时真实时间已远超 `motion_normal`，动画一步跳到终点。
   //

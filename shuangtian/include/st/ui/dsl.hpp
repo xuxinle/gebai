@@ -599,7 +599,6 @@ struct BoxProps {
   math::Color fill{0, 0, 0, 0};
   // —— 叠放（绝对定位）——
   /// 本元素**脱离 flex 流**，按下面的偏移叠在父元素内容盒上（`Style::absolute`）。
-  ///
   /// 典型用途：「文字层盖在整行可点区上」（文字不拦截输入）、
   /// 「右缘缩略条」（覆盖层不该把主内容挤窄）。
   bool absolute{false};
@@ -731,6 +730,16 @@ struct BoxProps {
   /// `Element&`——拿它 `dynamic_cast<Panel*>` 也可以，但声明式里写不出中间变量，
   /// 于是“一句声明定完”只能靠属性面。
   bool intercepts{true};
+  // —— 「整块行」视觉（= HTML 里带 :hover / .active 的 div）——
+  //
+  // 开启后本元素会按 `row_selected` / 悬浮状态**画满整个矩形**（见
+  // `Element::RowVisual`）。列表行、侧边栏项、表格行都可以直接用它，
+  // 不再需要“外层 Panel 装视觉 + 内层子元素”那种嵌套。
+  bool row_visual{false};
+  /// 本行是否选中（只影响 `row_visual` 的绘制）。
+  bool row_selected{false};
+  /// 选中时左侧竖条的宽度（0 = 不画）。
+  float row_indicator_width{0.0f};
   // —— 样式系统（`st/ui/styling.hpp`；一行声明 = CSS class 的声明式写法）——
   std::optional<Variant> variant{};        ///< 视觉语气（Primary/Ghost/Danger…）
   std::optional<Elevation> elevation{};    ///< 抬升档（阴影+表面+高光联动）

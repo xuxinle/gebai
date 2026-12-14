@@ -1450,6 +1450,65 @@ auto Application::release_modifiers() -> Status {
   return impl_->backend->release_modifiers();
 }
 
+auto Application::remember_foreground_window() -> Status {
+  if (impl_->backend == nullptr) return unexpected(ErrorCode::Unsupported, "后端未就绪");
+  return impl_->backend->remember_foreground_window();
+}
+
+auto Application::focus_remembered_window() -> Status {
+  if (impl_->backend == nullptr) return unexpected(ErrorCode::Unsupported, "后端未就绪");
+  return impl_->backend->focus_remembered_window();
+}
+
+// ── 剪贴板历史（2026-12-09）──
+//
+// 就绪检查与其它转发一致：后端未就绪时如实报 `Unsupported`，
+// 而不是默默地返回空值（否则“没抓到”与“不支持”就分不清了）。
+
+auto Application::clipboard_listener_supported() const noexcept -> bool {
+  return impl_->backend != nullptr && impl_->backend->clipboard_listener_supported();
+}
+
+auto Application::start_clipboard_listener() -> Status {
+  if (impl_->backend == nullptr) return unexpected(ErrorCode::Unsupported, "后端未就绪");
+  return impl_->backend->start_clipboard_listener();
+}
+
+void Application::stop_clipboard_listener() {
+  if (impl_->backend != nullptr) impl_->backend->stop_clipboard_listener();
+}
+
+auto Application::take_clipboard_changes() -> std::uint32_t {
+  if (impl_->backend == nullptr) return 0;
+  return impl_->backend->take_clipboard_changes();
+}
+
+auto Application::clipboard_files() -> Result<std::vector<std::string>> {
+  if (impl_->backend == nullptr) return unexpected(ErrorCode::Unsupported, "后端未就绪");
+  return impl_->backend->clipboard_files();
+}
+
+auto Application::set_clipboard_files(std::span<const std::string> paths) -> Status {
+  if (impl_->backend == nullptr) return unexpected(ErrorCode::Unsupported, "后端未就绪");
+  return impl_->backend->set_clipboard_files(paths);
+}
+
+auto Application::clipboard_rich_text() -> Result<shell::Backend::RichText> {
+  if (impl_->backend == nullptr) return unexpected(ErrorCode::Unsupported, "后端未就绪");
+  return impl_->backend->clipboard_rich_text();
+}
+
+auto Application::set_clipboard_rich_text(std::string_view kind, std::string_view content)
+    -> Status {
+  if (impl_->backend == nullptr) return unexpected(ErrorCode::Unsupported, "后端未就绪");
+  return impl_->backend->set_clipboard_rich_text(kind, content);
+}
+
+auto Application::clipboard_capabilities() const noexcept -> std::uint32_t {
+  if (impl_->backend == nullptr) return 1U;   // 文本是底线契约
+  return impl_->backend->clipboard_capabilities();
+}
+
 auto Application::set_tray_tooltip(std::string_view tooltip) -> Status {
   if (!impl_->tray_ready || impl_->backend == nullptr) {
     return unexpected(ErrorCode::Unsupported, "托盘未启用（后端不支持，或启动时 tray_enabled 为 false）");

@@ -490,6 +490,17 @@ using FirCoeffs = std::array<std::array<std::uint32_t, skia::kFirTaps>, skia::kL
   constexpr int kSpp = skia::kSamplesPerPixel;
   const int sample_x = px * kSpp;
   std::array<int, skia::kLcdPerPixel> acc{0, 0, 0};
+
+  // ## 窗口跨 **3 个像素**（12 项）——这是必要的，不是历史包袱
+  //
+  // 我曾把窗口收窄到本像素的 4 个采样，想让斜笔“不被抹开”。结果相反：
+  // 横向失去了信息交换，斜边变成「一个过渡像素都没有」的硬跳变
+  // （实测 `l` 竖笔旁 45° 斜边：0 → 57 → 255，中间没有 180）。
+  //
+  // 真正的分辨率来源是**跨像素的采样融合**：`kSpp=4` 的横向采样在聚合后
+  // 每像素只剩 1 个值，必须靠卷积把邻近采样拉回来才能形成渐变。
+  //
+  // 所以扩散要**控制**，不能取消——这靠系数的 σ，而不是窗口宽度。
   const int begin = sample_x - kSpp;
   const int first = begin < 0 ? 0 : begin;
   const int last = sample_x + 2 * kSpp < sample_width ? sample_x + 2 * kSpp : sample_width;
@@ -609,7 +620,7 @@ inline constexpr FirCoeffs kFirCoefficientsIdealLight = {{
     {0x00, 0x00, 0x00, 0x04, 0x2a, 0x80, 0x51, 0x01, 0x00, 0x00, 0x00, 0x00},
 }};
 
-[[nodiscard]] auto mixed_fir_coefficients(float t, bool light_text) -> FirCoeffs {
+[[nodiscard]] auto mixed_fir_coefficients(float t, bool light_text, float strength) -> FirCoeffs {
   // **默认走真子像素核**（三通道严格偏 1/3 像素）。
   //
   // 它是 LCD 子像素渲染的本来面目：一个输出像素内的 R/G/B 三个物理子像素
@@ -625,7 +636,23 @@ inline constexpr FirCoeffs kFirCoefficientsIdealLight = {{
     const auto value = fs::read_env("ST_TEXT_FIR_IDEAL");
     return !(value.has_value() && !value->empty() && *value == "0");
   }();
-  if (use_ideal) return light_text ? kFirCoefficientsIdealLight : kFirCoefficientsIdeal;
+  if (use_ideal) {
+    // **特效强度为 0（大字号）→ 直接用原版 Skia 核**，不做任何收窄。
+    // 这是“大字号回归干净渲染”的一部分：笔画够宽时，收窄核只会让边缘发硬。
+    if (strength <= 0.0f) return skia::kFirCoefficients;
+    // 中间强度：在“原版核”与目标核之间按系数插值（卷积线性，混系数等价于混结果）。
+    const FirCoeffs& target = light_text ? kFirCoefficientsIdealLight : kFirCoefficientsIdeal;
+    if (strength >= 1.0f) return target;
+    FirCoeffs blended{};
+    for (std::size_t c = 0; c < skia::kLcdPerPixel; ++c) {
+      for (std::size_t i = 0; i < skia::kFirTaps; ++i) {
+        const auto from = static_cast<float>(skia::kFirCoefficients[c][i]);
+        const auto to = static_cast<float>(target[c][i]);
+        blended[c][i] = static_cast<std::uint32_t>(from + (to - from) * strength + 0.5f);
+      }
+    }
+    return blended;
+  }
   const float clamped = std::clamp(t, 0.0f, 1.0f);
   FirCoeffs out{};
   for (std::size_t c = 0; c < skia::kLcdPerPixel; ++c) {
@@ -1457,6 +1484,28 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
   // `SkScalerContext.cpp:1156-1176`）：超过该字号时亚像素的提升不可觉察，
   // 却总是更占内存、画得更慢。
   const bool lcd = subpixel_ && pixel_size < kMaxSizeForLcd;
+
+  // ## 特效强度：随字号**平滑关掉**所有观感修正
+  //
+  // 小字号需要子像素、加墨、窄核这些补偿，因为一个笔画只有 1~2 物理像素。
+  // 字号大了之后，这些补偿从“帮助”变成“干扰”——笔画自己立得住，再加墨就偏粗、
+  // 窄核就偏硬、子像素带来不必要的彩边。
+  //
+  // 所以用一条统一的强度曲线，让**所有特效随字号一起淡出**：
+  //
+  //   物理字号 ≤ 16px  → 1.0（全特效）
+  //   16 ~ 40px        → 线性降到 0
+  //   ≥ 40px           → 0（纯原版渲染：无加墨、原版核、灰度抗锯齿）
+  //
+  // 为何用“连续淡出”而不是阈值：硬切会在阈值附近让同一段文字里
+  // 不同字号的字符观感突变（标题 + 正文混排时很明显）。
+  constexpr float kEffectFullSize = 16.0f;   // 此字号及以下：全特效
+  constexpr float kEffectNoneSize = 40.0f;   // 此字号及以上：无特效
+  const float effect_strength =
+      pixel_size <= kEffectFullSize
+          ? 1.0f
+          : std::clamp((kEffectNoneSize - pixel_size) / (kEffectNoneSize - kEffectFullSize),
+                       0.0f, 1.0f);
   // **核宽**：`subpixel_sharpness_` 当连续旋钮用，`0` = 最窄、`1` = 原版 Skia。
   //
   // 中间值走“系数插值”（见 `mixed_fir_coefficients`）：卷积是线性的，
@@ -1480,10 +1529,14 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
   // **核宽**：亮字/暗字各一档（`0` = 最窄、`1` = 原版 Skia），中间值按系数插值
   //（见 `mixed_fir_coefficients`）。卷积是线性的，先把两张表的系数混好再卷一次，
   // 与算两遍再混结果精确相等但只花一遍开销。
-  const float sharpness_now =
+  //
+  // **随字号淡出**：`effect_strength` 为 0 时直接取 `1.0`（原版 Skia 核），
+  // 等于“大字号不做任何核调整”。
+  const float base_sharpness =
       light_text ? subpixel_sharpness_light_ : subpixel_sharpness_dark_;
+  const float sharpness_now = 1.0f - (1.0f - base_sharpness) * effect_strength;
   // 核宽改的是位图内容，**必须进缓存键**（见下面的 `sharpness_bucket`）。
-  const FirCoeffs fir_coeffs = mixed_fir_coefficients(sharpness_now, light_text);
+  const FirCoeffs fir_coeffs = mixed_fir_coefficients(sharpness_now, light_text, effect_strength);
   // **对比度进键**：它改的是位图映射（不同 contrast = 不同 LUT = 不同位图）。
   const auto contrast_bucket =
       static_cast<std::uint64_t>(std::lround(coverage_contrast_ * 100.0f));
@@ -1856,16 +1909,26 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
       // 实测（`c = 0.5` 处）：
       //
       //   物理字号  sf     暗字k   输出      亮字k   输出
-      //   13.5px    0.80   0.620   0.673     1.000   0.500   ← 亮字恒原版
-      //   16.9px    0.84   0.705   0.626     1.000   0.500
-      //   20px+     1.00   1.000   0.500     1.000   0.500
-      constexpr float kInkSmallDark = 0.48f;   // 暗字小字端（加墨）
-      constexpr float kSizeFloor = 0.80f;      // 小字端对应的 size_factor
+      //   13.5px    0.80   0.800   0.580     1.260   0.418   ← 暗加墨 / 亮减墨
+      //   16.9px    0.84   0.840   0.562     1.208   0.433
+      //   20px+     1.00   1.000   0.500     1.000   0.500   ← 两侧都归原版
+      constexpr float kInkSmallDark = 0.80f;    // 暗字小字端（<1 加墨）
+      constexpr float kInkSmallLight = 1.26f;   // 亮字小字端（>1 减墨）
+      constexpr float kSizeFloor = 0.80f;       // 小字端对应的 size_factor
       const float span = 1.0f - kSizeFloor;
       const float t = std::clamp((size_factor - kSizeFloor) / span, 0.0f, 1.0f);
-      // 亮字侧不做墨量调整：`1.0` 是恒等，走哪条分支都不改一个字节。
-      const float auto_darkening = light_text ? 1.0f
-                                              : kInkSmallDark + (1.0f - kInkSmallDark) * t;
+      // 两侧共用一条插值：`k = small_end + (1 − small_end) × t`
+      //
+      //   · `t = 0`（13.5px 及以下）→ 取 `small_end`，强度最大；
+      //   · `t = 1`（≥20px）→ 恒为 `1.0`，即原版渲染。
+      //
+      // 方向由 `small_end` 落在 1 的哪一侧决定（`<1` 加墨、`>1` 减墨），
+      // 所以两侧可以一个加一个减，不必写两套分支。
+      const float small_end = light_text ? kInkSmallLight : kInkSmallDark;
+      const float base_darkening = small_end + (1.0f - small_end) * t;
+      // **随字号淡出**：`effect_strength` 为 0（大字号）时回到 `1.0`（不加不减）。
+      // 与核宽用同一条曲线，保证“特效一起淡出”而不是各自为政。
+      const float auto_darkening = 1.0f - (1.0f - base_darkening) * effect_strength;
       // `stem_darkening_` 现在是**调试口**（`ST_TEXT_STEM_DARKENING`）：
       // 非 1.0 时强制覆盖自动判据，便于现场对照。
       const float darkening = stem_darkening_ == 1.0f ? auto_darkening : stem_darkening_;

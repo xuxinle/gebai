@@ -584,6 +584,69 @@ class Backend {
   /// 可能被别的进程占用），而界面只想决定“这个按钮要不要置灰”。
   [[nodiscard]] virtual auto supports_clipboard_image() const noexcept -> bool { return false; }
 
+  // ── 剪贴板历史（2026-12-09 补齐）──
+  //
+  // ## 为何需要「变化通知」
+  //
+  // 上面那套（text / image）是「**当前**剪贴板里是什么」——调一次读一次。
+  // 而剪贴板历史要的是**变化那一刻**把内容抓下来；轮询要么漏（变化比轮询快）
+  // 要么费（不停读一个全局锁）。
+  //
+  // ## 为何是「计数 + 主动取」而不是回调
+  //
+  // 与热键/托盘同姿态（`take_tray_clicks` / `take_triggered_hotkeys`）：
+  // 回调会跑在**窗口过程/消息泵**里，那一刻应用可能在排版/绘制中途，
+  // 而抓剪贴板要开锁、要分配内存、数据量可能到 MB。
+  // 让应用在主循环里主动取，时机完全可控。
+  [[nodiscard]] virtual auto clipboard_listener_supported() const noexcept -> bool {
+    return false;
+  }
+  /// 开始监听剪贴板变化（重复调用幂等）。
+  virtual auto start_clipboard_listener() -> Status {
+    return unexpected(ErrorCode::Unsupported, "本后端不支持监听剪贴板变化");
+  }
+  /// 停止监听。
+  virtual void stop_clipboard_listener() {}
+  /// 自上次调用以来剪贴板**变了几次**（带取走语义：调用后清零）。
+  ///
+  /// 为何返回次数而不是 bool：短时间内可能连着变多次（程序连续写几段），
+  /// 调用方只需重抓一次（读的是当前值），但次数能告诉它“这段时间很热闹”。
+  [[nodiscard]] virtual auto take_clipboard_changes() -> std::uint32_t { return 0; }
+
+  /// 剪贴板里的**文件路径列表**（`CF_HDROP`）。空 = 没有文件。
+  /// 路径一律 UTF-8。默认实现返回 `Unsupported`。
+  [[nodiscard]] virtual auto clipboard_files() -> Result<std::vector<std::string>> {
+    return unexpected(ErrorCode::Unsupported, "本后端不支持读取剪贴板文件列表");
+  }
+  /// 把一组文件路径写进剪贴板（`CF_HDROP`）。
+  [[nodiscard]] virtual auto set_clipboard_files(
+      [[maybe_unused]] std::span<const std::string> paths) -> Status {
+    return unexpected(ErrorCode::Unsupported, "本后端不支持写入剪贴板文件列表");
+  }
+
+  /// 剪贴板里的**富文本**（`CF_HTML` 或 `CF_RTF`，哪个先找到用哪个）。
+  ///
+  /// `kind` 让调用方知道拿到的是哪种——落盘/回写时要用同一个键，
+  /// 把 RTF 当 HTML 写回去会得到一个谁也认不出的格式。
+  struct RichText {
+    std::string kind{};      ///< `"html"` 或 `"rtf"`
+    std::string content{};   ///< 正文（`CF_HTML` 已去掉 `Version:` 头，只留片段）
+  };
+  [[nodiscard]] virtual auto clipboard_rich_text() -> Result<RichText> {
+    return unexpected(ErrorCode::Unsupported, "本后端不支持读取剪贴板富文本");
+  }
+  [[nodiscard]] virtual auto set_clipboard_rich_text(
+      [[maybe_unused]] std::string_view kind, [[maybe_unused]] std::string_view content)
+      -> Status {
+    return unexpected(ErrorCode::Unsupported, "本后端不支持写入剪贴板富文本");
+  }
+  /// 本后端支持哪些剪贴板数据种类（位：1=文本 2=图片 4=文件 8=富文本）。
+  ///
+  /// 界面据此决定筛选页签要不要显示——比“点了才知道不支持”友好。
+  [[nodiscard]] virtual auto clipboard_capabilities() const noexcept -> std::uint32_t {
+    return 1U;   // 文本是所有后端的最低契约
+  }
+
   // ── 全局热键（2026-12-01 补齐）──
   //
   // ## 为何是“全局”而不是应用内快捷键
@@ -682,6 +745,26 @@ class Backend {
   /// 本后端是否支持按键注入。
   [[nodiscard]] virtual auto supports_keystroke_injection() const noexcept -> bool {
     return false;
+  }
+
+  /// 记住**当前前台的外部窗口**（“我即将被最小化，之后要把焦点还给它”）。
+  ///
+  /// ## 为何需要它（2026-12-15，用户报“回车后没贴到目标”）
+  ///
+  /// 本应用占着前台时调用 `simulate_keystroke("v", {ctrl})`，那个 Ctrl+V
+  /// 只会送给**当时的前台**——也就是我们自已。而“最小化然后粘贴”的本质是：
+  /// 用户希望内容回到**他刚刚在用的那个窗口**，不是“系统随便给的下一窗”。
+  ///
+  /// 所以流程必须是：① 先记住目标 → ② 最小化自己 → ③ 把前台交回目标 → ④ 发键。
+  ///
+  /// 返回 `Unsupported` 时调用方降级为“最小化 + 让用户自己粘”。
+  [[nodiscard]] virtual auto remember_foreground_window() -> Status {
+    return unexpected(ErrorCode::Unsupported, "本后端不支持记录前台窗口");
+  }
+  /// 把前台交回 `remember_foreground_window()` 记住的窗口。
+  /// 未记录时返回 `Unsupported`。
+  [[nodiscard]] virtual auto focus_remembered_window() -> Status {
+    return unexpected(ErrorCode::Unsupported, "本后端不支持恢复前台窗口");
   }
   /// 目标帧缓冲（应用直接绘制到这里）。
   [[nodiscard]] virtual auto framebuffer() -> raster::Surface& = 0;

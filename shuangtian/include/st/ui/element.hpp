@@ -432,9 +432,11 @@ class Element {
   ///
   /// 与 `paint_cost_serial()` 一起用：只减**同帧**的值（子元素这一帧被视口剔除时，
   /// 它手里的是旧帧的读数）。
-  [[nodiscard]] auto paint_cost_ns() const noexcept -> std::int64_t { return paint_cost_ns_; }
+  [[nodiscard]] auto paint_cost_ns() const noexcept -> std::int64_t {
+    return extras_ != nullptr ? extras_->paint_cost_ns : 0;
+  }
   [[nodiscard]] auto paint_cost_serial() const noexcept -> std::uint64_t {
-    return paint_cost_serial_;
+    return extras_ != nullptr ? extras_->paint_cost_serial : 0;
   }
 
   // —— 树结构 ——
@@ -770,6 +772,73 @@ void clear_children();
   void set_hover_effect(HoverEffect effect) noexcept { hover_effect_ = effect; }
   /// 便捷设置：开启悬浮特效（默认子项）。
   void set_hover_enabled(bool enabled = true) noexcept { hover_effect_.enabled = enabled; }
+
+  // ── 「整块行」视觉（= HTML 里一个带 :hover / .active 的 div）──
+  //
+  // ## 为何需要它（2026-12-15）
+  //
+  // 想做一个“整行可点、悬浮亮、选中也亮”的列表行，用容器嵌套很难写对：
+  // ① 悬浮链对链上每个元素**各自**发事件、不继承——子元素亮不等于父元素亮；
+  // ② 给容器写 `variant` 依赖语义色，且声明式两态要记得都写（漏一个就残留）；
+  // ③ 鼠标落在行内子元素（徐标/图标）上时，容器收不到 hover。
+  //
+  // 而框架自己的 `ListItem` 早就解决了：它在 `paint_content` 里直接按
+  // `selected_` / `hovered_` 画整个 `bounds_`（`list.cpp` ）。那个做法对，
+  // 但只活在 `ListItem` 里，任何自定义行都享受不到。
+  //
+  // 本结构把它提成基类能力：**声明一次，整块矩形就按状态上色**。
+  // 它画的是 `bounds_`（布局算出的整个元素矩形），所以“整行”天然成立，
+  // 不需要嵌套、不依赖 `variant`、也不怕鼠标落在哪个子元素上。
+  struct RowVisual {
+    bool enabled{false};   ///< 总开关（关 = 一切照旧，零开销）
+    /// 选中态底色（**不透明色 = 用该色；alpha=0 = 用主题默认**）。
+    ///
+    /// 只存一个 `math::Color`（4B）而不是“颜色 + 是否显式”两个字段：
+    /// `alpha == 0` 就是“没给”（底色不可能真画成全透明）。
+    /// 悬浮态同理。这也是 `Element` 尺寸守卫（<= 560）的要求——
+    /// 每个元素都背这两个色，多 8B 乘上几万个元素就是几十 KB。
+    math::Color selected_fill{0, 0, 0, 0};
+    math::Color hover_fill{0, 0, 0, 0};
+    /// 选中时左侧的强调竖条（`ListItem` 也有；宽 0 = 不画）。
+    float indicator_width{0.0f};
+  };
+  /// 声明「整块行」视觉。传 `enabled=false` 可关掉（回到普通容器）。
+  /// 配置存在 `RenderExtras`（惰性）——“不是行的元素”不为此付字节。
+  void set_row_visual(RowVisual visual) noexcept {
+    if (!visual.enabled) {
+      // 关掉：直接把存档清掉（不分配 extras）。
+      if (extras_ == nullptr) return;
+      const RowVisual& old = extras_->row_visual;
+      if (!old.enabled) return;
+      extras_->row_visual = RowVisual{};
+      mark_dirty();
+      return;
+    }
+    RowVisual& slot = extras().row_visual;
+    if (slot.enabled == visual.enabled && slot.indicator_width == visual.indicator_width &&
+        slot.selected_fill.a == visual.selected_fill.a &&
+        slot.hover_fill.a == visual.hover_fill.a &&
+        slot.selected_fill.r == visual.selected_fill.r &&
+        slot.hover_fill.r == visual.hover_fill.r) {
+      return;   // 幂等（声明式每帧调，别白标脏）
+    }
+    slot = visual;
+    mark_dirty();
+  }
+  [[nodiscard]] auto row_visual() const noexcept -> const RowVisual& {
+    static const RowVisual kNone{};
+    return extras_ != nullptr ? extras_->row_visual : kNone;
+  }
+  /// 本行是否选中（只影响 `RowVisual` 的绘制）。存 `RenderExtras`（惰性）——
+  /// `Element` 有尺寸守卫（`<= 560`），而绝大多数元素不是行。
+  void set_row_selected(bool value) noexcept {
+    if (row_selected() == value) return;
+    extras().row_selected = value;
+    mark_dirty();
+  }
+  [[nodiscard]] auto row_selected() const noexcept -> bool {
+    return extras_ != nullptr && extras_->row_selected;
+  }
 
   /// 悬浮回调（进入/离开各触发一次）。
   /// 与 `EventKind::HoverIn/HoverOut` 事件并行提供：事件适合统一处理（如状态栏），
@@ -1522,11 +1591,13 @@ void clear_children();
   ///
   /// 组件**不需要**自己重写 `on_time_advance`——基类已经在这里处理了。
   void flush_pending_phase() {
-    if (phase_running_ && !pending_phase_damage_.is_empty()) {
-      request_animation(pending_phase_damage_);
+    if (extras_ != nullptr) {
+      if (extras_->phase_running && !extras_->pending_phase_damage.is_empty()) {
+        request_animation(extras_->pending_phase_damage);
+      }
+      extras_->pending_phase_damage = math::Rect{};
+      extras_->phase_running = false;
     }
-    pending_phase_damage_ = math::Rect{};
-    phase_running_ = false;
   }
 
   /// 记下“下一帧要重画哪块”（由 `drive_phase` 在绘制期调）。
@@ -1540,9 +1611,11 @@ void clear_children();
   ///
   /// 所以这里只记到成员上，由帧首 `flush_pending_phase()` 变成真正的请求。
   void mark_phase_pending(math::Rect rect) const {
-    pending_phase_damage_ =
-        pending_phase_damage_.is_empty() ? rect : pending_phase_damage_.union_with(rect);
-    phase_running_ = true;
+    RenderExtras& state = extras();   // 惰性：只有真跑相位的元素才分配
+    state.pending_phase_damage = state.pending_phase_damage.is_empty()
+                                     ? rect
+                                     : state.pending_phase_damage.union_with(rect);
+    state.phase_running = true;
   }
 
   /// 这棵子树里是否有元素在跑 `ScalarPhase`（上一帧绘制期声明的）。
@@ -1551,7 +1624,7 @@ void clear_children();
   /// 为何不能只看 `animation_requested_`：那个标志被帧尾
   /// `collect_animation_requests()` 消费成 `followup_`，到下帧首已经是清的。
   [[nodiscard]] auto any_phase_running() const noexcept -> bool {
-    if (phase_running_) return true;
+    if (extras_ != nullptr && extras_->phase_running) return true;
     for (std::size_t index = 0; index < children_.size(); ++index) {
       const Element* child = child_at(index);
       if (child != nullptr && child->any_phase_running()) return true;
@@ -1759,11 +1832,8 @@ struct DamageReport {
   /// 存在的唯一理由：父元素算"自身耗时"时要减掉子元素——只报含子孙的耗时，
   /// 排序永远落在根容器上，而根容器是不可改的（那正是"看不出该改哪里"的成因）。
   /// 非剖析时恒为 0（不读时钟）。`mutable`：`paint` 是 const 方法。
-  mutable std::int64_t paint_cost_ns_{0};
-  /// 上一条耗时属于哪一帧（帧序号）。父元素只减**同帧**的子树耗时：
-  /// 子元素若这一帧被视口剔除（`paint` 没跑），残留的是旧值，减它会得出
-  /// 负的自持成本（被夹到 0）或把别人的账算到子元素头上。
-  mutable std::uint64_t paint_cost_serial_{0};
+  ///
+  /// （字段本体在 `RenderExtras` 里：剖析才用得上，不该让每个元素都背 16B。）
   HoverEffect hover_effect_{};
   std::function<void(bool)> on_hover_{};
   /// 行为注入回调（`set_event_handler`；组件实现之后、冒泡之前调用）。
@@ -1882,6 +1952,21 @@ struct DamageReport {
     /// 是否已记下初始快照。**没有它就会“启动即过渡”**：首帧 `style_snapshot` 为空，
     /// 与真实样式逐项不等，会被当成“值变了”而开一段无意义的过渡（多拉十几帧）。
     bool style_snapshot_valid{false};
+    /// 「整块行」视觉配置（见 `Element::RowVisual`）。
+    /// 放这里而不是 `Element` 成员：绝大多数元素不是行，不该为此付字节
+    ///（那个尺寸守卫 `sizeof(Element) <= 560U` 就是为此存在）。
+    /// **相位续帧**（`ScalarPhase` 绘制期记下的“下一帧重画哪块”）。
+    /// 放在这里而不是 `Element` 成员：只有真跑相位的元素才有值，
+    /// 而 `Element` 有尺寸守卫（`<= 560`）——两个字段（16+1）直接把它撑破。
+    mutable math::Rect pending_phase_damage{};
+    mutable bool phase_running{false};
+    /// 剖析用：上一帧本元素子树的绘制耗时（含子孙）与所属帧序号。
+    /// 见 `Element::paint_cost_ns`（只有剖析时写）。
+    mutable std::int64_t paint_cost_ns{0};
+    mutable std::uint64_t paint_cost_serial{0};
+    RowVisual row_visual{};
+    /// 本行是否选中（与 `row_visual` 同上：惰性，不占 `Element` 字节）。
+    bool row_selected{false};
   };
 
   /// 取（必要时创建）渲染附属状态。**非 const** 的入口（`advance_hover` 用 `mutable` 成员调）。
@@ -1895,11 +1980,6 @@ struct DamageReport {
 
   /// 组件主动请求的续帧（与悬浮过渡共用汇总链路）。
   mutable bool animation_requested_{false};
-  /// `drive_phase` 在绘制期记下的“下一帧要重画哪块”（窗口坐标）。
-  /// 由帧首 `on_time_advance` → `flush_pending_phase()` 消费成真正的续帧请求。
-  mutable math::Rect pending_phase_damage_{};
-  /// 上一帧绘制期是否真的有相位在走（避免为已收敛的动画白报一次）。
-  mutable bool phase_running_{false};
   /// 本元素这一帧的**动画平移量**（逻辑像素）与缩放。
   /// `mutable`：在 `paint()`（const）里推进；命中测试与子元素坐标都读它。
   mutable math::Point animation_translate_{};

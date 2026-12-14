@@ -1806,6 +1806,29 @@ void apply_box(Element& element, const BoxProps& props) {
   // 它不做“显式覆盖”，而是**声明语义**——`apply_theme` 按主题取色，
   // 所以主题切换后颜色自动跟随（这正是它与 `hex_color` 的分工）。
   if (props.surface != Element::Surface::None) element.set_surface(props.surface);
+  // 「整块行」视觉：一个开关就能让任意元素变成“带 hover/选中底色的行”。
+  //
+  // 不只看 `row_visual` 开关，**`row_selected` 变化也要透传**：
+  // 否则切换选中时画面不跟（声明式只改 `row_selected` 不重开开关）。
+  if (props.row_visual || props.row_selected) {
+    Element::RowVisual visual{};
+    visual.enabled = props.row_visual;
+    visual.indicator_width = props.row_indicator_width;
+    element.set_row_visual(visual);
+    element.set_row_selected(props.row_selected);
+    // 行视觉自带的悬浮反应：声明一次就同时把 `hover_effect` 打开，
+    // 否则“亮了但鼠标在子元素上时不亮”这个坑还要调用方自己记得避开。
+    if (props.row_visual) {
+      element.set_hover_effect(Element::HoverEffect{
+          .enabled = true,
+          .background = false,   // 行底由 `RowVisual` 画，不走 hover 提亮
+          .border = false,
+          .lift = false,         // 行不上浮（桌面列表的惯例）
+          .glow = false,
+          .cursor = true,
+      });
+    }
+  }
   // 样式系统（styling.hpp）：任一字段显式设过 → 组一条 Appearance 规则。
   // 与 `radius`/`surface` 的分工：那两个是**单值**，这五个是**跨 token 联动**
   //（elevation 同时动阴影+表面+高光；control_size 同时动高度+字号+图标）。

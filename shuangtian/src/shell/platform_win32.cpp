@@ -17,6 +17,11 @@
 
 // DWM（桌面窗口管理器）：窗口外阴影。头文件必须在 `windows.h` 之后。
 #include <dwmapi.h>
+// `DROPFILES`（CF_HDROP 的内存布局）声明在 **`shlobj.h`**，不在 `shellapi.h`：
+// 实测（MinGW 16.2）——`shellapi.h` 只有 `DragAcceptFiles` 这类函数，
+// 结构体在 `shlobj.h`。两个都要（前者给函数、后者给结构体）。
+#include <shellapi.h>
+#include <shlobj.h>
 
 #include <algorithm>
 #include <atomic>
@@ -2193,6 +2198,261 @@ class Win32Backend final : public Backend {
 
   [[nodiscard]] auto supports_clipboard_image() const noexcept -> bool override { return true; }
 
+  // ── 剪贴板历史：变化通知（2026-12-09）──
+  //
+  // `AddClipboardFormatListener` 不需要钩子、不要管理员权限，也不轮询：
+  // 系统在剪贴板内容变化时向注册的窗口发 `WM_CLIPBOARDUPDATE`。
+  //
+  // 为何不放回调而只记计数：窗口过程那一刻应用可能在排版/绘制中途，
+  // 而抓剪贴板要开全局锁、要分配内存。与热键/托盘同一姿态。
+  [[nodiscard]] auto clipboard_listener_supported() const noexcept -> bool override {
+    return true;
+  }
+
+  auto start_clipboard_listener() -> Status override {
+    if (window_ == nullptr) return unexpected(ErrorCode::Io, "窗口未创建");
+    if (clipboard_listening_) return ok();   // 幂等：重复调用不重复注册
+    if (::AddClipboardFormatListener(window_) == 0) {
+      return unexpected(ErrorCode::Io, std::format("注册剪贴板监听失败（错误码 {}）",
+                                                   ::GetLastError()));
+    }
+    clipboard_listening_ = true;
+    return ok();
+  }
+
+  void stop_clipboard_listener() override {
+    if (window_ == nullptr || !clipboard_listening_) return;
+    (void)::RemoveClipboardFormatListener(window_);
+    clipboard_listening_ = false;
+  }
+
+  [[nodiscard]] auto take_clipboard_changes() -> std::uint32_t override {
+    const std::uint32_t count = clipboard_changes_.exchange(0);
+    return count;
+  }
+
+  [[nodiscard]] auto clipboard_capabilities() const noexcept -> std::uint32_t override {
+    // 1=文本 2=图片 4=文件 8=富文本
+    return 1U | 2U | 4U | 8U;
+  }
+
+  // ── 剪贴板历史：文件列表（CF_HDROP）──
+  //
+  // `CF_HDROP` 的内存块是一个 `DROPFILES` 头 + 一段**双空字符结尾**的
+  // 宽字符路径表（每个路径也以 `\0` 分隔）。`pFiles` 字段给出路径表相对
+  // 块首的偏移——不能假设它就等于 `sizeof(DROPFILES)`（`fWide` 也会告诉你
+  // 是宽字符还是 ANSI，虽然现代应用几乎全是宽字符）。
+  [[nodiscard]] auto clipboard_files() -> Result<std::vector<std::string>> override {
+    if (!::OpenClipboard(window_)) {
+      return unexpected(ErrorCode::Io, "打开剪贴板失败（可能被其它进程占用）");
+    }
+    std::vector<std::string> paths;
+    if (HANDLE handle = ::GetClipboardData(CF_HDROP); handle != nullptr) {
+      if (const auto* drop = static_cast<const DROPFILES*>(::GlobalLock(handle)); drop != nullptr) {
+        const std::size_t total = ::GlobalSize(handle);
+        const auto* bytes = reinterpret_cast<const std::byte*>(drop);
+        if (drop->pFiles < total) {
+          if (drop->fWide != 0) {
+            const auto* cursor = reinterpret_cast<const wchar_t*>(
+                bytes + drop->pFiles);
+            // 双 \0 结尾：单个空串表示列表结束。
+            while (*cursor != L'\0') {
+              const wchar_t* end = cursor;
+              while (*end != L'\0') ++end;
+              paths.push_back(to_utf8(std::wstring(cursor, static_cast<std::size_t>(end - cursor))));
+              cursor = end + 1;
+            }
+          } else {
+            const auto* cursor = reinterpret_cast<const char*>(bytes + drop->pFiles);
+            while (*cursor != '\0') {
+              const char* end = cursor;
+              while (*end != '\0') ++end;
+              paths.emplace_back(cursor, static_cast<std::size_t>(end - cursor));
+              cursor = end + 1;
+            }
+          }
+        }
+        ::GlobalUnlock(handle);
+      }
+    }
+    ::CloseClipboard();
+    return paths;
+  }
+
+  [[nodiscard]] auto set_clipboard_files(std::span<const std::string> paths) -> Status override {
+    if (paths.empty()) return unexpected(ErrorCode::Invalid, "文件列表为空");
+    // 组装 `DROPFILES` + 双 \0 结尾的宽字符路径表。
+    //
+    // 为何自己算总字节而不是逐个 GlobalAlloc：剪贴板只接受 **GMEM_MOVEABLE**
+    // 的单一内存块，把头部与路径表放在同一块里才能一次 `SetClipboardData`。
+    std::vector<wchar_t> table;
+    for (const std::string& path : paths) {
+      const std::wstring wide = to_wide(path);
+      table.insert(table.end(), wide.begin(), wide.end());
+      table.push_back(L'\0');
+    }
+    table.push_back(L'\0');   // 列表结束的第二个 \0
+
+    const std::size_t header = sizeof(DROPFILES);
+    const std::size_t payload = table.size() * sizeof(wchar_t);
+    if (!::OpenClipboard(window_)) {
+      return unexpected(ErrorCode::Io, "打开剪贴板失败（可能被其它进程占用）");
+    }
+    if (::EmptyClipboard() == 0) {
+      ::CloseClipboard();
+      return unexpected(ErrorCode::Io, "清空剪贴板失败");
+    }
+    HGLOBAL memory = ::GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, header + payload);
+    if (memory == nullptr) {
+      ::CloseClipboard();
+      return unexpected(ErrorCode::Io, "为剪贴板分配内存失败");
+    }
+    if (void* target = ::GlobalLock(memory); target != nullptr) {
+      auto* drop = static_cast<DROPFILES*>(target);
+      drop->pFiles = static_cast<DWORD>(header);
+      drop->fWide = TRUE;
+      std::memcpy(static_cast<std::byte*>(target) + header, table.data(), payload);
+      ::GlobalUnlock(memory);
+      if (::SetClipboardData(CF_HDROP, memory) == nullptr) {
+        (void)::GlobalFree(memory);
+        ::CloseClipboard();
+        return unexpected(ErrorCode::Io, "设置剪贴板文件列表失败");
+      }
+    } else {
+      (void)::GlobalFree(memory);
+      ::CloseClipboard();
+      return unexpected(ErrorCode::Io, "锁定剪贴板内存失败");
+    }
+    ::CloseClipboard();
+    return ok();
+  }
+
+  // ── 剪贴板历史：富文本（CF_HTML / CF_RTF）──
+  //
+  // ## CF_HTML 为什么需要解析头
+  //
+  // 它不是“一段 HTML”，而是一个带 `Version:0.9` / `StartHTML:…` /
+  // `EndHTML:…` 等偏移头的文本块，真正的 HTML 从 `StartHTML` 所指偏移开始。
+  // 直接把整块当 HTML 呈现会先看到十个莫名其妙的头行。
+  //
+  // 写法上必须保留**原始头部**（回写时目标应用要按它定位），所以内部存的是
+  // “已经切出来”的片段 + 自己重建一个最小头。
+  [[nodiscard]] auto clipboard_rich_text() -> Result<RichText> override {
+    if (!::OpenClipboard(window_)) {
+      return unexpected(ErrorCode::Io, "打开剪贴板失败（可能被其它进程占用）");
+    }
+    RichText out;
+    const UINT html_format = ::RegisterClipboardFormatW(L"HTML Format");
+    const UINT rtf_format = ::RegisterClipboardFormatW(L"Rich Text Format");
+    bool found = false;
+    if (html_format != 0 && ::IsClipboardFormatAvailable(html_format) != 0) {
+      if (HANDLE handle = ::GetClipboardData(html_format); handle != nullptr) {
+        if (const auto* raw = static_cast<const char*>(::GlobalLock(handle)); raw != nullptr) {
+          const std::size_t size = ::GlobalSize(handle);
+          const std::string_view whole(raw, size);
+          // 在头部里找 `StartHTML:` 的数字——它才是真正 HTML 的起点。
+          std::size_t start = std::string_view::npos;
+          if (const std::size_t key = whole.find("StartHTML:"); key != std::string_view::npos) {
+            std::size_t cursor = key + 10;
+            while (cursor < whole.size() && (whole[cursor] == ' ' || whole[cursor] == '\t')) {
+              ++cursor;
+            }
+            std::size_t value = 0;
+            bool any = false;
+            while (cursor < whole.size() && whole[cursor] >= '0' && whole[cursor] <= '9') {
+              value = value * 10 + static_cast<std::size_t>(whole[cursor] - '0');
+              any = true;
+              ++cursor;
+            }
+            if (any && value < whole.size()) start = value;
+          }
+          // 没有头（有些应用直接放裸 HTML）：整块都是正文。
+          out.kind = "html";
+          out.content = std::string(start == std::string_view::npos ? whole
+                                                                  : whole.substr(start));
+          found = true;
+          ::GlobalUnlock(handle);
+        }
+      }
+    }
+    if (!found && rtf_format != 0 && ::IsClipboardFormatAvailable(rtf_format) != 0) {
+      if (HANDLE handle = ::GetClipboardData(rtf_format); handle != nullptr) {
+        if (const auto* raw = static_cast<const char*>(::GlobalLock(handle)); raw != nullptr) {
+          out.kind = "rtf";
+          out.content.assign(raw, ::GlobalSize(handle));
+          found = true;
+          ::GlobalUnlock(handle);
+        }
+      }
+    }
+    ::CloseClipboard();
+    if (!found) return unexpected(ErrorCode::Unsupported, "剪贴板里没有富文本");
+    return out;
+  }
+
+  [[nodiscard]] auto set_clipboard_rich_text(std::string_view kind,
+                                             std::string_view content) -> Status override {
+    const bool is_html = kind == "html";
+    const bool is_rtf = kind == "rtf";
+    if (!is_html && !is_rtf) {
+      return unexpected(ErrorCode::Invalid, std::format("不认识的富文本类型「{}」", kind));
+    }
+    // `CF_HTML` 回写时必须**重建头部**：偏移量是按字节算的绝对值，
+    // 直接拼一个 `<html>` 进去会让接收方按错的偏移切片。
+    std::string payload;
+    if (is_html) {
+      // 头部留固定宽度（`%010zu`），这样“算偏移”与“写偏移”不会自相矛盾。
+      constexpr std::size_t kHeaderSize = 105;
+      std::string header = std::format(
+          "Version:0.9\r\nStartHTML:{:010}\r\nEndHTML:{:010}\r\n"
+          "StartFragment:{:010}\r\nEndFragment:{:010}\r\n",
+          kHeaderSize + 8, kHeaderSize + 8 + content.size(), kHeaderSize + 8,
+          kHeaderSize + 8 + content.size());
+      // 固定长度头：占位后补空格/截断到常量（避免 format 宽度算错时偏移漂移）
+      header.resize(kHeaderSize, ' ');
+      payload = header;
+      payload += "<html><body><!--StartFragment-->";
+      payload += content;
+      payload += "<!--EndFragment--></body></html>";
+    } else {
+      payload.assign(content);
+    }
+    if (!::OpenClipboard(window_)) {
+      return unexpected(ErrorCode::Io, "打开剪贴板失败（可能被其它进程占用）");
+    }
+    if (::EmptyClipboard() == 0) {
+      ::CloseClipboard();
+      return unexpected(ErrorCode::Io, "清空剪贴板失败");
+    }
+    const UINT format = is_html ? ::RegisterClipboardFormatW(L"HTML Format")
+                                : ::RegisterClipboardFormatW(L"Rich Text Format");
+    if (format == 0) {
+      ::CloseClipboard();
+      return unexpected(ErrorCode::Io, "注册剪贴板格式失败");
+    }
+    HGLOBAL memory = ::GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, payload.size() + 1);
+    if (memory == nullptr) {
+      ::CloseClipboard();
+      return unexpected(ErrorCode::Io, "为剪贴板分配内存失败");
+    }
+    if (void* target = ::GlobalLock(memory); target != nullptr) {
+      std::memcpy(target, payload.data(), payload.size());
+      static_cast<char*>(target)[payload.size()] = '\0';
+      ::GlobalUnlock(memory);
+      if (::SetClipboardData(format, memory) == nullptr) {
+        (void)::GlobalFree(memory);
+        ::CloseClipboard();
+        return unexpected(ErrorCode::Io, "设置剪贴板富文本失败");
+      }
+    } else {
+      (void)::GlobalFree(memory);
+      ::CloseClipboard();
+      return unexpected(ErrorCode::Io, "锁定剪贴板内存失败");
+    }
+    ::CloseClipboard();
+    return ok();
+  }
+
   // ── 全局热键（2026-12-01 补齐）──
   //
   // `RegisterHotKey` 的两条硬事实（实测）：
@@ -2398,6 +2658,61 @@ class Win32Backend final : public Backend {
     const UINT sent = ::SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
     if (sent != static_cast<UINT>(inputs.size())) {
       return unexpected(ErrorCode::Io, std::format("释放修饰键失败（错误码 {}）", ::GetLastError()));
+    }
+    return ok();
+  }
+
+  // ── 前台窗口记忆（2026-12-15）──
+  //
+  // ## 为何需要它（实测代价）
+  //
+  // 场景：“回车把历史条目粘回我刚才在用的窗口”。旧实现是
+  // “写剪贴板 → 最小化自己 → 发 Ctrl+V”，而 `SendInput` 只送给**当时的前台**：
+  // 自己最小化后，系统把前台给了“下一个窗口”（实测是浏览器），
+  // 于是那段内容贴到了**毫不相干的窗口**里，目标应用一个字都没收到。
+  //
+  // 正确顺序：① 记住目标 → ② 最小化自己 → ③ 把前台交回目标 → ④ 发键。
+  [[nodiscard]] auto remember_foreground_window() -> Status override {
+    const HWND foreground = ::GetForegroundWindow();
+    if (foreground == nullptr) {
+      return unexpected(ErrorCode::NotFound, "当前没有前台窗口可记");
+    }
+    // **不能记自己**：调用方通常在自己占着前台时调这个，
+    // 记下来再“恢复”回去就是把焦点给了自己（等于什么也没做）。
+    if (foreground == window_) {
+      return unexpected(ErrorCode::NotFound,
+                        "当前前台就是本窗口，没有可记住的外部目标");
+    }
+    remembered_foreground_ = foreground;
+    return ok();
+  }
+
+  [[nodiscard]] auto focus_remembered_window() -> Status override {
+    const HWND target = remembered_foreground_;
+    if (target == nullptr || !::IsWindow(target)) {
+      return unexpected(ErrorCode::NotFound, "没有可恢复的前台窗口（未记录或已关闭）");
+    }
+    // 若目标已最小化，先还原：最小化的窗口拿到前台也收不到粘贴。
+    if (::IsIconic(target)) ::ShowWindow(target, SW_RESTORE);
+    // ⚠ `SetForegroundWindow` 受**前台激活锁**限制：只有“当前正在处理输入的
+    // 前台进程”才能改前台。我们刚最小化了自己，此时调用通常能成功；
+    // 失败时用 `AttachThreadInput` + `SetFocus` 的兼容手法——
+    // 这是 Windows 上把焦点交给另一个进程的标准做法。
+    if (::SetForegroundWindow(target) != 0) return ok();
+    const HWND foreground = ::GetForegroundWindow();
+    if (foreground == target) return ok();
+
+    const DWORD target_thread = ::GetWindowThreadProcessId(target, nullptr);
+    const DWORD self_thread = ::GetCurrentThreadId();
+    bool attached = false;
+    if (target_thread != 0 && target_thread != self_thread) {
+      attached = ::AttachThreadInput(self_thread, target_thread, TRUE) != 0;
+    }
+    (void)::SetForegroundWindow(target);
+    (void)::BringWindowToTop(target);
+    if (attached) (void)::AttachThreadInput(self_thread, target_thread, FALSE);
+    if (::GetForegroundWindow() != target) {
+      return unexpected(ErrorCode::NotFound, "无法把前台交回目标窗口");
     }
     return ok();
   }
@@ -3841,12 +4156,21 @@ class Win32Backend final : public Backend {
     switch (message) {
       // **全局热键**（`RegisterHotKey` → `WM_HOTKEY`）：只记录 id，
       // 由应用在主循环里 `take_triggered_hotkeys` 取（与托盘点击同一姿态）。
-      case WM_HOTKEY: {
-        // 高位带修饰位，低位才是 id（见 `RegisterHotKey` 文档：`wParam` 就是注册时
-        // 传的 id；修饰位在 `lParam` 里）。这里只取 id，修饰键与注册时一致。
-        hotkey_hits_.push_back(static_cast<int>(wparam));
-        return 0;
-      }
+          case WM_HOTKEY: {
+      // 高位带修饰位，低位才是 id（见 `RegisterHotKey` 文档：`wParam` 就是注册时
+      // 传的 id；修饰位在 `lParam` 里）。这里只取 id，修饰键与注册时一致。
+      hotkey_hits_.push_back(static_cast<int>(wparam));
+      return 0;
+    }
+    // **剪贴板内容变了**（`AddClipboardFormatListener` 送达）：只记次数，
+    // 由应用在主循环里 `take_clipboard_changes` 取。
+    //
+    // 为何不在这里直接读剪贴板：消息可能在应用排版/绘制中途到达，
+    // 而读剪贴板要开全局锁、要分配内存（数据量可能到 MB）。
+    case WM_CLIPBOARDUPDATE: {
+      clipboard_changes_.fetch_add(1);
+      return 0;
+    }
       // **文件拖放**（`WM_DROPFILES`）：资源管理器把文件拖进窗口时系统发这条。
       //
       // 启用前提：`DragAcceptFiles(window, TRUE)`——在 `create_window` 末尾调
@@ -4583,8 +4907,16 @@ class Win32Backend final : public Backend {
   }
 
   HWND window_{nullptr};
+  /// `remember_foreground_window()` 记下的外部窗口（“之后把焦点还给它”）。
+  /// 不持引用（`IsWindow` 只在用前校验），因为目标窗口可能中途被关掉。
+  HWND remembered_foreground_{nullptr};
   /// 已注册的全局热键 id（注销时用；也是幂等的依据）。
   std::unordered_set<int> registered_hotkeys_{};
+  /// 自上次 `take_clipboard_changes` 以来剪贴板变了几次（`WM_CLIPBOARDUPDATE` 填）。
+  /// 原子：消息可能在另一个线程的泵里到达（虽然当前架构下都在主线程）。
+  std::atomic<std::uint32_t> clipboard_changes_{0};
+  /// 是否已 `AddClipboardFormatListener`（幂等与 `stop` 共用）。
+  bool clipboard_listening_{false};
   /// 自上次 `take_triggered_hotkeys` 以来被按下的热键 id（`WM_HOTKEY` 填）。
   std::vector<int> hotkey_hits_{};
   /// 是否已 `ShowWindow`（与 `create_window` 分离，见 `show_when_ready`）。

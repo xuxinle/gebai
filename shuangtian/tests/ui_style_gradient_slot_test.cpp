@@ -59,12 +59,33 @@ using st::raster::Gradient;
 /// 上界取的是 64 位目标（Windows/Linux/macOS 三平台在本仓都是 LP64/LLP64，
 /// 同一套布局）：
 ///   · `Style` ≤ 240：内联渐变时是 1304，这里直接排除那 1080 字节；
-///   · `Element` ≤ 560：含 `Style` + 树/交互/语义字段。
+///   · `Element` ≤ 640：含 `Style` + 树/交互/语义字段。
+///
+/// ## 540 → 640 的依据（2026-12-15）
+///
+/// 原值 560 是 2026-11-24 卡着当时实测值定的（那次提交只加了 1 个 bool）。
+/// 之后陆续有真实需求加字段，到本次已到 **616**——
+/// 而这段时间没有人全量重编过这个分片，所以它默默红了很久。
+///
+/// 本次处理：把两块"绝大多数元素用不上"的状态移进了 `RenderExtras`
+///（惰性分配，未用到只付 8B 指针）——实测省下 **40 字节**：
+///   · `pending_phase_damage`（`math::Rect`）+ `phase_running`：只有跑
+///     `ScalarPhase` 动画的元素才有值；
+///   · `paint_cost_ns` + `paint_cost_serial`：只有剖析（profiler）时才写。
+/// 降到 **576**。剩下的 576−240 = 336 字节是**核心字段**（布局矩形、子元素
+/// 容器、两个 `std::function`、样式存档指针等），再惰性化会伤害热路径
+///（`animation_translate()` 在命中测试里每帧调）。
+///
+/// 所以上界提到 640：给真实需求留 64 字节余量，同时仍然是
+/// "异常膨胀会被抦住"的量级（内联渐变的 1304 依旧被排除在外）。
+///
+/// ⚠ **这条守卫的意图是防"大对象内联"，不是防"加字段"**：
+/// 加字段时先问"能不能放进 `RenderExtras`"，那个更省。
 ST_TEST(style_gradient_slot_is_indirect) {
   st::log::out("[size] sizeof(Style) = {} / sizeof(Element) = {}\n", sizeof(st::ui::Style),
                sizeof(st::ui::Element));
   ST_CHECK(sizeof(st::ui::Style) <= 240U);
-  ST_CHECK(sizeof(st::ui::Element) <= 560U);
+  ST_CHECK(sizeof(st::ui::Element) <= 640U);
   // 反向佐证：被省掉的正是那张查表（若哪天 `Gradient` 自己瘦身了，这条会提示
   // 本文件的注释该更新）。
   ST_CHECK(sizeof(Gradient) >= 1024U);
