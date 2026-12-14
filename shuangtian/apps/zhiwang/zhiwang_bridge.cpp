@@ -14,6 +14,7 @@
 #include "learners.hpp"
 #include "st/core/json.hpp"
 #include "st/math/geometry.hpp"
+#include "structures.hpp"
 #include "tasks.hpp"
 
 namespace zhiwang {
@@ -196,6 +197,15 @@ auto ZhiwangBridge::get_property(std::string_view name) const -> std::optional<s
     return text;
   }
   if (name == "task") return task != nullptr ? task->name : std::string{"none"};
+  if (name == "structure") return source_.structure_key;
+  if (name == "structures") {
+    std::string text{};
+    for (const Structure& structure : structure_catalog()) {
+      if (!text.empty()) text += "\n";
+      text += structure_summary(structure);
+    }
+    return text;
+  }
 
   // ── 离散图（「离散点 + 计算子」那条路）──
   //
@@ -268,6 +278,7 @@ auto ZhiwangBridge::get_property(std::string_view name) const -> std::optional<s
     // 也要搬回几百个浮点。
     Json root = Json::object();
     root["task"] = task != nullptr ? task->name : std::string{"none"};
+    root["structure"] = source_.structure_key;
     root["shape"] = get_property("shape").value_or(std::string{});
     root["nodes"] = network->node_count();
     root["edges"] = network->edge_count();
@@ -403,6 +414,11 @@ auto ZhiwangBridge::set_property(std::string_view name, std::string_view value) 
     last_action_ = "set_task";
     return finish(hooks_.set_task(std::string(trim(value))));
   }
+  if (name == "structure") {
+    if (!hooks_.set_structure) return finish("未接线");
+    last_action_ = "set_structure";
+    return finish(hooks_.set_structure(std::string(trim(value))));
+  }
   if (name == "learner") {
     if (!hooks_.set_learner) return finish("未接线");
     last_action_ = "set_learner";
@@ -413,7 +429,7 @@ auto ZhiwangBridge::set_property(std::string_view name, std::string_view value) 
 
 auto ZhiwangBridge::property_names() const -> std::vector<std::string_view> {
   return Element::with_universal({"paused", "step", "learning_rate", "sigma", "unroll", "params",
-                                  "inspect_edge", "task", "learner"});
+                                  "inspect_edge", "task", "learner", "structure"});
 }
 
 auto ZhiwangBridge::readonly_property_names() const -> std::vector<std::string_view> {
@@ -421,6 +437,7 @@ auto ZhiwangBridge::readonly_property_names() const -> std::vector<std::string_v
       {"nodes", "edges", "recurrent", "layers", "knots", "shape", "params_count", "task_title",
        "learner_label", "step", "loss", "accuracy", "converged", "final_delta", "topology",
        "curves", "snapshot", "curve", "eval_loss", "last_action", "last_error",
+       "structures",
        // 离散图（「离散点 + 计算子」）：与上面那套是**两个模型**，属性名刻意不重。
        "concepts", "concept_names", "link_count", "lit"});
 }
@@ -449,6 +466,10 @@ auto ZhiwangBridge::invoke_action(std::string_view action, std::string_view argu
     if (arg.empty()) return finish("task 需要任务名（temporal-xor / xor）");
     if (!hooks_.set_task) return finish("未接线");
     return finish(hooks_.set_task(std::string(arg)));
+  }
+  if (action == "structure" || action == "set_structure") {
+    if (!hooks_.set_structure) return finish("未接线");
+    return finish(hooks_.set_structure(std::string(arg)));
   }
   if (action == "learner" || action == "set_learner") {
     if (arg.empty()) return finish("learner 需要算法名（gradient / evolution / annealing / random）");

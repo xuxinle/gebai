@@ -1144,6 +1144,34 @@ clawd 同类），都是靠“抽帧发现画面空了”才定位。
 
 ## P1
 
+- [ ] **多行 `Text::set_content` 内容变但几何不变 → 整帧被当成空帧、画布停在旧文字**（2026-12-14 实测）
+
+  **现象**：暂停态下把 `#metrics` 的文本从 `步数 3815` 改成 `步数 9999`（同为 6 行、同宽），
+  `get` 属性面已是新值、`#metrics` 的 `content` 也是新值，但 **`capture` 截图仍是旧数字**。
+  实测（`zhiwang` headless，`set` 后 400ms）：`get.loss=0.740497/accuracy=0.5063`，
+  截图面板显示 `0.46597 / 100.0%`。
+
+  **根因**（`src/ui/components/basic.cpp` `Text::set_content`）：多行/宽度 `kAuto` 走
+  `mark_layout_dirty()`、**刻意不报损坏区**（`element.cpp` 注释：重排会挑动兄弟 ⇒ 整帧）。
+  但 `UiRoot::layout()` 的整帧判据是「几何签名变了」（`ui_root.cpp` 的 `geometry_signature`）——
+  行数不变时（`wrap_limited(max_lines=8)` 封顶、或同字数控 string）几何签名不变，
+  `pending_full_` 不置；帧首 `damage_list.empty() && !full_flag` → 走**空帧**直接 return false。
+
+  **已排除的现场修复过程**：
+  - 在 `Text::set_content` 的 `size_can_change` 分支补 `record_damage()` → 两条既有用例变红：
+    `damage_layout_change_falls_back_to_full_frame`（单行文本变长会被护成局部帧）
+    ——因为那条用例原本靠**空帧返回 false** 偶然满足 `!partial`，实际上
+    它在旧端口（`NullTextPort`）下测不到「重排 → 整帧」这条路径；真用 `FixedAdvanceTextPort`
+    + 多行折行，又把 `!partial` 断言拉红（几何真变了，但几何签名未变？待查）。
+  - 结论：**不是一行能修的**（既要让「几何不变的多行文本」走局部帧，又要让「真多行折行」
+    回落到整帧），方向是区分「需要重排但重排后没动几何」与「几何真的变了」。
+  - 应用层临时绕过：`apps/zhiwang/main.cpp` 在 `metrics_ptr->set_content()` 后补一句
+    `metrics_ptr->mark_dirty()`（把本元素报进损坏区，属**绕路**，框架修好后应撤）。
+
+  **方向**：把 `Text::set_content` 的多行路径拆成「先判新旧行数/行宽是否相同」：
+  同 → 只报单块损坏区（局部帧）；不同 → 只置 `mark_layout_dirty()`（让几何签名决定整帧）。
+  回归用例需要同时覆盖两种走势（同几何→局部帧且像素更新；折行→整帧）。
+
 ### 织网离散图：缺「分离 + 巩固」那一层（2026-12-07，方向校准 + 已量到基线）
 
 **背景**（用户给的 2025–2026 方向）：持续训练的关键已从「防遗忘」转向「**分离与巩固**」——

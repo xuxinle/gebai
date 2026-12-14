@@ -13,7 +13,41 @@ zhiwang --learner annealing --sigma 0.2        # 无梯度：模拟退火 + 探�
 zhiwang --paused                               # 开着就看，结构/曲线全可见
 zhiwang --task xor --learner evolution         # 简单任务上快速验证算法
 zhiwang --shape 2,8,8,1 --knots 13             # 换宽度与曲线分辨率
+zhiwang --task xor --paused --structure sparse # 换 20 种结构原型之一
 ```
+
+## 一·五、二十个网络结构原型（`structures.hpp`）
+
+结构目录是一张**唯一真相表**（`structure_catalog()`）：CLI（`--structure`）、
+控制面属性（`structure`，读/写）、界面按钮「结构：…」与测试读的是同一张表——
+文档与代码不会分家。每个原型可按任务的输入/输出通道数自动成形
+（`[输入数] + 隐藏层 + [输出数]`），所以同一个结构能直接套到不同任务上。
+
+| 键 | 名 | 特性 |
+|---|---|---|
+| `feedforward` | 前馈塔 | 两层 4 宽的全连接：无环无跳连（基线） |
+| `wide` | 宽浅 | 单隐层 16 宽：一层里并联铺开 |
+| `deep` | 窄深 | 五层各 3 宽：一级一级串下去 |
+| `bottleneck` | 瓶颈 | 8→1→8：中间只留一个标量，逼出压缩 |
+| `hourglass` | 沙漏 | 6→3→2→3→6：宽进—窄出—再宽出 |
+| `butterfly` | 蝶形 | 8→4→8 对称收放 |
+| `residual` | 残差跳连 | 两层 6 宽 + 2 条跨层跳跃边（恒等初值） |
+| `dense` | 密集跳连 | 三层 5 宽 + 5 条跨层跳跃边 |
+| `zero-bypass` | 零旁路 | 两层 6 宽 + 2 条**恒零**跳跃边（可剪、不改函数） |
+| `loop` | 单环 | 两层 6 宽 + 1 对回边（最小记忆单元） |
+| `dual-loop` | 双环 | 两层 6 宽 + 2 对独立回边 |
+| `ring-chain` | 环链 | 三层 3 宽 + 3 对回边串成链 |
+| `deep-memory` | 深记忆 | 两层 4 宽 + 1 对回边，展开 16 步 |
+| `oscillator` | 振荡环 | 两层 4 宽 + 1 对强回授回边（斜率初值 1.25） |
+| `sparse` | 稀疏 | 两层 8 宽：相邻层每第 2 条边置零 |
+| `fine-curve` | 细曲线 | 两层 4 宽：每条曲线 21 个控制点 |
+| `coarse-curve` | 粗曲线 | 两层 4 宽：每条曲线 4 个控制点 |
+| `rising-gain` | 递增增益 | 三层 4 宽：激活增益逐层 +25% |
+| `falling-gain` | 递减增益 | 三层 5→4→3 宽：激活增益逐层 −20% |
+| `hybrid` | 环+跳连 | 三层 5 宽：1 对回边 + 2 条跨层跳跃边 |
+
+控制面读 `structures` 可得完整清单（一行一个）；写完 `structure` 属性就重建网络
+（`reset()` 也保留当前原型）。`custom` = 回到按 `--shape` 自建形状。
 
 ## 一、模型（`curved.hpp`）
 
@@ -107,10 +141,10 @@ AI 经控制通道驱动应用时，寻址的是两个不同职责的元素：
 `#zhiwang` 与界面按钮走**同一份实现**（`main.cpp` 的 `Lab` 结构）：按钮与 `invoke` 不会分家。
 
 ```
-动作：step <n> / pause / resume / reset / task <名> / learner <名> / lr <f> / sigma <f> /
+动作：step <n> / pause / resume / reset / task <名> / structure <键> / learner <名> / lr <f> / sigma <f> /
       unroll <n> / grow / prune / restart / evaluate [参数] / inspect_edge <k> / snapshot <路径>
-可写：paused / learning_rate / sigma / unroll / task / learner / params / inspect_edge
-只读：nodes edges recurrent layers knots shape params_count task task_title
+可写：paused / learning_rate / sigma / unroll / task / structure / learner / params / inspect_edge
+只读：nodes edges recurrent layers knots shape params_count task task_title structure structures
       learner learner_label step loss accuracy converged final_delta
       topology curves snapshot curve eval_loss last_action last_error
 ```
@@ -224,9 +258,10 @@ zhiwang --task corpus-4level --levels cw           # 对照：字+词
 可调方向：探索步幅、种群大小（`set_population`）、重启频率、段内变异比例、
 展开步数、曲线点数、层宽。
 
-## 七、测试（16 条）
+## 七、测试（21 条）
 
-`tests/zhiwang_curved_test.cpp`（9 条）+ `tests/zhiwang_learners_test.cpp`（7 条）：
+`tests/zhiwang_curved_test.cpp`（9 条）+ `tests/zhiwang_learners_test.cpp`（7 条）
++ `tests/zhiwang_structures_test.cpp`（5 条）：
 
 | 用例 | 钉住什么 |
 |---|---|
@@ -246,6 +281,11 @@ zhiwang --task corpus-4level --levels cw           # 对照：字+词
 | `removing_nonzero_edge_changes_function` | **拒绝**删非零边 |
 | `graph_gradients_match_numeric` | 整图梯度 vs 中心差分 |
 | `graph_learns_xor_like_problem` | 曲线有表达力（能学非线性可分） |
+| `structure_catalog_has_twenty_unique_entries` | 结构目录恰好 20 个、键名唯一 |
+| `structure_each_builds_with_expected_topology` | 每个原型的节点/边/回边/控制点/展开数与定义一致 |
+| `structure_features_land_on_the_graph` | 稀疏边恒零、跳跃边跨层、环成对真的落到图上 |
+| `structure_zero_bypass_does_not_change_function` | 恒零旁路不改变输出（可剪零边） |
+| `structure_variants_are_distinct` | 20 个原型的拓扑签名互不重复 |
 
 其中 `codec_rejects_wrong_length` 与 `learner_restart_changes_solution` 做过**逆向验证**：
 故意把修复改回去，确认它们真变红——不是恒绿的护栏。

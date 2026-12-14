@@ -58,6 +58,8 @@ struct ZhiwangStateSource {
   /// 一个是「离散实体 + 局部关联」那条路。
   const DiscreteGraph* discrete{nullptr};
   std::string learner_key{"gradient"};
+  /// 当前结构原型的键名（`structures.hpp` 的目录；空 = 自定义形状）。
+  std::string structure_key{"custom"};
   std::vector<int> shape{};
   int knots{9};
   float sigma{0.12f};
@@ -89,6 +91,8 @@ class ZhiwangBridge final : public st::ui::Element {
     std::function<std::string()> reset{};
     /// 换任务（`temporal-xor` / `xor`）：重建任务 + 网络。
     std::function<std::string(const std::string&)> set_task{};
+    /// 换结构原型（`structures.hpp` 的键名；空/`custom` = 回自定义形状）。
+    std::function<std::string(const std::string&)> set_structure{};
     /// 换算法：`gradient` / `evolution` / `annealing` / `random`。
     std::function<std::string(const std::string&)> set_learner{};
     std::function<std::string(float)> set_sigma{};

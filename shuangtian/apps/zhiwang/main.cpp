@@ -62,6 +62,7 @@
 #include "discrete.hpp"
 #include "discrete_view.hpp"
 #include "learners.hpp"
+#include "structures.hpp"
 #include "zhiwang_bridge.hpp"
 #include "zhiwang_view.hpp"
 #include "tasks.hpp"
@@ -101,13 +102,45 @@ struct Options {
   bool shape_from_user{false};
   int knots{9};
   bool trace_loss{false};
+  /// 结构原型键名（`structures.hpp` 目录；`custom` = 按 `--shape` 自建）。
+  std::string structure{"custom"};
 };
+
+/// 结构原型的键名清单（给命令行白名单与错误文案共用）。
+[[nodiscard]] auto structure_keys() -> std::vector<std::string_view> {
+  std::vector<std::string_view> keys{"custom"};
+  for (const zhiwang::Structure& structure : zhiwang::structure_catalog()) {
+    keys.push_back(structure.key);
+  }
+  return keys;
+}
+
+/// 按当前选项建网：结构原型优先，`custom` 时回落到 `--shape` + 任务驱动的环。
+///
+/// 这是**唯一**的建网入口（启动与 `reset()` 共用）：两处各写一遍必然分家，
+/// 症状是「换了结构、重置后又回去」。
+void build_network(zhiwang::GraphNet& network, Options& options, const zhiwang::Task& task) {
+  if (options.structure != "custom") {
+    if (const zhiwang::Structure* structure = zhiwang::find_structure(options.structure);
+        structure != nullptr) {
+      zhiwang::build_structure(network, *structure, task.input_count, task.output_count);
+      // 展开步数不低于序列长度（否则后段输入重复最后一拍，多序列会混在一起）。
+      network.set_unroll_steps(std::max(structure->unroll, task.sequence_steps));
+      return;
+    }
+  }
+  network.build_feedforward(options.shape, options.knots);
+  network.set_unroll_steps(options.unroll);
+  if (task.needs_recurrence) zhiwang::install_recurrence(network, options.seed);
+}
 
 [[nodiscard]] auto zhiwang_options() -> std::vector<st::app::AppOption> {
   return {st::app::takes_value("--task", "任务：temporal-xor / xor / corpus-4level（字词短语句）",
-                              {"temporal-xor", "xor", "corpus-4level"}),
+                               {"temporal-xor", "xor", "corpus-4level"}),
+          st::app::takes_value("--structure", "网络结构原型（20 种；缺省 custom = 按 --shape 自建）",
+                               structure_keys()),
           st::app::takes_value("--levels", "四层任务开哪几级粒度：c 字 / w 词 / p 短语（缺省 cwp）",
-                              {"cwp", "cw", "wp", "c", "w", "p"}),
+                               {"cwp", "cw", "wp", "c", "w", "p"}),
           st::app::takes_value("--steps", "启动时先训练的步数（0=一直训练）"),
           st::app::takes_value("--seed", "随机种子（同种子=同一条曲线）"),
           st::app::takes_value("--lr", "学习率（默认 0.05）"),
@@ -187,6 +220,7 @@ struct Options {
     options.shape_from_user = true;
   }
   if (options.shape.empty()) options.shape = {2, 4, 4, 1};
+  if (const std::string text = values.get("--structure"); !text.empty()) options.structure = text;
   options.paused = values.has("--paused");
   options.trace_loss = values.has("--trace-loss");
   return std::make_pair(std::move(options), std::move(common.app));
@@ -255,13 +289,7 @@ int run_app(int argc, char** argv) {
     }
   }
   GraphNet network{};
-  network.build_feedforward(options.shape, options.knots);
-  network.set_unroll_steps(options.unroll);
-  // 若任务需要环，就把隐藏层里加一条回边（"记住上一步"）。
-  // 曲线上给一个非零初值，否则这条边暂时是旁路（恒零），环学不到东西。
-  if (task.needs_recurrence) {
-    zhiwang::install_recurrence(network, options.seed);
-  }
+  build_network(network, options, task);
 
   zhiwang::Trainer trainer{};
   trainer.attach(&network, task);
@@ -369,6 +397,16 @@ int run_app(int argc, char** argv) {
   split->set_min_first_size(560.0f);
   split->style().grow = true;
 
+  // 两个视图共用一个**槽**：在树上的那块归 `SplitView`，不在树上的那块归槽。
+  // 槽的字段是 `unique_ptr<Element>`（不是某个具体视图类型）：切走时从
+  // `SplitView` 摘下交回槽，切回来时再挂上去——所有权始终唯一。
+  struct ViewSlot {
+    std::unique_ptr<st::ui::Element> discrete{};
+    std::unique_ptr<st::ui::Element> graph{};
+    bool showing_discrete{true};
+  };
+  auto slot = std::make_shared<ViewSlot>();
+
   // ── 主视图：**离散图的画布**（「离散点 + 计算子」那条路）──
   //
   // 为何把它当主视图、把 `ZhiwangView` 退为对照：用户要的是「关联认知」而不是
@@ -380,6 +418,7 @@ int run_app(int argc, char** argv) {
   // 指针会在“切视图”时随 `unique_ptr` 进出树，所以存一个**可变槽**，
   // Lab 读的是槽里的当前值，而不是构造时的快照。
   auto discrete_slot = std::make_shared<DiscreteView*>(discrete_view.get());
+  auto* discrete_ptr = discrete_view.get();
   split->set_first(std::move(discrete_view));
 
   // 对照视图（旧的弯曲标量图）：建好但**先不进树**，切过去时再挂。
@@ -391,7 +430,7 @@ int run_app(int argc, char** argv) {
   graph_view->frame_all();
   graph_view->set_id("graph-view");
   auto* view_ptr = graph_view.get();
-  auto graph_holder = std::make_shared<std::unique_ptr<ZhiwangView>>(std::move(graph_view));
+  slot->graph = std::move(graph_view);
 
   auto side = std::make_unique<st::ui::Panel>(st::ui::FlexDirection::Column);
   side->set_id("side-panel");
@@ -468,6 +507,10 @@ int run_app(int argc, char** argv) {
   st::ui::Panel* struct_row = make_row("row-struct");
   auto* grow_ptr = add_button(struct_row, "btn-grow", "加节点+环路");
   auto* prune_ptr = add_button(struct_row, "btn-prune", "剪零边");
+
+  // 结构原型切换：20 种网络结构逐个循环（与 `--structure` / `structure` 属性同一份表）。
+  st::ui::Panel* shape_row = make_row("row-shape");
+  auto* structure_button = add_button(shape_row, "btn-structure", std::format("结构：{}", options.structure).c_str());
 
   // 学习算法切换（这一行是本轮新增的重点：无梯度探索）
   st::ui::Panel* learn_row = make_row("row-learn");
@@ -653,6 +696,10 @@ int run_app(int argc, char** argv) {
       trainer.set_paused(paused);
       view->set_flowing(!paused);
       pause_button->set_label(paused ? "继续" : "暂停");
+      // 暂停瞬间要重新按整库口径算一次：主循环里 `step_once` 会把 last_loss_/
+      // last_accuracy_ 写成“刚跑的那一条序列”的读数，不重新算就会把那一串数字冻结在
+      // 面板上（实测：temporal-xor 暂停后显示 loss=0.640000/acc=100%，而整库实际是 acc=50%）。
+      if (paused) settle();
       return {};
     }
 
@@ -660,9 +707,7 @@ int run_app(int argc, char** argv) {
     /// 留着就是“在换新网络后用旧解”（`ParameterCodec::decode` 会整体拒绝，搜索原地不动）。
     auto reset() -> std::string {
       network = zhiwang::GraphNet{};
-      network.build_feedforward(options.shape, options.knots);
-      network.set_unroll_steps(options.unroll);
-      if (task.needs_recurrence) zhiwang::install_recurrence(network, options.seed);
+      build_network(network, options, task);
       trainer.attach(&network, task);
       trainer.set_learning_rate(options.learning_rate);
       trainer.set_paused(true);
@@ -700,6 +745,27 @@ int run_app(int argc, char** argv) {
                                      static_cast<int>(task.sequences.size())));
       }
       return error;
+    }
+
+    /// 换结构原型：设 `options.structure` 后重建网络。
+    /// `custom`（或空）= 回到按 `--shape` 自建（保留现有形状作为起点）。
+    auto switch_structure(const std::string& key) -> std::string {
+      if (key.empty() || key == "custom") {
+        options.structure = "custom";
+      } else if (zhiwang::find_structure(key) == nullptr) {
+        return std::format("未知结构：{}（可用 --structure 列出 20 种；custom 为自建形状）", key);
+      } else {
+        options.structure = key;
+      }
+      const std::string error = reset();
+      if (!error.empty()) return error;
+      const std::string title = options.structure == "custom"
+                                    ? std::string{"自建形状"}
+                                    : zhiwang::find_structure(options.structure)->title;
+      log->set_content(std::format("换结构：{} · {} 节点 / {} 边（回边 {}）", title,
+                                   network.node_count(), network.edge_count(),
+                                   network.recurrent_edges()));
+      return {};
     }
 
     /// 换算法：`gradient` 清掉学习器；其余按名新建并**从当前参数继续**搜。
@@ -828,6 +894,7 @@ int run_app(int argc, char** argv) {
       state.learner_key = learner_key;
       state.shape = options.shape;
       state.discrete = &discrete;
+      state.structure_key = options.structure;
       state.knots = network.knotted();
       state.sigma = learner ? learner->sigma() : options.sigma;
       state.lr = trainer.learning_rate();
@@ -842,6 +909,7 @@ int run_app(int argc, char** argv) {
       hooks.set_paused = [this](bool value) { return set_paused(value); };
       hooks.reset = [this] { return reset(); };
       hooks.set_task = [this](const std::string& name) { return switch_task(name); };
+      hooks.set_structure = [this](const std::string& key) { return switch_structure(key); };
       hooks.set_learner = [this](const std::string& key) { return switch_learner(key); };
       hooks.set_sigma = [this](float value) { return set_sigma(value); };
       hooks.set_lr = [this](float value) { return set_lr(value); };
@@ -978,32 +1046,51 @@ int run_app(int argc, char** argv) {
   view_ptr->set_flowing(!paused);
   fit_ptr->on_click = [view_ptr] { view_ptr->reset_view(); };
 
+  // 结构原型循环：custom → 20 种 → custom。按钮文案跟当前键名。
+  structure_button->on_click = [&lab, structure_button] {
+    std::vector<std::string> keys{"custom"};
+    for (const zhiwang::Structure& structure : zhiwang::structure_catalog()) {
+      keys.push_back(structure.key);
+    }
+    std::size_t position = 0;
+    for (std::size_t index = 0; index < keys.size(); ++index) {
+      if (keys[index] == lab.options.structure) position = index;
+    }
+    const std::string next = keys[(position + 1) % keys.size()];
+    (void)lab.switch_structure(next);
+    structure_button->set_label(std::format("结构：{}", lab.options.structure));
+  };
+
   // ── 两个视图来回切 ──
   //
   // 为何是“替面板”而不是“切 visible”：`SplitView` 只给两个面板位，
   // 把第三个视图塞进去要多一层容器；而这两个视图只在“对比看”时有用，
   // 交替挂着就够，且不在树上的那个不参与布局/绘制（零开销）。
   //
-  // 所有权：两个 unique_ptr 住在一个共享的“槽”里，按钮回调把它换进/换出。
-  struct ViewSlot {
-    std::unique_ptr<DiscreteView> discrete{};
-    std::unique_ptr<ZhiwangView> graph{};
-    bool showing_discrete{true};
-  };
-  auto slot = std::make_shared<ViewSlot>();
-  slot->discrete = std::move(discrete_view);
-  slot->graph = std::move(graph_view);
-  switch_view_ptr->on_click = [slot, switch_view_ptr, split_ptr, discrete_slot] {
+  // 所有权：在树上的那块归 `SplitView`，不在树上的那块归槽（见上方 `ViewSlot`）。
+  // 切换时**先把当前面板从分栏摘下收回槽**，再把另一块挂上去——两边都有主，
+  // 不会出现“挂上去的那块是空指针、旧面板已被销毁”的丢视图。
+  switch_view_ptr->on_click = [slot, switch_view_ptr, split_ptr, discrete_slot, discrete_ptr] {
+    if (st::ui::Element* current = split_ptr->first(); current != nullptr) {
+      std::unique_ptr<st::ui::Element> taken = split_ptr->remove_child(current);
+      if (slot->showing_discrete) {
+        slot->discrete = std::move(taken);
+      } else {
+        slot->graph = std::move(taken);
+      }
+    }
     slot->showing_discrete = !slot->showing_discrete;
+    // 直接插回位置 0（**不能用 `set_first`**：它会把当时占据 0 号的 `side` 面板当
+    // “旧面板”销毁）。此处 first 已经摘走，只剩 side 占着 0 号，插到它前面即可。
     if (slot->showing_discrete) {
-      split_ptr->set_first(std::move(slot->discrete));
+      split_ptr->insert_child(0, std::move(slot->discrete));
       switch_view_ptr->set_label("切到弯曲图");
     } else {
-      split_ptr->set_first(std::move(slot->graph));
+      split_ptr->insert_child(0, std::move(slot->graph));
       switch_view_ptr->set_label("切到离散图");
     }
     // 槽里的裸指针跟着走：切走后它不在树上，保持 nullptr 以免 Lab 去标脏一个已移走的视图。
-    *discrete_slot = slot->showing_discrete ? slot->discrete.get() : nullptr;
+    *discrete_slot = slot->showing_discrete ? discrete_ptr : nullptr;
   };
 
   // ── 实验台回调（全部转给 `lab`）──
@@ -1177,6 +1264,10 @@ int run_app(int argc, char** argv) {
     if (metrics_text != last_metrics) {
       metrics_ptr->set_content(metrics_text);
       last_metrics = metrics_text;
+      // 多行文本的 `set_content` 只走 `mark_layout_dirty()`（框架层刻意不报损坏区），
+      // 而暂停后主循环不再续帧；行数不变时几何签名也不变 ⇒ 这一帧被当成空帧，
+      // 画面停在旧数字上。补一条 `mark_dirty()` 把本元素报进损坏区。
+      metrics_ptr->mark_dirty();
       app.request_repaint();
     }
 
@@ -1189,6 +1280,7 @@ int run_app(int argc, char** argv) {
     if (status_text != last_status) {
       status_ptr->set_content(status_text);
       last_status = status_text;
+      status_ptr->mark_dirty();
       app.request_repaint();
     }
 
