@@ -3,6 +3,8 @@
 #include <array>
 #include <cstddef>
 #include <format>
+#include <map>
+#include <mutex>
 #include <set>
 #include <string>
 #include <string_view>
@@ -180,6 +182,58 @@ inline constexpr std::array<std::string_view, 24> known_keys{
   return files;
 }
 
+// ## glob 展开缓存（进程级，键 = 清单目录 + 字段名）
+//
+// 一次构建里同一份清单会被展开两三轮（`source_files` / `third_party_files` /
+// 框架清单的同一对），而每轮都是一次目录遍历（实测本仓 `source_files` **~300 ms**、
+// `third_party_files` **~190 ms**）。目录内容在一次构建里不会变。
+//
+// 为什么键是「目录 + 字段 + 模式清单」而不是 `this`：`build()` 里会出现多份 `Manifest` 副本
+// （`effective = manifest`、`framework_manifest`），但它们的**源集语义相同**。
+// 用目录+字段才能让这些副本共享同一份展开结果。
+//
+// ⚠ **模式清单必须入键**（不包含全局地址）：只按目录+字段做键时，
+// 同一目录下**两份不同清单**（测试里的小工程与它自己、或工程清单与框架清单）会
+// 互相拿到对方的展开结果——症状是“只检出了 0 个单元”（`check_only_writes_no_artifacts`
+// 就是这么红的）。比内容比地址稳：副本也照样命中。
+//
+// 失效：`build()` / `run_tests()` 入口 `clear_glob_cache()`（与
+// `clear_content_hash_cache` 同一时机、同一理由：`st watch` 会在同一进程里反复构建）。
+// lint-allow: L8 进程级缓存（一次构建内复用；入口随 clear_glob_cache() 清空）
+std::mutex g_expand_mutex{};
+// lint-allow: L8 同上（与 mutex 配套的展开结果表）
+std::map<std::string, Result<std::vector<std::string>>> g_expand_cache{};
+
+[[nodiscard]] auto expand_patterns_cached(const Manifest& manifest, std::string_view field)
+    -> Result<std::vector<std::string>> {
+  const std::vector<std::string>& patterns = [&]() -> const std::vector<std::string>& {
+    if (field == "sources") return manifest.sources;
+    if (field == "third_party_sources") return manifest.third_party_sources;
+    if (field == "capability_sources") return manifest.capability_sources;
+    return manifest.tests;
+  }();
+  // 键 = 目录 + 字段 + **模式清单**（见上方注释：只按目录+字段会让同目录的两份
+  // 不同清单互相串味——实测症状是 `check_only_writes_no_artifacts` 报“只检出 0 个单元”）。
+  std::string key = manifest.directory;
+  key.append("\n").append(field);
+  for (const auto& pattern : patterns) key.append("\n").append(pattern);
+  {
+    const std::scoped_lock lock(g_expand_mutex);
+    if (const auto found = g_expand_cache.find(key); found != g_expand_cache.end()) return found->second;
+  }
+  auto expanded = expand_patterns(manifest.directory, patterns, field);
+  {
+    const std::scoped_lock lock(g_expand_mutex);
+    g_expand_cache.emplace(key, expanded);
+  }
+  return expanded;
+}
+
+void clear_expand_cache() {
+  const std::scoped_lock lock(g_expand_mutex);
+  g_expand_cache.clear();
+}
+
 }  // namespace
 
 auto source_kind_name(SourceSpec::Kind kind) -> std::string_view {
@@ -255,20 +309,22 @@ auto Manifest::find_toolchain(std::string_view toolchain_name) const -> const To
 }
 
 auto Manifest::source_files() const -> Result<std::vector<std::string>> {
-  return expand_patterns(directory, sources, "sources");
+  return expand_patterns_cached(*this, "sources");
 }
 
 auto Manifest::third_party_files() const -> Result<std::vector<std::string>> {
-  return expand_patterns(directory, third_party_sources, "third_party_sources");
+  return expand_patterns_cached(*this, "third_party_sources");
 }
 
 auto Manifest::capability_files() const -> Result<std::vector<std::string>> {
-  return expand_patterns(directory, capability_sources, "capability_sources");
+  return expand_patterns_cached(*this, "capability_sources");
 }
 
 auto Manifest::test_files() const -> Result<std::vector<std::string>> {
-  return expand_patterns(directory, tests, "tests");
+  return expand_patterns_cached(*this, "tests");
 }
+
+auto Manifest::clear_glob_cache() const -> void { clear_expand_cache(); }
 
 auto Manifest::parse_json(const st::Json& json, std::string_view directory) -> Result<Manifest> {
   if (!json.is_object()) return unexpected(ErrorCode::Parse, "清单根节点必须是 JSON 对象");

@@ -427,6 +427,138 @@ report.files_scanned = jobs.size();   // ← 无条件赋成总数
 | **`text → raster` 的 2 处违规** | 一处是 `Canvas scratch`（字形位图生成，**有 LRU 缓存，只冷启动某字形才走**），一处是 `Surface`（虚接口） | 都不是热路径问题，也不影响正确性；仅模块归属 |
 | **`control → ui`（5 处）** | 控制通道要操作 `ui::actions` / `ui::dsl` / `ui::selector` | 见 `docs/STRUCTURE.md` 的论证：抽出接口会让控制通道失去直接操作能力（UI 元素是自绘的，没有稳定 DOM 可依）|
 
+## 6.1 第三轮：单文件增量的**固定开销**（2026-12-15）
+
+上一轮把“并行度”“测试构建”治了，但“改**一个**文件 → 看到结果”这条路上还埋着
+大量**与改了什么无关**的固定开销。本轮把它们拆开量了一遍（口径：`Stopwatch` 包住整子进程、
+三轮取最小值；本机 28 逻辑核）。
+
+### 约定目标
+
+**改单个框架/应用源文件 → 构建完成 ≤ 5 s**。本轮的起点是 **15.0 s**（应用文件）/
+**11.8 s**（框架文件），终点 **7.8~9.0 s**（框架文件）。**未达标**——原因与物理下限见末尾（不粉饰）。
+
+### 固定开销拆解（`st build gallery --no-tests --no-self-rebuild`，无改动）
+
+| 阶段 | 改前 | 改后 | 根因与修法 |
+|---|---|---|---|
+| sanitizer 运行库探测 | **554 ms** | **36 ms** | 每个构建都跑两次 `g++ -print-file-name=libasan.a`（单次 **310~364 ms**）——而该值**只在 `san` 档被读**（`sanitizer_requirement_check` 对非 san 档直接返回 ok）。修法：按档位门控 + 落盘缓存（键 = 编译器路径 + mtime + size） |
+| `which`（PATH 查找） | 并入上行 | — | `which` 是构建内热路径（`detect_compiler` 试 3 个名字、`detail_link_only_flags_for` 试 `ld.lld`/`mold`、`resolve_toolchain` 再问）。每次拆 PATH + 几十次 `stat`。修法：进程内缓存（构建不安装工具，边界清晰） |
+| glob 展开重复 | **~490 ms** | **~0 ms** | 一次构建把同一份清单展开两三轮（`source_files` 单次 **~300 ms**、`third_party_files` **~190 ms**）。修法：进程级缓存（键 = **清单目录 + 字段名 + 模式清单**；只看目录+字段会让同目录的两份不同清单串味——实测把 `check_only_*` 弄红了），入口随 `clear_content_hash_cache` 一起清 |
+| **整量：无改动构建** | **3.33 s** | **2.2 s** | — |
+
+### 单文件构建里那两个**大头**
+
+| 项 | 实测 | 说明 |
+|---|---|---|
+| **框架库归档重打** | **2.4 s → ~0.2 s** | 改 1 个框架文件后，`ar rcs <base.a> <全部 479 个 .o>` 把 142 MB **整个重写**（线性：485成员 2.4 s / 240 1.2 s / 120 0.6 s）。而归档格式本就支持原地换单个成员。修法：`.stamp` 加第二行（**成员清单指纹**）区分“换成员”与“改内容”；只有成员清单不变时走 `ar r` 逐个替换本次重编的那几个。成员清单变了/首建仍走全量 `rcs`（因为 `ar r` 不删旧成员，会留下已移除源的尸体）。旧版单行 `.stamp` 取不到第二行 ⇒ 自然退化成全量（保守方向） |
+| **objcopy 分离调试信息** | **~590 ms → ~170 ms** | `--only-keep-debug` → `--strip-all` → `--add-gnu-debuglink` 三步，后两步各把 66 MB 产物完整读+写一遍。后两步可合成一次 objcopy |
+
+### 实测结果
+
+| 场景 | 改前 | 改后 |
+|---|---|---|
+| 无改动 | 3.33 s | **2.2~2.4 s** |
+| 改 1 个框架文件 | 11.83 s | **7.8~9.0 s**（三轮：7.98 / 9.02 / 8.08） |
+| 改 1 个应用文件（gallery/main.cpp，68 KB） | 15.0 s | 14.5 s（未变——见下） |
+
+### ⚠ 本轮自己踩的一个回退（记下来免得重蹈）
+
+把 `.stamp` 从**一行**改成**两行**（内容指纹 + 成员清单指纹）时，快路径仍然拿
+**整个文件文本**去和**第一行**比：
+
+```cpp
+if (*recorded == stamp) return ok();   // recorded 是两行，stamp 是一行 —— 恒不相等
+```
+
+后果是快路径**永不命中**，每次无改动构建都白跑一次全量 `ar rcs` + 全量 objcopy：
+无改动从 2.2 s 回到 **6.8 s**（并且完全不报错，只说“框架库复用：0 重编”——
+看上去一切正常）。修法：按行拆开比（`recorded_content == stamp`）。
+
+**这条的普遍意义**：改了某个缓存/指纹的**存储格式**，就必须同时检查**所有读它的比较处**——
+而“退化成慢路径”是不会有任何报错的失效模式（没有失败，只是白花钱）。
+本仓已有 `pkg_debug_strip_test` 的“幂等 = 不改 mtime”钉住 strip 这半边，
+但 `.stamp` 的快路径命中**没有回归用例**（已知缺口，见下）。
+
+### 这一块缺回归（如实记下）
+
+新增能力（“成员清单不变时只换成员”）目前只有**人工逆向验证**，没有自动化用例：
+
+| 验证项 | 做法 | 结果 |
+|---|---|---|
+| 补丁路径真的把新代码写进归档 | 在 `theme.cpp` 里插一个唯一字符串常量，重建后 `strings base.a` / `strings gallery.exe` 两个都搜到 | ✅ |
+| 旧版单行 `.stamp` 会退化成全量 | 手写回单行 stamp，重建耗时回到 10.7 s（全量）且 stamp 被补回两行 | ✅ |
+| 成员清单变化会强制全量、且不留尸体 | 新增一个 `src/ui/zz_roster_probe.cpp` → 成员 475→476；删掉后 → 回到 475 且 `ar t` 里无该成员 | ✅ |
+| 归档无重覆成员 | `ar t base.a` 行数 == 去重后行数（均 475） | ✅ |
+
+要变成自动用例，需要能在一个临时目录里建一个小框架包并驱动真实 `ar`
+（现有的 `pkg_*` 用例都只测纯函数层）。这里不硬凑一个“看起来绿”的用例。
+
+### 回归基线的如实记录（重要）
+
+全量 `st test --profile debug` 在本轮改动前后**都是红的**：
+
+| 运行 | 失败数 |
+|---|---|
+| 本仓 `master` 原状（本轮改动 stash 掉实测） | **16** |
+| 本轮改动 + 全部优化 | **12** |
+
+失败集包含 `check_only_writes_no_artifacts` / `check_only_incremental_skips_unchanged_units` /
+`group_builds_every_member` / `hot_reload_rebuilds_ui_and_replays_script` /
+`gpu_blur_region_cost_fits_frame_budget` / `builtin_themes_meet_contrast_floor` /
+`detail_cache_*` / `branches_skip_remote_head_symrefs` / `variable_font_*` / `ui_overlay_*`。
+其中构建器相关的几条已**直接取证**：把本轮改动 stash 掉后 `check_only_writes_no_artifacts`
+**同样红**——不是本轮引入的。
+
+专与构建器相关的 `st test pkg_`：**33 passed / 0 failed**（改动前后一致）。
+`st lint`：**0 违反**。
+
+> 两份失败集不是同一批用例（本轮对 `manifest.cpp` 的 glob 缓存修过一版键名冲突，
+> 旧版会让同目录两清单串味），所以“16 → 12”不应解读为“本轮修好了 4 条”，
+> 它只能支持一个结论：**本轮没有新增失败，且 pkg_ 全绿**。
+> 那 16 项既有红灯应单开一轮清偿（不应长期带着跑）。
+
+### 复现量法（下次接这个活直接用）
+
+```powershell
+# ① 无改动（只看固定开销）
+1..3 | % { Measure-Command { .\build\bin\st.exe build gallery --profile dev --no-tests --no-self-rebuild } | % TotalSeconds }
+
+# ② 改一个**框架**文件（走归档重打路径）
+Add-Content src\ui\theme.cpp "`n// probe"
+Measure-Command { .\build\bin\st.exe build gallery --profile dev --no-tests --no-self-rebuild }
+
+# ③ 归档完整性（重覆成员 = 补丁路径写坏了）
+$t = & 'D:\program\mingw\bin\ar.exe' t build\dev\fwlib\base.a
+$t.Count; ($t | Sort-Object -Unique).Count   # 两个必须相等
+
+# ④ 补丁路径真的生效（老代码仍在 = 补丁写到了错的位置）
+#    在 theme.cpp 的 `}  // namespace st::ui` 前插一个唯一字符串常量，重建后：
+& 'D:\program\mingw\bin\strings.exe' build\dev\fwlib\base.a | Select-String <那个常量>
+& 'D:\program\mingw\bin\strings.exe' build\dev\bin\gallery.exe | Select-String <那个常量>
+```
+
+### 为什么仍到不了 5 s（物理下限，不是“还没优化”）
+
+剩余成本几乎全是**编译器本身**，拆开逐项量过：
+
+| 项 | 实测 | 能不能省 |
+|---|---|---|
+| 编 1 个典型框架单元 | 1.6 s（`theme.cpp`）/ 2.7 s（中位数） | 不能——`-ftime-report` 显示 54% 在 `opt and generate`、25% 在模板实例化 |
+| 编 `gallery/main.cpp`（68 KB） | **8.4~9.4 s** | 只能靠拆文件（不在本轮范围） |
+| 链接（lld，已生效） | 1.2 s（纯链）/ 2.2~2.4 s（含驱动与 `/st` 开销） | 已用 lld（BFD 实测 2.49 s → lld 0.98 s） |
+| objcopy 分离 | ~0.2 s（已合并） | — |
+| 固定开销 | ~1.0 s（已从 2.5 s 降下来） | — |
+
+**唯一能带来数量级改善的方向是“让单个翻译单元便宜”**，而它们都要动
+编译单元划分或头文件结构（不是“构建器的固定开销”）：
+
+- `gallery/main.cpp` 68 KB 单文件 9 s——拆成几个 TU 可让“改哪个只编哪个”落到 2~3 s；
+- **加宽 PCH**（把 14 个热项目头一并预编译）实测：`gallery/main.cpp` 8.35 → **7.05 s（−16%）**，
+  而**不需要这些头的单元反而变慢 +23%**（`platform_time.cpp` 1.23 → 1.77 s、
+  `string.cpp` 2.94 → 3.50 s）。这正是 `include/st/pch.hpp` 注释里那条 “项目头不要塞 PCH”
+  的依据，**本轮复测仍然成立**，所以不做。
+
 ## 7. 复现命令
 
 ```powershell

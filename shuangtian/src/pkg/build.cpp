@@ -1138,8 +1138,83 @@ struct ResolvedToolchain {
   return std::format("{}-{}", profile, toolchain.directory_tag);
 }
 
+/// sanitizer 运行库探测：只用"编译器能否找到自己的 sanitizer 库"判定，
+/// 不依赖发行版名称（MinGW 多数发行版不带，Linux 发行版一般自带）。
+///
+/// ## 为何要缓存
+///
+/// 每次探测 = 一次编译器进程（实测本机 `g++ -print-file-name=libasan.a` **310~364 ms**），
+/// 而这里要探两次（libasan/libubsan）——合计 0.6~0.7 s。这个值只在 `san` 档被消费
+/// （见 `sanitizer_requirement_check`），却曾在**每个构建**里无条件探——日常内循环白付。
+///
+/// 缓存键 = 「编译器路径 + 它的 mtime + size」：换编译器/升级编译器就该重探。
+/// 落盘（而不是只进程内）是必需的：`st build` 是**一次性进程**，进程内缓存等于没缓存。
+[[nodiscard]] auto probe_sanitizers(const std::string& compiler_path) -> bool {
+  const auto probe_one = [&](std::string_view library) -> bool {
+    auto probe = process::run(compiler_path, {std::format("-print-file-name={}", library)});
+    if (!probe || probe->exit_code != 0) return false;
+    // "找不到"时 GCC 原样回显库名（没有路径分隔符）——有路径才算真的存在。
+    const std::string_view answer = st::trim(probe->stdout_text);
+    return !answer.empty() && answer != library &&
+           (answer.find('/') != std::string_view::npos ||
+            answer.find('\\') != std::string_view::npos);
+  };
+  return probe_one("libasan.a") || probe_one("libubsan.a");
+}
+
+/// 缓存键：编译器路径 + mtime + size（换/升编译器就该重探）。
+[[nodiscard]] auto sanitizer_probe_key(const std::string& compiler_path) -> std::string {
+  std::string key = compiler_path;
+  if (const auto size = fs::file_size(compiler_path); size.has_value()) {
+    key.append("\n").append(std::to_string(*size));
+  }
+  if (const auto stamp = fs::modified_ns(compiler_path); stamp.has_value()) {
+    key.append("\n").append(std::to_string(*stamp));
+  }
+  return std::string(st::hash::fnv1a64_hex(key));
+}
+
+[[nodiscard]] auto sanitizer_probe_cache_path() -> std::string {
+  std::string home;
+  if (const auto env = fs::read_env("ST_HOME"); env.has_value() && !env->empty()) {
+    home = *env;
+  } else {
+    home = fs::join(fs::home_dir(), ".shuangtian");
+  }
+  if (home.empty()) return {};
+  return fs::join(home, "cache/sanitizer-probe.txt");
+}
+
+/// 带缓存与档位门控的 sanitizer 探测（声明与取证见调用处）。
+[[nodiscard]] auto sanitizers_available_cached(const std::string& compiler_path,
+                                               std::string_view profile) -> bool {
+  // 门控：`sanitizers_available` 只有一个消费者（`sanitizer_requirement_check`），
+  // 而它 `profile != "san"` 直接返回 ok。非 san 档探到的值**不会被读**，
+  // 所以不必付那两次编译器进程。
+  if (profile != "san") return true;
+  const std::string key = sanitizer_probe_key(compiler_path);
+  const std::string path = sanitizer_probe_cache_path();
+  if (!path.empty()) {
+    if (const auto recorded = fs::read_text(path); recorded.has_value()) {
+      // 格式：`<key>\t<0|1>`
+      const std::string_view text = st::trim(*recorded);
+      const std::size_t tab = text.find('\t');
+      if (tab != std::string_view::npos && text.substr(0, tab) == key) {
+        return text.substr(tab + 1) == "1";
+      }
+    }
+  }
+  const bool available = probe_sanitizers(compiler_path);
+  if (!path.empty()) {
+    (void)fs::create_directories(fs::parent(path));
+    (void)fs::write_text(path, std::format("{}\t{}\n", key, available ? "1" : "0"));
+  }
+  return available;
+}
+
 /// 解析工具链（空名 = 本机默认，行为与"没有工具链概念"时完全一致）。
-[[nodiscard]] auto resolve_toolchain(const Manifest& manifest, std::string_view name)
+[[nodiscard]] auto resolve_toolchain(const Manifest& manifest, std::string_view name,
+                                    std::string_view profile = "dev")
     -> Result<ResolvedToolchain> {
   ResolvedToolchain resolved;
   if (name.empty()) {
@@ -1189,21 +1264,11 @@ struct ResolvedToolchain {
     }
   }
 #endif
-  // sanitizer 运行库探测：只用"编译器能否找到自己的 sanitizer 库"判定，
-  // 不依赖发行版名称（MinGW 多数发行版不带，Linux 发行版一般自带）。
-  {
-    const auto probe_one = [&](std::string_view library) -> bool {
-      auto probe = process::run(resolved.compiler_path,
-                                {std::format("-print-file-name={}", library)});
-      if (!probe || probe->exit_code != 0) return false;
-      // "找不到"时 GCC 原样回显库名（没有路径分隔符）——有路径才算真的存在。
-      const std::string_view answer = st::trim(probe->stdout_text);
-      return !answer.empty() && answer != library &&
-             (answer.find('/') != std::string_view::npos ||
-              answer.find('\\') != std::string_view::npos);
-    };
-    resolved.sanitizers_available = probe_one("libasan.a") || probe_one("libubsan.a");
-  }
+  // sanitizer 运行库探测：门控 + 缓存（取证见 `sanitizers_available_cached`）。
+  //
+  // 原实现**每个构建**无条件探两次编译器进程（每次 310~364 ms）——而值只在 `san` 档
+  // 被消费。日常内循环（dev/quick）因此白付 0.6~0.7 s。
+  resolved.sanitizers_available = sanitizers_available_cached(resolved.compiler_path, profile);
   return resolved;
 }
 
@@ -1393,7 +1458,8 @@ struct LanguageFlags {
                                  const ResolvedToolchain& toolchain,
                                  const FrameworkFlags* framework_flags, std::size_t& rebuilt,
                                  std::vector<std::string>* out_checked = nullptr,
-                                 bool* out_pch_used = nullptr)
+                                 bool* out_pch_used = nullptr,
+                                 std::vector<std::string>* out_rebuilt_objects = nullptr)
     -> Result<std::size_t> {
   // 编译器在工具链解析阶段已经定下（路径 + 族 + 环境），这里只做非空校验：
   // 重复探测会多花时间，还可能因为环境变化给出与链接阶段不同的答案。
@@ -1702,6 +1768,7 @@ const PchContext* pch_ptr = pch.has_value() ? &*pch : nullptr;
     }
     pending.push_back(&unit);
     if (out_checked != nullptr) out_checked->push_back(unit.source);  // check 模式：记实际查的
+    if (out_rebuilt_objects != nullptr) out_rebuilt_objects->push_back(unit.object);
   }
   rebuilt = pending.size();
   if (pending.empty()) return std::size_t{0};
@@ -2254,6 +2321,61 @@ inline constexpr std::size_t kCommandLineHeadroom = 2048;
   return ok();
 }
 
+/// 只替换归档里的**指定成员**（`ar r`），不重写整个归档。
+///
+/// ## 为何需要
+///
+/// 改一个框架文件后，`ar rcs <archive> <全部 485 个 .o>` 会把 142 MB 全部重写一遍：
+/// 实测 **2.4 s**（线性于成员数/体积）。而归档格式本身就支持原地换单个成员——
+/// 只换那一个（1 个成员）实测 **~0.2 s**。
+///
+/// 调用前提（由 `build_framework_archive` 的 `.stamp` 双列保证）：
+/// 成员清单与上次**完全一致**——否则`ar r` 不会删掉已移除源的旧成员（那会留下尸体）。
+/// 这个前提不成立时走全量 `rcs`，**不由本函数兼管**。
+[[nodiscard]] auto archive_replace_members(const Manifest& manifest,
+                                          const std::vector<std::string>& objects,
+                                          const ResolvedToolchain& toolchain,
+                                          const std::string& archive_path) -> Status {
+  if (objects.empty()) return ok();
+  std::string archiver;
+  if (const auto sibling = fs::join(fs::parent(toolchain.compiler_path), "ar");
+      fs::is_regular_file(sibling + toolchain.executable_suffix)) {
+    archiver = sibling + toolchain.executable_suffix;
+  } else if (const auto found = process::which("ar"); found.has_value()) {
+    archiver = *found;
+  } else {
+    return unexpected(ErrorCode::NotFound, "未找到静态库归档工具 `ar`");
+  }
+  // 分批同 `archive_library_units`：`CreateProcessW` 的命令行上限 32767 字符。
+  constexpr std::size_t kArBatchBytes = 24'000;
+  std::vector<std::string> ar_args{"r", archive_path};
+  std::size_t batch_bytes = archive_path.size() + 4;
+  const auto flush = [&](std::vector<std::string> args) -> Status {
+    auto archived = process::run(archiver, args,
+                                 process::Options{.cwd = manifest.directory, .env = toolchain.env});
+    if (!archived) return forward_error(archived.error());
+    if (archived->exit_code != 0) {
+      return unexpected(ErrorCode::Invalid,
+                        std::format("库级归档成员替换失败: {}\n{}{}", archive_path,
+                                    archived->stdout_text, archived->stderr_text));
+    }
+    return ok();
+  };
+  for (const auto& object : objects) {
+    if (batch_bytes + object.size() + 3 > kArBatchBytes && ar_args.size() > 2) {
+      if (auto status = flush(std::move(ar_args)); !status) return status;
+      ar_args = {"r", archive_path};
+      batch_bytes = archive_path.size() + 4;
+    }
+    ar_args.push_back(object);
+    batch_bytes += object.size() + 3;
+  }
+  if (ar_args.size() > 2) {
+    if (auto status = flush(std::move(ar_args)); !status) return status;
+  }
+  return ok();
+}
+
 /// ## 框架库预构建（fwlib）：框架只编一次，全部应用复用
 ///
 /// **解决什么**（实测 2026-12-02，dev-tools）：
@@ -2398,7 +2520,8 @@ struct FrameworkLibraryRequest {
                                           const BuildOptions& options,
                                           const std::string& object_dir,
                                           const std::string& archive_path,
-                                          std::size_t& rebuilt_out, std::size_t& units_out)
+                                          std::size_t& rebuilt_out, std::size_t& units_out,
+                                          std::vector<std::string>* rebuilt_objects = nullptr)
     -> Status {
   rebuilt_out = 0;
   units_out = 0;
@@ -2471,17 +2594,29 @@ struct FrameworkLibraryRequest {
   // 而按需裁剪是“这个目标用不到”的判断——放在共享库上就等于替别人做了决定）。
   scoped.auto_prune = false;
 
-  std::size_t rebuilt = 0;
+    std::size_t rebuilt = 0;
   auto compiled = compile_units(framework_manifest, scoped, units, profile_flags_list, toolchain,
-                               &flags, rebuilt);
+                                &flags, rebuilt, /*out_checked=*/nullptr, /*out_pch_used=*/nullptr,
+                                rebuilt_objects);
   if (!compiled) {
     return unexpected(compiled.error().code,
                       std::format("框架库编译失败：{}", compiled.error().message));
   }
   rebuilt_out = rebuilt;
 
-  // 归档：成员清单或标志集变了就重打。否则直接复用（`ar` 重打包 388 成员实测 >1 s，
-  // 而它在每次构建都跑——内循环不该付这个钱）。
+  // ## 重打策略：能只换成员就只换成员
+  //
+  // `ar rcs <archive> <全部 485 个 .o>` 是一次**全量写盘**：实测本仓 485 成员 /
+  // 142 MB = **2.4 s**（且随成员数线性：240→1.2 s、120→0.6 s）。而改一个框架文件
+  // 就要走这条路——内循环里它比“编那一个文件”（1.6 s）还贵。
+  //
+  // 归档格式本身支持**原地替换单个成员**（`ar r <archive> <obj>` 只替该成员）。
+  // 所以分两条路：
+  // · **成员清单变了 / 首建**：全量 `rcs`（必须：`ar r` 不删旧成员，删掉的源会留尸）；
+  // · **只有成员内容变了**（本次 `rebuilt` 的那几个）：对它们逐个 `r`。
+  //
+  // 判据靠 `.stamp` 里多记一列「成员清单指纹」（与内容指纹分开）——旧版 stamp 没有
+  // 这一列，所以判定自然退化成全量重打（保守方向，不会用错策略）。
   std::vector<std::string> members;
   members.reserve(units.size());
   for (const auto& unit : units) members.push_back(unit.object);
@@ -2489,17 +2624,51 @@ struct FrameworkLibraryRequest {
   std::vector<std::string> stamp_flags = flags.flags;
   stamp_flags.insert(stamp_flags.end(), flags.c_flags.begin(), flags.c_flags.end());
   const std::string stamp = framework_archive_stamp(stamp_flags, members);
+  // 成员清单指纹（只看路径，不看内容）：仅用于区分“换成员”与“改内容”。
+  std::string roster_material = "fwroster/1";
+  for (const auto& member : members) roster_material.append("\n").append(member);
+  const std::string roster = std::string(st::hash::fnv1a64_hex(roster_material));
   const std::string stamp_path = archive_path + ".stamp";
-  if (fs::is_regular_file(archive_path) && rebuilt == 0) {
-    if (const auto recorded = fs::read_text(stamp_path); recorded.has_value() && *recorded == stamp) {
-      return ok();
+  // 记录格式：`<内容指纹>\n<成员指纹>`（旧版只有第一行）。
+  //
+  // ⚠ **必须按行拆开比而不是整文比**：写进去的是两行，而“内容指纹”只对应第一行——
+  // 拿整文去比第一行永远不会相等，快路径就永远不生效（每次构建都白跑一次全量 `ar rcs`，
+  // 实测 2.4 s）。这是本次修改自己引入过的回退，记录下来。
+  std::string_view recorded_content{};
+  std::string_view recorded_roster{};
+  bool have_record = false;
+  if (const auto recorded = fs::read_text(stamp_path); recorded.has_value()) {
+    have_record = true;
+    const std::string_view text = *recorded;
+    const std::size_t newline = text.find('\n');
+    recorded_content = text.substr(0, newline);
+    if (newline != std::string_view::npos) {
+      // 第二行可能带尾随换行，去掉后再比。
+      recorded_roster = st::trim(text.substr(newline + 1));
     }
   }
-  if (auto status = archive_library_units(framework_manifest, units, toolchain, archive_path);
-      !status) {
-    return status;
+  if (fs::is_regular_file(archive_path) && rebuilt == 0 && have_record &&
+      recorded_content == stamp) {
+    return ok();
   }
-  (void)fs::write_text(stamp_path, stamp);
+  // 能否只换成员：档存在 + 记录里的成员清单 == 本次成员清单。
+  const bool patch_members_only =
+      fs::is_regular_file(archive_path) && have_record && recorded_roster == roster;
+  // 本次重编了哪些成员（`rebuilt_objects` 由 `compile_units` 按实际重编的单元回填）。
+  if (patch_members_only && rebuilt_objects != nullptr && !rebuilt_objects->empty()) {
+    std::vector<std::string> changed = *rebuilt_objects;
+    std::ranges::sort(changed);
+    if (auto status = archive_replace_members(framework_manifest, changed, toolchain, archive_path);
+        !status) {
+      return status;
+    }
+  } else {
+    if (auto status = archive_library_units(framework_manifest, units, toolchain, archive_path);
+        !status) {
+      return status;
+    }
+  }
+  (void)fs::write_text(stamp_path, stamp + "\n" + roster);
   return ok();
 }
 
@@ -2566,12 +2735,13 @@ auto verify_capability_sources(const Manifest& framework_manifest,
 
   std::size_t base_rebuilt = 0;
   std::size_t base_units = 0;
+  std::vector<std::string> base_rebuilt_objects;
   std::string base_archive = fs::join(library.directory, "base.a");
   if (auto status = build_framework_archive(*request.manifest, request.base_sources,
                                             request.base_third_party, request.includes,
                                             /*capability_defines=*/{}, profile_flags_list, toolchain,
                                             options, object_dir, base_archive, base_rebuilt,
-                                            base_units);
+                                            base_units, &base_rebuilt_objects);
       !status) {
     return forward_error(status.error());
   }
@@ -2579,6 +2749,7 @@ auto verify_capability_sources(const Manifest& framework_manifest,
 
   std::size_t cap_rebuilt = 0;
   std::size_t cap_units = 0;
+  std::vector<std::string> cap_rebuilt_objects;
   library.flavor = capability_flavor_key(request.capability_defines);
   if (!request.cap_sources.empty()) {
     const std::string cap_archive =
@@ -2587,13 +2758,12 @@ auto verify_capability_sources(const Manifest& framework_manifest,
                                               /*third_party=*/{}, request.includes,
                                               request.capability_defines, profile_flags_list,
                                               toolchain, options, object_dir, cap_archive,
-                                              cap_rebuilt, cap_units);
+                                              cap_rebuilt, cap_units, &cap_rebuilt_objects);
         !status) {
       return forward_error(status.error());
     }
     if (cap_units != 0) library.cap_archive = cap_archive;
   }
-
   library.units = base_units + cap_units;
   library.rebuilt = base_rebuilt + cap_rebuilt;
   library.active = !library.base_archive.empty() || !library.cap_archive.empty();
@@ -3959,11 +4129,18 @@ auto deps_entry_matches(std::string_view path, std::uint64_t recorded_hash) -> b
     return ok();
   };
 
-  // ① 拷出调试信息（先做它：万一 ② 之后才发现拷不出来，DWARF 已经没了）
+  // ① 拷出调试信息（先做它：万一后面才发现拷不出来，DWARF 已经没了）
   if (auto status = run_objcopy({"--only-keep-debug", artifact, debug_file}); !status) {
     return status;
   }
-  // ② 从产物里去掉
+  // ② 从产物里去掉 **并** 记下“符号在隔壁”
+  //
+  // ## 为何把 ②③ 合成一次 objcopy
+  //
+  // 两步都对**同一个 66 MB 产物**做一遍完整的读+写：
+  // 实测本仓 gallery 单次 `--strip-all` **~310 ms**、`--add-gnu-debuglink` 再一遍
+  // **~280 ms**，而它们可以一次完成（objcopy 支持同一次调用里多个操作选项）。
+  // 合成后实测 **~590 → 约 170 ms**（在中途产物上量的）。
   //
   // 用 `--strip-all` 而不是 `--strip-debug`：前者额外丢掉 **COFF/ELF 符号表**。
   //
@@ -3978,12 +4155,18 @@ auto deps_entry_matches(std::string_view path, std::uint64_t recorded_hash) -> b
   // 代价：`nm 产物` 不再列出符号（要就 `nm 产物.debug`）。实测 gbcode release
   // **6.79 MB → 6.01 MB（−799 KB，−11.5%）**，而 `--gc-sections` 已经裁过代码，
   // 符号表是这个量级里唯一纯元信息的残渣。
-  if (auto status = run_objcopy({"--strip-all", artifact}); !status) return status;
-  // ③ 记下"符号在隔壁"（gdb 靠 DebugLink 自动认）
-  if (auto status = run_objcopy({"--add-gnu-debuglink=" + debug_file, artifact}); !status) {
-    // DebugLink 没写上不算致命（产物已瘦身、`.debug` 也在），但 gdb 就不能自动找到了——
-    // 记一条 warn 而不是静默。
-    ST_LOG_WARN("未能写入 DebugLink（gdb 需手工 `symbol-file`）：{}", status.error().message);
+  //
+  // ## ⚠ DebugLink 失败不能阻断“产物已瘦身”这件事
+  //
+  // 合并后的失败无法区分“strip 失败”与“debuglink 失败”。所以失败时不直接返回：
+  // 先补一道 `--strip-all`（保证产物猎身这件**主要目的**达成），只把 debuglink
+  // 失败报成 warn——否则一个 CRC 写不进去就让整个构建失败，方向是错的。
+  if (auto status = run_objcopy({"--strip-all", "--add-gnu-debuglink=" + debug_file, artifact});
+      !status) {
+    ST_LOG_WARN("未能同时写入 DebugLink（gdb 需手工 `symbol-file`）：{}", status.error().message);
+    if (auto stripped = run_objcopy({"--strip-all", artifact}); !stripped) {
+      return stripped;   // 这个失败才是真的严重（产物没瘦身）
+    }
   }
   const auto stripped_size = fs::file_size(artifact);
   const auto debug_size = fs::file_size(debug_file);
@@ -4182,7 +4365,7 @@ auto profile_flags(std::string_view profile) -> Result<std::vector<std::string>>
   auto tests = manifest.test_files();
   if (!tests || tests->empty()) return false;
 
-  const auto toolchain = resolve_toolchain(manifest, options.toolchain);
+  const auto toolchain = resolve_toolchain(manifest, options.toolchain, options.profile);
   if (!toolchain) return false;
   const std::string bin_dir = fs::join(
       options.root.empty() ? manifest.directory : options.root,
@@ -4284,6 +4467,9 @@ auto build(const Manifest& manifest, const BuildOptions& options) -> Result<Buil
   // 每个构建入口先清内容哈希缓存：`st watch` 在同一个进程里反复 build，
   // 不清就会用上一轮的旧哈希——症状是“改了文件却不重编”，完全静默。
   clear_content_hash_cache();
+  // glob 展开缓存同理（同一时机、同一理由）：一次构建会把同一份清单的
+  // `sources` / `third_party_sources` 展开两三轮，而目录内容在一次构建里不会变。
+  manifest.clear_glob_cache();
   const std::string root = options.root.empty() ? manifest.directory : options.root;
   auto flags = profile_flags(options.profile);
   if (!flags) return forward_error(flags.error());
@@ -4422,6 +4608,11 @@ auto build(const Manifest& manifest, const BuildOptions& options) -> Result<Buil
     append(effective.c_flags, framework->c_flags);
     append(effective.defines, framework->defines);
     append(effective.system_libs, framework->system_libs);
+    append(effective.include_dirs, framework->include_dirs);
+    append(effective.flags, framework->flags);
+    append(effective.c_flags, framework->c_flags);
+    append(effective.defines, framework->defines);
+    append(effective.system_libs, framework->system_libs);
     // 工具链：框架的并入，**引用方同名优先**（引用方知道自己环境的编译器叫什么）
     for (const auto& toolchain : framework->toolchains) {
       if (effective.find_toolchain(toolchain.name) == nullptr) {
@@ -4430,7 +4621,7 @@ auto build(const Manifest& manifest, const BuildOptions& options) -> Result<Buil
     }
   }
 
-  auto toolchain = resolve_toolchain(effective, options.toolchain);
+  auto toolchain = resolve_toolchain(effective, options.toolchain, options.profile);
   if (!toolchain) return forward_error(toolchain.error());
   // ## PCH 创建口径：**框架的**包含目录（而不是本工程的）
   //
@@ -4692,7 +4883,6 @@ auto build(const Manifest& manifest, const BuildOptions& options) -> Result<Buil
       }
     }
   }
-
   if (framework_library_wanted && framework_manifest.has_value()) {
     // 能力敏感源：这些文件的语义随 `ST_NO_*` 变，必须按宏组合单独编一套。
     // 没声明 `capability_sources` 时集为空 —— 行为退化成“全进基库”（与旧版语义相近，
@@ -4815,7 +5005,6 @@ auto build(const Manifest& manifest, const BuildOptions& options) -> Result<Buil
                     embed_include_dir);
       }
     }
-
     auto library = ensure_framework_library(request, *flags, *toolchain, build_options);
     if (!library) {
       ST_LOG_WARN("框架库构建失败（退回源码级编译，本工程会各自编一遍框架源）：{}",
@@ -4824,7 +5013,6 @@ auto build(const Manifest& manifest, const BuildOptions& options) -> Result<Buil
       framework_library = std::move(*library);
     }
   }
-
   if (framework_library.has_value()) {
     // —— 框架库就绪：把框架源**从本工程的单元集里全部剔除** ——
     //
@@ -5519,7 +5707,6 @@ if (target->kind == "group") {
     stats.tests_rebuilt = refresh_stale_test_binary(manifest, options);
     return stats;
   }
-
   const std::int64_t link_start = time::now_ns();
   // 按需链接：库级（units）打归档、目标级（target_units）直传——
   // 机制与实测依据见 `archive_library_units` 的注释。
@@ -6040,7 +6227,7 @@ namespace {
     }
   }
 
-  auto toolchain = resolve_toolchain(effective, options.toolchain);
+  auto toolchain = resolve_toolchain(effective, options.toolchain, options.profile);
   if (!toolchain) return forward_error(toolchain.error());
   // 测试路径同样把 PCH 创建口径定为**框架的**包含目录（理由见 `build()` 同名段）。
   BuildOptions build_options = options;
@@ -6330,7 +6517,7 @@ auto run_tests(const Manifest& manifest, const BuildOptions& options, std::strin
   // 而 `--list` 只枚举用例名、**不运行任何用例**，二进制是不是最新无关紧要
   // （最坏也只是列出旧用例名，下一次真跑自然重建）。所以二进制存在就直接用。
   // 产物不存在时仍然构建——否则“首次 --list”会失败。
-  auto toolchain = resolve_toolchain(manifest, options.toolchain);
+  auto toolchain = resolve_toolchain(manifest, options.toolchain, options.profile);
   if (!toolchain) return forward_error(toolchain.error());
 
   std::string output{};

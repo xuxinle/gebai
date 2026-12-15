@@ -9,10 +9,13 @@
 #include <cwchar>
 #include <format>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <ranges>
+#include <string>
 #include <system_error>
 #include <thread>
+#include <unordered_map>
 
 #include "st/core/fs.hpp"
 #include "st/core/string.hpp"
@@ -978,11 +981,15 @@ auto StreamHandle::still_running() -> bool {
 
 auto StreamHandle::error() const -> std::string_view { return error_; }
 
-auto which(std::string_view program) -> std::optional<std::string> {
-  const std::string name(program);
-  if (name.find('/') != std::string::npos || name.find('\\') != std::string::npos) {
-    return fs::is_regular_file(name) ? std::optional<std::string>(name) : std::nullopt;
-  }
+namespace {
+/// `which` 的缓存与锁（与 `which` 同寿命：进程级、进程退出即丢）。
+// lint-allow: L8 进程级缓存（PATH 在一次构建内不变；与 g_hash_cache 同一口径）
+std::mutex g_which_mutex{};
+// lint-allow: L8 同上（与 mutex 配套的查找缓存）
+std::unordered_map<std::string, std::optional<std::string>> g_which_cache{};
+
+/// 真正走 PATH 的那一份（`which` 在它之上加缓存）。
+[[nodiscard]] auto which_uncached(const std::string& name) -> std::optional<std::string> {
   const auto path = fs::read_env("PATH");
   if (!path) return std::nullopt;
 #if defined(_WIN32)
@@ -999,11 +1006,39 @@ auto which(std::string_view program) -> std::optional<std::string> {
     if (part.empty()) continue;
     const std::string directory(part);
     for (const auto extension : kExtensions) {
-      const std::string candidate = fs::join(directory, std::string(name).append(extension));
+      const std::string candidate = fs::join(directory, name + std::string(extension));
       if (fs::is_regular_file(candidate)) return candidate;
     }
   }
   return std::nullopt;
+}
+}  // namespace
+
+auto which(std::string_view program) -> std::optional<std::string> {
+  const std::string name(program);
+  if (name.find('/') != std::string::npos || name.find('\\') != std::string::npos) {
+    return fs::is_regular_file(name) ? std::optional<std::string>(name) : std::nullopt;
+  }
+  // ## 缓存：同一个进程里 `which` 是热路径
+  //
+  // 每次调用要拆 PATH（本机 20+ 条目录）+ 对每条试 1~4 个扩展名 = 几十次
+  // `is_regular_file`（每次一个 stat 系统调用）。而 `st` 在一次构建里会反复问
+  // 同一批名字：`detect_compiler` 试 `g++`/`clang++`/`c++`，
+  // `detail_link_only_flags_for` 试 `ld.lld`/`mold`，`resolve_toolchain` 再问一次……
+  //
+  // 缓存的正确性边界：构建**不安装工具**（它只消费现有编译器）。同一进程内
+  // `st watch` 反复构建也不改变这一点。进程退出即丢——换编译器/装了 lld 后
+  // 下一次 `st` 自然重探。这与 `detect_compiler` 已有的“只解析一次”同一口径。
+  {
+    const std::scoped_lock lock(g_which_mutex);
+    if (const auto found = g_which_cache.find(name); found != g_which_cache.end()) return found->second;
+  }
+  const auto resolved = which_uncached(name);
+  {
+    const std::scoped_lock lock(g_which_mutex);
+    g_which_cache.emplace(name, resolved);
+  }
+  return resolved;
 }
 
 auto executable_path() -> Result<std::string> {

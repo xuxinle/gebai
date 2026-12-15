@@ -376,6 +376,20 @@ struct Manifest {
   [[nodiscard]] auto third_party_files() const -> Result<std::vector<std::string>>;
   /// 展开 `capability_sources` 的 glob（能力敏感源：按 `ST_NO_*` 组合单独编）。
   [[nodiscard]] auto capability_files() const -> Result<std::vector<std::string>>;
+  /// 清空 glob 展开缓存（每次 `build()` 入口调一次）。
+  ///
+  /// ## 为何需要
+  ///
+  /// 一次 `st build <应用>` 会把 **同一份清单** 展开两三轮：
+  /// `build()` 开头的 `source_files()`、`collect_third_party()` 的 `third_party_files()`、
+  /// 以及框架库那段的 `framework_manifest->source_files()` + `third_party_files()`。
+  /// 每次都是一轮目录遍历（实测 `source_files` 单次 **~300 ms**、
+  /// `third_party_files` **~190 ms**）。而目录内容在一次构建里不会变。
+  ///
+  /// 缓存的正确性边界：构建**不新建源文件**。`st watch` 在同一进程里反复 build
+  /// 时由入口清空（与 `clear_content_hash_cache` 同一口径、同一时机）——
+  /// 与“增量构建清哈希缓存”是一件事的两个面。
+  auto clear_glob_cache() const -> void;
   /// 解析清单 JSON；`directory` 为清单所在目录（绝对路径）。错误：`Parse`。
   static auto parse_json(const st::Json& json, std::string_view directory) -> Result<Manifest>;
   /// 读取 `st.pkg` 文件（`path` 为文件路径）。错误：`NotFound`/`Io`/`Parse`。
