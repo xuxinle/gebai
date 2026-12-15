@@ -257,6 +257,10 @@ class Trainer {
     task_ = std::move(task);
     step_ = 0;
     cursor_ = 0;
+    // 梯度累积计数也是“一次训练会话”的状态：不归零就会跨 attach 泄漏，
+    // 使同一串操作（reset → step 4 ×2）在第二次恰好凑够 accumulate_count 而提前
+    // 应用梯度——复跑结果不可复现（实测：两面值交替 2.523068 / 2.676312）。
+    accumulated_ = 0;
     loss_history_.clear();
     last_loss_ = 0.0f;
     last_accuracy_ = 0.0f;

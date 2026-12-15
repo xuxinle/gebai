@@ -122,3 +122,31 @@ ST_TEST(zhiwang_learner_restart_changes_solution) {
   }
   ST_CHECK(moved > 1e-3f);
 }
+
+// 梯度累积计数是「一次训练会话」的状态：`attach()` 必须把它归零。
+//
+// 否否则同一串操作（reset → step 4 ×2）在第二次恰好凑够 accumulate_count 而提前
+// 应用梯度，复跑结果不可复现（实测：两面值交替 2.523068 / 2.676312）。
+ST_TEST(zhiwang_trainer_attach_clears_accumulator) {
+  // 两次 attach 之后各跑若干步：若 accumulated_ 未清零，第一轮的 3 步带进第二轮，
+  // 第二轮的 5 步恰好凑够 accumulate_count=8 而中途 apply_gradients，loss 就变了。
+  zhiwang::GraphNet net;
+  net.build_feedforward({2, 4, 1}, 7);
+  zhiwang::Task task = zhiwang::make_task("xor", 20260101U);
+  zhiwang::Trainer trainer;
+  trainer.set_learning_rate(0.05f);
+  trainer.attach(&net, task);
+  for (int i = 0; i < 3; ++i) trainer.step_once();
+
+  // 重新 attach：同一张网从头再跑 5 步（5 < 8，应当全部只累积、不应用）
+  trainer.attach(&net, task);
+  for (int i = 0; i < 5; ++i) trainer.step_once();
+  const float after_attach = trainer.last_loss();
+
+  // 对照：新建 Trainer 做完全一样的事（累积计数一定是 0）
+  zhiwang::Trainer scratch;
+  scratch.set_learning_rate(0.05f);
+  scratch.attach(&net, task);
+  for (int i = 0; i < 5; ++i) scratch.step_once();
+  ST_CHECK_NEAR(after_attach, scratch.last_loss(), 1e-6f);
+}

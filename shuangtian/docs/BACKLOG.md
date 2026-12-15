@@ -1284,6 +1284,19 @@ clawd 同类），都是靠“抽帧发现画面空了”才定位。
 `keep_state on` → `step 20` → `save_state` → `grow`（节点 11→12、边 28→33）→ `restore_state`
 全部 `handled=true`，且 `grow` 后 loss 逐位不变（1.000843）。
 
+**后续实测与修正（同一轮）**：
+- `keep_state on` 当时是**空操作**：它调的是 `forward_sequence_continuing({})`，而那个入口
+  对 `inputs_per_step.empty()` 早退、返回空 trace ⇒ 状态一格不动。已改为 `{{}}`（1 拍零输入）。
+  回归 `zhiwang_continuing_forward_accepts_empty_input_step`（回退 → `moved` 断言变红）。
+- `train_once` 里“还原展开步数”写的是 `options.unroll`（启动参数 8）而不是原来的
+  `network.unroll_steps()`——`deep-memory` 等原型自己的 unroll=16 被改错（实测 16→8）。已修。
+- `Trainer::attach` 没归零 `accumulated_`（梯度累积计数），导致 `reset → step 4` 重复两次
+  时第二次凑够 8 而提前 `apply_gradients`，loss 在 2.523068/2.676312 两面值间交替（不可复现）。
+  已修；回归 `zhiwang_trainer_attach_clears_accumulator`（回退 → 断言变红，差值 0.087）。
+- 控制面新增只读 `persistent_state`（节点值用逗号分隔、`none`=尚未跑过）：
+  `topology.node_list[].value` 会被 `refresh_metrics` 的 `forward_sequence`（每次从零起跑）覆盖，
+  拿它判“状态推没推进”会误判。
+
 **⚠ 写应用钩子时的一个真陷阱（已踩）**：`ZhiwangBridge::finish(std::string)` 的约定是
 **空串 = 成功、非空 = 错误原因**。我最初把成功提示文本（“持久状态：开”）当返回值，
 结果动作明明执行了（`last_error` 里写着成功文案），却被判成 `handled=false`——

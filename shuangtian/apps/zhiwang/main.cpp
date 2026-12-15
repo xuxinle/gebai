@@ -681,10 +681,19 @@ int run_app(int argc, char** argv) {
       // 为何放在训练一步之后而不是每帧：训练本身必须从确定初值出发
       // （`accumulate_sequence` 刻意不读 `state_`），否则重跑同一份数据得不到同一结果。
       // 这里只是额外推进“活的”那一份状态，供观查与后续在线实验用。
+      //
+      // ⚠ 空序列 `{}` 会被 `forward_sequence_continuing` 的早退直接挡掉
+      //（`inputs_per_step.empty()` → 返回空 trace），因此必须给它**一拍零输入**：
+      // `{{}}` = 1 拍、输入通道全 0。否则 `keep_state` 是空操作（实测：开着它，
+      // `step` 前后节点值一格不动）。
+      // ⚠ 还要把展开步数**还原成原值**（`network.unroll_steps()`）——
+      // 不能写 `options.unroll`：`deep-memory` 等结构原型自己的 unroll=16，
+      // 而 options.unroll 是 8，还原成它会把结构的展开步数改错（实测 16→8）。
       if (keep_state) {
+        const int saved_unroll = network.unroll_steps();
         network.set_unroll_steps(1);
-        network.forward_sequence_continuing({});
-        network.set_unroll_steps(options.unroll);
+        network.forward_sequence_continuing({{}});
+        network.set_unroll_steps(saved_unroll);
       }
     }
 

@@ -147,7 +147,7 @@ AI 经控制通道驱动应用时，寻址的是两个不同职责的元素：
 可写：paused / learning_rate / sigma / unroll / task / structure / learner / params / inspect_edge
 只读：nodes edges recurrent layers knots shape params_count task task_title structure structures
       learner learner_label step loss accuracy converged final_delta
-      topology curves snapshot curve eval_loss last_action last_error
+      topology curves snapshot curve eval_loss last_action last_error persistent_state
 ```
 
 ### 3.2 跨调用持久状态：让网络「持续活着」
@@ -162,6 +162,13 @@ AI 经控制通道驱动应用时，寻址的是两个不同职责的元素：
 | `reset_state` | 清空持久状态（从零重新演化） |
 | `save_state` | 把当前状态按**节点身份**（label）存一份 |
 | `restore_state` | 结构变更后把快照搬回：同名节点拿回旧值，新节点从 0 |
+
+`keep_state on` 时每次 `step` 额外推进一拍零输入（`forward_sequence_continuing({{}})`）
+——注意**不是** `{}`（零步会被早退挡掉，等于空操作）；推进后把展开步数还原成
+`network.unroll_steps()` 而不是 `options.unroll`（前者是结构原型的 16 等，后者是启动参数 8）。
+对照读数用只读属性 `persistent_state`（节点值逗号分隔；`none` = 尚未跑过）——
+不要看 `topology` 里的 `node.value`：那个会被 `refresh_metrics` 的 `forward_sequence`
+（每次从零起跑）覆盖，拿它判“状态推没推进”会误判。
 
 为何需要 `save_state`/`restore_state`：结构一变（`grow`/`prune`）就会清空状态，
 因为节点与边的下标都会变。若不清空，就是拿错位状态接着算；但“加东西不破坏已有函数”
@@ -289,9 +296,9 @@ zhiwang --task corpus-4level --levels cw           # 对照：字+词
 可调方向：探索步幅、种群大小（`set_population`）、重启频率、段内变异比例、
 展开步数、曲线点数、层宽。
 
-## 七、测试（21 条）
+## 七、测试（28 条）
 
-`tests/zhiwang_curved_test.cpp`（13 条）+ `tests/zhiwang_learners_test.cpp`（7 条）
+`tests/zhiwang_curved_test.cpp`（15 条）+ `tests/zhiwang_learners_test.cpp`（8 条）
 + `tests/zhiwang_structures_test.cpp`（5 条）：
 
 | 用例 | 钉住什么 |
@@ -322,6 +329,8 @@ zhiwang --task corpus-4level --levels cw           # 对照：字+词
 | `training_does_not_touch_persistent_state` | 训练路径不读也不写持久状态（保证可复现） |
 | `structural_change_clears_persistent_state` | 结构一变就丢状态（宁可重置，也不拿错位状态接着算） |
 | `state_survives_structural_growth_by_label` | 快照/搬回后与“不动结构”逐位一致（边跑边长） |
+| `continuing_forward_accepts_empty_input_step` | 一拍的零输入 `{{}}` 真的推进状态；零步 `{}` 是空操作 |
+| `trainer_attach_clears_accumulator` | `Trainer::attach` 归零梯度累积计数（否则 reset 后复跑结果不可复现） |
 
 其中 `codec_rejects_wrong_length` 与 `learner_restart_changes_solution` 做过**逆向验证**：
 故意把修复改回去，确认它们真变红——不是恒绿的护栏。

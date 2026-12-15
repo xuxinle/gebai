@@ -177,6 +177,20 @@ auto ZhiwangBridge::get_property(std::string_view name) const -> std::optional<s
 
   if (name == "nodes") return std::format("{}", network->node_count());
   if (name == "edges") return std::format("{}", network->edge_count());
+  if (name == "persistent_state") {
+    // 持久状态（`forward_sequence_continuing` 的那一份）直接读——
+    // 不看 `topology` 的 `node.value`：那个会被 `refresh_metrics` 的
+    // `forward_sequence`（每次从零起跑）覆盖，拿它判“状态推没推进”会误判。
+    // 空 = 尚未跑过。各值用逗号分隔。
+    const std::vector<float>& state = network->persistent_state();
+    if (state.empty()) return std::string{"none"};
+    std::string text{};
+    for (const float value : state) {
+      if (!text.empty()) text.push_back(',');
+      text += std::format("{:.4f}", static_cast<double>(value));
+    }
+    return text;
+  }
   if (name == "recurrent") return std::format("{}", network->recurrent_edges());
   if (name == "layers") return std::format("{}", network->layer_count());
   if (name == "knots") return std::format("{}", network->knotted());
@@ -437,7 +451,7 @@ auto ZhiwangBridge::readonly_property_names() const -> std::vector<std::string_v
       {"nodes", "edges", "recurrent", "layers", "knots", "shape", "params_count", "task_title",
        "learner_label", "step", "loss", "accuracy", "converged", "final_delta", "topology",
        "curves", "snapshot", "curve", "eval_loss", "last_action", "last_error",
-       "structures",
+       "structures", "persistent_state",
        // 离散图（「离散点 + 计算子」）：与上面那套是**两个模型**，属性名刻意不重。
        "concepts", "concept_names", "link_count", "lit"});
 }

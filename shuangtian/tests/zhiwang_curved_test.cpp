@@ -509,3 +509,39 @@ ST_TEST(zhiwang_state_survives_structural_growth_by_label) {
   }
   ST_CHECK(std::fabs(grown.nodes()[static_cast<std::size_t>(new_node)].value) < 1e-6f);
 }
+
+ST_TEST(zhiwang_continuing_forward_accepts_empty_input_step) {
+  // `forward_sequence_continuing({{}})` = 一拍的零输入，必须真的推进状态。
+  //
+  // 为何钉住这条：`{ }`（完全没有步）会被 `inputs_per_step.empty()` 早退挡掉，
+  // 于是调用方把空序列当“一帧”传时得到空 trace、状态不动（实测：
+  // 应用层的 `keep_state on` 就是这么写的，结果它变成空操作）。
+  // 注意 `{{}}`（一步 + 空输入）与 `{{0.0f}}`（一步 + 一个零输入）语义相同，
+  // 但只有前者能测出“空输入列表也能步进”这件事。
+  GraphNet net{};
+  net.build_feedforward({2, 3, 1}, 7);
+  net.set_unroll_steps(3);
+  // 先跑一次持续前向，建立持久状态
+  net.forward_sequence_continuing({{0.5f, -0.4f}});
+  const std::vector<float> before = net.persistent_state();
+  ST_CHECK(!before.empty());
+
+  // 一拍的零输入：状态必须真的变（否则就是个空操作）
+  const auto trace = net.forward_sequence_continuing({{}});
+  ST_CHECK(!trace.steps.empty());
+  const std::vector<float> after = net.persistent_state();
+  ST_CHECK(after.size() == before.size());
+  bool moved = false;
+  for (std::size_t i = 0; i < before.size(); ++i) {
+    if (std::abs(after[i] - before[i]) > 1e-6f) moved = true;
+  }
+  ST_CHECK(moved);
+
+  // 而“零步”仍然是空初值：不报错、不推进
+  const std::vector<float> steady = net.persistent_state();
+  const auto noop = net.forward_sequence_continuing({});
+  ST_CHECK(noop.steps.empty());
+  for (std::size_t i = 0; i < steady.size(); ++i) {
+    ST_CHECK(net.persistent_state()[i] == steady[i]);
+  }
+}
