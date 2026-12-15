@@ -257,7 +257,10 @@ ST_TEST(fs_read_text_normalizes_all_line_endings_to_lf) {
   // 以及行尾被当普通字符画成一个方块。
   //
   // 要覆盖三种换行：CRLF（Windows）、LF（Unix）、CR（旧 Mac）。
-  const std::string path = "st_eol_probe.txt";
+  // 写到**临时目录**而不是当前工作目录：以前用裸文件名（`st_eol_probe.txt`），
+  // 测试进程从仓库根跑就会在源码树里留文件。虽然它自身清理成功（没开着流），
+  // 但“工作目录由调用方决定”这件事不应依赖运气。
+  const std::string path = st::fs::join(st::fs::temp_dir(), "st_eol_probe.txt");
   struct Case {
     const char* name;
     std::string raw;
@@ -286,8 +289,9 @@ ST_TEST(fs_read_text_normalizes_all_line_endings_to_lf) {
     // 字节级无 `\r` 残留（不能出现“看起来对但里面还藏着 `\r`”）
     ST_CHECK(text->find('\r') == std::string::npos);
   }
-  std::error_code ignored;
-  std::filesystem::remove(path, ignored);
+  std::error_code probe_ec;
+  std::filesystem::remove(path, probe_ec);
+  ST_CHECK(probe_ec.value() == 0);   // 清理失败不能静默（否则文件会堆在临时目录）
 }
 
 ST_TEST(fs_write_text_never_emits_carriage_return) {
@@ -298,14 +302,26 @@ ST_TEST(fs_write_text_never_emits_carriage_return) {
   ST_CHECK(status.has_value());
 
   // 用**字节**方式读回来验（不能走 `read_text`，那会再归一一次，就把 bug 盖住了）
-  std::ifstream in(path, std::ios::binary);
-  ST_REQUIRE(in.good());
-  const std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  std::string raw{};
+  {
+    std::ifstream in(path, std::ios::binary);
+    ST_REQUIRE(in.good());
+    raw.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    // ⚠ 必须在这个作用域里关掉再删：Windows 上**打开着的文件删不掉**，
+    // 而 `remove(path, ignored)` 会把失败静默吞掉——症状就是仓库根目录多出
+    // 一个 `st_eol_write_probe.txt`，每次跑测试都生成一个。
+    // Unix 上 delete-on-unlink 让这个问题从不现身，所以只能靠作用域约束。
+  }
   ST_CHECK_EQ(raw, std::string("a\nb\nc\n"));
   ST_CHECK(raw.find('\r') == std::string::npos);
 
-  std::error_code ignored;
-  std::filesystem::remove(path, ignored);
+  // 清理必须**真的成功**：以前这里用 `error_code ignored` 把失败吞掉，
+  // 而 Windows 上“流还开着就删”正好删不掉——于是每次跑测试都在工作目录
+  // 留下这个文件，却没有任何信号（实测：仓库根目录凭空多出 st_eol_write_probe.txt）。
+  std::error_code ec;
+  const bool removed = std::filesystem::remove(path, ec);
+  ST_CHECK(ec.value() == 0);
+  ST_CHECK(removed);
 }
 
 ST_TEST(fs_read_bytes_and_span_roundtrip_through_ftell_fseek) {

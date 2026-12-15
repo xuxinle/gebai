@@ -652,6 +652,22 @@ int run_app(int argc, char** argv) {
     /// 控制面要的是**协议名**，两者不该互相派生。
     std::string learner_key{};
 
+    // ── 跨调用持久状态（「网络持续活着」）──
+    //
+    // 默认**关**：保持旧行为（每次前向从零起跑，训练可复现、指标可对比）。
+    // 打开后，`step` 之间的状态会延续，于是“网络一直在跑”才成立。
+    /// 是否跨 `step` 延续状态。
+    bool keep_state{false};
+    /// 最近一次 `save_state` 的快照（按节点 label）。
+    std::vector<std::pair<std::string, float>> state_snapshot{};
+    /// 最近一条人工说明（动作成功后的提示文本）。
+    ///
+    /// 为何需要：`finish` 的约定是“**空串 = 成功**，非空 = 错误原因”，
+    /// 所以成功路径**不能**把说明文本当返回值（否则动作会被当成失败）。
+    /// 说明放这里，供后续查证。
+    std::string last_note{};
+    void set_status(std::string note) { last_note = std::move(note); }
+
     /// 训练一步（梯度或学习器“一次候选生成 + 评估”）。
     void train_once() {
       if (learner) {
@@ -659,6 +675,16 @@ int run_app(int argc, char** argv) {
         trainer.bump_step();
       } else {
         trainer.step_once();
+      }
+      // 持久状态打开时，让前向接着上次的末态跑（“网络持续活着”）。
+      //
+      // 为何放在训练一步之后而不是每帧：训练本身必须从确定初值出发
+      // （`accumulate_sequence` 刻意不读 `state_`），否则重跑同一份数据得不到同一结果。
+      // 这里只是额外推进“活的”那一份状态，供观查与后续在线实验用。
+      if (keep_state) {
+        network.set_unroll_steps(1);
+        network.forward_sequence_continuing({});
+        network.set_unroll_steps(options.unroll);
       }
     }
 
@@ -914,9 +940,35 @@ int run_app(int argc, char** argv) {
       hooks.set_sigma = [this](float value) { return set_sigma(value); };
       hooks.set_lr = [this](float value) { return set_lr(value); };
       hooks.set_unroll = [this](int value) { return set_unroll(value); };
-      hooks.grow = [this] { return grow(); };
-      hooks.prune = [this] { return prune(); };
-      hooks.restart = [this] { return restart(); };
+          hooks.grow = [this] { return grow(); };
+    hooks.prune = [this] { return prune(); };
+    hooks.restart = [this] { return restart(); };
+    // 持久状态：「网络持续活着」
+    hooks.set_keep_state = [this](bool enabled) -> std::string {
+      keep_state = enabled;
+      if (!enabled) network.reset_state();
+      // ⚠ 返回**空串 = 成功**（`finish` 的约定：非空就是错误原因）。
+      // 不要在成功路径返回说明文本，否则动作会被当成失败（实测踩过：
+      // 返回“持久状态：开”导致 `handled=false`，而 `last_error` 里却写着成功文案）。
+      set_status(enabled ? "持久状态：开（step 之间延续）" : "持久状态：关");
+      return {};
+    };
+    hooks.reset_state = [this]() -> std::string {
+      network.reset_state();
+      set_status("持久状态已清零");
+      return {};
+    };
+    hooks.save_state = [this]() -> std::string {
+      state_snapshot = network.capture_state_by_label();
+      set_status(std::format("已存下 {} 个节点状态", state_snapshot.size()));
+      return {};
+    };
+    hooks.restore_state = [this]() -> std::string {
+      if (state_snapshot.empty()) return "没有快照（先 save_state）";
+      const int matched = network.restore_state_by_label(state_snapshot);
+      set_status(std::format("已搬回 {} 个节点状态", matched));
+      return {};
+    };
       hooks.set_params = [this](const std::vector<float>& values) { return set_params(values); };
       hooks.evaluate = [this](const std::vector<float>& values, float& loss) {
         return evaluate(values, loss);

@@ -102,6 +102,19 @@ class ZhiwangBridge final : public st::ui::Element {
     std::function<std::string()> grow{};
     std::function<std::string()> prune{};
     std::function<std::string()> restart{};
+
+    // ── 跨调用持久状态（「网络持续活着」）──
+    //
+    // 让“网络一直在跑”变成可实验的：状态在两次 `step` 之间继续演化。
+    // 之前每次前向都从零起跑，“持续运行 / 在线学习 / 长期记忆”都无从谈起。
+    /// 是否让状态跨 `step` 延续（默认关 = 与旧行为一致）。
+    std::function<std::string(bool)> set_keep_state{};
+    /// 清空持久状态（从零重新开始演化）。
+    std::function<std::string()> reset_state{};
+    /// 把当前状态按节点身份存一份（结构变更后可用 `restore_state` 搬回）。
+    std::function<std::string()> save_state{};
+    /// 把上次 `save_state` 的快照搬回当前图（同名节点拿回旧值，新节点从 0）。
+    std::function<std::string()> restore_state{};
     /// 把参数向量写进网络（长度必须与结构匹配；学习器的最好解不变）。
     std::function<std::string(const std::vector<float>&)> set_params{};
     /// 写入参数并评估：返回失败原因（`out_loss` 写回整库损失）。

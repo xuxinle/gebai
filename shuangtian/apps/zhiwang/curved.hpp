@@ -50,6 +50,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -257,6 +258,10 @@ class GraphNet {
   ///
   /// 曲线定义域取 `[-1, 1]`：节点值经过 `tanh` 之类的夹取后本来就落在这个区间，
   /// 域外那段夹取平台正好用来表达"饱和"。
+  ///
+  /// `widths` 只有一个元素时建出**单层、无边**的图（所有节点同在第 0 层）。
+  /// 那是手工搭原始拓扑的起点：先用它拿到干净的节点与空的 `incoming_`，
+  /// 再用 `add_node` / `add_edge` 自己接线。
   void build_feedforward(std::vector<int> widths, int knot_count, float activation_scale = 1.6f);
 
   /// 加一条边（曲线初始为**恒零**：于是加边不改变任何输出）。
@@ -293,7 +298,47 @@ class GraphNet {
   /// 跑一条**序列**：逐步喂输入，状态在步之间自然传递（这就是环在起作用）。
   ///
   /// 当 `unroll_steps` 多于序列长度时，最后一项会被重复嗂到剩下的步（= 保持输入）。
+  ///
+  /// **每次调用都从全零初值起跑**（见 `reset_state`）。要让状态跨调用延续，
+  /// 用 `forward_sequence_continuing`。
   auto forward_sequence(const std::vector<std::vector<float>>& inputs_per_step) -> GraphTrace;
+
+  /// 与 `forward_sequence` 相同，但**从上次的终态继续**（不重置）。
+  ///
+  /// 这是"网络持续活着"的语义：
+  /// - 先把本段输入逐步喂完，末态写回 `state_`；
+  /// - 下一次调用从那个末态接着跑。
+  ///
+  /// 为什么需要它：`forward_sequence` 每次都从 `current(0.0f)` 起跑，
+  /// 于是"重复调用、每次只喂一小段"得到的是"从零迭代了若干步"，不是时间在推进。
+  /// 真实的持续运行（在线学习、感智-行动回路、长期记忆）必须用这个入口，
+  /// 否则环上的历史每次都被抹掉。
+  ///
+  /// ⚠ 训练路径（`accumulate_sequence`）**不读也不写** `state_`：
+  /// 它必须从确定初值出发才能重跑一致的结果。
+  auto forward_sequence_continuing(const std::vector<std::vector<float>>& inputs_per_step)
+      -> GraphTrace;
+
+  /// 把持久状态清零（下次 `forward_sequence_continuing` 从零起跑）。
+  void reset_state() { state_.clear(); }
+  /// 当前持久状态（长度 = 节点数；空 = 尚未跑过）。
+  [[nodiscard]] auto persistent_state() const noexcept -> const std::vector<float>& { return state_; }
+
+  /// 把当前状态按**节点身份**保存下来（用 label 作为身份）。
+  ///
+  /// 用途：结构变更会清空 `state_`（因为节点/边的下标会变）。
+  /// 想在“边跑边长”时把旧节点的值接住，就先调它存一份，
+  /// 结构改完再 `restore_state_by_label` 搬回去：**同名节点拿回旧值，新节点从 0 开始**。
+  ///
+  /// 为何需要它：没有这一步，“运行中加节点”必然打断正在演化的轨迹
+  /// （实测：振荡环跑到第 12 拍加一条恒零边，状态被清空、从零重跑，
+  /// 三个节点的值从 [-0.47, -0.44, -0.41] 直接回成 [0.6, 0, 0]）。
+  /// 而“加东西不破坏已有函数”正是这个模型“结构可演进”的卖点——
+  /// 函数不变但状态被重置，卖点就只成立了一半。
+  [[nodiscard]] auto capture_state_by_label() const -> std::vector<std::pair<std::string, float>>;
+
+  /// 按 label 把状态搬回当前节点（同名拿旧值，无同名则 0）；返回匹配到的节点数。
+  auto restore_state_by_label(const std::vector<std::pair<std::string, float>>& snapshot) -> int;
 
   /// 上一次前向的轨迹（可视化读，避免重复算）。
   [[nodiscard]] auto last_trace() const -> const GraphTrace& { return trace_; }
@@ -335,9 +380,16 @@ class GraphNet {
   /// 反向传播用的中间量（第 t 步的 pre 与 value）。
   void backward_from(const GraphTrace& trace, const std::vector<float>& output_grads);
 
+  /// `forward_sequence` / `forward_sequence_continuing` 的共用实现。
+  /// `start` 是起始状态，`save_state` 为真时把终态写回 `state_`。
+  auto run_sequence(const std::vector<std::vector<float>>& inputs_per_step,
+                    std::vector<float> start, bool save_state) -> GraphTrace;
+
   std::vector<GraphNode> nodes_{};
   std::vector<GraphEdge> edges_{};
   std::vector<std::vector<int>> incoming_{};   ///< 每个节点的入边下标
+  /// 跨调用持久的节点状态（`forward_sequence_continuing` 读写；空 = 尚未初始化）。
+  std::vector<float> state_{};
   int knot_count_{7};
   int unroll_steps_{8};
   GraphTrace trace_{};
@@ -380,8 +432,10 @@ inline void GraphNet::build_feedforward(std::vector<int> widths, int knot_count,
   nodes_.clear();
   edges_.clear();
   incoming_.clear();
+  state_.clear();   // 结构重建 ⇒ 旧状态的长度已不符，必须丢弃
   knot_count_ = std::max(knot_count, 2);
-  if (widths.size() < 2) return;
+  // 空表建不出任何东西；**单层**是合法的最小骨架（只有节点、没有边）。
+  if (widths.empty()) return;
 
   const float activation_gain = activation_scale;
   for (std::size_t layer = 0; layer < widths.size(); ++layer) {
@@ -464,6 +518,7 @@ inline auto GraphNet::add_edge(int from, int to, int knot_count) -> int {
   edges_.push_back(std::move(edge));
   if (incoming_.size() < nodes_.size()) incoming_.resize(nodes_.size());
   incoming_[static_cast<std::size_t>(to)].push_back(edge_count() - 1);
+  state_.clear();   // 拓扑变了 ⇒ 旧状态不再对应同一个网络
   return edge_count() - 1;
 }
 
@@ -475,6 +530,7 @@ inline auto GraphNet::add_node(int layer, int knot_count) -> int {
   node.activation = Curve::identity(-1.6f, 1.6f, std::max(knot_count, 2));
   nodes_.push_back(std::move(node));
   incoming_.resize(nodes_.size());
+  state_.clear();   // 拓扑变了 ⇒ 旧状态长度已不符
   return node_count() - 1;
 }
 
@@ -493,6 +549,7 @@ inline auto GraphNet::remove_dead_edge(int edge_index) -> bool {
       incoming_[static_cast<std::size_t>(target)].push_back(index);
     }
   }
+  state_.clear();   // 拓扑变了（边下标已重排）
   (void)to;
   return true;
 }
@@ -625,6 +682,51 @@ inline auto GraphNet::accumulate(const Sample& sample) -> float {
 inline auto GraphNet::forward_sequence(const std::vector<std::vector<float>>& inputs_per_step)
     -> GraphTrace {
   if (nodes_.empty() || inputs_per_step.empty()) return GraphTrace{};
+  const std::size_t count = nodes_.size();
+  return run_sequence(inputs_per_step, std::vector<float>(count, 0.0f), /*save_state=*/false);
+}
+
+inline auto GraphNet::forward_sequence_continuing(
+    const std::vector<std::vector<float>>& inputs_per_step) -> GraphTrace {
+  if (nodes_.empty() || inputs_per_step.empty()) return GraphTrace{};
+  const std::size_t count = nodes_.size();
+  // 首次调用（或结构变了导致长度不符）从零起跑；否则接上次的末态。
+  const bool stale = state_.size() != count;
+  const std::vector<float> start = stale ? std::vector<float>(count, 0.0f) : state_;
+  return run_sequence(inputs_per_step, start, /*save_state=*/true);
+}
+
+inline auto GraphNet::capture_state_by_label() const
+    -> std::vector<std::pair<std::string, float>> {
+  std::vector<std::pair<std::string, float>> snapshot{};
+  snapshot.reserve(nodes_.size());
+  for (const GraphNode& node : nodes_) {
+    // 状态未初始化时（还没跑过）只能存节点当前值；两者语义相同（终态就写在 value 上）
+    snapshot.emplace_back(node.label, node.value);
+  }
+  return snapshot;
+}
+
+inline auto GraphNet::restore_state_by_label(
+    const std::vector<std::pair<std::string, float>>& snapshot) -> int {
+  // 先把快照建成 map（label 在同一个图里唯一）
+  std::map<std::string, float> saved{};
+  for (const auto& [label, value] : snapshot) saved[label] = value;
+
+  state_.assign(nodes_.size(), 0.0f);
+  int matched = 0;
+  for (std::size_t index = 0; index < nodes_.size(); ++index) {
+    const auto it = saved.find(nodes_[index].label);
+    if (it == saved.end()) continue;   // 新节点：保持 0
+    state_[index] = it->second;
+    nodes_[index].value = it->second;  // 同步到可视/读取面
+    ++matched;
+  }
+  return matched;
+}
+
+inline auto GraphNet::run_sequence(const std::vector<std::vector<float>>& inputs_per_step,
+                                   std::vector<float> start, bool save_state) -> GraphTrace {
   const int steps = std::max(unroll_steps_, 1);
   const std::size_t count = nodes_.size();
   GraphTrace trace{};
@@ -632,7 +734,8 @@ inline auto GraphNet::forward_sequence(const std::vector<std::vector<float>>& in
   trace.pre.assign(static_cast<std::size_t>(steps), std::vector<float>(count, 0.0f));
   const std::vector<int> inputs_index = input_nodes();
 
-  std::vector<float> current(count, 0.0f);
+  std::vector<float> current = std::move(start);
+  if (current.size() != count) current.assign(count, 0.0f);
   std::vector<float> next(count, 0.0f);
   for (int step = 0; step < steps; ++step) {
     // 本步输入：按步序号取；超过序列长度就重复最后一项（保持输入）
@@ -661,6 +764,7 @@ inline auto GraphNet::forward_sequence(const std::vector<std::vector<float>>& in
   for (int index = 0; index < node_count(); ++index) {
     nodes_[static_cast<std::size_t>(index)].value = current[static_cast<std::size_t>(index)];
   }
+  if (save_state) state_ = current;
   trace_ = trace;
   return trace;
 }

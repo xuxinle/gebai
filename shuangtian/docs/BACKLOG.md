@@ -1248,6 +1248,51 @@ clawd 同类），都是靠“抽帧发现画面空了”才定位。
 
 ---
 
+### 织网：持久状态与「边跑边长」的剩余缺口（2026-12-15 实测，已补一半）
+
+**已补齐（本轮）**：`GraphNet` 原本有两个能力缺口，阻止了“把网络当持续活着的系统”做实验：
+
+1. `build_feedforward` 在 `widths.size() < 2` 时**静默建成空图**（0 节点），于是手工搭最小拓扑
+   （单节点自环、原始环）时 `nodes()[0]` 直接越界崩溃，而调用方看不出自己越了界。
+   已改为：空表才早退，**单层是合法骨架**（只有节点、没有边）。
+2. `forward_sequence` 每次从 `current(count, 0.0f)` 起跑，**状态不跨调用**。
+   已补 `forward_sequence_continuing`（从上次末态接着跑）+ `reset_state` + `persistent_state`，
+   并明确训练路径**不读也不写**持久状态（否则训练不可复现）。
+
+回归：`zhiwang_single_layer_skeleton_builds_nodes_only`、
+`zhiwang_continuing_forward_keeps_state_across_calls`、
+`zhiwang_training_does_not_touch_persistent_state`、
+`zhiwang_structural_change_clears_persistent_state`。
+
+**仍未做的（本条保留）**：`capture_state_by_label` / `restore_state_by_label` 已补，
+但它的**回归用例判别力有限**：积分器在 `[-2,2]` 上很快撞到饱和上限，
+“搬回”与“不搬回”的末值都会被同一个帽子夹平。试过 8 拍 / 4 拍 / 3 拍 / 2 拍四种组合，
+只有 `matched` 返回值那两条能稳定变红，**“值必须逐位一致”那条在最锐利的组合下也才勉强红**。
+真正的判别力需要一个不会饱和的累积量（如多节点级联计数器，或多序列长度累加）。
+
+**另一个已量到的语义事实**（写进代码注释了，这里备查）：内核的同步更新带来**两拍固定延迟**——
+（a）输入节点在同步更新里“占一步”，本拍输入下一拍才被内部节点读到；
+（b）自环用 `f(prev)`，即上一帧的值，所以**撤刺激后第一拍还会涨**。
+量半衰期时必须把这两拍显式扣掉，否则斜率 0.5 会被量成 3 拍（理论 1 拍）。
+
+**方向**（若要做“边跑边长”的完整体验）：现在是“结构一变就清空状态”的安全选择。
+要真正做到“运行中长结构而不打断”，需要状态按**节点身份**搬迁（已有 API），
+但还需要一套在应用层暴露它的路径（控制面 `invoke`/属性面），目前只有 C++ 层可用。
+
+**✅ 已接入控制面（本轮）**：`#zhiwang` 新增四个动作——`keep_state <on|off>`、`reset_state`、
+`save_state`、`restore_state`，与 `step`/`grow` 同一路径。实测通过：
+`keep_state on` → `step 20` → `save_state` → `grow`（节点 11→12、边 28→33）→ `restore_state`
+全部 `handled=true`，且 `grow` 后 loss 逐位不变（1.000843）。
+
+**⚠ 写应用钩子时的一个真陷阱（已踩）**：`ZhiwangBridge::finish(std::string)` 的约定是
+**空串 = 成功、非空 = 错误原因**。我最初把成功提示文本（“持久状态：开”）当返回值，
+结果动作明明执行了（`last_error` 里写着成功文案），却被判成 `handled=false`——
+**症状与“动作没实现”完全一样**，很难定位。成功路径一律 `return {}`，说明文本另走一路。
+建议：这类“返回字符串表示错误”的钩子，应该在类型上区分（如 `void` + 抛异常 / `optional<string>`），
+否则每次接入新钩子都会撞一次。
+
+---
+
 ### 文字混合：小字形的短行路径（已量化，未做，2026-12-03）
 
 **现象**：`gbcode` 打开 2494 行的 `src/ui/element.cpp` 后，`text` 原语占 paint 的

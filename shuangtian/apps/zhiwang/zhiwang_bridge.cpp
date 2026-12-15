@@ -506,6 +506,28 @@ auto ZhiwangBridge::invoke_action(std::string_view action, std::string_view argu
     if (!hooks_.restart) return finish("未接线");
     return finish(hooks_.restart());
   }
+  // ── 持久状态：「网络持续活着」──
+  if (action == "keep_state") {
+    // 参数：`on` / `off` / `1` / `0`（无参数 = on）
+    bool enabled = true;
+    if (!arg.empty()) {
+      if (arg == "off" || arg == "0" || arg == "false") enabled = false;
+    }
+    if (!hooks_.set_keep_state) return finish("未接线");
+    return finish(hooks_.set_keep_state(enabled));
+  }
+  if (action == "reset_state") {
+    if (!hooks_.reset_state) return finish("未接线");
+    return finish(hooks_.reset_state());
+  }
+  if (action == "save_state") {
+    if (!hooks_.save_state) return finish("未接线");
+    return finish(hooks_.save_state());
+  }
+  if (action == "restore_state") {
+    if (!hooks_.restore_state) return finish("未接线");
+    return finish(hooks_.restore_state());
+  }
   if (action == "params" || action == "set_params") {
     std::vector<float> values{};
     const std::string error = parse_params(arg, values);

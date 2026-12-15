@@ -142,12 +142,43 @@ AI 经控制通道驱动应用时，寻址的是两个不同职责的元素：
 
 ```
 动作：step <n> / pause / resume / reset / task <名> / structure <键> / learner <名> / lr <f> / sigma <f> /
-      unroll <n> / grow / prune / restart / evaluate [参数] / inspect_edge <k> / snapshot <路径>
+      unroll <n> / grow / prune / restart / evaluate [参数] / inspect_edge <k> / snapshot <路径> /
+      keep_state <on|off> / reset_state / save_state / restore_state
 可写：paused / learning_rate / sigma / unroll / task / structure / learner / params / inspect_edge
 只读：nodes edges recurrent layers knots shape params_count task task_title structure structures
       learner learner_label step loss accuracy converged final_delta
       topology curves snapshot curve eval_loss last_action last_error
 ```
+
+### 3.2 跨调用持久状态：让网络「持续活着」
+
+`forward_sequence` 每次从**全零初值**起跑（刻意如此：训练必须可复现）。做“一直在跑”的
+网络（在线学习、感知-行动回路、长期记忆）时，这会把环上的历史整批抹掉。所以另开了
+`forward_sequence_continuing`：状态在两次调用之间延续。
+
+| 动作 | 干什么 |
+|---|---|
+| `keep_state on/off` | 是否让 `step` 之间的状态延续（**默认 off**，与旧行为一致） |
+| `reset_state` | 清空持久状态（从零重新演化） |
+| `save_state` | 把当前状态按**节点身份**（label）存一份 |
+| `restore_state` | 结构变更后把快照搬回：同名节点拿回旧值，新节点从 0 |
+
+为何需要 `save_state`/`restore_state`：结构一变（`grow`/`prune`）就会清空状态，
+因为节点与边的下标都会变。若不清空，就是拿错位状态接着算；但“加东西不破坏已有函数”
+正是这个模型“结构可演进”的卖点——函数不变而状态被重置，卖点就只成立了一半。
+两个动作合起来就能做到“边跑边长而不打断”。
+
+> 实测：振荡环跑到第 12 拍加一条恒零边，不搬状态时节点值从 `[-0.47, -0.44, -0.41]`
+> 直接回成 `[0.6, 0, 0]`；搬状态后与“完全不动结构”的对照**逐位相同**。
+
+### 3.3 ⚠ 写应用钩子时的陷阱：`finish(空串) = 成功`
+
+`ZhiwangBridge` 的钩子签名是 `std::function<std::string(...)>`，**返回空串 = 成功**、
+非空 = 错误原因。我接入新钩子时把成功提示（“持久状态：开”）当返回值，
+结果动作明明执行了（`last_error` 里还写着那句成功文案），却被判成 `handled=false`——
+**症状与“动作未实现”一模一样**，极难定位。
+
+**结论**：成功路径一律 `return {}`，说明文本另走一路。写新钩子时先看一眼这一点。
 
 读数的三条口径（写代码/写实验报告时最容易弄反）：
 
@@ -260,7 +291,7 @@ zhiwang --task corpus-4level --levels cw           # 对照：字+词
 
 ## 七、测试（21 条）
 
-`tests/zhiwang_curved_test.cpp`（9 条）+ `tests/zhiwang_learners_test.cpp`（7 条）
+`tests/zhiwang_curved_test.cpp`（13 条）+ `tests/zhiwang_learners_test.cpp`（7 条）
 + `tests/zhiwang_structures_test.cpp`（5 条）：
 
 | 用例 | 钉住什么 |
@@ -286,6 +317,11 @@ zhiwang --task corpus-4level --levels cw           # 对照：字+词
 | `structure_features_land_on_the_graph` | 稀疏边恒零、跳跃边跨层、环成对真的落到图上 |
 | `structure_zero_bypass_does_not_change_function` | 恒零旁路不改变输出（可剪零边） |
 | `structure_variants_are_distinct` | 20 个原型的拓扑签名互不重复 |
+| `single_layer_skeleton_builds_nodes_only` | 单层骨架建出**只有节点、没有边**的图（手工搭拓扑的起点） |
+| `continuing_forward_keeps_state_across_calls` | 分段喂 = 一次喂（状态真的在推进，不是每次从零重跑） |
+| `training_does_not_touch_persistent_state` | 训练路径不读也不写持久状态（保证可复现） |
+| `structural_change_clears_persistent_state` | 结构一变就丢状态（宁可重置，也不拿错位状态接着算） |
+| `state_survives_structural_growth_by_label` | 快照/搬回后与“不动结构”逐位一致（边跑边长） |
 
 其中 `codec_rejects_wrong_length` 与 `learner_restart_changes_solution` 做过**逆向验证**：
 故意把修复改回去，确认它们真变红——不是恒绿的护栏。
