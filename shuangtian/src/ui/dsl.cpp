@@ -263,6 +263,16 @@ struct Composer::Impl {
   /// 生命周期 = 「本次 build 有没有认领它」（见 Composer::overlay_slot/sweep_overlays）。
   std::unordered_map<std::string, Element*> overlays{};
   std::unordered_set<std::string> claimed_overlays{};
+  /// 每个 overlay key 是**哪个作用域**声明的（`nullptr` = 根作用域）。
+  ///
+  /// 为何需要（2026-12-15 实测缺陷）：`sweep_overlays` 只在**根作用域重跑**
+  /// 的末尾调用，而声明式页面常常挂在 `sub_component` 里（子作用域细粒度重组）。
+  /// 子作用域里 `overlay(c, key, ...)` 声明的浮层于是**永远不会被摘除**：
+  /// 应用侧把它“关掉”（本帧不声明）后，`run_scope` 不扫、根又不重跑，
+  /// 浮层就留在屏幕上——实测现象是右键菜单点完动作后不消失、
+  /// 而且一直停在**第一次**弹出的位置。
+  /// 有了归属就能在 `run_scope` 末尾只清理“本作用域未认领”的那些。
+  std::unordered_map<std::string, const void*> overlay_owner{};
 
   // —─ hooks：跨重组保持的强类型状态（`resource` 等）—─
   std::vector<std::unique_ptr<StateBase>> hook_states{};
@@ -390,6 +400,16 @@ struct Composer::Impl {
     reset_subtree_cursor(scope.host_parent, scope.slot);
     // 清声明标记（build 中重新声明的会被置回 true）
     for (auto& child : scope.children) child->declared = false;
+    // 清**本作用域上次认领的** overlay 标记。
+    //
+    // `claimed_overlays` 是全局集合，只在根 build 开头清空。子作用域重跑时
+    // 上次认领的 key 仍留在里面——于是本次即使不声明它也“看起来已认领”，
+    // 后面的清理循环永远不会摘掉它。这就是“菜单关不掉”的直接原因。
+    for (const auto& [key, owner_scope] : overlay_owner) {
+      if (owner_scope == static_cast<const void*>(&scope)) {
+        claimed_overlays.erase(key);
+      }
+    }
 
     parent_stack.clear();
     if (scope.host_parent != nullptr) {
@@ -412,6 +432,33 @@ struct Composer::Impl {
     parent_stack.clear();
     child_cursor[host_parent] = saved_cursor;
     scope.dirty = false;
+
+    // 清理本作用域声明的、但本次没认领的 overlay。
+    //
+    // 为何需要（2026-12-15 实测缺陷）：`sweep_overlays` 只在**根作用域重跑**
+    // 末尾调；而声明式页面普遍挂在 `sub_component` 里（子作用域细粒度重组）。
+    // 于是子作用域里 `overlay(c, key, ...)` 声明的浮层永远不会被摘——
+    // 应用把它“关掉”（本帧不声明）后，`run_scope` 不扫、根又不重跑，
+    // 浮层就一直留在屏幕上（实测：右键菜单点完动作不消失，且总停在
+    // 第一次弹出的位置）。
+    //
+    // 只动**本作用域自己的**（`overlay_owner == &scope`）：
+    // 子作用域重跑不能把父作用域声明的浮层一起清掉。
+    for (auto it = overlays.begin(); it != overlays.end();) {
+      if (claimed_overlays.count(it->first) > 0) {
+        ++it;
+        continue;
+      }
+      const auto owner_it = overlay_owner.find(it->first);
+      if (owner_it == overlay_owner.end() ||
+          owner_it->second != static_cast<const void*>(&scope)) {
+        ++it;
+        continue;
+      }
+      root.remove_overlay(it->second);
+      overlay_owner.erase(owner_it);
+      it = overlays.erase(it);
+    }
 
     // 剪枝：本次未重新声明的子作用域（条件分支去掉了它）。
     //
@@ -1424,6 +1471,7 @@ auto Composer::overlay_slot(std::string_view key) -> Element* {
   Element* raw = host.get();
   impl_->root.add_overlay(std::move(host), UiRoot::OverlayLayout::FillViewport);
   impl_->overlays.emplace(name, raw);
+  impl_->overlay_owner.emplace(name, static_cast<const void*>(impl_->active_scope));
   impl_->claimed_overlays.insert(name);
   return raw;
 }
@@ -1453,6 +1501,7 @@ void Composer::sweep_overlays() {
       continue;
     }
     impl_->root.remove_overlay(it->second);
+    impl_->overlay_owner.erase(it->first);
     it = impl_->overlays.erase(it);
   }
 }

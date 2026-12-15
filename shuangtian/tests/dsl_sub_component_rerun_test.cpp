@@ -37,9 +37,16 @@ class ProbePage final : public Component {
   bool with_custom{false};
   /// 顶层声明几张卡（真应用是 3 张；用于第 ⑥ 条用例）。
   int cards{1};
+  /// 是否声明一个 overlay（用于验证“子作用域里的浮层能被摘除”）。
+  ///
+  /// 对应 2026-12-15 的真缺陷：页面挂在 `sub_component` 里，
+  /// `overlay()` 声明的浮层在“本帧不声明”之后**永远不会被摘**——
+  /// `sweep_overlays` 只在根作用域重跑时调。
+  State<bool> overlay_open{false};
 
   void build(Composer& c) override {
     (void)count.value();
+    (void)overlay_open.value();
     // 前置卡（真应用：配置卡 + 样本卡）：把结果卡推到第 3 个子位，
     // 这正是首帧位置对齐会错位的条件。
     for (int index = 1; index < cards; ++index) {
@@ -89,6 +96,20 @@ class ProbePage final : public Component {
         (void)st::ui::dsl::text(c, [] { return std::string("按钮行"); }, label);
       });
     });
+    // 浮层：只在 `overlay_open` 时声明（“关掉”的表达就是“不声明”）。
+    if (overlay_open.value()) {
+      BoxProps slot;
+      slot.absolute = true;
+      slot.left = 0.0f;
+      slot.top = 0.0f;
+      slot.right = 0.0f;
+      slot.bottom = 0.0f;
+      (void)st::ui::dsl::overlay(c, "probe-overlay", slot, [&] {
+        BoxProps body;
+        body.id = "probe-overlay-body";
+        (void)st::ui::dsl::text(c, [] { return std::string("浮层"); }, body);
+      });
+    }
   }};
 
 /// 父壳：一个 column + `sub_component(page)`（与 dev-tools 的 Shell 同形）。
@@ -289,4 +310,51 @@ ST_TEST(sub_component_page_with_custom_children_has_single_copy) {
   ST_CHECK_EQ(count_id(*root.content(), "probe-rows"), 1U);
   ST_CHECK_EQ(count_id(*root.content(), "probe-actions"), 1U);
   ST_CHECK_EQ(count_id(*root.content(), "probe-actions-label"), 1U);
+}
+
+/// ⑤ `sub_component` 作用域里声明的 overlay，**不声明了就必须被摘除**。
+///
+/// ## 这条守的是什么（2026-12-15 的真缺陷）
+///
+/// `sweep_overlays` 只在**根作用域重跑**的末尾调用。而声明式页面普遍挂在
+/// `sub_component` 里（子作用域细粒度重组）——于是页面里 `overlay(c, key, ...)`
+/// 声明的浮层，在“本帧不声明”之后**永远不会被摘**：`run_scope` 不扫，
+/// 而根又不重跑。
+///
+/// 实测后果（devtools 剪贴板页的右键菜单）：菜单点完动作内容生效了，
+/// 但面板留在屏幕上不消失，而且总停在**第一次**弹出的位置。
+/// 外面看起来像“点了没反应”，日志里却能看见回调已经执行。
+ST_TEST(sub_component_overlay_is_removed_when_not_declared) {
+  auto page = std::make_shared<ProbePage>();
+  auto shell = std::make_shared<ProbeShell>(page);
+  st::ui::UiRoot root;
+  auto host = st::ui::dsl::mount(root, shell);
+  ST_REQUIRE(host != nullptr);
+
+  // 判据看 `root.overlay_count()` 而不是查 content 树：overlay 挂在
+  // root 的叠加层通道上，不在 content 里（用 `count_id(*root.content(), ...)`
+  // 会永远得 0，于是“打开”那一步就假绿了——实测踩过）。
+  host->tick();
+  ST_CHECK_EQ(root.overlay_count(), 0U);
+
+  // 打开：浮层出现。
+  page->overlay_open.set(true);
+  host->tick();
+  ST_CHECK_EQ(root.overlay_count(), 1U);
+
+  // 关闭（本帧不声明）：浮层**必须消失**。
+  //
+  // 这就是旧实现失效的那一步：只靠根作用域的 `sweep_overlays`，
+  // 子作用域重跑完它还在。
+  page->overlay_open.set(false);
+  host->tick();
+  ST_CHECK_EQ(root.overlay_count(), 0U);
+
+  // 再开一次：不能因为上次摘除而出现重复/异常。
+  page->overlay_open.set(true);
+  host->tick();
+  ST_CHECK_EQ(root.overlay_count(), 1U);
+  page->overlay_open.set(false);
+  host->tick();
+  ST_CHECK_EQ(root.overlay_count(), 0U);
 }
