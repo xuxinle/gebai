@@ -49,6 +49,33 @@ zhiwang --task xor --paused --structure sparse # 换 20 种结构原型之一
 控制面读 `structures` 可得完整清单（一行一个）；写完 `structure` 属性就重建网络
 （`reset()` 也保留当前原型）。`custom` = 回到按 `--shape` 自建形状。
 
+## 一·六、原始原型网络：从最基本的神经系统穷举（`prototypes.hpp`）
+
+二十个结构是**按人的直觉挑**的（宽/深/瓶颈/环…）；`prototypes.hpp` 换一种生成方式：
+从最少节点出发，把**活拓扑**穷举出来，得到一张**有代际的**原型谱系。
+
+**枚举口径**（代码在 `prototype_detail`，测试逐条核）：
+
+- **单车道**：每层 1 个节点（输入 → H1 → … → 输出），第 N 代 = N 个节点；
+- **边预算**：`|E| ≤ N`；**活拓扑**：每个节点都在某条「输入 → 输出」通路上（无死节点）；
+- **输入不回指**（输入是钳位端，入边会被 `forward` 跳过）；
+- 边有向，允许自环 / 回边 / 跨层跳边；同层互换视为同一原型（本例每层单节点）。
+
+**结果**（第 1~4 代，合计 **38** 个）：`1 + 2 + 6 + 29`；有环 25 个（其中自环 9）、
+无环 13 个；有跳连 24、有回边 26、有分叉 33。
+键名 `p{代}-{序号}`（如 `p3-05`），与 20 个结构共用 `--structure` / `structure` 属性 / 界面循环，
+控制面只读 `prototypes` 给出完整清单（`键 | 代 边数 | 性状 | 边集`）。
+
+**「可以持续演进」的四条判据**（`tests/zhiwang_prototypes_test.cpp` 逐原型验）：
+
+1. 加恒零边 ⇒ 输出逐位不变；2. 加恒零节点 ⇒ 输出逐位不变；
+3. 结构生长时状态按 label 搬回 ⇒ 继续前向与“不动结构”逐位一致；
+4. 新长出的边反向一步后**真的非零**（不是死重，能继续被塑造）。
+
+**持续记录**在 `PROTOTYPE_LEDGER.md`：口径 + 代际分布 + 38 个全表 + `xor@300 步` 可学性摸底
+（7 个把 loss 压到 0.5 以下、其中 3 个 acc 100%；31 个停在 0.72~0.73 = 输出恒为 0 的平凡解）。
+台台账里的**每个键**由测试强制覆盖（与 docs 地图同思路：漏记会红）。
+
 ## 一、模型（`curved.hpp`）
 
 | 概念 | 是什么 |
@@ -147,7 +174,7 @@ AI 经控制通道驱动应用时，寻址的是两个不同职责的元素：
 可写：paused / learning_rate / sigma / unroll / task / structure / learner / params / inspect_edge
 只读：nodes edges recurrent layers knots shape params_count task task_title structure structures
       learner learner_label step loss accuracy converged final_delta
-      topology curves snapshot curve eval_loss last_action last_error persistent_state
+      topology curves snapshot curve eval_loss last_action last_error persistent_state prototypes
 ```
 
 ### 3.2 跨调用持久状态：让网络「持续活着」
@@ -296,10 +323,10 @@ zhiwang --task corpus-4level --levels cw           # 对照：字+词
 可调方向：探索步幅、种群大小（`set_population`）、重启频率、段内变异比例、
 展开步数、曲线点数、层宽。
 
-## 七、测试（28 条）
+## 七、测试（35 条）
 
 `tests/zhiwang_curved_test.cpp`（15 条）+ `tests/zhiwang_learners_test.cpp`（8 条）
-+ `tests/zhiwang_structures_test.cpp`（5 条）：
++ `tests/zhiwang_structures_test.cpp`（5 条）+ `tests/zhiwang_prototypes_test.cpp`（7 条）：
 
 | 用例 | 钉住什么 |
 |---|---|
@@ -331,6 +358,13 @@ zhiwang --task corpus-4level --levels cw           # 对照：字+词
 | `state_survives_structural_growth_by_label` | 快照/搬回后与“不动结构”逐位一致（边跑边长） |
 | `continuing_forward_accepts_empty_input_step` | 一拍的零输入 `{{}}` 真的推进状态；零步 `{}` 是空操作 |
 | `trainer_attach_clears_accumulator` | `Trainer::attach` 归零梯度累积计数（否则 reset 后复跑结果不可复现） |
+| `prototypes_enumerates_four_generations` | 第 1~4 代恰好 38 个；键唯一、顺序确定、可复算 |
+| `prototypes_traits_match_topology` | 性状（自环/环/跳连/分叉）与边集自洽；环 25 / 无环 13 / 自环 9 |
+| `prototypes_build_exact_topology` | 建网节点/边/回边/逐条边与定义一致 |
+| `prototypes_growth_preserves_function` | 加恒零边/恒零节点不改变输出（逐位） |
+| `prototypes_growth_keeps_persistent_state` | 生长时按 label 搬回状态后继续前向与不动结构一致 |
+| `prototypes_grown_edge_is_learnable` | 新长出的边反向一步后真的非零（不是死重） |
+| `prototypes_ledger_covers_every_key` | 台账 `PROTOTYPE_LEDGER.md` 覆盖每个键且合计数字一致 |
 
 其中 `codec_rejects_wrong_length` 与 `learner_restart_changes_solution` 做过**逆向验证**：
 故意把修复改回去，确认它们真变红——不是恒绿的护栏。

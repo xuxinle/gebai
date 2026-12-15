@@ -12,6 +12,7 @@
 #include "curved.hpp"
 #include "discrete.hpp"
 #include "learners.hpp"
+#include "prototypes.hpp"
 #include "st/core/json.hpp"
 #include "st/math/geometry.hpp"
 #include "structures.hpp"
@@ -217,6 +218,18 @@ auto ZhiwangBridge::get_property(std::string_view name) const -> std::optional<s
     for (const Structure& structure : structure_catalog()) {
       if (!text.empty()) text += "\n";
       text += structure_summary(structure);
+    }
+    return text;
+  }
+  if (name == "prototypes") {
+    // 穷举出来的原始原型（单车道、|E| ≤ N）：一行一个
+    // `键 | 代/边数 | 性状 | 边集`——与 `prototype_edges_text` 同源。
+    std::string text{};
+    for (const Prototype& prototype : enumerate_prototypes(4)) {
+      if (!text.empty()) text += "\n";
+      text += std::format("{} | {}代 {}边 | {} | {}", prototype.key, prototype.generation,
+                          static_cast<int>(prototype.edges.size()),
+                          prototype_trait_text(prototype), prototype_edges_text(prototype));
     }
     return text;
   }
@@ -451,7 +464,7 @@ auto ZhiwangBridge::readonly_property_names() const -> std::vector<std::string_v
       {"nodes", "edges", "recurrent", "layers", "knots", "shape", "params_count", "task_title",
        "learner_label", "step", "loss", "accuracy", "converged", "final_delta", "topology",
        "curves", "snapshot", "curve", "eval_loss", "last_action", "last_error",
-       "structures", "persistent_state",
+       "structures", "persistent_state", "prototypes",
        // 离散图（「离散点 + 计算子」）：与上面那套是**两个模型**，属性名刻意不重。
        "concepts", "concept_names", "link_count", "lit"});
 }

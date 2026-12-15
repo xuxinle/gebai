@@ -62,6 +62,7 @@
 #include "discrete.hpp"
 #include "discrete_view.hpp"
 #include "learners.hpp"
+#include "prototypes.hpp"
 #include "structures.hpp"
 #include "zhiwang_bridge.hpp"
 #include "zhiwang_view.hpp"
@@ -107,10 +108,19 @@ struct Options {
 };
 
 /// 结构原型的键名清单（给命令行白名单与错误文案共用）。
+///
+/// 包含 `custom`、`structures.hpp` 的 20 个结构、以及 `prototypes.hpp` 的 38 个
+/// 穷举原始原型（`p{代}-{序号}`）。三者读的是同一份名单——命令行、控制面、测试同源。
 [[nodiscard]] auto structure_keys() -> std::vector<std::string_view> {
+  // 穷举原型是临时容器，string_view 必须指向**静态**存下的那份——
+  // 否则取完 key 临时对象析构，白名单里全变成悬垂指针（症状是随机报“未知结构”）。
+  static const std::vector<zhiwang::Prototype> prototypes = zhiwang::enumerate_prototypes(4);
   std::vector<std::string_view> keys{"custom"};
   for (const zhiwang::Structure& structure : zhiwang::structure_catalog()) {
     keys.push_back(structure.key);
+  }
+  for (const zhiwang::Prototype& prototype : prototypes) {
+    keys.push_back(prototype.key);
   }
   return keys;
 }
@@ -119,6 +129,10 @@ struct Options {
 ///
 /// 这是**唯一**的建网入口（启动与 `reset()` 共用）：两处各写一遍必然分家，
 /// 症状是「换了结构、重置后又回去」。
+///
+/// 先查 `structures.hpp` 的 20 个结构，再查 `prototypes.hpp` 的穷举原始原型（`p{代}-{序号}`）。
+/// 穷举原型是**单车道**（单输入单输出）：只接任务第一个输入通道，输出也只有一个——
+/// 因此它用来研究「拓扑自身能干什么」，不是拿来替多通道任务的。
 void build_network(zhiwang::GraphNet& network, Options& options, const zhiwang::Task& task) {
   if (options.structure != "custom") {
     if (const zhiwang::Structure* structure = zhiwang::find_structure(options.structure);
@@ -126,6 +140,13 @@ void build_network(zhiwang::GraphNet& network, Options& options, const zhiwang::
       zhiwang::build_structure(network, *structure, task.input_count, task.output_count);
       // 展开步数不低于序列长度（否则后段输入重复最后一拍，多序列会混在一起）。
       network.set_unroll_steps(std::max(structure->unroll, task.sequence_steps));
+      return;
+    }
+    const std::vector<zhiwang::Prototype> prototypes = zhiwang::enumerate_prototypes(4);
+    if (const zhiwang::Prototype* prototype = zhiwang::find_prototype(prototypes, options.structure);
+        prototype != nullptr) {
+      zhiwang::build_prototype(network, *prototype);
+      network.set_unroll_steps(std::max(network.unroll_steps(), task.sequence_steps));
       return;
     }
   }
@@ -137,7 +158,8 @@ void build_network(zhiwang::GraphNet& network, Options& options, const zhiwang::
 [[nodiscard]] auto zhiwang_options() -> std::vector<st::app::AppOption> {
   return {st::app::takes_value("--task", "任务：temporal-xor / xor / corpus-4level（字词短语句）",
                                {"temporal-xor", "xor", "corpus-4level"}),
-          st::app::takes_value("--structure", "网络结构原型（20 种；缺省 custom = 按 --shape 自建）",
+          st::app::takes_value("--structure",
+                       "网络结构原型（20 种手挑结构 + 38 种穷举原始原型；缺省 custom = 按 --shape 自建）",
                                structure_keys()),
           st::app::takes_value("--levels", "四层任务开哪几级粒度：c 字 / w 词 / p 短语（缺省 cwp）",
                                {"cwp", "cw", "wp", "c", "w", "p"}),
@@ -508,7 +530,7 @@ int run_app(int argc, char** argv) {
   auto* grow_ptr = add_button(struct_row, "btn-grow", "加节点+环路");
   auto* prune_ptr = add_button(struct_row, "btn-prune", "剪零边");
 
-  // 结构原型切换：20 种网络结构逐个循环（与 `--structure` / `structure` 属性同一份表）。
+  // 结构原型切换：20 种手挑结构 + 38 种穷举原始原型逐个循环。
   st::ui::Panel* shape_row = make_row("row-shape");
   auto* structure_button = add_button(shape_row, "btn-structure", std::format("结构：{}", options.structure).c_str());
 
@@ -784,19 +806,34 @@ int run_app(int argc, char** argv) {
 
     /// 换结构原型：设 `options.structure` 后重建网络。
     /// `custom`（或空）= 回到按 `--shape` 自建（保留现有形状作为起点）。
+    /// 先查 20 个手挑结构，再查 38 个穷举原始原型（`p{代}-{序号}`）。
     auto switch_structure(const std::string& key) -> std::string {
+      const std::vector<zhiwang::Prototype> prototypes = zhiwang::enumerate_prototypes(4);
       if (key.empty() || key == "custom") {
         options.structure = "custom";
-      } else if (zhiwang::find_structure(key) == nullptr) {
-        return std::format("未知结构：{}（可用 --structure 列出 20 种；custom 为自建形状）", key);
+      } else if (zhiwang::find_structure(key) == nullptr &&
+                 zhiwang::find_prototype(prototypes, key) == nullptr) {
+        return std::format("未知结构：{}（可用 --structure 列出 20 种结构原型与 38 种穷举原始原型；"
+                           "custom 为自建形状）",
+                           key);
       } else {
         options.structure = key;
       }
       const std::string error = reset();
       if (!error.empty()) return error;
-      const std::string title = options.structure == "custom"
-                                    ? std::string{"自建形状"}
-                                    : zhiwang::find_structure(options.structure)->title;
+      std::string title{"自建形状"};
+      if (options.structure != "custom") {
+        if (const zhiwang::Structure* structure = zhiwang::find_structure(options.structure);
+            structure != nullptr) {
+          title = structure->title;
+        } else if (const zhiwang::Prototype* prototype =
+                       zhiwang::find_prototype(prototypes, options.structure);
+                   prototype != nullptr) {
+          title = std::format("{}（{} 代 · {} 边 · {}）", prototype->key, prototype->generation,
+                              static_cast<int>(prototype->edges.size()),
+                              zhiwang::prototype_trait_text(*prototype));
+        }
+      }
       log->set_content(std::format("换结构：{} · {} 节点 / {} 边（回边 {}）", title,
                                    network.node_count(), network.edge_count(),
                                    network.recurrent_edges()));
@@ -1107,11 +1144,14 @@ int run_app(int argc, char** argv) {
   view_ptr->set_flowing(!paused);
   fit_ptr->on_click = [view_ptr] { view_ptr->reset_view(); };
 
-  // 结构原型循环：custom → 20 种 → custom。按钮文案跟当前键名。
+  // 结构原型循环：custom → 20 种 → 38 种穷举原始原型 → custom。按钮文案跟当前键名。
   structure_button->on_click = [&lab, structure_button] {
     std::vector<std::string> keys{"custom"};
     for (const zhiwang::Structure& structure : zhiwang::structure_catalog()) {
       keys.push_back(structure.key);
+    }
+    for (const zhiwang::Prototype& prototype : zhiwang::enumerate_prototypes(4)) {
+      keys.push_back(prototype.key);
     }
     std::size_t position = 0;
     for (std::size_t index = 0; index < keys.size(); ++index) {
