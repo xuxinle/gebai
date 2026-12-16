@@ -81,14 +81,28 @@ auto Theme::light() -> Theme {
   // 它的职责是“同组内”的弱分隔，不能抢过控件边界。
   // 半透明后两个条件同时满足：平均 1.16 < 1.27，且对每个底色都 ≥ 1.15。
   palette.border_subtle = hex(0x0000000FU);  // rgba(0,0,0,15/255)  合成 1.152
-  palette.text = hex(0x141418FFU);
-  palette.text_muted = hex(0x4E4E5AFFU);
-  // `faint` 会被用在**编辑器内**（注释/行号）——而编辑器底是 `sunken`（阶梯最低点）。
-  // 它必须同时对 `bg`/`alt`/`surface`/`sunken` 达 4.5:1（WCAG AA 正文口径）。
-  // 四个底色的实测值（`sunken` 是最严的一条，它最亮、与文字差最小）：
-  //   bg 4.96 / surface 5.37 / alt 5.06 / **sunken 4.51**
-  // `#696976` 而不是歌白的 `#7A7A88`：后者对凹槽只有 4.20，不足 AA 正文口径。
-  palette.text_faint = hex(0x696976FFU);
+  // —— 文字三级（2026-12-16 整体向两端收紧）——
+  //
+  // 观感目标来自用户原话：「亮色字体不够亮，暗色字体不够暗，尤其亮色字体有些灰灰的」。
+  // 这里"亮/暗"指**字的明度方向**（浅底深字 = 亮色主题，深底浅字 = 暗色主题），
+  // 两个方向的诉求是同一个：**字要离底色更远**。
+  //
+  // 为何必须靠 token 而不是渲染层：小字经抗锯齿后永远到不了 token 值——实测 15px
+  // 副标题（token `#4E4E5A`）的**字芯像素**是 (80,81,94)，11px 侧栏（token `#696976`）
+  // 是 (111,108,120)。灰度被抗锯齿按覆盖率掺了底色进来，于是"够不够黑"在观感上
+  // 等价于"token 离底有多远"。把 token 推向两端，掺进来的底色占比不变，但掺完的结果
+  // 就落到了该落的档位上。
+  //
+  // 三级的关系保持不变（护栏：相邻两级 ≥1.08 相对对比度），只整体抬高对比：
+  //   对四个底色（bg/surface/alt/sunken）的**最差**对比度
+  //   text 16.47 · muted 9.36 · faint 6.14（旧值 15.30 / 6.83 / 4.50）
+  //
+  // `faint` 是这次最该动的一档：旧值对凹槽只有 4.50——刚过 AA 正文线、没有任何余量，
+  // 而它恰恰用在**最需要看见**的 11px 标签（侧栏分组/版本号）上。小字对比度不足比大字
+  // 更难读，"次要"不等于"允许看不清"。
+  palette.text = hex(0x0A0A0DFFU);
+  palette.text_muted = hex(0x3A3A44FFU);
+  palette.text_faint = hex(0x55555FFFU);
   // 主色取歌白 `accent` 与 `accent-hover` 之间：歌白的 `#5566EE` 对白面只有 4.61（无余量），
   // 而且它的"主色底上白字"也只有 4.65——霜天两个方向都要 ≥4.5，留不出安全边界。
   palette.primary = hex(0x4A5AE0FFU);
@@ -400,12 +414,21 @@ auto Theme::dark() -> Theme {
   // 深色底上细线更吃亏（暗线的暗色差不可见），所以百分比比浅色主题高。
   palette.indent_guide = hex(0xFFFFFF6AU);  // rgba(255,255,255,112/255)
   palette.border_subtle = hex(0xFFFFFF12U);  // rgba(255,255,255,18/255)  合成 1.220
-  palette.text = hex(0xF2F2F5FFU);
-  palette.text_muted = hex(0xB4B4BEFFU);
-  // `faint` 会在**外壳条带（`alt`）上**用（状态栏提示/行号），而 `alt` 本次抬高了一档；
-  // 旧值 #80808C 对 `alt` 只有 3.64，不够 4.0。抬到对三档均 ≥ 4.0。
-  // 取歌白 `#80808C`：对四个底色的最小值 4.62（要求 4.0）。
-  palette.text_faint = hex(0x80808CFFU);
+  // —— 文字三级（2026-12-16 与亮色档同步向两端收紧，页面顶部注释不重复）——
+  //
+  // 暗色档要解决的是另一个方向的同一件事：**字不够亮**就架在深底上变成"灰蒙蒙一片"。
+  // 旧 `text_muted #B4B4BE` 对四个底色的最差对比度只有 7.95、`text_faint #80808C`
+  // 只有 **4.19**（低于亮色档自己的 4.5 口径）——而 `faint` 正是 11px 侧栏分组的颜色。
+  //
+  // 新值对四个底色的最差对比度：text 16.34 · muted 10.88 · faint 6.47
+  // （旧值 14.63 / 7.95 / 4.19）；相邻层级比 text/muted 1.50、muted/faint 1.68（护栏要求≥1.08）。
+  //
+  // `text` 取纯白 `#FFFFFF`：暗底上的正文本就该是"白字"，留一点灰只会让 15~17px 的正文
+  // 读起来发糊（小字经抗锯齿后还会再掺进底色，实测 15px 副标题的字芯只有 (179,180,189)，
+  // 而 token 是 #B4B4BE）。
+  palette.text = hex(0xFFFFFFFFU);
+  palette.text_muted = hex(0xD2D2DBFFU);
+  palette.text_faint = hex(0xA2A2ADFFU);
   palette.primary = hex(0x8B9AFFFFU);
   palette.primary_hover = hex(0xA0ADFFFFU);
   palette.primary_active = hex(0x7787F5FFU);

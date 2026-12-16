@@ -70,19 +70,25 @@ struct TextLadder {
 
 ST_TEST(theme_light_text_contrast_meets_wcag) {
   const TextLadder ladder = ladder_on(st::ui::Theme::light());
-  // 三级文字**统一 4.5:1**（WCAG AA 正文口径）：`faint` 用于 11~12px 的标签/说明，
-  // 小字对比度不足比大字更难读，不能因为"次要"就放宽——`theme.hpp` 里
-  // 写的也是 4.5（含 `surface_sunken` 这一级）。
-  ST_CHECK(ladder.text >= 4.5);
-  ST_CHECK(ladder.muted >= 4.5);
-  ST_CHECK(ladder.faint >= 4.5);
+  // 三级文字**统一 4.5:1**（WCAG AA 正文口径）是**底线**，不是目标值。
+  //
+  // 2026-12-16 抬高实际门槛（用户反馈「亮色字体不够亮、灰灰的」）：WCAG 的 4.5 是
+  // "能读"的线，而小字抗锯齿后还会掺底色（实测 15px 副标题 token `#4E4E5A` 的字芯
+  // 只有 `(80,81,94)`），token 贴着 AA 线时成品就是差一档。所以锁的是**自测值**：
+  //   现测 text 16.47 / muted 9.36 / faint 6.14
+  // 门槛略低于现测值 —— 它锁的是"不能退回发灰"，不是禁止微调。
+  ST_CHECK(ladder.text >= 15.0);
+  ST_CHECK(ladder.muted >= 8.5);
+  ST_CHECK(ladder.faint >= 5.5);
 }
 
 ST_TEST(theme_dark_text_contrast_meets_wcag) {
   const TextLadder ladder = ladder_on(st::ui::Theme::dark());
-  ST_CHECK(ladder.text >= 4.5);
-  ST_CHECK(ladder.muted >= 4.5);
-  ST_CHECK(ladder.faint >= 4.0);
+  // 与亮色档同口径（2026-12-16）：暗底上的字"不够亮"同样是小字最吃亏。
+  //   现测 text 16.34 / muted 10.88 / faint 6.47
+  ST_CHECK(ladder.text >= 15.0);
+  ST_CHECK(ladder.muted >= 9.8);
+  ST_CHECK(ladder.faint >= 5.8);
 }
 
 ST_TEST(theme_accent_contrast_meets_wcag) {

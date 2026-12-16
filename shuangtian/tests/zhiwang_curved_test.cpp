@@ -417,6 +417,39 @@ ST_TEST(zhiwang_structural_change_clears_persistent_state) {
   ST_CHECK(net.persistent_state().empty());
 }
 
+ST_TEST(zhiwang_continuing_forward_steps_a_self_driven_graph) {
+  // **无输入节点**的自发网络（振荡环/积分器）靠 `continuing({{}})` 推进。
+  //
+  // 与 `zhiwang_continuing_forward_accepts_empty_input_step` 的分工：
+  // 那条钉的是“`{{}}` 推进、`{}` 不推进”这个**入口语义**（有输入节点的图）；
+  // 这条钉的是**自发图**（`input_nodes()` 为空）也必须能同样推进——
+  // 那类图的输入向量根本长为 0，`{{}}` 里那个空 vector 就是它的全部输入。
+  //
+  // 为何值得单独钉：这条踩过——当时把 `{}` 当成“一拍零输入”传给自发图，
+  // 被 `inputs_per_step.empty()` 早退吞掉，`persistent_state()` 永远为空，
+  // 现象是“网络全 0、根本不动”，看上去像模型坏了。
+  GraphNet net{};
+  net.build_feedforward({2}, 7);
+  net.nodes()[0].is_input = false;
+  net.nodes()[1].is_input = false;
+  net.nodes()[0].bias = 0.5f;   // 自发累积（靠自环）
+  net.edges()[static_cast<std::size_t>(net.add_edge(0, 0, 7))].curve =
+      zhiwang::Curve::identity(-2.0f, 2.0f, 7);
+  net.set_unroll_steps(1);
+
+  ST_CHECK(net.input_nodes().empty());        // 确认这是自发图
+  ST_CHECK(net.persistent_state().empty());   // 尚未跑过
+
+  net.forward_sequence_continuing({{}});   // 一拍零输入
+  ST_CHECK(net.persistent_state().size() == 2);
+  ST_CHECK(std::fabs(net.nodes()[0].value) > 0.1f);   // 真的被推进了
+
+  // 第二拍继续累积（而不是每次从零）
+  const float after_first = net.nodes()[0].value;
+  net.forward_sequence_continuing({{}});
+  ST_CHECK(net.nodes()[0].value > after_first);
+}
+
 ST_TEST(zhiwang_state_survives_structural_growth_by_label) {
   // 结构变更会清空 `state_`（安全），但“边跑边长”需要把旧节点的值接住。
   //

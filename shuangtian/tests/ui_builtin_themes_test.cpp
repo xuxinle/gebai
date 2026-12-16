@@ -191,9 +191,14 @@ ST_TEST(builtin_themes_surface_hierarchy_is_monotonic) {
 /// 6/8 的 `text_faint` < 4.0（ink 最低 2.30，小字几乎看不见）；
 /// 5/8 的 `surface`/`surface_sunken` < 1.10。
 ///
-/// 门槛口径与 `ui_theme_test` 一致：正文/辅助文字 4.5（`faint` 也是 4.5 口径，
-/// 这里取 4.0 是历史值——`dark` 基准本身按 4.0 锁），描边 "肉眼可辨" 1.35。
-/// 半透明令牌先合成到底色再量（见 `theme.hpp` 亚克力口径 §1）。
+/// 门槛口径与 `ui_theme_test` 一致，但**文字三级门槛更高**（2026-12-16 抬高）：
+/// `muted` ≥ 6.8、`faint` ≥ 4.8（旧值 4.5 / 4.0）。
+///
+/// 为何要抬：旧门槛只管"能读"，而用户反馈的毛病是"灰蒙蒙"——两者不是同一件事。
+/// 实测底账：`ink` 长期以 muted 3.52 / faint 3.12 存在且门槛仍绿（因为旧门槛写的是
+/// 4.5/4.0，而 3.12 就直接红了——但它红了很久没人修，说明这一档从未被当门槛看待）。
+/// 小字抗锯齿后还会掺底色，token 贴着 AA 线时成品就是"差一档"，所以门槛必须含余量。
+/// 描边 "肉眼可辨" 1.35。半透明令牌先合成到底色再量（见 `theme.hpp` 亚克力口径 §1）。
 ST_TEST(builtin_themes_meet_contrast_floor) {
   // `light`/`dark` 两档**不在本用例范围内**：它们是手调基准，各 token 的门槛
   // 已在 `ui_theme_test` 里按各自的设计意图单独锁着（浅色面板与外壳只差 1.061 ——
@@ -250,12 +255,27 @@ ST_TEST(builtin_themes_meet_contrast_floor) {
     };
     const double faint = worst(c.text_faint);
     const double muted = worst(c.text_muted);
-    if (faint < 4.0) {
-      st::log::out("[builtin-theme] {} 次要文字对比不足：{:.3f} < 4.0 (faint={:06X})\n",
+    // 2026-12-16 起门槛抬高（原值 4.0 / 4.5）："刚过 AA 线"在实测里就是"小字发灰"——
+    // `ink` 曾长期处于 3.12/3.52 而没人发现，因为旧门槛只在 `ui_theme_test` 里
+    // 锁 light/dark，而这 8 套移植主题的门槛低到拦不住。
+    // 为何锚在 4.8 / 6.8：它们对应本轮实测的成品观感阈值（小字要"看得清"而不是"勉强能辨"）。
+    if (faint < 4.8) {
+      st::log::out("[builtin-theme] {} 次要文字对比不足：{:.3f} < 4.8 (faint={:06X})\n",
                    name, faint, c.text_faint.to_hex());
     }
-    ST_CHECK(faint >= 4.0);
-    ST_CHECK(muted >= 4.5);
+    if (muted < 6.8) {
+      st::log::out("[builtin-theme] {} 次要文字对比不足：{:.3f} < 6.8 (muted={:06X})\n",
+                   name, muted, c.text_muted.to_hex());
+    }
+    ST_CHECK(faint >= 4.8);
+    ST_CHECK(muted >= 6.8);
+    // 三级必须**真的分得开**（与 `ui_theme_test::theme_tonal_ladder_is_ordered` 同口径）。
+    // 为何移植主题也要单测：把 muted/faint 一起抬高时，很容易把两级推成同一亮度的两个颜色
+    // ——那时对比度都合格，但"三级"退化成两级半（`ink` 的 text/muted 就差点成这个坑，
+    // 抬高前只有 1.21）。
+    const double text_level = worst(c.text);
+    ST_CHECK(text_level / muted >= 1.08);
+    ST_CHECK(muted / faint >= 1.08);
 
     // ③ 描边必须「看得见」：它是「这里可以交互」的唯一线索之一。
     const double border = ratio(c.border, c.surface);
