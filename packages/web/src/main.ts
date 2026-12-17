@@ -14,6 +14,7 @@ import "./css/files-split.css"
 import { restoreToken, bindAuth, showLogin, syncTokenCookie, tryExternalAuth } from "./auth"
 import { bindApprovalSkip, applyApprovalSkip, syncApprovalSkipForRunning } from "./approval-skip"
 import { autosize, bindComposer, bindInputBehavior, recordInput, syncSendButton, takeInterruptNext } from "./composer"
+import { bindAgentMention, setMentionCandidates } from "./agent-mention"
 import { bindSettings } from "./settings"
 import { bindWheel } from "./wheel"
 import { bindShortcutSheet } from "./shortcut-sheet"
@@ -343,6 +344,7 @@ bindShortcutSheet() // 轮盘「快捷键」按钮 → 由键位表生成的快�
   bindAuth()
   bindComposer()
   bindInputBehavior()
+  bindAgentMention() // 输入框 `@` 引用子Agent 候选弹窗（鼠标/键盘选择，见 agent-mention.ts）
   bindSessionActions()
   installMainKeys() // 键盘快捷键总表：接管 document keydown（键位族与守卫见 keymap.ts、docs/keyboard-shortcuts.md）
   bindMessagesSessions(loadMessages)
@@ -571,8 +573,10 @@ bindShortcutSheet() // 轮盘「快捷键」按钮 → 由键位表生成的快�
   })
   if (client.isConnected()) setConn("已连接")
   else setConn("连接中…", false)
-  // 缓存子Agent 名：工具全名（{agent}_{tool}）解析显示用
-  setSubAgentNames((await agentsPromise).map((a) => a.name))
+  // 缓存子Agent 名：工具全名（{agent}_{tool}）解析显示用；同一份清单兼任输入框 `@` 引用的候选来源
+  const agentList = await agentsPromise
+  setSubAgentNames(agentList.map((a) => a.name))
+  setMentionCandidates(agentList)
   // 模型配置清单（标题栏下拉）：与会话列表并行拉取，不阻塞首屏渲染
   void initModelPicker()
   let sessions: SessionInfo[] = []

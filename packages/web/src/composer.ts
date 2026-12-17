@@ -1,5 +1,6 @@
 import { attachBtn, client, composer, fileInput, focusInput, getCurrentSession, input, msgEl, pendingFiles, runs, sendBtn } from "./state"
 import { addPendingFiles } from "./attachments"
+import { handleMentionKeydown, syncMentionHighlight } from "./agent-mention"
 import { tip, toast } from "./ui"
 
 /* ---------- 发送/停止按钮 ---------- */
@@ -154,7 +155,7 @@ export function insertIntoComposer(text: string): string {
   // 已有内容且末尾不是空行时先断一行（光标处的直接拼接会把两句粘成一行）
   const sep = !cur ? "" : cur.endsWith("\n\n") ? "" : cur.endsWith("\n") ? "\n" : "\n\n"
   input.value = `${cur}${sep}${add}`
-  autosize()
+  autosize() // 含引用高亮重画
   syncSendButton()
   resetHistoryNav()
   focusInput()
@@ -166,6 +167,8 @@ export function autosize() {
   // 上限随可视高度收窄：小屏（尤其键盘弹起后）输入框最多占可视高度约 1/4，不把会话区挤没
   const cap = Math.max(32, Math.min(180, Math.round(window.innerHeight * 0.26)))
   input.style.height = `${Math.min(input.scrollHeight, cap)}px`
+  // 引用高亮层跟随输入框新高度重新对齐（同一个收尾位置：凡改完 `.value` 都必须调本函数）
+  syncMentionHighlight()
 }
 
 /**
@@ -194,6 +197,9 @@ export function bindInputBehavior() {
   })
 
   input.addEventListener("keydown", (e) => {
+    // `@` 引用候选弹窗展开时优先接管：↑/↓ 移动选中项、Enter/Tab 提交、Esc 收起——
+    // 必须早于下面的发送与历史导航，否则回车会把半截 `@co` 当消息发出去
+    if (handleMentionKeydown(e)) return
     // 长按回车的键盘自动重复不是新的发送意图：按住不放会在建会话/上传附件期间反复触发提交
     // （首条消息未落地前反复提交 = 同一句提示词落进多个新会话）
     if (e.key === "Enter" && e.repeat) {

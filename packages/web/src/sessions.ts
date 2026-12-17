@@ -87,7 +87,7 @@ function saveSessionViewState(sessionId: string) {
 /** 恢复目标会话的草稿/附件（切换会话后调用）。 */
 function restoreSessionViewState(sessionId: string) {
   input.value = getDraft(sessionId) ?? ""
-  autosize()
+  autosize() // 含引用高亮重画：草稿里的 @name 也立即上高亮
   setPendingFiles(pendingFilesBySession.get(sessionId) ?? [])
   renderAttachments()
 }

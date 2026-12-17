@@ -490,6 +490,8 @@ export function bindSuggestions(input: HTMLInputElement, items: string[]): void 
         input.value = item
         close()
         input.focus()
+        // 赋值不触发 input：需自己把下游收尾补上（高亮重画等，见 attachSuggest 的调用方约定）
+        input.dispatchEvent(new Event("input", { bubbles: true }))
       }
       pop.appendChild(opt)
     }

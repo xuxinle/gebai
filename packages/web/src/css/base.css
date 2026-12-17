@@ -777,6 +777,8 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; backg
   }
   .composer-row { padding: 4px 6px; }
   #input { font-size: 16px; /* 防止 iOS 自动放大 */ }
+  /* 高亮镜像与 #input 成对（不同步就会整段错位） */
+  .composer-highlight { font-size: 16px; }
   /* 窄屏：发送/附件按钮略放大（触屏设备的 44px 档在 composer.css 的 pointer:coarse 里） */
   #send, #attach-btn { width: 40px; height: 40px; }
   /* 消息间距更紧凑 */

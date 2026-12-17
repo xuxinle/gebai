@@ -212,6 +212,47 @@
 }
 #input::placeholder { color: var(--text-faint); }
 #input:focus { outline: none; }
+
+/* ---------- 输入框内的子Agent 引用高亮 ---------- */
+/* `<textarea>` 无法给子串上色，所以在它**背后**铺一层逐字同构的镜像文本：字体/行高/内边距/
+   换行规则与 `#input` 全部同值，文字透明、只显片段底色；输入框自身背景透明压在上面，
+   两层字符坐标逐字重合（实测：高亮块宽与 canvas 量出的同文本宽相差 0px）。
+   尺寸与内边距用 `em`（相对本层 font-size），`#input` 换字号档时只需同步本层 font-size——
+   其余度量自动随动，少一处可错位的硬编码。 */
+.composer-highlight {
+  position: absolute;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  /* —— 与 #input 成对：字号（唯一的绝对值，窄屏档在 base.css 里成对覆盖） —— */
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  /* —— 与 #input 成对：内边距（输入框是 8px 6px @ 14px，即此处的 em 值） —— */
+  padding: 0.5714em 0.4286em;
+  /* —— 与 `<textarea>` 成对：换行与制表 —— */
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  /* 制表宽度取浏览器对 textarea 的默认值 8：写成 4 时含 Tab 的文本会从 Tab 那一位起整段错位 */
+  tab-size: 8;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-indent: 0;
+  text-transform: none;
+  /* 文字透明：只让 `.mention-chip` 的底色透过输入框显现 */
+  color: transparent;
+  user-select: none;
+}
+/* 引用片段：浅强调底 + 向内缩的半透明描边（输入框背景透明，底色直接叠在输入条背景上） */
+.composer-highlight .mention-chip {
+  color: transparent;
+  background: var(--accent-soft);
+  border-radius: 4px;
+  /* 圆角贴字太生硬：上下各留一点余量，左右不外扩（外扩会推字，破坏逐字重合） */
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent);
+}
+/* 输入框获焦/失焦与主题切换不影响高亮：底色只跟随强调色令牌 */
+#input:disabled ~ .composer-highlight { opacity: 0.55; }
 /* 审批锁定：输入禁用态弱化（禁用会触发聚焦丢失，解锁后由 approvals.ts 恢复焦点） */
 #input:disabled { opacity: 0.55; }
 #attach-btn:disabled { opacity: 0.45; cursor: not-allowed; }
@@ -415,6 +456,69 @@
 }
 .queue-editor-actions .queue-save { background: var(--accent); color: var(--on-accent); }
 .queue-editor-actions .queue-cancel { background: var(--bg-hover); color: var(--text-muted); }
+
+/* ---------- 输入框 @ 引用子Agent 候选弹窗 ---------- */
+/* 浮在输入条上方：`#composer` 是定位祖先，绝对定位不参与其 flex 布局（不把输入框挤动） */
+.agent-mention {
+  position: absolute;
+  z-index: 320;
+  /* 宽由 agent-mention.ts 按输入框实测几何写入（百分比宽会按包含块算，窄屏上顶出视口） */
+  max-height: min(46dvh, 340px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px;
+  /* 底色取浮层底（`--pop-bg`）：它是瞬态浮层，背后可能是空状态标语/消息正文/图片——
+     半透明会两层字叠着看。未定义该变量的主题回落到 `--bg-elev-2`（同 .tip 的口径） */
+  background: var(--pop-bg, var(--bg-elev-2));
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-pop);
+  animation: approval-in 0.14s ease;
+}
+.agent-mention[hidden] { display: none; }
+.am-opt {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text);
+  transition: background var(--transition), color var(--transition);
+}
+/* 选中态（键盘 ↑/↓ 与鼠标悬停共用）：accent 浅底 + 左缘标记——只有背景色时在暗色主题下
+   与 hover 几乎分不出高下，加粗与左竖条都是一眼可辨的部分 */
+.am-opt.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.am-name { flex: none; font-family: var(--font-mono); font-size: 12.5px; }
+/* 名称中命中输入片段的部分：与选中态共用强调色，但靠粗体与下划线自证「命中」而非「选中」 */
+.am-hit { font-weight: 700; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.am-opt.active .am-hit { color: inherit; }
+.am-desc {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.am-opt.active .am-desc { color: color-mix(in srgb, var(--accent) 78%, var(--text-faint)); }
+.am-tag {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--text-faint);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 6px;
+}
 
 /* ---------- 窄屏（手机）配额 ---------- */
 /* 窄屏下卡片高度配额整体下调：卡片区最多占可视高度的 42%，且再乘一道「给会话区留白」

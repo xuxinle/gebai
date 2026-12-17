@@ -119,7 +119,10 @@ describe("接线：草稿页提交必须串行化", () => {
     const c = src("composer.ts")
     const at = c.indexOf('input.addEventListener("keydown"')
     expect(at).toBeGreaterThan(-1)
-    const handler = c.slice(at, at + 600)
+    // 截到该监听器结尾（按后面的 `bindInputBehavior` 收尾定位），不用固定字符窗口：
+    // 监听器里新增一段逻辑就会把后面的关键语句挤出窗口，让断言在正确代码上变红
+    const tail = c.indexOf("autosize()", at)
+    const handler = c.slice(at, tail > at ? tail : undefined)
     expect(handler).toContain("e.repeat")
     expect(handler.indexOf("e.repeat")).toBeLessThan(handler.indexOf("composer.requestSubmit()"))
   })

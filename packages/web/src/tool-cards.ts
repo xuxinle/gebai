@@ -644,6 +644,8 @@ export function choiceBubble(
     }
     // 历史消息（无 choiceId）：作为用户消息发送
     input.value = selection == null ? "我拒绝回答" : Array.isArray(selection) ? `我选择：${selection.join("、")}` : `我选择：${selection}`
+    // 高亮层跟随（新内容里可能有引用，也可能把原有引用整个替掉）
+    input.dispatchEvent(new Event("input", { bubbles: true }))
     composer.requestSubmit()
   }
   let confirmBtn: HTMLButtonElement | undefined
