@@ -289,10 +289,19 @@ auto DiffView::goto_hunk(std::size_t index) -> bool {
   }
   const bool changed = current_ != index;
   current_ = index;
-  // 两侧同时跳（对齐由 DiffModel 保证：改动块的两侧行号都已知）
+  // 两侧同时跳（对齐由 DiffModel 保证：改动块的两侧行号都已知）。
+  //
+  // ⚠ 必须用**居中**滚动，不能用 `goto_line`（它内部是 `scroll_to_line` 的最小滚动）：
+  // 最小滚动会把差异首行压在视口**最底一行**，用户只看到它上方的内容，
+  // 该改动块自己的正文与下文全在视野外——"跳过去了但看不出跳到了哪"。
+  // 居中后上下各留一半上下文，才是 IDEA `ScrollPosition.centerLine` 的观感。
   const auto& change = model_.changes()[index];
+  // 光标仍落在块首行（宿主/属性面读 `cursor_line` 要能看到它）
   left_->goto_line(change.start1 + 1);
   right_->goto_line(change.start2 + 1);
+  // 再居中：`goto_line` 已把光标移到位，这里只调滚动位置
+  left_->scroll_to_line_centered(change.start1 + 1);
+  right_->scroll_to_line_centered(change.start2 + 1);
   if (changed && on_hunk_change) {
     on_hunk_change(current_);
   }
@@ -714,13 +723,15 @@ void DiffView::paint_content(const RenderContext& context, raster::Surface& canv
 
   // 工具栏的**带子底**（按钮本身是子元素，由元素树绘制）。
   // `paint_content` 在子节点之前被调用，所以底色不会被盖住。
+  //
+  // **不画分隔线**：带子与下方内容靠 `surface_alt` / `background` 的色差区分即可。
+  // 曾经在底边画过一条 `colors.border`（1px）——它与编辑器顶部的起始分隔线
+  // 叠成两条横线，看上去像多了一道边框。
   const float height = toolbar_height();
   if (height > 0.0F) {
     const auto& colors = context.theme.colors();
     canvas.fill_rect(math::Rect{bounds_.x, bounds_.y, bounds_.width, height},
                      raster::Paint::solid(colors.surface_alt), 0.0F);
-    canvas.fill_rect(math::Rect{bounds_.x, bounds_.y + height - 1.0F, bounds_.width, 1.0F},
-                     raster::Paint::solid(colors.border), 0.0F);
   }
 
   // 两个编辑器是子元素，由元素树负责绘制（`Element::paint_impl` 会递归）

@@ -10,6 +10,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace st::text::detail {
@@ -69,6 +71,200 @@ struct LcsOpItem {
   return ops;
 }
 
+/// 两侧**都唯一**的行配对，按"在另一侧出现的顺序"求最长递增子序列。
+///
+/// 返回：`(old_index, new_index)` 的匹配对，按 `old_index` 升序、`new_index` 也升序。
+/// 空 = 没有可用的唯一锚点。
+///
+/// 照 IDEA `UniqueLCS.execute()`：
+/// - 第一遍在 old 侧建表：某值出现第二次就标记为"非唯一"（`-1`）；
+/// - 第二遍扫 new 侧：只在"old 侧唯一"的值上建配对；某值在 new 侧出现第二次
+///   也标记为非唯一并撤销配对；
+/// - 最后对配对求 LIS（按 old 序扫、按 new 位置做二分），保证**单调**（不交叉）。
+[[nodiscard]] inline auto unique_anchors(const std::vector<std::string_view>& old_side,
+                                         const std::vector<std::string_view>& new_side,
+                                         std::size_t old_begin, std::size_t old_count,
+                                         std::size_t new_begin, std::size_t new_count)
+    -> std::vector<std::pair<std::size_t, std::size_t>> {
+  // 值 → old 侧首次出现的位置；-1 = 在 old 侧出现多次（不唯一）
+  std::unordered_map<std::string_view, std::ptrdiff_t> index_in_old;
+  index_in_old.reserve(old_count * 2);
+  for (std::size_t i = 0; i < old_count; ++i) {
+    const std::string_view line = old_side[old_begin + i];
+    const auto found = index_in_old.find(line);
+    if (found == index_in_old.end()) {
+      index_in_old.emplace(line, static_cast<std::ptrdiff_t>(i));
+    } else {
+      found->second = -1;   // 出现第二次：本区间内不唯一
+    }
+  }
+
+  // old 位置 → new 位置（0 = 未配对，用 +1 存储避开 0 值歧义）
+  std::vector<std::size_t> match(old_count, 0);
+  for (std::size_t j = 0; j < new_count; ++j) {
+    const std::string_view line = new_side[new_begin + j];
+    const auto found = index_in_old.find(line);
+    if (found == index_in_old.end() || found->second < 0) {
+      continue;
+    }
+    const auto old_pos = static_cast<std::size_t>(found->second);
+    if (match[old_pos] == 0) {
+      match[old_pos] = j + 1;   // 首次配对
+    } else {
+      // 该值在 new 侧也出现多次 ⇒ 同样不唯一，撤销配对
+      match[old_pos] = 0;
+      found->second = -1;
+    }
+  }
+
+  // 对配对求最长递增子序列（按 new 位置单调）
+  // `sequence[len]` = 长度为 len+1 的递增序列的**最小末元素**（new 位置 +1）
+  std::vector<std::size_t> sequence;
+  std::vector<std::size_t> last_old;      // 每档对应的 old 位置
+  constexpr std::size_t kNoPredecessor = static_cast<std::size_t>(-1);
+  std::vector<std::size_t> predecessor(old_count, kNoPredecessor);
+  sequence.reserve(old_count);
+  last_old.reserve(old_count);
+  for (std::size_t i = 0; i < old_count; ++i) {
+    if (match[i] == 0) {
+      continue;
+    }
+    // 二分：找第一个 >= match[i] 的档位
+    // 显式 `std::size_t`：`iterator - iterator` 推导出的是有符号 `ptrdiff_t`，
+    // 与 `sequence.size()`（无符号）比较会被 -Werror=sign-compare 拦下。
+    const auto slot = static_cast<std::size_t>(
+        std::lower_bound(sequence.begin(), sequence.end(), match[i]) - sequence.begin());
+    if (slot == sequence.size()) {
+      sequence.push_back(match[i]);
+      last_old.push_back(i);
+    } else {
+      sequence[slot] = match[i];
+      last_old[slot] = i;
+    }
+    predecessor[i] = slot == 0 ? kNoPredecessor : last_old[slot - 1];
+  }
+  if (sequence.empty()) {
+    return {};
+  }
+  // 回溯出配对链
+  std::vector<std::pair<std::size_t, std::size_t>> anchors;
+  anchors.reserve(sequence.size());
+  // `predecessor` 用 `SIZE_MAX` 表示"无前驱"；循环变量显式用 `std::size_t`，
+  // 与哨兵同类型比较（混用 signed/unsigned 会被 -Werror=sign-compare 拦下）。
+  std::size_t cursor = last_old.back();
+  while (cursor != kNoPredecessor) {
+    anchors.emplace_back(cursor, match[cursor] - 1);
+    cursor = predecessor[cursor];
+  }
+  std::reverse(anchors.begin(), anchors.end());
+  return anchors;
+}
+
+
+/// Patience 分治 LCS：把两个区间变成操作序列（与 `lcs_backtrack` 同输出格式）。
+///
+/// 照 IDEA `PatienceIntLCS.execute()` 的递归结构：
+///   ① 前向/后向匹配（剪掉区间内的公共前后缀）；
+///   ② 找唯一锚点，有锚点就**按锚点切段递归**（这是"不建矩阵"的关键）；
+///   ③ 没锚点 ⇒ 区间小就 `lcs_backtrack`，还大就整段当替换（递归深度/规模双保险）。
+///
+/// `depth` 是递归保护：锚点切分理论上收敛很快，但极端输入（交错重复行）
+/// 可能切不出有效进展——超过上限就退回整段替换，宁可粗也不无限递归。
+[[nodiscard]] inline auto patience_backtrack(const std::vector<std::string_view>& old_side,
+                                             const std::vector<std::string_view>& new_side,
+                                             std::size_t old_begin, std::size_t old_count,
+                                             std::size_t new_begin, std::size_t new_count,
+                                             int depth = 0) -> std::vector<LcsOpItem> {
+  std::vector<LcsOpItem> ops;
+  constexpr int kMaxDepth = 64;
+
+  // ① 前向匹配
+  std::size_t prefix = 0;
+  while (prefix < std::min(old_count, new_count) &&
+         old_side[old_begin + prefix] == new_side[new_begin + prefix]) {
+    ops.push_back(LcsOpItem{.op = LcsOp::Equal,
+                            .old_index = old_begin + prefix,
+                            .new_index = new_begin + prefix});
+    ++prefix;
+  }
+  old_begin += prefix;
+  new_begin += prefix;
+  old_count -= prefix;
+  new_count -= prefix;
+
+  // ①b 后向匹配（先记下来，最后追加，因为操作序列要按顺序产出）
+  std::size_t suffix = 0;
+  while (suffix < std::min(old_count, new_count) &&
+         old_side[old_begin + old_count - 1 - suffix] == new_side[new_begin + new_count - 1 - suffix]) {
+    ++suffix;
+  }
+  old_count -= suffix;
+  new_count -= suffix;
+
+  // ② 一侧已空：剩下的全是增/删
+  if (old_count == 0 || new_count == 0) {
+    for (std::size_t i = 0; i < old_count; ++i) {
+      ops.push_back(LcsOpItem{.op = LcsOp::Delete, .old_index = old_begin + i, .new_index = new_begin});
+    }
+    for (std::size_t j = 0; j < new_count; ++j) {
+      ops.push_back(LcsOpItem{.op = LcsOp::Insert, .old_index = old_begin + old_count,
+                              .new_index = new_begin + j});
+    }
+  } else if (const auto anchors = unique_anchors(old_side, new_side, old_begin, old_count,
+                                                 new_begin, new_count);
+             !anchors.empty() && depth < kMaxDepth) {
+    // ③ 按锚点切段递归（锚点本身也产出 Equal）
+    std::size_t prev_old = 0;
+    std::size_t prev_new = 0;
+    for (const auto& [anchor_old, anchor_new] : anchors) {
+      if (anchor_old > prev_old || anchor_new > prev_new) {
+        auto part = patience_backtrack(old_side, new_side, old_begin + prev_old,
+                                       anchor_old - prev_old, new_begin + prev_new,
+                                       anchor_new - prev_new, depth + 1);
+        ops.insert(ops.end(), part.begin(), part.end());
+      }
+      ops.push_back(LcsOpItem{.op = LcsOp::Equal, .old_index = old_begin + anchor_old,
+                              .new_index = new_begin + anchor_new});
+      prev_old = anchor_old + 1;
+      prev_new = anchor_new + 1;
+    }
+    if (prev_old < old_count || prev_new < new_count) {
+      auto part = patience_backtrack(old_side, new_side, old_begin + prev_old,
+                                     old_count - prev_old, new_begin + prev_new,
+                                     new_count - prev_new, depth + 1);
+      ops.insert(ops.end(), part.begin(), part.end());
+    }
+  } else if ((old_count + 1) * (new_count + 1) <= kMaxLcsCells) {
+    // ④ 无锚点但规模可算：精确 LCS（拼出完整 vector<string_view> 视图）
+    std::vector<std::string_view> old_part(old_side.begin() + static_cast<std::ptrdiff_t>(old_begin),
+                                           old_side.begin() + static_cast<std::ptrdiff_t>(old_begin + old_count));
+    std::vector<std::string_view> new_part(new_side.begin() + static_cast<std::ptrdiff_t>(new_begin),
+                                           new_side.begin() + static_cast<std::ptrdiff_t>(new_begin + new_count));
+    for (const auto& item : lcs_backtrack(old_part, new_part)) {
+      ops.push_back(LcsOpItem{.op = item.op,
+                              .old_index = item.old_index + old_begin,
+                              .new_index = item.new_index + new_begin});
+    }
+  } else {
+    // ⑤ 无锚点且规模太大：整段当替换（如实反映"这块没有可靠匹配"）
+    for (std::size_t i = 0; i < old_count; ++i) {
+      ops.push_back(LcsOpItem{.op = LcsOp::Delete, .old_index = old_begin + i, .new_index = new_begin});
+    }
+    for (std::size_t j = 0; j < new_count; ++j) {
+      ops.push_back(LcsOpItem{.op = LcsOp::Insert, .old_index = old_begin + old_count,
+                              .new_index = new_begin + j});
+    }
+  }
+
+  // 追加后向匹配
+  for (std::size_t k = 0; k < suffix; ++k) {
+    ops.push_back(LcsOpItem{.op = LcsOp::Equal,
+                            .old_index = old_begin + old_count + k,
+                            .new_index = new_begin + new_count + k});
+  }
+  return ops;
+}
+
 /// 两段文本的行数乘积上限（超过就不再求 LCS）。
 ///
 /// 与 `diff.cpp` 同口径：**不做静默截断**——退化成"整段替换/整文件冲突"是如实反映
@@ -110,5 +306,28 @@ struct CommonSpan {
   }
   return span;
 }
+
+// ———————————————————————— Patience 分治 LCS ————————————————————————
+//
+// ## 为什么要 Patience（照 IDEA `PatienceIntLCS` + `UniqueLCS` 实现）
+//
+// 纯 DP 的 `lcs_backtrack` 是 O(n×m)：6900 行的文件两侧就要 2095 万格，
+// 超过 `kMaxLcsCells` 后只能降级成"整块替换"——用户看到的是一整片红绿，
+// 而实际只差几处（实测：两份 525KB 日志、中间差 4 处，显示 4567 红 + 4586 绿）。
+//
+// Patience 的思路完全不同，**不建全矩阵**：
+//   ① 找两侧**都唯一**的行（在各自区间里只出现一次）；
+//   ② 这些唯一行按"在另一侧出现的顺序"求**最长递增子序列**（LIS）⇒ 确定匹配；
+//   ③ 用这些匹配当**锚点**，把问题切成若干小段，**递归**处理每一段；
+//   ④ 每段缩小到阈值以内时用 `lcs_backtrack` 精确求，求不动就整段当替换。
+//
+// 复杂度：`UniqueLCS` 是 O(n+m)，LIS 是 O(k log k)（k = 唯一行数），
+// 递归深度 = 锚点总数（通常几十到几百）。几乎是线性的。
+//
+// ## 为什么它对日志/代码特别准
+//
+// 唯一行天然是"有信息量的行"：日志里的时间戳、代码里的函数签名/常量定义。
+// 重复行（空行、`}`、`import`）不参与锚定，正好避开它们造成的错位——
+// 这也正是 IDEA 把 Patience 作为大文件默认路径的原因（`DiffConfig.USE_PATIENCE_ALG`）。
 
 }  // namespace st::text::detail

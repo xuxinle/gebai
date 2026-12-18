@@ -187,31 +187,7 @@ auto diff_hunks(std::string_view old_text, std::string_view new_text, std::size_
   const detail::CommonSpan span = detail::common_span(old_lines, new_lines);
   const std::size_t old_middle = old_lines.size() - span.prefix - span.suffix;
   const std::size_t new_middle = new_lines.size() - span.prefix - span.suffix;
-  const bool too_large = (old_middle + 1) * (new_middle + 1) > detail::kMaxLcsCells;  std::vector<DiffHunk> hunks;
-  if (too_large) {
-    DiffHunk hunk;
-    hunk.old_start = old_lines.empty() ? 0 : 1;
-    hunk.old_count = old_lines.size();
-    hunk.new_start = new_lines.empty() ? 0 : 1;
-    hunk.new_count = new_lines.size();
-    hunk.lines.reserve(old_lines.size() + new_lines.size());
-    for (std::size_t i = 0; i < old_lines.size(); ++i) {
-      hunk.lines.push_back(DiffLine{.kind = DiffLineKind::Removed,
-                                    .text = std::string(old_lines[i]),
-                                    .old_line = i + 1,
-                                    .new_line = 0});
-    }
-    for (std::size_t j = 0; j < new_lines.size(); ++j) {
-      hunk.lines.push_back(DiffLine{.kind = DiffLineKind::Added,
-                                    .text = std::string(new_lines[j]),
-                                    .old_line = 0,
-                                    .new_line = j + 1});
-    }
-    mark_no_newline(hunk, old_lines.size(), old_side.trailing_newline, new_lines.size(),
-                    new_side.trailing_newline);
-    hunks.push_back(std::move(hunk));
-    return hunks;
-  }
+  const bool too_large = (old_middle + 1) * (new_middle + 1) > detail::kMaxLcsCells;
 
   // —— LCS：**只对剪掉公共前后缀后的中间段求** ——
   //
@@ -226,7 +202,35 @@ auto diff_hunks(std::string_view old_text, std::string_view new_text, std::size_
   for (std::size_t i = 0; i < span.prefix; ++i) {
     ops.push_back(OpItem{.op = Op::Equal, .old_index = i, .new_index = i});
   }
-  if (old_middle > 0 || new_middle > 0) {
+  if (too_large) {
+    // ## 超限 ⇒ **Patience 分治**（照 IDEA `PatienceIntLCS`，不建全矩阵）
+    //
+    // 历史（两次修正，都记在这里）：
+    //   ① 最初超限就把**整个文件**标成"全删 + 全增"——连 `common_span` 算出的
+    //      公共前后缀一起丢掉。实测两份 525KB / 6900 行、中间只差几处，
+    //      界面显示 6894 行全红 + 6875 行全绿。
+    //   ② 改为保留前后缀、中间段整块替换 ⇒ 摘要降到 `+4567 −4586`，
+    //      但中间仍然是一整片，用户看到的还是"整篇差异"。
+    //   ③ 现在：走 `patience_backtrack` —— 用**两侧都唯一的行**当锚点分治，
+    //      锚点之间的小段才用精确 LCS。6900 行的输入不再是 2095 万格，
+    //      而是"找锚点 O(n) + 若干小段 LCS"。
+    //
+    // 判据：`too_large` 只说明"**精确 DP** 算不起"，不说明"没法算"。
+    // IDEA 在 `Diff.doBuildChanges` 里也是这个分工：Myers 超阈值 →
+    // 降级 Patience（`execute(true)`），只有 Patience 也失败才认输。
+    const std::vector<std::string_view> old_part(
+        old_lines.begin() + static_cast<std::ptrdiff_t>(span.prefix),
+        old_lines.end() - static_cast<std::ptrdiff_t>(span.suffix));
+    const std::vector<std::string_view> new_part(
+        new_lines.begin() + static_cast<std::ptrdiff_t>(span.prefix),
+        new_lines.end() - static_cast<std::ptrdiff_t>(span.suffix));
+    for (const auto& item : detail::patience_backtrack(old_part, new_part, 0, old_part.size(), 0,
+                                               new_part.size())) {
+      ops.push_back(OpItem{.op = item.op,
+                           .old_index = item.old_index + span.prefix,
+                           .new_index = item.new_index + span.prefix});
+    }
+  } else if (old_middle > 0 || new_middle > 0) {
     const std::vector<std::string_view> old_part(old_lines.begin() + static_cast<std::ptrdiff_t>(span.prefix),
                                                  old_lines.end() - static_cast<std::ptrdiff_t>(span.suffix));
     const std::vector<std::string_view> new_part(new_lines.begin() + static_cast<std::ptrdiff_t>(span.prefix),
@@ -242,6 +246,7 @@ auto diff_hunks(std::string_view old_text, std::string_view new_text, std::size_
                          .old_index = old_lines.size() - span.suffix + k,
                          .new_index = new_lines.size() - span.suffix + k});
   }
+  std::vector<DiffHunk> hunks;
   std::vector<std::size_t> changed;
   changed.reserve(ops.size());
   for (std::size_t k = 0; k < ops.size(); ++k) {

@@ -503,8 +503,16 @@ class CodeEditor : public Element {
   [[nodiscard]] auto visible_line_count() const -> std::size_t;
   /// 光标列的 X 坐标（相对文本区左缘；已扣除横向滚动）。
   [[nodiscard]] auto caret_offset_x() const -> float;
-  /// 把某行（1 起）滚入视野。
+  /// 把某行（1 起）滚入视野——**最小滚动**：已可见就不动，否则恰好贴到视口边。
+  ///
+  /// 这是「跟随光标」的语义（打字时代码不该乱滚）。要「跳到某处」请用
+  /// `scroll_to_line_centered`：最小滚动会把目标压在底边，看不到后文。
   void scroll_to_line(std::size_t line);
+
+  /// 把某行（1 起）滚到视口**垂直中线**——跳转类操作该用的滚动方式。
+  ///
+  /// 靠近文件头/尾时无法真居中，会自然夹取（由 `clamp_scroll` 兜住）。
+  void scroll_to_line_centered(std::size_t line);
 
   // ———————————————————————— Element ————————————————————————
 

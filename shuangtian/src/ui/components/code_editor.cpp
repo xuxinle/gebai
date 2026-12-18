@@ -626,19 +626,50 @@ auto CodeEditor::caret_screen_rect() const -> math::Rect {
                     kCaretWidth, layout_.line_height()};
 }
 
-void CodeEditor::scroll_to_line(std::size_t line) {  if (line == 0) {
+void CodeEditor::scroll_to_line(std::size_t line) {
+  // **最小滚动**：只在目标行不可见时才动，且恰好贴到视口边。
+  //
+  // 这是"跟随光标"该有的行为（打字时光标在视口内就不该乱滚），
+  // 但**不适合"跳转到某处"**——跳过去的行会贴在最底/最顶，读起来很难受。
+  // 跳转请用 `scroll_to_line_centered`。
+  if (line == 0) {
     return;
   }
   ensure_geometry_for_layout();
   const auto mapper = make_mapper();
   const float y = mapper.logical_line_y(std::min(line - 1, text_.line_count() - 1));
   const float viewport = bounds_.height - kEditorInsetY * 2.0F;
+  // ⚠ 必须走 `set_scroll_offset` 而不是直接改 `scroll_.y`：后者只动数据，
+  // 不重绘、不重摆 gutter 按钮（实测：`scroll_y` 回读已变，截图一帧没动）。
+  // 门面里做了 `mark_dirty` + `record_damage_rect` + `reposition_gutter_buttons`。
+  math::Point next = scroll_;
   if (y < scroll_.y) {
-    scroll_.y = y;
+    next.y = y;
   } else if (y + layout_.line_height() > scroll_.y + viewport) {
-    scroll_.y = y + layout_.line_height() - viewport;
+    next.y = y + layout_.line_height() - viewport;
   }
-  clamp_scroll();
+  set_scroll_offset(next);
+}
+
+void CodeEditor::scroll_to_line_centered(std::size_t line) {
+  // **居中滚动**：把目标行放到视口垂直中线（对齐 IDEA 的 `ScrollPosition.centerLine`）。
+  //
+  // 为何跳转要用它：`scroll_to_line` 的最小滚动会把目标压在视口底边——
+  // 用户看到的是"差异首行在最下面一行"，上下文的另一半（后面的内容）全看不见。
+  // 居中则上下各留一半上下文，是"跳到某处"最自然的读法。
+  //
+  // 边界由 `clamp_scroll` 兜住：靠近文件头/尾时无法真居中，会自然夹到 0 / max。
+  if (line == 0) {
+    return;
+  }
+  ensure_geometry_for_layout();
+  const auto mapper = make_mapper();
+  const float y = mapper.logical_line_y(std::min(line - 1, text_.line_count() - 1));
+  const float viewport = bounds_.height - kEditorInsetY * 2.0F;
+  // 同 `scroll_to_line`：必须走门面，否则画面不更新（见那里的注释）。
+  math::Point next = scroll_;
+  next.y = y - (viewport - layout_.line_height()) * 0.5F;
+  set_scroll_offset(next);
 }
 
 // ————————————————————————————— 编辑 —————————————————————————————
@@ -1443,6 +1474,23 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
                                                 static_cast<std::uint32_t>(tab_width_))
                 : std::nullopt;
 
+  // ③a 之前：**先把整块内容绘制裁到编辑器矩形内**
+  //
+  // 为何裁剪必须从**这里**开始（而不是只在 ④ 正文那里裁）：
+  // 底纹、差异行底色、行间分隔线都是"贯穿整行、铺满 `bounds_.width`"的横带，
+  // 而它们的 y 由 `text_top + row.y - scroll_.y` 算出——`text_top` 是
+  // `bounds_.y + kEditorInsetY`，滚动后这个表达式**会小于 `bounds_.y`**
+  // （首行只露出一半时，甚至整整差出一行高）。
+  //
+  // 实测代价（2026-12-18，用户两次指出）：差异视图上下跳转后，行号槽与
+  // 行背景色**画到了工具栏带子上**——一条条横向色带压住 `+5 −24 ↑ ↓ 2/5`。
+  // 当时的守卫（`band_y + line_height < text_top`）挡不住：它只比较 `text_top`，
+  // 而 `text_top > bounds_.y`，于是"画到 bounds_.y 之上、text_top 之下"这段
+  // 畅通无阻。
+  //
+  // 裁到 `bounds_` 是**唯一不会漏**的口径：编辑器不该在自身矩形之外落任何像素。
+  canvas.push_clip_rect(bounds_);
+
   // ③a **当前行底纹**（在槽与正文**之前**统一铺，贯穿整行）
   //
   // ## 为何必须在槽之前、且铺满 `bounds_` 宽度
@@ -1483,10 +1531,18 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
       continue;
     }
     const float band_y = text_top + row_info.y - scroll_.y;
-    if (band_y + line_height < text_top || band_y > bounds_.y + bounds_.height) {
+    // 判据按 **`bounds_`**（而不是 `text_top`）：底纹是贯穿整行的横带，
+    // 只要与编辑器矩形有交集就该画，出界部分由外层裁剪切掉。
+    // 用 `text_top` 当上界是错的——它比 `bounds_.y` 低 `kEditorInsetY`，
+    // 于是"bounds_.y 之上、text_top 之下"那一段会被放行（实测就是它
+    // 把色带画到了工具栏上）。
+    if (band_y + line_height <= bounds_.y || band_y >= bounds_.y + bounds_.height) {
       continue;
     }
-    canvas.fill_rect(math::Rect{bounds_.x, band_y, bounds_.width, line_height},
+    // 夹取到 `bounds_` 内再画：既是保险，也让填充面积最小
+    const float top = std::max(band_y, bounds_.y);
+    const float bottom = std::min(band_y + line_height, bounds_.y + bounds_.height);
+    canvas.fill_rect(math::Rect{bounds_.x, top, bounds_.width, bottom - top},
                      raster::Paint::solid(*band), 0.0F);
   }
 
@@ -1510,7 +1566,10 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
         break;
       }
     }
-    if (y < bounds_.y - 1.0F || y > bounds_.y + bounds_.height + 1.0F) {
+    // 判据用 `bounds_.y`（**不是** `text_top`）：分隔线是横贯整行的带子，
+    // 任何落在 `bounds_` 之外的那一段都必须跳过。原先的容忍度（±1px）
+    // 足以让半像素对齐的线漏进工具栏带子。
+    if (y < bounds_.y || y > bounds_.y + bounds_.height) {
       continue;
     }
     // 厚度表达"缺几行"：单行 1.5px，多行每多一行厚半点（上限 4px），
@@ -1532,10 +1591,13 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
       continue;
     }
     const float band_y = text_top + row_info.y - scroll_.y;
-    if (band_y + line_height < text_top || band_y > bounds_.y + bounds_.height) {
+    // 与差异底色同一口径（见上方注释）：判据按 `bounds_`、并夹取到其中。
+    if (band_y + line_height <= bounds_.y || band_y >= bounds_.y + bounds_.height) {
       continue;
     }
-    canvas.fill_rect(math::Rect{bounds_.x, band_y, bounds_.width, line_height},
+    const float top = std::max(band_y, bounds_.y);
+    const float bottom = std::min(band_y + line_height, bounds_.y + bounds_.height);
+    canvas.fill_rect(math::Rect{bounds_.x, top, bounds_.width, bottom - top},
                      raster::Paint::solid(context.theme.syntax().current_line), 0.0F);
   }
 
@@ -1548,9 +1610,22 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
   //   · 滚动后行号与正文错位（行号不跟随滚动）→ “行号和实际行没对齐”
   //   · 滚出视口后行号“丢失”（被画到可视区外）→ “滚动后行号丢失”
   // 正文侧是 `text_top + visual.y - scroll_.y`，两侧必须同一口径。
-  gutter_.paint(context, canvas,
-                math::Rect{bounds_.x, text_top - scroll_.y, gutter_width, bounds_.height},
-                first_row, last_row);
+  // ## 槽绘制同样要裁到 `bounds_`
+  //
+  // `rect.y` 传的是 `text_top - scroll_.y`（内容原点，滚动后**可以小于 `bounds_.y`**），
+  // 而高度只取 `bounds_.height`——两者叠加后，槽的下边界会落到
+  // `text_top - scroll_.y + bounds_.height`，**超出编辑器矩形**。
+  // 不裁的直接后果：滚动靠上时行号被画进工具栏带子（用户实测指出：
+  // "行号和背景色超出"）。
+  {
+    const math::Rect gutter_clip{bounds_.x, bounds_.y, gutter_width,
+                                 std::max(0.0F, bounds_.height - kEditorInsetY)};
+    canvas.push_clip_rect(gutter_clip);
+    gutter_.paint(context, canvas,
+                  math::Rect{bounds_.x, text_top - scroll_.y, gutter_width, bounds_.height},
+                  first_row, last_row);
+    canvas.pop_clip();
+  }
 
   // ④ 文本（逐视觉行）
   //
@@ -1561,6 +1636,8 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
   // 滚得越远越脏。正文区 = `[text_left - kEditorInsetX + gutter_width, 右边界]`。
   //
   // 同时裁掉上下：滚动后首/末行可能只露出一半，不裁就会溢出到标题/边框上。
+  // 这层在 ③a 的 `bounds_` 裁剪**之内**，进一步把正文收窄到"不含两侧槽"。
+  // 嵌套 `push_clip_rect` 与已有裁剪取交集，所以两层不冲突。
   const math::Rect content_clip{content_rect().x, bounds_.y + kEditorInsetY,
                                 content_rect().width,
                                 std::max(0.0F, bounds_.height - kEditorInsetY)};
@@ -1840,15 +1917,26 @@ void CodeEditor::paint_content(const RenderContext& context, raster::Surface& ca
   if (mirror_gutter_) {
     const float right_w = right_gutter_width();
     if (right_w > 0.0F) {
+      // 与左槽同一口径：裁到 `bounds_`（右侧槽同样会因 `text_top - scroll_.y` 越界）
+      const math::Rect right_clip{bounds_.x + bounds_.width - right_w - kEditorInsetX, bounds_.y,
+                                  right_w + kEditorInsetX,
+                                  std::max(0.0F, bounds_.height - kEditorInsetY)};
+      canvas.push_clip_rect(right_clip);
       right_gutter_.paint(context, canvas,
                           math::Rect{bounds_.x + bounds_.width - right_w,
                                      text_top - scroll_.y, right_w, bounds_.height},
                           first_row, last_row);
+      canvas.pop_clip();
     }
   }
 
   // ⑥ 滚动条（最上层，不被文本遮住）
   paint_scroll_bars(context, canvas);
+
+  // 弹出 ③a 起头的 `bounds_` 裁剪（与那里的 `push_clip_rect` 配对）。
+  // 右槽与滚动条都在它之内绘制——它们本来也在 `bounds_` 里，
+  // 这一层存在的意义是**挡住**底纹/分隔线/正文的越界像素。
+  canvas.pop_clip();
 }
 
 void CodeEditor::paint_indent_guides(const RenderContext& context, raster::Surface& canvas,
