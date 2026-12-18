@@ -2496,6 +2496,74 @@ struct FrameworkLibraryRequest {
 /// 取成员 `.meta`（内容快照）而不是直接哈希 `.o`：`.meta` 是本仓增量的唯一真源
 ///（`path<TAB>content-hash`，无 mtime），且它就在对象旁边、读一次就够。
 /// 读不到时记 `missing`（保守：下次重打、重链）。
+/// ## 归档（`ar`）成员的最小解析
+///
+/// 判据用：**归档里那个成员与磁盘上的 `.o` 是否同大小**。
+/// 不同大小 = 必然过期（重编必然改字节数，除了极少数等长改动）。
+///
+/// 为什么需要它：`ar r` 按成员名替换，而"替换有没有真的发生"没有任何回执。
+/// 实测过的失效——`.o` 重编、`.meta` 更新、stamp 变化都对，但归档里仍是旧成员，
+/// 链接期报 `undefined symbol`（该符号在 `.o` 里是 `T`、在归档里是 `U`）。
+///
+/// `ar` 格式：`!<arch>\n` 之后是 60 字节成员头（名称 16 / 时间 12 / uid 6 /
+/// gid 6 / 模式 8 / 大小 10 / "`\n" 2），随后是成员内容（2 字节对齐）。
+/// 这里只读名称与大小，够做校验，不引入完整归档解析器。
+[[nodiscard]] auto archive_scan_member(const std::string& archive_path, const std::string& name)
+    -> std::optional<std::uint64_t> {
+  const auto bytes = fs::read_bytes(archive_path);
+  if (!bytes.has_value()) return std::nullopt;
+  const auto& data = *bytes;
+  // 逐字节读（**不用 `reinterpret_cast`**：本项目禁用它，见 CONVENTIONS.md §10）。
+  // 归档头全是 ASCII，按 `char` 读天然安全。
+  const auto byte_at = [&data](std::size_t index) -> char {
+    return static_cast<char>(data[index]);
+  };
+  constexpr std::string_view kMagic = "!<arch>\n";
+  if (data.size() < kMagic.size()) return std::nullopt;
+  for (std::size_t i = 0; i < kMagic.size(); ++i) {
+    if (byte_at(i) != kMagic[i]) return std::nullopt;
+  }
+  std::size_t pos = kMagic.size();
+  while (pos + 60 <= data.size()) {
+    // 成员名：16 字节，以 `/`（GNU）或空格结尾
+    std::string member;
+    for (std::size_t i = 0; i < 16; ++i) {
+      const char ch = byte_at(pos + i);
+      if (ch == '/' || ch == ' ') break;
+      member.push_back(ch);
+    }
+    // 大小：10 字节 ASCII（成员头偏移 48）
+    std::uint64_t size = 0;
+    bool size_ok = true;
+    for (std::size_t i = 0; i < 10; ++i) {
+      const char ch = byte_at(pos + 48 + i);
+      if (ch == ' ') break;
+      if (ch < '0' || ch > '9') {
+        size_ok = false;
+        break;
+      }
+      size = size * 10U + static_cast<std::uint64_t>(ch - '0');
+    }
+    if (!size_ok) return std::nullopt;
+    if (member == name) return size;
+    pos += 60 + size;
+    if (pos % 2U != 0U) ++pos;   // 成员内容 2 字节对齐
+  }
+  return std::nullopt;
+}
+
+/// 归档里是否有该成员。
+[[nodiscard]] auto archive_contains_member(const std::string& archive_path,
+                                           const std::string& name) -> bool {
+  return archive_scan_member(archive_path, name).has_value();
+}
+
+/// 归档成员的字节数（没有该成员时为空）。
+[[nodiscard]] auto archive_member_size(const std::string& archive_path, const std::string& name)
+    -> std::optional<std::uint64_t> {
+  return archive_scan_member(archive_path, name);
+}
+
 [[nodiscard]] auto framework_archive_stamp(const std::vector<std::string>& flags,
                                            const std::vector<std::string>& members) -> std::string {
   std::string material = "fwlib/2";   // 版本号：内容口径变了，旧 stamp 必须失效
@@ -2647,8 +2715,39 @@ struct FrameworkLibraryRequest {
       recorded_roster = st::trim(text.substr(newline + 1));
     }
   }
+  // ## 快路径之前必须**校验归档成员与磁盘对象一致**
+  //
+  // 只比 stamp 是不够的：stamp 的输入是各成员 `.meta` 的内容哈希，
+  // 而 `.meta` 与归档里的**实际成员**之间没有任何校验。实测过的失效：
+  // 某单元的 `.o` 重编了（`.meta` 也更新了 → stamp 变），但归档里那份仍是旧的
+  // ——此时 `ar r` 的替换路径若因任何原因没跑到（或只跑了部分成员），
+  // 归档就停在"stamp 新、内容旧"的状态；后续构建看到 stamp 相同直接复用，
+  // 于是链接期报 `undefined symbol`（实测：`set_line_separators` 明明在 `.o` 里
+  // 是 `T`，归档里却是 `U`）。
+  //
+  // 判据：**抽样校验**归档成员与磁盘对象的大小（大小不同 = 必然过期）；
+  // 大小相同再比内容哈希（`.o` 通常几百 KB，全量比一遍代价可接受且只在
+  // "stamp 命中"这条路径上发生一次）。
+  const auto archive_members_match_disk = [&]() -> bool {
+    if (rebuilt_objects == nullptr || rebuilt_objects->empty()) {
+      return true;   // 本轮没有重编单元：归档内容不应变，无需校验
+    }
+    for (const auto& object : *rebuilt_objects) {
+      const std::string name = fs::file_name(object);
+      // `ar` 按成员名替换；归档里若没有该成员，说明必须整包重打
+      if (!archive_contains_member(archive_path, name)) {
+        return false;
+      }
+      const auto archived = archive_member_size(archive_path, name);
+      const auto actual = fs::file_size(object);
+      if (!archived.has_value() || !actual.has_value() || *archived != *actual) {
+        return false;
+      }
+    }
+    return true;
+  };
   if (fs::is_regular_file(archive_path) && rebuilt == 0 && have_record &&
-      recorded_content == stamp) {
+      recorded_content == stamp && archive_members_match_disk()) {
     return ok();
   }
   // 能否只换成员：档存在 + 记录里的成员清单 == 本次成员清单。

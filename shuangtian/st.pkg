@@ -44,6 +44,7 @@
     "src/xml/*.cpp",
     "src/ui/*.cpp",
     "src/ui/components/*.cpp",
+    "src/ui/text/*.cpp",
     "src/shell/*.cpp",
     "src/control/*.cpp",
     "src/app/*.cpp",

@@ -32,6 +32,7 @@
 #include "st/core/async.hpp"  // Tasks（慢内容异步排版的调度器）
 #include "st/core/time.hpp"   // `now_ms`（性能日志的时间基准）
 #include "st/search/search.hpp"  // 工作区文件枚举/内容搜索基础库
+#include "st/text/diff.hpp"     // FileDiff（差异数据；新 DiffView 不再转发它）
 #include "st/ui/components/basic.hpp"
 #include "st/ui/components/code_editor.hpp"
 #include "st/ui/components/command_palette.hpp"

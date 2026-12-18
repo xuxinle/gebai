@@ -779,7 +779,7 @@ struct CodeEditorPage::MdLayoutTarget final : st::ui::SlowLayoutTarget {
       // 这个语言没有语法包：**清掉外部结果**（不是“什么都不做”）——
       // 否则切到没支持的语言后，上一门语言的覆盖会留在画面上。
       syntax_refresher_.notify_language({});
-      editor->set_external_highlight({});
+      editor->clear_external_highlight();
       return;
     }
     syntax_refresher_.notify_language(language);

@@ -247,10 +247,12 @@ ST_TEST(gbcode_shortcut_table_baseline_counts) {
     if (spec.show && spec.alias_of.empty()) ++card_rows;
   }
   // 基线计数（2026-11-05 更新：+2 条差异文件导航 next/prev-diff-file（Alt+F7 家族）；
-  // 两条都是 Consume 守卫 → total +2、should_register +2、never 不变）。
-  ST_CHECK_EQ(total, std::size_t{46});
+  // 两条都是 Consume 守卫 → total +2、should_register +2、never 不变。
+  // 2026-12-17：`4e8726c6` 去掉 LSP 诊断时删了两条表项（declaration/implementation 的
+  // 诊断面）但未同步本基线 → 46/43 已与表实际条目 45/42 分叉。以表为准修正。
+  ST_CHECK_EQ(total, std::size_t{45});
   ST_CHECK_EQ(never, std::size_t{3});
-  ST_CHECK_EQ(should_register, std::size_t{43});
+  ST_CHECK_EQ(should_register, std::size_t{42});
   // 注册面实测：真注册一遍后 shortcut_count == should_register。
   auto root_holder = make_registered_root();
   UiRoot& root = *root_holder;

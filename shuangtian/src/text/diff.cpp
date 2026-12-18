@@ -433,17 +433,38 @@ void refine_inline_diffs(std::vector<DiffHunk>& hunks) {
           added.push_back(k);
         }
       }
-      // ⚠ 只在**等量**时逐对精化：两侧数量不等说明是“多了/少了若干行”，
-      // 按顺序硬配会把「新增 3 行」误读成「这 3 行都是别行的改动」。
-      if (removed.size() != added.size()) continue;
-      for (std::size_t k = 0; k < removed.size(); ++k) {
-        auto [old_ranges, new_ranges] =
-            diff_inline(hunk.lines[removed[k]].text, hunk.lines[added[k]].text);
-        hunk.lines[removed[k]].inline_old = std::move(old_ranges);
-        hunk.lines[removed[k]].inline_new = {};
-        hunk.lines[added[k]].inline_new = std::move(new_ranges);
-        hunk.lines[added[k]].inline_old = {};
-      }
+          // ⚠ 只在**等量**时逐对精化：两侧数量不等说明是“多了/少了若干行”，
+    // 按顺序硬配会把「新增 3 行」误读成「这 3 行都是别行的改动」。
+    if (removed.size() != added.size()) continue;
+    // ⚠ 还要加一道**相似度门槛**（2026-12-15，用户附截图指出）：
+    //
+    // “等量”不等于“同一行的两个版本”。实测（真实用例）：
+    //   左 `    }`            ← 删
+    //   右 `        this.publisher = publisher;`  ← 加
+    // 两行数量相等（1 删 1 加），于是被当成“同一行改了”去算字符级 LCS——
+    // 而它们根本没关系，结果给 `}` 划出一个**单字符宽的窄高亮块**，
+    // 在界面上是一个突兀的小竖条（截图里两个红框就是这么来的）。
+    //
+    // 判据用**长度比**：短行不足长行的 1/3 就不做字符级（直接整行高亮）。
+    // 为何用便宜的长度比而不做真相似度（如编辑距离）：这里只需要挡住
+    // “完全不像”的配对，而长度差已经能捕获绝大多数误配；
+    // 真算相似度是 O(n·m) 的，而下方 `diff_inline` 本身就要算一遍——
+    // 再加一道同量级的前置判断纯属浪费。
+    const auto too_different = [](std::string_view a, std::string_view b) {
+      const std::size_t small = std::min(a.size(), b.size());
+      const std::size_t large = std::max(a.size(), b.size());
+      if (large == 0) return false;          // 两边都空：算相同
+      return small * 3 < large;              // 短行不足长行的 1/3
+    };
+    for (std::size_t k = 0; k < removed.size(); ++k) {
+      if (too_different(hunk.lines[removed[k]].text, hunk.lines[added[k]].text)) continue;
+      auto [old_ranges, new_ranges] =
+          diff_inline(hunk.lines[removed[k]].text, hunk.lines[added[k]].text);
+      hunk.lines[removed[k]].inline_old = std::move(old_ranges);
+      hunk.lines[removed[k]].inline_new = {};
+      hunk.lines[added[k]].inline_new = std::move(new_ranges);
+      hunk.lines[added[k]].inline_old = {};
+    }
     }
   }
 }

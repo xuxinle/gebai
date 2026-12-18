@@ -21,7 +21,7 @@ auto w = std::make_unique<st::ui::Switch>();
 
 ## 属性面（控制通道 `get` / `set`）
 
-**可读写**：`checked` · `value` · `label`
+**可读写**：`checked` · `value` · `label` · `knob`
 
 > 只列组件自己声明的属性；`id` / `visible` / `x` / `width` / `background` 这类**通用属性**由 `Element` 统一提供，任何组件都能读写（见 `overview/properties.md`）。
 

@@ -77,6 +77,11 @@ auto Theme::light() -> Theme {
   // 只能看到极淡的痕迹），而参考线“看不见就等于没有”。但也不能再深：
   // 再深就与正文同量级，抢读者注意力。这里是“一眼能看出但不会盖上文字”的中间值。
   palette.indent_guide = hex(0x0000005AU);  // rgba(0,0,0,90/255)
+  // 滚动条：取 IDEA Windows/Linux 浅色档的**同一色相**（`#737373`）与其
+  // 基数 alpha（51/255 ≈ 0.20；悬浮/拖动由组件提升到 0.28/0.40）。
+  // 轨道底给 alpha 0（静默不画），与 IDEA 的 `trackBackground 0x00808080` 同义。
+  palette.scrollbar_thumb = hex(0x73737333U);
+  palette.scrollbar_track = hex(0x73737300U);
   // 细分隔线：**比 `border` 更淡**（护栏：`subtle` 强度 < `border`）——
   // 它的职责是“同组内”的弱分隔，不能抢过控件边界。
   // 半透明后两个条件同时满足：平均 1.16 < 1.27，且对每个底色都 ≥ 1.15。
@@ -205,6 +210,13 @@ auto Theme::light() -> Theme {
   theme.syntax_.self = hex(0x0550AEFFU);
   theme.syntax_.inserted = hex(0x116329FFU);      // 2026: markup.inserted
   theme.syntax_.deleted = hex(0x82071EFFU);       // 2026: markup.deleted
+  // Diff **行背景**（不是文字色）：IDEA 的 `DIFF_INSERTED` / `DIFF_MODIFIED` /
+  // `DIFF_DELETED` 三个 mark 都是**低不透明度填充**，压在代码上不抢字。
+  // 亮色下用绿/黄/红各一档淡底（与 GitHub 的 diff 底色同一强度区间）。
+  // 亮色：新增=绿、修改=淡黄绿、删除=**中性灰**（照 IDEA 实图的配色分工）
+  theme.syntax_.diff_inserted_bg = hex(0xD7F5D7AAU);
+  theme.syntax_.diff_modified_bg = hex(0xEBF3D0AAU);
+  theme.syntax_.diff_deleted_bg = hex(0xEDEDEDAAU);
   theme.syntax_.line_number = hex(0x606060FFU);
   theme.syntax_.current_line = hex(0xEAEAEA40U);
   theme.syntax_.selection = hex(0x0069CC40U);
@@ -413,6 +425,10 @@ auto Theme::dark() -> Theme {
   // 缩进参考线（深色）：≈ 44% 白，比 `border_strong` 明显一档。
   // 深色底上细线更吃亏（暗线的暗色差不可见），所以百分比比浅色主题高。
   palette.indent_guide = hex(0xFFFFFF6AU);  // rgba(255,255,255,112/255)
+  // 滚动条（暗色）：IDEA 暗色档用 `#808080` 系，基色 alpha 89/255 ≈ 0.35
+  //——暗底上低 alpha 灰更不容易看出，所以比浅色档高。
+  palette.scrollbar_thumb = hex(0x80808059U);
+  palette.scrollbar_track = hex(0x80808000U);
   palette.border_subtle = hex(0xFFFFFF12U);  // rgba(255,255,255,18/255)  合成 1.220
   // —— 文字三级（2026-12-16 与亮色档同步向两端收紧，页面顶部注释不重复）——
   //
@@ -503,6 +519,11 @@ auto Theme::dark() -> Theme {
   theme.syntax_.self = hex(0x79C0FFFFU);
   theme.syntax_.inserted = hex(0x7EE787FFU);      // 2026: markup.inserted
   theme.syntax_.deleted = hex(0xFFA198FFU);       // 2026: markup.deleted
+  // 暗色下同一三个色位的淡底：不透明度相近、色相不变（暗底上更暗一档）
+  // 暗色：同上分工（灰 vs 绿），暗底上不透明度略提
+  theme.syntax_.diff_inserted_bg = hex(0x2EA04333U);
+  theme.syntax_.diff_modified_bg = hex(0x4C6B2A33U);
+  theme.syntax_.diff_deleted_bg = hex(0x3A3A3A55U);
   theme.syntax_.line_number = hex(0x858889FFU);
   theme.syntax_.current_line = hex(0x242526FFU);
   theme.syntax_.selection = hex(0x276782DDU);
@@ -725,6 +746,10 @@ constexpr ColorToken kColorTokens[] = {
     {"border", &Palette::border},
     {"border_strong", &Palette::border_strong},
     {"indent_guide", &Palette::indent_guide},
+    // 滚动条（`paint_scroll_bars` 用；单开色位而不是借 `text_muted`，
+    // 见 `Palette::scrollbar_thumb` 的注释）
+    {"scrollbar_thumb", &Palette::scrollbar_thumb},
+    {"scrollbar_track", &Palette::scrollbar_track},
     {"border_subtle", &Palette::border_subtle},
     {"border_hover", &Palette::border_hover},
     {"text", &Palette::text},

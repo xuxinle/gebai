@@ -62,6 +62,14 @@ struct Palette {
   /// 不透明度 ~19%），叠在代码底上几乎看不见——而参考线“看不见就等于没有”，
   /// 但它又必须比正文淡（否则抢过字符）。两边的强度区间不重叠，必须单开一档。
   math::Color indent_guide{};
+  /// **滚动条滑块**（静默档）。悬浮/拖动时由组件提升 alpha。
+  ///
+  /// 为何单开一档而不复用 `text_muted`：后者是「弱文字色」，与背景的对比度
+  /// 要求 ≥4.5:1；而滚动条是**装饰性指示**，用它会过重、扮戏。
+  /// IDEA 的滚动条是 `0x33737373` 这种低不透明度専用色，强度区间不重叠。
+  math::Color scrollbar_thumb{};
+  /// 滚动条**轨道底**（仅悬浮/拖动时显形）。
+  math::Color scrollbar_track{};
   /// 更弱的分隔线（列表行 / 区段之间）：比 `border` 再淡一档，用于「同组内」的细分。
   math::Color border_subtle{};
   math::Color text{};
@@ -130,6 +138,28 @@ struct SyntaxPalette {
   math::Color self{};
   math::Color inserted{};   ///< Diff 新增行
   math::Color deleted{};    ///< Diff 删除行
+  /// Diff **修改行**（两侧都有、内容不同）。
+  ///
+  /// 为何要单独一档（IDEA `DiffColors.DIFF_MODIFIED` 也是三个色位）：
+  /// "改了一行"与"新增一行"在阅读时的含义完全不同——前者要对照着看两侧，
+  /// 后者只看一侧。共用一个色会让"哪个是改的、哪个是加的"分辨不出来。
+  math::Color modified{};
+  /// Diff 行**背景色**（低不透明度填充，压在代码之下）。
+  ///
+  /// 与上面的 `inserted`/`deleted`/`modified` 分工：那三个是**文字色**
+  ///（语法高亮用，GitHub 配色），这三个是**行底色**。混用会得到一个
+  /// "字和底一样艳"的刺眼结果——IDEA 也是分成两组色位。
+  /// 新增行底色（**绿色**）。IDEA 的 `DIFF_INSERTED`。
+  math::Color diff_inserted_bg{};
+  /// 修改行底色（**介于黄绿之间的淡色**）。IDEA 的 `DIFF_MODIFIED`。
+  math::Color diff_modified_bg{};
+  /// 删除行底色（**灰色**，不是红色）。
+  ///
+  /// 这一条是照 IDEA 实图定的：左边（旧文件）多出来的行铺的是**中性灰**，
+  /// 右边（新文件）多出来的行才是**绿色**。用红色表达"删除"是 git 网页端的习惯，
+  /// IDEA 的并排视图不用——它的语义是"这一行在对面没有对应"，中性灰更合适
+  /// （红会把注意力全拉到旧文件上，而用户的关注点通常在新文件）。
+  math::Color diff_deleted_bg{};
   math::Color line_number{};
   math::Color current_line{};      ///< 当前行底色（半透明）
   math::Color selection{};

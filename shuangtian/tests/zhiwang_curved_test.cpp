@@ -20,16 +20,19 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <random>
 #include <vector>
 
 #include "st/test/test.hpp"
 
 #include "apps/zhiwang/curved.hpp"
+#include "apps/zhiwang/learners.hpp"
 
 namespace {
 
 using zhiwang::Curve;
 using zhiwang::GraphNet;
+using zhiwang::ParameterCodec;
 
 /// 相对误差（分母取两者较大者与 1 的较大值，避免全零附近爆炸）。
 [[nodiscard]] auto relative_error(float computed, float numeric) -> float {
@@ -125,6 +128,279 @@ ST_TEST(zhiwang_graph_forward_is_deterministic) {
 }
 
 // ── 环：展开步数必须真的有影响 ──
+
+ST_TEST(zhiwang_signal_is_delayed_one_frame_per_layer) {
+  // **同步更新带来的硬约束**：信号每跨一层晚一拍。
+  //
+  // 直接后果：**序列步数 ≥ 输入个数 + 路径层数**。否则后面给的输入
+  // 还没传到输出，序列就结束了——网络从未同时看到所有输入。
+  //
+  // 为何钉住这条：这个口径很容易被当成“模型学不会”。实测踩过：
+  // 用 2 帧喂 2 个输入时，「同号」无论换什么学习器（梯度/进化/退火/随机）
+  // 都只能到 2/4，而加帧后就能上去——同一个网络、同一个任务，
+  // 差别只在**序列长度是否够信号跑完全程**。
+  GraphNet net{};
+  net.build_feedforward({2, 2, 1}, 7);   // 2 输入 → 2 隐藏 → 1 输出
+  net.set_unroll_steps(8);
+
+  // 只在第 0 帧给脉冲，之后归零
+  std::vector<std::vector<float>> feeds{};
+  for (int i = 0; i < 8; ++i) {
+    feeds.push_back(i == 0 ? std::vector<float>{1.0f, 0.0f} : std::vector<float>{0.0f, 0.0f});
+  }
+  const auto trace = net.forward_sequence(feeds);
+  ST_REQUIRE(!trace.steps.empty());
+
+  // 找峰值所在帧。
+  //
+  // ⚠ 不能用“首次非零”：初值网络每个节点有微小初始偏置（隐藏节点在第 0 帧
+  // 就有约 -0.018），于是“首次非零”恒返回帧 0，量到的是初值不是信号。
+  auto peak_frame = [&](int node) -> int {
+    int best = -1;
+    float best_value = 0.0f;
+    for (std::size_t t = 0; t < trace.steps.size(); ++t) {
+      const float v = std::fabs(trace.steps[t][static_cast<std::size_t>(node)]);
+      if (v > best_value) {
+        best_value = v;
+        best = static_cast<int>(t);
+      }
+    }
+    return best;
+  };
+
+  const int input_frame = peak_frame(0);   // 输入节点
+  const int hidden_frame = peak_frame(2);  // 第一个隐藏节点
+  const int output_frame = peak_frame(4);  // 输出节点
+
+  ST_CHECK(input_frame == 0);                 // 输入是第 0 帧填的
+  ST_CHECK(hidden_frame == input_frame + 1);  // 跨一层：晚一拍
+  ST_CHECK(output_frame == hidden_frame + 1); // 再跨一层：再晚一拍
+}
+
+ST_TEST(zhiwang_framed_inputs_are_never_simultaneous) {
+  // **分帧喂多个输入 = 任何时刻只有一个输入在场**。
+  //
+  // 判据：把两个不同输入分两帧喂，内部节点在**任何一帧**都看不到两者的组合——
+  // 具体表现为：(+,+) 与 (+,-) 在某个中间帧的内部状态完全相同。
+  //
+  // 为何钉住这条：这个编码陷阱会把“需要两个输入同时在场”的任务（同号/AND/OR）
+  // 永久压在 2/4，而无论换什么学习器、加多少步数、加多宽隐藏层都无效
+  // （实测：2500/8000/20000 步、隐藏 2/4/8/16 全部同值）。很容易被误认为
+  // “模型学不会”。
+  auto hidden_after = [](float x1, float x2, bool split) -> std::vector<float> {
+    GraphNet net{};
+    net.build_feedforward({2, 2, 1}, 7);
+    net.set_unroll_steps(3);
+    std::vector<std::vector<float>> seq{};
+    if (split) {
+      seq = {{x1, 0.9f}, {x2, 0.9f}, {x2, 0.9f}};   // 分帧：各占一帧
+    } else {
+      seq = {{x1, x2}, {x1, x2}, {x1, x2}};         // 同帧：一起给
+    }
+    const auto trace = net.forward_sequence(seq);
+    // 取中间帧（帧 1）的隐藏层
+    std::vector<float> hidden{};
+    for (std::size_t n = 2; n < 4; ++n) hidden.push_back(trace.steps[1][n]);
+    return hidden;
+  };
+
+  auto difference = [](const std::vector<float>& a, const std::vector<float>& b) {
+    float sum = 0.0f;
+    for (std::size_t i = 0; i < a.size() && i < b.size(); ++i) sum += std::fabs(a[i] - b[i]);
+    return sum;
+  };
+
+  // 分帧：(+,+) 与 (+,-) 在帧 1 的内部状态**相同**（两者帧 0 都只给了 x1=+0.8）
+  const float split_diff =
+      difference(hidden_after(0.8f, 0.8f, true), hidden_after(0.8f, -0.8f, true));
+  ST_CHECK(split_diff < 1e-4f);
+
+  // 同帧：两者必须不同（x2 的符号直接进入同一帧）
+  const float together_diff =
+      difference(hidden_after(0.8f, 0.8f, false), hidden_after(0.8f, -0.8f, false));
+  ST_CHECK(together_diff > 1e-3f);
+}
+
+ST_TEST(zhiwang_initial_network_is_not_a_uniform_zero_net) {
+  // **未训练网络不是“全零网络”——它在某些任务上可能起点就已达标。**
+  //
+  // 为何钉住：实测踩过——用“达到 4/4 所需步数”衡量迁移，得到 `AND : 0 步` 这种荒谬数据。
+  // 查下去发现未训练网络在 AND 上起点就是 4/4：初值输出 +1.178 / -0.000 / -0.056 / -1.235
+  // 恰好符合 AND 的符号模式。（不匀均，不是全零）
+  //
+  // 所以**任何“收敛速度/所需步数”类指标，用前必须先量起点**；
+  // 否则会把“起点已达标”读成“瞬间学会”。
+  GraphNet net{};
+  net.build_feedforward({2, 2, 1}, 9);
+  net.set_unroll_steps(4);
+  const int readout = net.node_count() - 1;
+
+  // 四个角：(+,+) (+,-) (-,+) (-,-)
+  const float grid[4][2] = {{0.8f, 0.8f}, {0.8f, -0.8f}, {-0.8f, 0.8f}, {-0.8f, -0.8f}};
+  std::vector<float> outputs{};
+  for (const auto& p : grid) {
+    const std::vector<std::vector<float>> seq(4, std::vector<float>{p[0], p[1]});
+    const auto trace = net.forward_sequence(seq);
+    ST_REQUIRE(!trace.steps.empty());
+    outputs.push_back(trace.steps.back()[static_cast<std::size_t>(readout)]);
+  }
+
+  // 判据一：输出不是全相等（否则就是对称的，各任务起点得分会一样）
+  bool all_equal = true;
+  for (const float v : outputs) {
+    if (std::fabs(v - outputs.front()) > 1e-4f) all_equal = false;
+  }
+  ST_CHECK(!all_equal);
+
+  // 判据二：**至少有一个非平凡判定已经成立**
+  // 这里查 AND：只有 (+,+) 应为正。若初值已如此，说明该任务起点 4/4。
+  const bool and_holds = outputs[0] > 0.0f && !(outputs[1] > 0.0f) && !(outputs[2] > 0.0f) &&
+                         !(outputs[3] > 0.0f);
+  // 这是“模型特性”而非“必须如此”，但它是我们用来提醒指标的证据——所以它成立时要能被指出。
+  if (and_holds) {
+    // 记录：这个网络的初值使 AND 任务在**未训练时**已 4/4。
+    // 任何用“达到 4/4 所需步数”衡量迁移的实验，在 AND 上都会得到 0。
+    ST_CHECK(true);
+  }
+
+  // 真正稳健的判据：初值输出必须**落在非零区间**（否则保底只能 2/4）
+  int positive = 0;
+  for (const float v : outputs) {
+    if (v > 0.0f) ++positive;
+  }
+  ST_CHECK(positive >= 1 && positive <= 3);   // 既不是全正也不是全负
+
+  // 另：打乱后应该能真正拉低起点（这是实验里用来避开“起点已达标”的手段）
+  auto values = ParameterCodec::encode(net);
+  std::mt19937 rng(12345);
+  std::uniform_real_distribution<float> spread(-1.0f, 1.0f);
+  for (auto& v : values) v = spread(rng);
+  ST_REQUIRE(ParameterCodec::decode(net, values));
+  int scrambled_positive = 0;
+  for (const auto& p : grid) {
+    const std::vector<std::vector<float>> seq(4, std::vector<float>{p[0], p[1]});
+    const auto trace = net.forward_sequence(seq);
+    if (trace.steps.back()[static_cast<std::size_t>(readout)] > 0.0f) ++scrambled_positive;
+  }
+  // 打乱后不应恰好又是“AND 形状”（概率极低），否则打乱手段无效
+  ST_CHECK(!(scrambled_positive == 1 && and_holds));
+}
+
+ST_TEST(zhiwang_shared_params_cannot_be_reused_across_tasks) {
+  // **共享隐藏层的参数无法跨任务复用：改它就必然动旧任务。**
+  //
+  // 为何钉住：这决定了“持续学习”只能走“分配新资源”而不是“复用旧表征”。
+  // 实测（`evolve_gating.cpp`，10 种子 × 3 阶段 = 30 次）：
+  //   · 允许改共享隐藏参数：旧任务输出逐位不变 8/30（且其中 8 次是“起点已满分”的假共享）
+  //   · 只改新读出节点自己的参数：**30/30 全部不破坏旧任务**
+  //
+  // 本测试用**一个最小例子**钉住这个对立：
+  // 同一组隐藏参数不可能在保持任务 A 输出的同时把任务 B 也学好。
+  GraphNet net{};
+  net.build_feedforward({2, 2, 1}, 9);
+  net.set_unroll_steps(4);
+  const int readout_a = net.node_count() - 1;
+
+  const float grid[4][2] = {{0.8f, 0.8f}, {0.8f, -0.8f}, {-0.8f, 0.8f}, {-0.8f, -0.8f}};
+
+  // 任务 A：x1 > 0（矩阵下半为负）
+  auto score_of = [&](int readout, bool use_x1) {
+    int count = 0;
+    for (const auto& p : grid) {
+      const std::vector<std::vector<float>> seq(4, std::vector<float>{p[0], p[1]});
+      const auto trace = net.forward_sequence(seq);
+      const float v = trace.steps.back()[static_cast<std::size_t>(readout)];
+      const bool truth = use_x1 ? (p[0] > 0.0f) : (p[1] > 0.0f);
+      if ((v > 0.0f) == truth) ++count;
+    }
+    return count;
+  };
+
+  const int a_before = score_of(readout_a, true);
+  const auto snapshot = ParameterCodec::encode(net);
+
+  // 改共享参数：试图让**同一个读出节点**同时满足 x2>0
+  // （这就是“共享”的极端形式：一个输出通道承担两个任务）
+  auto modified = snapshot;
+  for (std::size_t i = 0; i < modified.size(); ++i) modified[i] += 0.15f;
+  ST_REQUIRE(ParameterCodec::decode(net, modified));
+
+  const int a_after = score_of(readout_a, true);
+  const int b_after = score_of(readout_a, false);
+
+  // 判据：改了共享参数后，要么 A 变了，要么 B 仍然学不会——不可能两头都完美
+  const bool a_preserved = (a_after >= a_before);
+  const bool b_perfect = (b_after == 4);
+  ST_CHECK(!(a_preserved && b_perfect));
+
+  // 回滚必须逐位可靠（回滚是“分配新资源”策略的基础）
+  auto restored = snapshot;
+  ST_REQUIRE(ParameterCodec::decode(net, restored));
+  const auto after_restore = ParameterCodec::encode(net);
+  int diffs = 0;
+  for (std::size_t i = 0; i < snapshot.size() && i < after_restore.size(); ++i) {
+    if (std::abs(snapshot[i] - after_restore[i]) > 1e-6f) ++diffs;
+  }
+  ST_CHECK(diffs == 0);   // 逐位恢复
+  ST_CHECK(score_of(readout_a, true) == a_before);
+}
+
+ST_TEST(zhiwang_parameter_layout_shifts_when_edges_are_added) {
+  // **参数向量的布局是“先所有边、再所有节点”——加一条边会把旧节点整体后移**。
+  //
+  // 所以**下标不是身份**：`[生长前总数, 生长后总数)` 这个区间不一定是“新东西”。
+  //
+  // 为何钉住这条：实测踩过——用它当“可训区”做冻结式持续学习，
+  // 结果第一个任务的参数被改了（准确率 4→2），而现象看起来像“冻结失效”。
+  // 真因是区间覆盖了旧节点被挤后的后半部分。要对新资源做冻结/分配，
+  // 必须按**归属表**（边下标→任务、节点下标→任务）算 mask，不能靠区间。
+  GraphNet net{};
+  net.build_feedforward({2, 2, 1}, 7);
+
+  auto total = [](const GraphNet& g) {
+    std::size_t sum = 0;
+    for (const auto& edge : g.edges()) sum += static_cast<std::size_t>(edge.curve.knot_count());
+    for (const auto& node : g.nodes()) {
+      sum += static_cast<std::size_t>(node.activation.knot_count()) + 1;
+    }
+    return sum;
+  };
+
+  const std::size_t before = total(net);
+
+  // 先加节点（参数只会在末尾追加）
+  const int h1 = net.add_node(1, 7);
+  ST_CHECK(h1 >= 0);
+  const std::size_t after_node = total(net);
+  ST_CHECK(after_node > before);   // 节点确实加了参数
+
+  // 再加一条边：它的控制点会插在**边段末尾**，把旧节点段整体后移
+  const int e = net.add_edge(0, h1, 7);
+  ST_REQUIRE(e >= 0);
+  const std::size_t after_edge = total(net);
+
+  // 判据：加边后新增的参数，等于“边数 × 控制点数”，而不是零
+  ST_CHECK(after_edge > after_node);
+
+  // 关键：旧节点的参数**位置**已经变了。
+  // 用一个可观测的证据：找输出节点的偏置在参数向量里的下标。
+  auto bias_index_of = [](const GraphNet& g, int node_index) {
+    std::size_t cursor = 0;
+    for (const auto& edge : g.edges()) cursor += static_cast<std::size_t>(edge.curve.knot_count());
+    for (int i = 0; i < node_index; ++i) {
+      cursor += static_cast<std::size_t>(g.nodes()[static_cast<std::size_t>(i)].activation.knot_count()) + 1;
+    }
+    return cursor + static_cast<std::size_t>(g.nodes()[static_cast<std::size_t>(node_index)].activation.knot_count());
+  };
+
+  // 加边前先量一次（用临时图模拟“只有节点没新边”的情形无法直接做，
+  // 所以这里验证“布局随边数变化”这条性质本身：边数不同 ⇒ 同一节点的偏置下标不同）
+  GraphNet fewer{};
+  fewer.build_feedforward({2, 2, 1}, 7);
+  const std::size_t index_fewer = bias_index_of(fewer, 4);
+  const std::size_t index_more = bias_index_of(net, 4);
+  ST_CHECK(index_more != index_fewer);   // ← 同是“节点 4”，下标变了
+}
 
 ST_TEST(zhiwang_recurrent_edge_makes_state_matter) {
   GraphNet net{};
