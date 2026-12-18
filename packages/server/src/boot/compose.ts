@@ -344,6 +344,8 @@ export async function composeServer(overrides: Partial<Parameters<typeof loadCon
   const groups = new GroupStore(config.gebaiHome)
   const store = new SessionStore({
     home: config.gebaiHome,
+    // 会话消息条数上限（GEBAI_MAX_CACHE_MESSAGES，缺省不限）：显式配置后超限按批裁剪
+    maxMessages: config.maxCacheMessages,
     // 群会话访问判定（多租户隔离防线）：成员资格是唯一判据。
     // 回调而不是直引 GroupStore：两者互相需要（群存储建会话、会话存储判成员），用函数解开环
     groupAccess: (sessionId, userId) => {

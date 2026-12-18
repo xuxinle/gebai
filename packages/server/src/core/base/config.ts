@@ -2,6 +2,7 @@ import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { existsSync, readFileSync } from "node:fs"
 import { combinePromptExtra, loadDomainProfile, readExtraFile, type LoadedDomainProfile } from "./profile"
+import { resolveMaxCacheMessages } from "../session/store"
 
 export type AuthMode = "local" | "server"
 export type SandboxMode = "auto" | "on" | "off"
@@ -68,6 +69,9 @@ export interface ServerConfig {
    *  （`off` 与服务模式互斥，启动即拒绝）；auto = 环境收敛（HOME/TEMP/XDG → 会话目录）
    *  + bubblewrap 可用时升为文件系统隔离；本地模式恒不收敛。 */
   scriptIsolation: "auto" | "off" | "env" | "bwrap"
+  /** 会话消息条数上限（`GEBAI_MAX_CACHE_MESSAGES`）：缺省不限（`Infinity`）——按条数丢弃历史会让
+   *  长会话整段抹掉近期事实；配正整数 n 则超限按批裁剪（纯存储安全网）。 */
+  maxCacheMessages: number
   preloadSubAgents: string[]
   /** 子Agent 白名单（GEBAI_SUB_AGENTS_ENABLE，逗号分隔）：非空时仅保留名单内的子Agent（其余全部
    *  unregister——agent_list/agent_load/subsession_run/系统提示词注入均不可见）；与黑名单同时配置时先白后黑
@@ -424,6 +428,8 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
       const v = env("GEBAI_SCRIPT_ISOLATION", "auto").trim().toLowerCase()
       return v === "off" || v === "env" || v === "bwrap" ? (v as "off" | "env" | "bwrap") : "auto"
     })(),
+    // 会话消息条数上限：缺省不限（按条数丢历史会抹掉长会话的近期事实）
+    maxCacheMessages: resolveMaxCacheMessages(env("GEBAI_MAX_CACHE_MESSAGES")),
     preloadSubAgents: trim.subAgents.preload,
     subAgentsEnable: trim.subAgents.enable,
     subAgentsDisable: trim.subAgents.disable,

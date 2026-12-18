@@ -5,17 +5,36 @@ import { assertNoSymlinkEscape, isValidSessionId, resolveInSandbox, sessionPath,
 import { log } from "@gebai/sdk/node"
 import { randomUUID } from "node:crypto"
 
-/** 会话消息持久化上限（条）——**纯存储安全网**，不参与压缩判定（上下文保护只认 token 水位口径，见 DESIGN「上下文保护」）。
- *  取值高于水位口径可达的条数：128k 窗口、输出预留 16384、system 提示词与工具 schema 约 13k 时，
- *  撞水位需平均约 50 token/条以上，等价约 2000 条密消息；正常会话的提前裁剪由压缩承担，本上限只在
- *  极端密消息会话中兜底（避免 chat.json 无界增长）。 */
-export const MAX_CACHE_MESSAGES = 2000
-/** 单次裁剪的目标条数（低水位）：超限时**一次裁到低水位**而非逐条挤出——裁剪会改写送模型的历史前缀
- *  （服务端前缀缓存全失效），逐条裁剪等于每条新消息都改一次前缀；按批裁剪把前缀变化摊薄到每积累
- *  `MAX_CACHE_MESSAGES - TRIM_LOW_WATER_MESSAGES` 条消息一次。 */
-export const TRIM_LOW_WATER_MESSAGES = Math.floor(MAX_CACHE_MESSAGES * 0.9)
-/** 单次裁剪腾出的余量（条）：低水位到上限的差额，也是两次裁剪之间的最小新消息积累量。 */
-export const TRIM_BATCH_MESSAGES = MAX_CACHE_MESSAGES - TRIM_LOW_WATER_MESSAGES
+/** 会话消息持久化上限（条）的缺省值：**不限**。
+ *  
+ *  **为何按条数裁剪本身就是降智源**：模型的推理质量建立在「上下文与训练时的形态一致」之上——
+ *  训练语料里的对话/工具轨迹是**语义完整、首尾相接**的连续序列（任务背景 → 逐步尝试 → 结论）；
+ *  而按条数切分与语义无关：它只知道「从第 N 条开始丢」，不知道那一条是任务的开头、某个尝试的中间，
+ *  还是结论之前的最后一步。于是送进模型的上下文变成「一段无开头的近期消息 + 一句『历史已被裁剪』」，
+ *  既缺任务背景、也缺待办与约束的来处——模型只能拿这截残段去猜全局，表现为重复试错、忘记用户
+ *  要求、自相矛盾（“严重降智”）。而 token 水位压缩会把丢掉的段写成摘要，**先化简再剔除**，
+ *  保留任务目标与结论的连贯性；错差不只是「丢多少」，而是「丢掉后剩下的是不是一段能读的话」。
+ *  因此缺省不再按条数裁剪：上下文收敛只认 token 水位口径（见 DESIGN「上下文保护」）。
+ *  需要存储安全网的部署可显式配置（`GEBAI_MAX_CACHE_MESSAGES` → `SessionStoreOptions.maxMessages`），
+ *  解析口径见 `resolveMaxCacheMessages`。 */
+export const DEFAULT_MAX_CACHE_MESSAGES = Number.POSITIVE_INFINITY
+/** 上限配置解析（`GEBAI_MAX_CACHE_MESSAGES` 与 `SessionStoreOptions.maxMessages` 同口径）：
+ *  off/inf/infinity/unlimited/∞/-1/0/负数/非法 → 不限（`DEFAULT_MAX_CACHE_MESSAGES`）；
+ *  正整数 n → 上限 n 条。**少于 2 条按不限处理**——否则任何会话一来就被裁空。 */
+export function resolveMaxCacheMessages(raw?: string | number | null): number {
+  if (raw === undefined || raw === null) return DEFAULT_MAX_CACHE_MESSAGES
+  if (typeof raw === "number") return Number.isFinite(raw) && raw >= 2 ? Math.floor(raw) : DEFAULT_MAX_CACHE_MESSAGES
+  const v = raw.trim().toLowerCase()
+  if (!v || v === "off" || v === "inf" || v === "infinite" || v === "infinity" || v === "∞" || v === "unlimited" || v === "-1") return DEFAULT_MAX_CACHE_MESSAGES
+  const n = Number(v)
+  return Number.isFinite(n) && n >= 2 ? Math.floor(n) : DEFAULT_MAX_CACHE_MESSAGES
+}
+/** 有限上限下的裁剪阈值：低水位 = 上限的 90%（**一次裁到低水位**而非逐条挤出——裁剪会改写送模型的历史前缀，
+ *  服务端前缀缓存自改动点起全失效，逐条裁剪等于每条新消息都改一次前缀），`batch` 即单批腾出的余量。 */
+export function trimTargets(maxMessages: number): { low: number; batch: number } {
+  const low = Math.floor(maxMessages * 0.9)
+  return { low, batch: maxMessages - low }
+}
 const MAX_CACHE_SESSIONS = 10
 /** 会话 env 内存缓存上限（LRU）：仅活跃会话驻留，防长生命周期进程无界增长。 */
 const MAX_ENV_CACHE_SESSIONS = 256
@@ -25,6 +44,10 @@ export interface SessionStoreOptions {
   /** 群会话访问判定（多人会话）：返回非 null = 该会话是群会话且此用户是其成员（带回请求者的群内身份）；
    *  null = 非群会话或非成员。未注入时所有会话按普通用户会话处理（单机/测试不受影响）。 */
   groupAccess?: (sessionId: string, userId: string) => { groupId: string; groupName: string; memberName: string; role: string } | null
+  /** 会话消息条数上限（纯存储安全网）：缺省不限（见 `DEFAULT_MAX_CACHE_MESSAGES`）；
+   *  显式给值后超限按批裁剪到低水位（`trimTargets`），丢最早的非保护消息。启动期由
+   *  `GEBAI_MAX_CACHE_MESSAGES` 解析后传入（`resolveMaxCacheMessages` 同口径）。 */
+  maxMessages?: number
 }
 
 export interface SessionFile {
@@ -64,7 +87,7 @@ export interface SessionData {
    *  未定义 = 未选（用清单默认配置，即第一条）；名字在清单里已不存在时同样回落默认。
    *  切换不刷新 updatedAt（配置操作不动排序基线）。 */
   modelConfig?: string
-  /** 超限截断累计（chat.json 持久化）：因消息上限（MAX_CACHE_MESSAGES）被丢弃的历史消息条数与
+  /** 超限截断累计（chat.json 持久化）：因消息条数上限（`GEBAI_MAX_CACHE_MESSAGES`，缺省不限）被丢弃的历史消息条数与
    *  最近一次时间戳。丢弃只针对最早的非保护消息（用户输入/系统提示词/存档原位保留，见 isProtectedMessage）。
    *  loadHistory 据此在历史最前注入「历史裁剪」提示——模型于是知道更早内容已不在上下文中，
    *  而不是把「历史从中间开始」当作完整历史（截断本身不生成摘要，是上下文保护的最后一道兜底）。 */
@@ -807,6 +830,11 @@ export class SessionStore {
 
   constructor(private opts: SessionStoreOptions) {}
 
+  /** 本实例的消息条数上限（条；`Infinity` = 不限）：写路径裁剪与导入截断共用一个值。 */
+  private get maxMessages(): number {
+    return this.opts.maxMessages ?? DEFAULT_MAX_CACHE_MESSAGES
+  }
+
   private async ensureDir(p: string) {
     await mkdir(p, { recursive: true })
   }
@@ -895,15 +923,18 @@ export class SessionStore {
   /** 导入载荷 → 会话数据（校验 + 规范化；不落盘）。
    *  只收 name/createdAt/updatedAt/pinned/messages/todos/loadedSubAgents——id/userId/ctx 统计不收：
    *  id 由服务端新分配（跨实例不冲突，也不给「指名注入某会话 id」开口子）、导入者成为 owner、
-   *  ctx 用量由 toSessionInfo 按消息重新估算（导出侧本就不携带）。非法载荷执 error（WS reject / REST 400）。 */
-  static parseImport(userId: string, data: unknown): SessionData {
+   *  ctx 用量由 toSessionInfo 按消息重新估算（导出侧本就不携带）。非法载荷执 error（WS reject / REST 400）。
+   *  `maxMessages` = 导入侧条数上限（与 store 实例同一值；不限时传 `DEFAULT_MAX_CACHE_MESSAGES`）。 */
+  static parseImport(userId: string, data: unknown, maxMessages: number = DEFAULT_MAX_CACHE_MESSAGES): SessionData {
     if (typeof data !== "object" || data === null) throw new Error("session payload must be an object")
     const d = data as Partial<SessionImportData> & Record<string, unknown>
     const name = typeof d.name === "string" ? d.name.trim().slice(0, SessionStore.IMPORT_NAME_MAX) : ""
     if (!name) throw new Error("session name required")
     const now = Date.now()
     if (d.messages !== undefined && !Array.isArray(d.messages)) throw new Error("messages must be an array")
-    const messages = ((d.messages ?? []) as Message[]).slice(-MAX_CACHE_MESSAGES) // 超上限保留末尾（最新消息更有价值，与 append 裁剪丢头部同向）
+    const all = (d.messages ?? []) as Message[]
+    // 超上限保留末尾（最新消息更有价值，与 append 裁剪丢头部同向）；不限时原样全收
+    const messages = Number.isFinite(maxMessages) ? all.slice(-Math.max(2, Math.floor(maxMessages))) : all
     for (const m of messages) {
       if (m && typeof m === "object" && typeof m.role === "string" && m.role !== "user" && m.role !== "assistant" && m.role !== "tool" && m.role !== "system") {
         throw new Error(`invalid message role: ${String(m.role)}`)
@@ -936,7 +967,7 @@ export class SessionStore {
 
   /** 导入会话（校验 → 新 id → 落盘）：返回新建会话；重名不合并（每次导入都是新会话）。 */
   async importSession(userId: string, data: unknown): Promise<SessionData> {
-    const session = SessionStore.parseImport(userId, data)
+    const session = SessionStore.parseImport(userId, data, this.maxMessages)
     const dir = this.dir(userId, session.id)
     await this.ensureDir(join(dir, "tmp"))
     await this.save(session, { touch: false }) // 导入不动排序基线（保留导出侧时间，列表按原时间归组）
@@ -1262,13 +1293,14 @@ export class SessionStore {
   }
 
   /**
-   * 超限截断（顺序保留、按批执行）：受保护消息（isProtectedMessage：系统提示词/用户输入/压缩摘要/子会话运行存档）
-   * 原位保留，从最早的其他消息（assistant/tool）开始丢弃直到长度降到**低水位**（TRIM_LOW_WATER_MESSAGES，
-   * 而非「刚好压回上限」）——裁剪会改写送模型的历史前缀（服务端前缀缓存失效），按批裁剪把前缀变化摊薄到
-   * 每积累 TRIM_BATCH_MESSAGES 条消息一次，逐条挤出则等于每条新消息都改一次前缀。不重排消息顺序（append
-   * 语义装载的提示词消息保持在末尾，前端渲染与缓存引用顺序稳定），避免压缩摘要（受保护）被当普通历史
-   * 丢弃而让压缩成果静默作废、避免装载提示词（会话恢复关键记录）与用户输入丢失。受保护消息本身使长度
-   * 高于低水位时按原样保留（软上限，用户输入与系统提示词不改变优先）。丢弃按 tool_call 配对原子执行——assistant(toolCalls) 被丢弃时
+   * 超限截断（顺序保留、按批执行；**仅在显式配置了条数上限时生效**，缺省不限则恒为空操作）：
+   * 受保护消息（isProtectedMessage：系统提示词/用户输入/压缩摘要/子会话运行存档）原位保留，从最早的其他消息
+   * （assistant/tool）开始丢弃直到长度降到**低水位**（`trimTargets().low`，而非「刚好压回上限」）——裁剪会
+   * 改写送模型的历史前缀（服务端前缀缓存失效），按批裁剪把前缀变化摊薄到每积累 `trimTargets().batch`
+   * 条消息一次，逐条挤出则等于每条新消息都改一次前缀。不重排消息顺序（append 语义装载的提示词消息保持
+   * 在末尾，前端渲染与缓存引用顺序稳定），避免压缩摘要（受保护）被当普通历史丢弃而让压缩成果静默作废、
+   * 避免装载提示词（会话恢复关键记录）与用户输入丢失。受保护消息本身使长度高于低水位时按原样保留
+   *（软上限，用户输入与系统提示词不改变优先）。丢弃按 tool_call 配对原子执行——assistant(toolCalls) 被丢弃时
    * 连带其后紧邻的 tool 结果（拆散配对会产生孤儿 tool 消息，严格校验的 LLM 接口会拒绝整个请求），
    * 实际保留条数可略低于低水位（配对完整性优先）。
    *
@@ -1277,9 +1309,10 @@ export class SessionStore {
    * 上下文中，而不是无声断裂）。
    */
   private trimToCacheLimit(messages: Message[]): { messages: Message[]; dropped: number } {
-    if (messages.length <= MAX_CACHE_MESSAGES) return { messages, dropped: 0 }
-    // 目标：把长度降到低水位（一次腾出 TRIM_BATCH_MESSAGES 条余量）——可丢消息不足时实际移除少于目标 (软上限)
-    const goal = messages.length - TRIM_LOW_WATER_MESSAGES
+    const max = this.maxMessages
+    if (!Number.isFinite(max) || messages.length <= max) return { messages, dropped: 0 }
+    // 目标：把长度降到低水位（一次腾出 batch 条余量）——可丢消息不足时实际移除少于目标 (软上限)
+    const goal = messages.length - trimTargets(max).low
     const out: Message[] = []
     let removed = 0
     for (let i = 0; i < messages.length; i++) {

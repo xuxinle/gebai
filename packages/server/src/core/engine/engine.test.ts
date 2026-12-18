@@ -6,7 +6,7 @@ import type { LLMCapabilities, MessageLike } from "@gebai/sdk"
 import type { LLMChunk, LLMProvider, ChatOptions } from "../llm/llm"
 import { AgentEngine, stripThinkTags } from "./engine"
 import { currentToolFetchSession } from "../support/fetch-scope"
-import { SessionStore, estimateCtxTokens, MAX_CACHE_MESSAGES, TRIM_LOW_WATER_MESSAGES } from "../session/store"
+import { SessionStore, estimateCtxTokens, trimTargets } from "../session/store"
 import { ToolRegistry } from "../base/registry"
 import { createGlobalTools, pageCaptureTool, TRUNCATE_THRESHOLD } from "../tools"
 import { Sandbox } from "../security/sandbox"
@@ -417,7 +417,8 @@ async function setup(mode: "tool" | "approval" | "approval2" | "text" | "sub" | 
     binaryMode: false,
     safeMode,
   })
-  const store = new SessionStore({ home })
+  // 条数上限与启动配置同源（GEBAI_MAX_CACHE_MESSAGES，缺省不限）：与生产装配（boot/compose）一致
+  const store = new SessionStore({ home, maxMessages: config.maxCacheMessages })
   const registry = new ToolRegistry({ safeMode })
   for (const tool of Object.values(createGlobalTools())) registry.register(tool)
   const sandbox = new Sandbox({ home, enabled: sandboxEnabled })
@@ -3681,20 +3682,39 @@ describe("context compaction", () => {
 
   test("超限截断记录 trimmed 并在下次装载注入「历史裁剪」提示（模型知道历史断裂）", async () => {
     const s = await setup("text")
-    const session = await s.store.createSession("default", "t")
+    // 条数上限需显式配置（缺省不限）：换一个带上限的 store 验证截断后的提示接线
+    const LIMIT = 2000
+    const { low: TRIM_LOW_WATER_MESSAGES } = trimTargets(LIMIT)
+    const store = new SessionStore({ home: s.home, maxMessages: LIMIT })
+    const session = await store.createSession("default", "t")
     // 直接构造超限历史（上限 2000 条）：逐条 appendMessage 会做上千次全量落盘，改为一次装载后单次 append 触发截断
-    const seed = (await s.store.load(session.id))!
-    seed.messages = Array.from({ length: MAX_CACHE_MESSAGES }, (_, i) => ({ id: `m-${i}`, role: "assistant", content: `msg ${i}`, createdAt: i + 1 })) as never
-    await s.store.appendMessage(session.id, { id: "tail", role: "assistant", content: "tail", createdAt: 1001 } as never)
-    const loaded = await s.store.load(session.id)
+    const seed = (await store.load(session.id))!
+    seed.messages = Array.from({ length: LIMIT }, (_, i) => ({ id: `m-${i}`, role: "assistant", content: `msg ${i}`, createdAt: i + 1 })) as never
+    await store.appendMessage(session.id, { id: "tail", role: "assistant", content: "tail", createdAt: 1001 } as never)
+    const loaded = await store.load(session.id)
     // 按批裁剪一次降到低水位（而非刚好压回上限）
     expect(loaded!.messages.length).toBe(TRIM_LOW_WATER_MESSAGES)
-    expect(loaded!.trimmed?.count).toBe(MAX_CACHE_MESSAGES + 1 - TRIM_LOW_WATER_MESSAGES)
+    expect(loaded!.trimmed?.count).toBe(LIMIT + 1 - TRIM_LOW_WATER_MESSAGES)
+    // 装载提示词的注入口径与 store 实例无关（同一 home）：借 s.engine 读同一会话即可
     const histFn = (s.engine as unknown as { loadHistory(sessionId: string, user: string): Promise<import("@gebai/sdk").MessageLike[]> }).loadHistory
     const history = await histFn.call(s.engine, session.id, "default")
     // 主提示词 → 工作目录 → 裁剪提示（工作目录为独立 system 消息，见 DESIGN「前缀缓存稳定性」）
     expect(String(history[1]!.content)).toContain("[历史裁剪]")
     expect(String(history[1]!.content)).toContain(`${loaded!.trimmed!.count} 条`)
+    cleanup(s.home)
+  })
+
+  test("缺省不按条数裁剪：超长历史原样保留（截断只认显式配置）", async () => {
+    const s = await setup("text")
+    const session = await s.store.createSession("default", "t")
+    const seed = (await s.store.load(session.id))!
+    // 远超旧缺省上限（2000 条）的历史：缺省配置下不得被裁剪、不记 trimmed
+    seed.messages = Array.from({ length: 2500 }, (_, i) => ({ id: `m-${i}`, role: "assistant", content: `msg ${i}`, createdAt: i + 1 })) as never
+    await s.store.appendMessage(session.id, { id: "tail", role: "assistant", content: "tail", createdAt: 99_999 } as never)
+    const loaded = await s.store.load(session.id)
+    expect(loaded!.messages.length).toBe(2501)
+    expect(loaded!.messages[0]!.id).toBe("m-0")
+    expect(loaded!.trimmed).toBeUndefined()
     cleanup(s.home)
   })
 

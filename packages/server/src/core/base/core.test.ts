@@ -7,7 +7,7 @@ import { ToolRegistry } from "./registry"
 import { shardPath, sessionPath, resolveInSandbox, sha256Hex, isValidSessionId } from "./paths"
 import { EnvManager, isSensitive, filterEnvInjection, cleanupLegacyUserEnv } from "../session/env"
 import { Sandbox, resolveWinShell } from "../security/sandbox"
-import { SessionStore, toSessionInfo, estimateCtxTokens, isProtectedMessage, MAX_CACHE_MESSAGES, TRIM_LOW_WATER_MESSAGES } from "../session/store"
+import { SessionStore, toSessionInfo, estimateCtxTokens, isProtectedMessage, resolveMaxCacheMessages, trimTargets } from "../session/store"
 import type { Tool, ToolContext } from "./types"
 
 function tool(name: string, approval = false): Tool {
@@ -653,7 +653,9 @@ describe("SessionStore 导入会话（importSession，见 DESIGN「会话管理�
 
   test("时间与缺失字段规范化：未来时间夹列当前、缺省补齐、消息超上限截断", async () => {
     const home = mkdtempSync(join(tmpdir(), "gebai-import-norm-"))
-    const store = new SessionStore({ home })
+    // 条数上限需显式配置（缺省不限）：这里验截断行为本身
+    const LIMIT = 2000
+    const store = new SessionStore({ home, maxMessages: LIMIT })
     const future = Date.now() + 10_000_000
     const s = await store.importSession("alice", { name: "x", createdAt: future, updatedAt: future })
     expect(s.createdAt).toBeLessThanOrEqual(Date.now())
@@ -665,12 +667,30 @@ describe("SessionStore 导入会话（importSession，见 DESIGN「会话管理�
     // 超上限截断（保留末尾：最新消息更有价值，与 append 裁剪丢头部同向）
     const big = await store.importSession("alice", {
       name: "z",
-      messages: Array.from({ length: MAX_CACHE_MESSAGES + 50 }, (_, i) => ({ id: `m${i}`, role: "user", content: "x", createdAt: i })),
+      messages: Array.from({ length: LIMIT + 50 }, (_, i) => ({ id: `m${i}`, role: "user", content: "x", createdAt: i })),
     })
-    expect(big.messages).toHaveLength(MAX_CACHE_MESSAGES)
+    expect(big.messages).toHaveLength(LIMIT)
     expect(big.messages[0]!.id).toBe("m50")
-    expect(big.messages[MAX_CACHE_MESSAGES - 1]!.id).toBe(`m${MAX_CACHE_MESSAGES + 49}`)
+    expect(big.messages[LIMIT - 1]!.id).toBe(`m${LIMIT + 49}`)
+    // 缺省（不限）：同样的超长载荷原样全收
+    const unlimited = await new SessionStore({ home }).importSession("alice", {
+      name: "w",
+      messages: Array.from({ length: LIMIT + 50 }, (_, i) => ({ id: `m${i}`, role: "user", content: "x", createdAt: i })),
+    })
+    expect(unlimited.messages).toHaveLength(LIMIT + 50)
     cleanup(home)
+  })
+
+  test("条数上限解析：缺省不限，off/inf/非法/过小均按不限，正整数生效", () => {
+    expect(resolveMaxCacheMessages(undefined)).toBe(Number.POSITIVE_INFINITY)
+    for (const raw of ["", "off", "OFF", "inf", "infinity", "unlimited", "∞", "-1", "0", "1", "abc", "3.7e999"]) {
+      expect(resolveMaxCacheMessages(raw)).toBe(Number.POSITIVE_INFINITY)
+    }
+    expect(resolveMaxCacheMessages("2000")).toBe(2000)
+    expect(resolveMaxCacheMessages(" 300 ")).toBe(300)
+    expect(resolveMaxCacheMessages(120)).toBe(120)
+    // 低水位 = 上限 90%，单批余量 = 差额
+    expect(trimTargets(2000)).toEqual({ low: 1800, batch: 200 })
   })
 })
 
@@ -681,13 +701,16 @@ function cleanup(home: string) {
 
 describe("SessionStore 装载提示词消息保护", () => {
   test("appendMessage 超限截断保留系统提示词与用户输入且不调整顺序（不压缩不改变）", async () => {
+    const LIMIT = 2000
+    const { low: TRIM_LOW_WATER_MESSAGES } = trimTargets(LIMIT)
     const home = mkdtempSync(join(tmpdir(), "gebai-store-load-"))
-    const store = new SessionStore({ home })
+    // 条数上限需显式配置（缺省不限，见 DESIGN「上下文保护」）
+    const store = new SessionStore({ home, maxMessages: LIMIT })
     const session = await store.createSession("default")
     // 超限历史直接铺满消息数组（逐条 appendMessage 会做上千次全量落盘），由末尾一次 append 触发截断。
     // 场景：先有历史，中途 append 装载提示词（末尾），再有大量普通消息把会话推过上限
-    const OVER = 57 // 溢出量：末尾 append 把长度推过上限（MAX_CACHE_MESSAGES + 1 + OVER）
-    const TOTAL = MAX_CACHE_MESSAGES + 1 + OVER // = 铺满的历史（TOTAL-1 条）+ 触发截断的末尾 append（1 条）
+    const OVER = 57 // 溢出量：末尾 append 把长度推过上限（LIMIT + 1 + OVER）
+    const TOTAL = LIMIT + 1 + OVER // = 铺满的历史（TOTAL-1 条）+ 触发截断的末尾 append（1 条）
     const DROP = TOTAL - TRIM_LOW_WATER_MESSAGES // 按批裁剪一次降到低水位：本次移除目标（全是可丢的 assistant）
     const seed = (await store.load(session.id))!
     const seeded: Array<Record<string, unknown>> = []
@@ -700,7 +723,7 @@ describe("SessionStore 装载提示词消息保护", () => {
     await store.appendMessage(session.id, { id: "tail", role: "assistant", content: "tail", createdAt: 99_999 } as never)
 
     const loaded = await store.load(session.id)
-    // 一次裁到低水位（而非刚好压回上限）：腾出的余量让后续 TRIM_BATCH_MESSAGES 条新消息不再触发裁剪
+    // 一次裁到低水位（而非刚好压回上限）：腾出的余量让后续一批新消息不再触发裁剪
     expect(loaded!.messages.length).toBe(TRIM_LOW_WATER_MESSAGES)
     // 用户输入与系统提示词全部保留（截断只丢可压缩的 assistant 消息）
     for (let i = 0; i < 5; i++) expect(loaded!.messages.some((m) => m.id === `m-${i}`)).toBe(true)
@@ -713,12 +736,14 @@ describe("SessionStore 装载提示词消息保护", () => {
   })
 
   test("appendMessage 超限截断按 tool_call 配对原子丢弃（不产生孤儿 tool 消息）", async () => {
+    const LIMIT = 2000
+    const { low: TRIM_LOW_WATER_MESSAGES } = trimTargets(LIMIT)
     const home = mkdtempSync(join(tmpdir(), "gebai-store-trim-pair-"))
-    const store = new SessionStore({ home })
+    const store = new SessionStore({ home, maxMessages: LIMIT })
     const session = await store.createSession("default")
     // 历史铺到上限（2 条受保护消息 + 999 轮工具调用 = 2000 条），末尾 append 第 1000 轮的
     // assistant(toolCalls) 触发按批截断——被丢的 assistant 其 tool 结果必须连带丢弃（配对原子性关键场景）
-    const ROUNDS = (MAX_CACHE_MESSAGES - 2) / 2
+    const ROUNDS = (LIMIT - 2) / 2
     const seed = (await store.load(session.id))!
     const seeded: Array<Record<string, unknown>> = [
       { id: "u-0", role: "user", content: "q", createdAt: 1 },
