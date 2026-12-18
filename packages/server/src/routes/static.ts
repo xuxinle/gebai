@@ -128,6 +128,21 @@ function compressedBody(cacheKey: string, body: Uint8Array<ArrayBuffer>, encodin
   return out
 }
 
+/** 主题 id 的合法形态（与前端 `packages/web/src/theme-core.ts` 的 `THEME_ID_RE` 同口径）：
+ *  小写字母/数字开头，后续小写字母、数字、连字符，总长 ≤ 32。 */
+const UI_STYLE_ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/
+
+/**
+ * `GEBAI_UI_STYLE` 是否可注入。
+ *
+ * 内置主题直接过（名单即前端内置表的镜像）；其余只有符合 id 形态才放行——
+ * 这个值会被写进入口 HTML 的 `<script>` 与前端的主题 CSS 路径（`themes/<id>.css`），
+ * 放宽后 `../`、引号、`</script>` 都能变成注入面，故只收 token 形态。
+ */
+function isUiStyle(value: string, builtin: readonly string[]): boolean {
+  return builtin.includes(value) || UI_STYLE_ID_RE.test(value)
+}
+
 /** HTTP 缓存策略：vite 指纹资源（/assets/*）内容与文件名绑定，可长期强缓存；vendor/fonts 为稳定名，短缓存；
  *  dev-reload 下重建会覆盖同名文件，一律 no-cache（新页面内容即时可见）。 */
 function cacheControlFor(path: string, devReload: boolean): string {
@@ -199,10 +214,12 @@ export function registerStaticRoutes(rc: RouteCtx): void {
   const embedded = d.config.binaryMode ? embeddedWebAssets() : null
   if (existsSync(d.config.webDist) || embedded || d.config.devReload) {
     // 注入全局默认 UI 风格（GEBAI_UI_STYLE），前端按 会话/URL > 用户 > 全局 优先级解析。
-    // 白名单须覆盖前端主题表（packages/web/src/theme-core.ts 的 THEMES）——主题增删时同步此处，
-    // 否则该主题经环境变量设置会被静默回落为 acrylic（前端面板手动切换不经此白名单）。
+    // 合法值 = 内置主题（packages/web/src/theme-core.ts 的 BUILTIN_THEMES）∪ 二开域主题。
+    // 二开主题事先不知道服务端，故按 **id 形态**收（token 形态 + 长度钳制），而不是硬编码名单：
+    // 前端是否真的注册了该主题由它自己判定（未注册就不认，解析时回落 acrylic）；
+    // 而服务端只保证注入值不会变成任意字符串——它随后被写进 `<script>` 与 CSS 路径。
     const UI_STYLES = ["acrylic", "aether", "cyberpunk", "aurora", "synthwave", "matrix", "tokyo-night", "ink", "cny", "qinhan"]
-    const style = UI_STYLES.includes(d.config.uiStyle) ? d.config.uiStyle : "acrylic"
+    const style = isUiStyle(d.config.uiStyle, UI_STYLES) ? d.config.uiStyle : "acrylic"
     // 浏览器页面标题（GEBAI_TITLE）：未设置则不注入任何东西（前端内置默认「歌白」保持不动）
     const title = d.config.title || ""
     /** 标题入 HTML 属性上下文（<title> 标签内）的实体转义。 */

@@ -77,7 +77,7 @@
 | `GEBAI_PROMPT_ENABLE` / `GEBAI_PROMPT_DISABLE` | **全局提示词段落白/黑名单**（逗号分隔的段落键，键表见「启动裁剪与领域专用模式」）：非空白名单仅注入名单内段落、黑名单移除名单内（先白后黑）；未知键启动告警 | 空（全段落注入） |
 | `GEBAI_PROMPT_EXTRA` / `GEBAI_PROMPT_EXTRA_FILE` | **领域补充提示词**（内联文本 / 文件路径）：追加在裁剪后的全局提示词末尾；文件缺失启动即报错；`GEBAI_PROMPT_EXTRA_FILE` 相对路径相对进程 cwd | 空 |
 | `GEBAI_PROFILE` | **领域专用模式档案**（档案名 → `{GEBAI_HOME}/profiles/{名}.json`；含路径分隔符或以 `.json` 结尾按文件路径）：一个文件同时声明提示词裁剪/补充、工具启停、子Agent 启停与预载（格式与优先级见「启动裁剪与领域专用模式」） | 空（不启用） |
-| `GEBAI_UI_STYLE` | 默认 UI 风格（`acrylic`/`aether`/`matrix`/`tokyo-night`/`cyberpunk`/`synthwave`/`aurora`/`ink`/`cny`/`qinhan`）；**服务端白名单为这 10 项**（须与前端主题表 `packages/web/src/theme-core.ts` 同步——主题增删时两处不同步则该主题经环境变量设置会被静默回落为 `acrylic`，参见 `routes/static.ts` 的 `UI_STYLES`）；可被 URL/用户级覆盖 | `acrylic` |
+| `GEBAI_UI_STYLE` | 默认 UI 风格（内置 `acrylic`/`aether`/`matrix`/`tokyo-night`/`cyberpunk`/`synthwave`/`aurora`/`ink`/`cny`/`qinhan`，或**二开域主题 id**）；服务端按「内置名单 ∪ `[a-z0-9][a-z0-9-]{0,31}` 形态」校验（见 `routes/static.ts` 的 `isUiStyle`）——二开主题事先不可枚举，故按 id 形态放行（前端未注册则不认、回落 `acrylic`）；带 `/`、引号、大写等注入形态服务端即回落 `acrylic`；可被 URL/用户级覆盖 | `acrylic` |
 | `GEBAI_TITLE` | 浏览器页面标题（品牌化定制）：设置后服务端渲染入口 HTML（`/` 与 `/files`）时替换 `<title>`（files 页保留「文件工作台 · 」前缀）并注入 `window.__GEBAI_TITLE__`（前端 `updateTitle()` 同源读取）；未设置走内置默认「歌白」。仅影响浏览器 tab 标题，PWA 安装名与站内品牌文字不跟随 | 空（「歌白」） |
 | `GEBAI_LOG_LEVEL` | 日志级别：`debug`/`info`/`warn`/`error`——`loadConfig` 后由组合根 `setLogLevel(config.logLevel)` 生效（最小日志器 `@gebai/sdk/node` 的 `log.*`，见「日志系统」）；非法值忽略保持原级别 | `info` |
 | `GEBAI_TOOL_ENABLE` | 工具白名单（逗号分隔，配置后仅启用列表内工具；支持 `{agent}_*` 通配）；**注册时判定**——运行期装载/热加载进来的子Agent 工具同样受约束 | 空（全部启用） |

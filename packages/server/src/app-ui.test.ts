@@ -58,20 +58,46 @@ describe("Web UI 路由（dev-reload 首轮构建窗口期）", () => {
     }
   })
 
-  test("UI 风格白名单：aether/qinhan 直通、非法值回落默认 acrylic", async () => {
+  test("UI 风格白名单：内置主题直通、非法值回落默认 acrylic", async () => {
     const dist = mkdtempSync(join(tmpdir(), "gebai-dist-style-"))
     try {
       writeFileSync(join(dist, "index.html"), "<!doctype html><html><head></head><body>ok</body></html>")
       const pass = createApp(makeDeps({ webDist: dist, uiStyle: "aether" }))
       const passHtml = await (await pass.request("/")).text()
       expect(passHtml).toContain('__GEBAI_UI_STYLE__="aether"')
-      // 白名单须覆盖前端主题表（theme-core.ts 的 THEMES）：前端可选主题经环境变量设置应原样生效
+      // 白名单须覆盖前端主题表（theme-core.ts 的 BUILTIN_THEMES）：前端可选主题经环境变量设置应原样生效
       const qinhan = createApp(makeDeps({ webDist: dist, uiStyle: "qinhan" }))
       const qinhanHtml = await (await qinhan.request("/")).text()
       expect(qinhanHtml).toContain('__GEBAI_UI_STYLE__="qinhan"')
-      const fallback = createApp(makeDeps({ webDist: dist, uiStyle: "neon" }))
+      // 非法形态（大写/含路径分隔符等）回落默认：可枚举名单之外的合法 id 属二开主题，见下个用例
+      const fallback = createApp(makeDeps({ webDist: dist, uiStyle: "Neon/Blue" }))
       const fallbackHtml = await (await fallback.request("/")).text()
       expect(fallbackHtml).toContain('__GEBAI_UI_STYLE__="acrylic"')
+    } finally {
+      rmSync(dist, { recursive: true, force: true })
+    }
+  })
+
+  /**
+   * 二开域主题（`custom/web/themes/<id>.css` + `gebai.config.js` 声明）预先不可枚举，
+   * 故服务端按 **id 形态** 放行：合法 token 直通（前端未注册就自行回落 acrylic），
+   * 带路径分隔符/引号/大写的一律回落默认——这个值会被写进入口 HTML 与主题 CSS 路径。
+   */
+  test("UI 风格接受二开主题 id（形态合法即直通），路径分隔符/注入形态一律回落", async () => {
+    const dist = mkdtempSync(join(tmpdir(), "gebai-dist-custom-style-"))
+    try {
+      writeFileSync(join(dist, "index.html"), "<!doctype html><html><head></head><body>ok</body></html>")
+      const styleOf = async (uiStyle: string): Promise<string> => {
+        const html = await (await createApp(makeDeps({ webDist: dist, uiStyle })).request("/")).text()
+        return /__GEBAI_UI_STYLE__="([^"]*)"/.exec(html)?.[1] ?? ""
+      }
+      // 二开主题 id：形态合法即原样注入（是否真的存在由前端主题表判定）
+      expect(await styleOf("byd-ai")).toBe("byd-ai")
+      expect(await styleOf("my-theme2")).toBe("my-theme2")
+      // 注入面：路径穿越、引号、`</script>`、大写、超长都回落 acrylic
+      for (const bad of ["../etc/passwd", "a/b", 'x" onload="', "</script>", "Bad", "a".repeat(33), ""]) {
+        expect(await styleOf(bad), `${bad} 应回落 acrylic`).toBe("acrylic")
+      }
     } finally {
       rmSync(dist, { recursive: true, force: true })
     }

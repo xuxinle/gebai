@@ -131,7 +131,7 @@ function renderThemePop() {
   // 主题分组（无 group 的主题为独立项：不归属任何分组、无分组标题）
   let lastGroup: string | null = null
   for (const t of THEMES) {
-    const g = "group" in t ? t.group : null
+    const g = t.group ?? null
     if (g !== lastGroup) {
       lastGroup = g
       if (g) {
@@ -150,7 +150,7 @@ function renderThemePop() {
     swatch.style.background = t.swatch
     const labels = document.createElement("span")
     labels.append(Object.assign(document.createElement("span"), { className: "t-label", textContent: t.label }))
-    if ("desc" in t) labels.append(Object.assign(document.createElement("span"), { className: "t-desc", textContent: t.desc }))
+    if (t.desc) labels.append(Object.assign(document.createElement("span"), { className: "t-desc", textContent: t.desc }))
     opt.append(swatch, labels)
     opt.onclick = async () => {
       await setTheme(t.id)

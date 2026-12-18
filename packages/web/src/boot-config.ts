@@ -30,13 +30,17 @@
  *   },
  *   // ④ 关闭外部链接携带提示词自动运行（URL 参数 gb_prompt，默认开启）
  *   allowUrlPrompt: false,
- *   // ⑤ 隐藏内置登录页「注册账号」入口（默认开启；需配 GEBAI_SIGNUP_SOURCE=custom，服务端拒非二开注册）
+ *   // ⑤ 二开域主题：声明后在主题面板里可选，也可经服务端 GEBAI_UI_STYLE 设为全局默认
+ *   themes: [{ id: "byd-ai", label: "比亚迪 AI 平台", group: "二开", swatch: "#2E5CF6" }],
+ *   // ⑥ 隐藏内置登录页「注册账号」入口（默认开启；需配 GEBAI_SIGNUP_SOURCE=custom，服务端拒非二开注册）
  *   allowSignup: false,
- *   // ⑤ 二开初始化脚本异步引导的等待上限（毫秒，默认 3000，0 = 不等待）
+ *   // ⑦ 二开初始化脚本异步引导的等待上限（毫秒，默认 3000，0 = 不等待）
  *   bootTimeout: 3000,
  * }
  * ```
  */
+
+import { registerCustomThemes, type ThemeEntry } from "./theme-core"
 
 /** 配置挂载点（`gebai.config.js` 往 window 上写这个键）。 */
 export const CONFIG_KEY = "__GEBAI_WEB_CONFIG__"
@@ -63,6 +67,8 @@ export interface WebConfig {
   env: Record<string, string>
   envFromStorage: Record<string, string>
   storage: Record<string, WebConfigStorageRule>
+  /** 二开域主题声明（原样交给 `registerCustomThemes` 校验注册；样式放 `custom/web/themes/<id>.css`）。 */
+  themes: ThemeEntry[]
   allowUrlPrompt: boolean
   /** 二开初始化脚本异步引导的等待上限（毫秒；0 = 不等待）。 */
   bootTimeout: number
@@ -78,7 +84,15 @@ interface StoreLike {
 }
 
 function emptyConfig(): WebConfig {
-  return { env: {}, envFromStorage: {}, storage: {}, allowUrlPrompt: true, bootTimeout: DEFAULT_BOOT_TIMEOUT, allowSignup: true }
+  return {
+    env: {},
+    envFromStorage: {},
+    storage: {},
+    themes: [],
+    allowUrlPrompt: true,
+    bootTimeout: DEFAULT_BOOT_TIMEOUT,
+    allowSignup: true,
+  }
 }
 
 /** 引导等待上限归一：0 保留（显式不等待）、正数取整并封顶、其余（缺省/非法/负数）回落默认。 */
@@ -121,6 +135,29 @@ function storageMap(raw: unknown): Record<string, WebConfigStorageRule> {
   return out
 }
 
+/**
+ * 二开主题声明归一：逐项取 id/label/desc/swatch/group 五个字符串字段，其余类型丢弃。
+ *
+ * 这里只做**字段过滤**，id 的合法性（正则、长度）交由 `registerCustomThemes` 统一裁决——
+ * 主题 id 会拼进 CSS 路径，校验只有一处才不容易漏。
+ */
+function themeList(raw: unknown): ThemeEntry[] {
+  if (!Array.isArray(raw)) return []
+  const out: ThemeEntry[] = []
+  for (const item of raw) {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) continue
+    const o = item as Record<string, unknown>
+    const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "")
+    const entry: ThemeEntry = { id: str(o.id), label: str(o.label), swatch: str(o.swatch) }
+    const desc = str(o.desc)
+    const group = str(o.group)
+    if (desc) entry.desc = desc
+    if (group) entry.group = group
+    out.push(entry)
+  }
+  return out
+}
+
 /** 容错归一化：非对象/数组/缺字段一律回落默认（配置文件由部署方手改，不能因一处笔误让整页失效）。 */
 export function normalizeWebConfig(raw: unknown): WebConfig {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return emptyConfig()
@@ -129,6 +166,7 @@ export function normalizeWebConfig(raw: unknown): WebConfig {
     env: stringMap(o.env),
     envFromStorage: stringMap(o.envFromStorage),
     storage: storageMap(o.storage),
+    themes: themeList(o.themes),
     // 只有显式 false 关闭（缺省/其它值均视为开启）
     allowUrlPrompt: o.allowUrlPrompt !== false,
     bootTimeout: bootTimeoutOf(o.bootTimeout),
@@ -195,20 +233,38 @@ let allowUrlPromptEnabled = true
  *  时探测端点也会禁用，见 auth.ts bindAuth。缺省展示）。 */
 let allowSignupEnabled = true
 
+/** 已注册的二开主题 id（`applyWebConfig` 写入，供启动日志与诊断读取）。 */
+let customThemeIds: string[] = []
+
 /**
  * 页面启动最早期调用（幂等，两个页面入口各调一次）。
- * 返回实际写入的设置键与 URL 提示词开关状态，供调用方按需展示。
+ * 返回实际写入的设置键、URL 提示词开关与已注册的二开主题 id。
+ *
+ * 二开主题在**这一步**就注册进主题表（而不是等 `initTheme`）：面板渲染、`isTheme` 校验、
+ * `resolveTheme` 读 URL/存储/`__GEBAI_UI_STYLE__` 都只认表内 id——晚一步注册，带 `?gb_style=`
+ * 或环境变量默认主题的首帧就会被当成非法值回落 `acrylic`。注册是纯内存操作（不取 CSS、不请求），
+ * 放在启动最早期的开销可忽略。
  */
-export function applyWebConfig(opts: { host?: ConfigHost; store?: StoreLike } = {}): { written: string[]; allowUrlPrompt: boolean } {
+export function applyWebConfig(opts: { host?: ConfigHost; store?: StoreLike } = {}): {
+  written: string[]
+  allowUrlPrompt: boolean
+  themes: string[]
+} {
   try {
     const store = opts.store ?? localStorage
     const cfg = readWebConfig(opts.host ?? (window as unknown as ConfigHost))
     allowUrlPromptEnabled = cfg.allowUrlPrompt
     allowSignupEnabled = cfg.allowSignup
-    return { written: applyWebConfigStorage(cfg, store), allowUrlPrompt: cfg.allowUrlPrompt }
+    customThemeIds = registerCustomThemes(cfg.themes)
+    return { written: applyWebConfigStorage(cfg, store), allowUrlPrompt: cfg.allowUrlPrompt, themes: customThemeIds }
   } catch {
-    return { written: [], allowUrlPrompt: true }
+    return { written: [], allowUrlPrompt: true, themes: [] }
   }
+}
+
+/** 已注册的二开主题 id（`applyWebConfig` 之后有效）。 */
+export function registeredCustomThemes(): string[] {
+  return customThemeIds
 }
 
 export function urlPromptAllowed(): boolean {

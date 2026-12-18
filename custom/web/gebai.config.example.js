@@ -40,7 +40,7 @@ window.__GEBAI_WEB_CONFIG__ = {
    * ③ 歌白设置 ← 宿主素材（沿用宿主系统的用户偏好，免二次配置）。
    *    值的写法：字符串 = 宿主 localStorage 键；或对象 { from } / { value } / { force }。
    *    可用键（歌白前端设置项）：
-   *      gebai.ui.style         界面主题（acrylic/aether/cyberpunk/aurora/synthwave/matrix/tokyo-night/ink/cny/qinhan）
+   *      gebai.ui.style         界面主题（内置 10 套，或下面 ⑤ themes 声明的二开主题 id）
    *      gebai.ui.cnyScheme     人民币主题面额配色；值 "reset" 表示显式重置
    *      gebai.ui.acrylicLt     默认主题黑白（浅色/暗色）；值 "reset" 表示显式重置
    *      gebai.ui.lowPower      低性能模式（"on"/"off"）
@@ -62,6 +62,18 @@ window.__GEBAI_WEB_CONFIG__ = {
   // allowUrlPrompt: false,
 
   /**
+   * ⑤ 二开域主题：声明后在主题面板里可选（样式放本目录 `themes/<id>.css`，构建时复制到前端产物根）。
+   *    字段：id（必填，`[a-z0-9][a-z0-9-]{0,31}`）、label（必填，面板显示名）、
+   *          swatch（必填，面板色块，CSS 颜色或渐变）、desc（可选，一行说明）、group（可选，分组标题）；
+   *    声明后也能被服务端 `GEBAI_UI_STYLE=<id>` 设为全局默认主题（整个部署的统一观感）。
+   *    主题 CSS 用 `[data-theme="<id>"] { --bg: …; --accent: … }` 覆盖设计令牌，需覆盖的令牌清单
+   *    见 `packages/web/src/themes/` 下任一内置主题；观感说明见 `custom/README.md`。
+   */
+  themes: [
+    // { id: "byd-ai", label: "比亚迪 AI 平台", desc: "企业级浅色工作台", swatch: "#1677ff", group: "二开" },
+  ],
+
+  /**
    * ⑥ 隐藏内置登录页「注册账号」入口（默认开启）：置 false 后内置登录页不再展示注册切换，
    *    用户注册只能由本目录二开脚本（init.js 的 gebaiRegister 之类）或宿主系统引导完成。
    *    服务端配套 GEBAI_SIGNUP_SOURCE=custom 时，未带头的直调注册请求也会被 403 拒绝（双保险）。
@@ -69,7 +81,7 @@ window.__GEBAI_WEB_CONFIG__ = {
   // allowSignup: false,
 
   /**
-   * ⑤ 二开初始化脚本（`init.js`）异步引导的等待上限（毫秒，默认 3000，0 = 不等待）：
+   * ⑦ 二开初始化脚本（`init.js`）异步引导的等待上限（毫秒，默认 3000，0 = 不等待）：
    *    脚本可把 `window.__GEBAI_WEB_BOOT__`（Promise / 返回 Promise 的函数 / 数组）交给歌白，
    *    应用初始化最早期等待其完成；超时或异常只记控制台警告、不阻塞页面。需要更长的登录/拉取
    *    远端配置时间时调大该值（等待发生在启动动画期间）。

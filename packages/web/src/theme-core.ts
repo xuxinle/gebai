@@ -13,6 +13,10 @@
  *   4. 全局默认（服务端注入 `window.__GEBAI_UI_STYLE__`，来自 `GEBAI_UI_STYLE`）
  *   5. 内置默认 `acrylic`
  *
+ * **主题表可扩展**：`THEMES` 是运行时可变的注册表（内置 10 套在前，二开域主题经
+ * `registerCustomThemes` 追加），因此「界面里能选的主题」与「`GEBAI_UI_STYLE` 能指定的主题」
+ * 不必是同一份硬编码清单——部署方在二开域声明主题即可用环境变量设为全局默认。
+ *
  * **文件工作台（`/files`）不读 URL 上的主题参数**（`initTheme({ urlPrefs: false })`）：它靠
  * localStorage 与主界面共享同一份用户级偏好（另加跨标签页 `storage` 同步），URL 上既不带、
  * 也不覆盖主题——否则一个带旧参数的链接就能把两页拆成两套配色。宿主定制仍可用 `?gb_vars`（主界面）。
@@ -26,7 +30,34 @@
  * 强调色由各主题自行定义（主题视觉灵魂的一部分），不提供通用覆盖。
  */
 
-export const THEMES = [
+import { appPath } from "@gebai/sdk"
+import { luminance, normalizeColor } from "./diagram-theme"
+
+/** 主题条目：面板上的一行（色块 + 名称 + 说明），`group` 决定归入哪个分组标题下。 */
+export interface ThemeEntry {
+  id: string
+  label: string
+  desc?: string
+  swatch: string
+  /** 分组标题（同名连续条目归一组）；不填则该主题独立成项、不带分组标题。 */
+  group?: string
+}
+
+/**
+ * 主题 id 的合法形态：小写字母/数字开头，其后小写字母、数字、连字符，最长 32 字符。
+ *
+ * 不只是命名风格——**主题 id 会拼进按需加载的 CSS 路径**（`themes/<id>.css`）并被服务端
+ * `GEBAI_UI_STYLE` 白名单接收，放宽后 `.`/`/` 就能穿越到别的资源。二开主题注册时按此校验，
+ * 服务端对非内置 id 用同一形态判断，两处口径一致。
+ */
+export const THEME_ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/
+
+export function isThemeIdShape(v: unknown): v is string {
+  return typeof v === "string" && THEME_ID_RE.test(v)
+}
+
+/** 内置风格表（随二进制分发，不可增删）。二开域主题追加在其后，见 `registerCustomThemes`。 */
+export const BUILTIN_THEMES: readonly ThemeEntry[] = [
   { id: "acrylic", label: "默认", swatch: "#0c0c0e" }, // 不归属任何分组，独立显示于列表顶部
   { id: "matrix", label: "矩阵", desc: "终端绿", swatch: "#00ff41", group: "科技风" },
   { id: "tokyo-night", label: "东京夜", desc: "紫蓝夜空", swatch: "#7aa2f7", group: "科技风" },
@@ -37,9 +68,61 @@ export const THEMES = [
   { id: "ink", label: "水墨", desc: "宣纸墨韵", swatch: "linear-gradient(135deg, #f6f1e7, #cfc6b2)", group: "氛围风" },
   { id: "cny", label: "人民币", desc: "中国红", swatch: "linear-gradient(135deg, #d92d3a, #e8a33d)", group: "特色" },
   { id: "qinhan", label: "秦汉", desc: "玄朱鎏金", swatch: "linear-gradient(135deg, #171009, #b2452f 55%, #d0a13f)", group: "特色" },
-] as const satisfies readonly { id: string; label: string; desc?: string; swatch: string; group?: string }[]
+]
 
-export type ThemeId = (typeof THEMES)[number]["id"]
+/** 生效主题表（内置 + 已注册的二开主题）。**就地替换数组内容**，让模块级 `THEMES` 引用保持有效。
+ *
+ * 为什么不是 `const THEMES = [...]` 常量表：主题表既被界面（面板渲染、`isTheme` 校验）读，
+ * 也被 `desktopThemeInfo` / 特效引擎之类按 id 查表——二开新增主题若要求「改常量表 + 重新构建」，
+ * 二开域就名不副实（迁移 custom/ 到新仓库不该需要改上游源码）。
+ */
+export const THEMES: ThemeEntry[] = [...BUILTIN_THEMES]
+
+/** 内置主题 id 的字面量联合（`acrylic` | `matrix` | …）。二开主题见 {@link ThemeId}。 */
+export type BuiltinThemeId = (typeof BUILTIN_THEMES)[number]["id"]
+
+/** 主题 id：内置字面量，或运行期注册的二开主题 id（此时类型上只能给 `string`）。 */
+export type ThemeId = BuiltinThemeId | (string & {})
+
+/** 已注册的二开主题（id → 条目）：`isTheme` 判定与面板渲染都以合并后的 THEMES 为准。 */
+const customThemes = new Map<string, ThemeEntry>()
+
+/**
+ * 注册二开域主题（幂等）：同 id 覆盖已有条目（含内置同名——二开域覆盖语义），位置保持首次出现处。
+ *
+ * **只登记元数据**，不加载 CSS：主题样式按 id 从产物根 `themes/<id>.css` 按需取（内置主题在
+ * 构建期由 vite 打进 `assets/`，二开主题由同一 vite 插件把 `custom/web/themes/*.css` 复制到产物根
+ * `themes/`），因此注册是纯同步、零网络请求的动作，可在页面初始化最早期调用。
+ *
+ * 非法 id 与残缺条目一律丢弃（返回实际注册的 id 列表）——二开配置写错不该让页面不可用；
+ * 这条约束也是「主题 id 会拼进 CSS 路径」的安全边界。
+ */
+export function registerCustomThemes(entries: readonly unknown[] | undefined | null): string[] {
+  if (!entries || !Array.isArray(entries)) return []
+  const added: string[] = []
+  for (const raw of entries) {
+    if (typeof raw !== "object" || raw === null) continue
+    const o = raw as Record<string, unknown>
+    const id = typeof o.id === "string" ? o.id.trim() : ""
+    const label = typeof o.label === "string" ? o.label.trim() : ""
+    const swatch = typeof o.swatch === "string" ? o.swatch.trim() : ""
+    if (!isThemeIdShape(id) || !label || !swatch) continue
+    const entry: ThemeEntry = { id, label, swatch }
+    if (typeof o.desc === "string" && o.desc.trim()) entry.desc = o.desc.trim()
+    if (typeof o.group === "string" && o.group.trim()) entry.group = o.group.trim()
+    customThemes.set(id, entry)
+    const at = THEMES.findIndex((t) => t.id === id)
+    if (at >= 0) THEMES[at] = entry
+    else THEMES.push(entry)
+    added.push(id)
+  }
+  return added
+}
+
+/** 是否为内置主题（内置表里有这一项；二开主题即便与内置同名也算覆盖后的二开条目）。 */
+export function isBuiltinTheme(id: string): boolean {
+  return BUILTIN_THEMES.some((t) => t.id === id)
+}
 
 /** 人民币主题面额配色（第五套人民币纸币主色），仅主题为 cny 时生效；null = 默认 100 元红 */
 export const CNY_SCHEMES = [
@@ -65,6 +148,8 @@ const STYLE_KEY = "gebai.ui.style"
 const SCHEME_KEY = "gebai.ui.cnyScheme"
 const ACRYLIC_LT_KEY = "gebai.ui.acrylicLt"
 const GLOBAL_KEY = "__GEBAI_UI_STYLE__"
+/** 二开主题样式目录（产物根相对）：`custom/web/themes/*.css` 由 vite 插件带到该目录。 */
+const CUSTOM_THEME_DIR = "themes"
 
 /* ---------- 桌面宿主（gebai-desktop）主题联动 ---------- */
 
@@ -75,7 +160,7 @@ const GLOBAL_KEY = "__GEBAI_UI_STYLE__"
  * 半透明只会露出桌面）。亮度归入明暗两档：宿主据此同步框架主题（文字/按钮前景色），
  * 保证标题栏文字与底色的对比度。
  */
-const DESKTOP_FRAME_COLORS: Record<ThemeId, string> = {
+const DESKTOP_FRAME_COLORS: Record<string, string> = {
   acrylic: "#0c0c0f", // 亮色模式另有覆盖（见 desktopThemeInfo）
   matrix: "#000000",
   "tokyo-night": "#1a1b26",
@@ -88,13 +173,29 @@ const DESKTOP_FRAME_COLORS: Record<ThemeId, string> = {
   qinhan: "#171009",
 }
 
+/** 读当前主题令牌 `--bg` 的实测值（二开主题不在静态表里，按实际生效令牌推断）。 */
+function currentBgHex(): string | null {
+  try {
+    const raw = getComputedStyle(document.documentElement).getPropertyValue("--bg")
+    return normalizeColor(raw)
+  } catch {
+    return null
+  }
+}
+
 /**
  * 当前生效主题 → 桌面宿主需要的全部信息（窗框色 + 明暗档）。
  * 导出供测试与宿主侧协议文档引用。
  */
 export function desktopThemeInfo(): { theme: ThemeId; frameColor: string; light: boolean } {
   const theme = resolveTheme()
-  let frameColor = DESKTOP_FRAME_COLORS[theme]
+  if (!isBuiltinTheme(theme)) {
+    // 二开主题：静态表里没有它，按主题 CSS 已生效的 --bg 实测值推断（半透明 --bg 按黑底合成；
+    // 需要精确窗框色就用不透明 --bg 书写主题，比亚迪 AI 平台等亮色主题即如此）
+    const bg = currentBgHex()
+    return { theme, frameColor: bg ?? "#0c0c0f", light: bg ? luminance(bg) >= 0.5 : false }
+  }
+  let frameColor = DESKTOP_FRAME_COLORS[theme] ?? "#0c0c0f"
   let light = theme === "ink"
   if (theme === "acrylic") {
     // 黑白切换只作用于默认主题（data-acrylic-lt；null = 暗色默认）。
@@ -145,8 +246,13 @@ export function isAcrylicLt(v: unknown): v is AcrylicLtId {
   return typeof v === "string" && (ACRYLIC_LT_MODES as readonly { id: string }[]).some((s) => s.id === v)
 }
 
-/** 所有主题均为独立样式文件，按需加载。 */
+/**
+ * 主题样式地址：内置主题由 vite 构建期解析成 `assets/<id>-<hash>.css`（内容 hash 命名，长缓存）；
+ * 二开主题是产物根的 `themes/<id>.css`（由二开 vite 插件从 `custom/web/themes/` 复制，不带 hash——
+ * 不进 `/assets/` 免长缓存，改完刷新即生效）。按 id 取：注册表里有的主题必然有对应样式来源。
+ */
 function themeCssUrl(id: ThemeId): string {
+  if (!isBuiltinTheme(id)) return appPath(`/${CUSTOM_THEME_DIR}/${id}.css`)
   return new URL(`./themes/${id}.css`, import.meta.url).href
 }
 

@@ -16,7 +16,8 @@ custom/
 │   └── my_source.ts              # ← 自建：export default 单个 CredentialSource 或来源数组
 ├── web/             # 二开前端脚本（复制示例改名即启用；构建/开发时带到 Web 产物根，在入口脚本之前引入）
 │   ├── gebai.config.example.js   #    配置示例 → 复制为 gebai.config.js 生效
-│   └── init.example.js           #    初始化脚本示例 → 复制为 init.js 生效（产物名 gebai.custom.js）
+│   ├── init.example.js           #    初始化脚本示例 → 复制为 init.js 生效（产物名 gebai.custom.js）
+│   └── themes/                   #    二开域主题样式（`<id>.css` + 配置里 themes 声明即生效）
 └── tsconfig.json    # 已配 paths：@gebai/sdk / @gebai/sdk/node / @gebai/agents 指向上游包
 ```
 
@@ -70,6 +71,39 @@ Web UI 浏览器端的二开入口，**页面加载即执行、先于歌白应�
 生效后构建（或 `vite dev`）时由 vite 插件带到前端产物根，`index.html` / `files.html` 自动在入口模块
 脚本之前引入**已启用的那些脚本**（按产物根文件名自动接入、无需清单；`init.js` 以并列命名
 `gebai.custom.js` 输出；未启用的脚本不产出也不注入）。纯前端文件，改完刷新页面即生效（不需要重启服务）。
+
+## 二开域主题（`custom/web/themes/`）
+
+在二开域里新增/覆盖 UI 主题，**不改上游源码、不重新构建**：加一个 CSS 文件 + 在配置里声明一行。
+
+```
+custom/web/
+├── themes/
+│   └── byd-ai.css        # [data-theme="byd-ai"] { --bg: …; --accent: … }  —— 设计令牌
+└── gebai.config.js       # themes: [{ id: "byd-ai", label: "比亚迪 AI 平台", swatch: "#1677ff" }]
+```
+
+- **第一步（样式）**：`themes/<id>.css` 用 `[data-theme="<id>"] { … }` 覆盖设计令牌（`--bg`/`--bg-elev`/
+  `--text`/`--accent`/`--radius-*`/`--font-*` 等，完整清单见 `packages/web/src/themes/` 下任一内置主题的
+  变量块，`ink.css` 是现成的亮色范例）。组件级微调（`.bubble`/`#composer`/`.markdown pre` 等）按
+  `[data-theme="<id>"] 选择器` 写；仅靠令牌无法覆盖的观感（浅底主题的语法高亮色、深遮罩拖灰等）需要
+  这些细调，参照 `themes/ink.css` 与出厂示例 `themes/byd-ai.css`。
+- **第二步（声明）**：在 `gebai.config.js` 的 `themes` 数组加一行——`id`（必填，`[a-z0-9][a-z0-9-]{0,31}`）、
+  `label`（必填，面板显示名）、`swatch`（必填，面板色块，可用渐变）、`desc`（可选，一行说明）、
+  `group`（可选，分组标题）。**未声明的 CSS 不会成为可选项**（主题表才是真相源）。
+- **生效方式**：构建（或 `vite dev`）把 `themes/*.css` 带到产物根 `themes/`，前端按 id 拼路径按需加载；
+  改样式刷新页面即见（产物根文件 1 天缓存，带 hash 的 `/assets/` 才是长缓存，故二开主题不放那里）。
+- **设为全局默认**：服务端 `GEBAI_UI_STYLE=<id>`（合法 id 形态即放行；前端未注册的 id 不认、回落
+  `acrylic`）。优先级仍是 URL `?gb_style=` > 用户面板选择 > 本地存储 > `GEBAI_UI_STYLE` > `acrylic`——
+  即已经手动选过主题的用户不会被环境变量改掉（需清 `localStorage["gebai.ui.style"]` 才回到默认）。
+- **失败隔离**：id 形态非法、缺 `label`/`swatch` 的条目静默丢弃，不影响其他主题与页面本身；
+  样式文件加载失败时静默回落 `:root` 兜底令牌。
+- **与内置主题同名**（如声明 `id` 为 `matrix`）：覆盖其在面板里的名称/色块/描述（元数据层），
+  但样式仍走内置的 `assets/matrix-*.css`——要改观感请用**新 id** 配自己的 CSS。
+
+出厂附带一套可参考/可直接用的二开主题：`themes/byd-ai.css`（比亚迪 AI 平台——品牌蓝 + 浅灰蓝页面底 +
+白卡片 + 小圆角的企业级浅色工作台，与训练系统/推理平台前端同一观感基线），已在
+`gebai.config.js` 声明；不要时可删该行（CSS 留着也无害）。
 
 ## 凭证来源（`custom/auth/`）
 

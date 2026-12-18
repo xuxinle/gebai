@@ -11,6 +11,7 @@ import {
   configEnv,
   normalizeWebConfig,
   readWebConfig,
+  registeredCustomThemes,
   signupUiAllowed,
   urlPromptAllowed,
 } from "./boot-config"
@@ -27,7 +28,15 @@ function store(init: Record<string, string> = {}) {
 
 describe("normalizeWebConfig（容错归一化）", () => {
   test("非对象/数组/undefined 回落默认（URL 提示词与注册入口默认开启）", () => {
-    const empty = { env: {}, envFromStorage: {}, storage: {}, allowUrlPrompt: true, bootTimeout: DEFAULT_BOOT_TIMEOUT, allowSignup: true }
+    const empty = {
+      env: {},
+      envFromStorage: {},
+      storage: {},
+      themes: [],
+      allowUrlPrompt: true,
+      bootTimeout: DEFAULT_BOOT_TIMEOUT,
+      allowSignup: true,
+    }
     expect(normalizeWebConfig(undefined)).toEqual(empty)
     expect(normalizeWebConfig("x")).toEqual(empty)
     expect(normalizeWebConfig([1, 2])).toEqual(empty)
@@ -136,11 +145,53 @@ describe("applyWebConfigStorage（写歌白设置键）", () => {
   })
 })
 
+describe("themes（二开域主题声明）", () => {
+  test("非数组/元素非对象一律丢弃，不与面板报错", () => {
+    for (const raw of [undefined, null, "x", 42, {}]) expect(normalizeWebConfig({ themes: raw }).themes).toEqual([])
+    expect(normalizeWebConfig({ themes: [1, "a", null, []] }).themes).toEqual([])
+  })
+
+  test("只取五个字符串字段（其余类型丢弃），空 desc/group 不入条目", () => {
+    const cfg = normalizeWebConfig({
+      themes: [
+        { id: "byd-ai", label: "比亚迪", swatch: "#1677ff", desc: "浅色", group: "二开" },
+        { id: "mini", label: "极简", swatch: "#000", desc: "  ", group: 9 },
+        { id: 7, label: "x", swatch: "#fff" },
+      ],
+    })
+    expect(cfg.themes).toEqual([
+      { id: "byd-ai", label: "比亚迪", swatch: "#1677ff", desc: "浅色", group: "二开" },
+      { id: "mini", label: "极简", swatch: "#000" },
+      { id: "", label: "x", swatch: "#fff" },
+    ])
+  })
+
+  test("applyWebConfig 注册声明主题并回报 id；非法 id/缺字段不进主题表", () => {
+    const res = applyWebConfig({
+      host: {
+        [CONFIG_KEY]: {
+          themes: [
+            { id: "byd-ai", label: "比亚迪 AI 平台", swatch: "#1677ff" },
+            { id: "Bad Id", label: "非法", swatch: "#000" },
+            { id: "no-swatch", label: "缺色块" },
+            { id: "../escape", label: "穿越", swatch: "#000" },
+          ],
+        },
+      },
+      store: store(),
+    })
+    expect(res.themes).toEqual(["byd-ai"])
+    expect(registeredCustomThemes()).toEqual(["byd-ai"])
+    // 收尾：清掉本节注册的主题，避免影响其他用例的主题表
+    applyWebConfig({ host: {}, store: store() })
+  })
+})
+
 describe("applyWebConfig + urlPromptAllowed（URL 提示词开关）", () => {
   test("应用配置并据 allowUrlPrompt 收放开入口", () => {
     const s = store({ "myapp.theme": "matrix" })
     const off = applyWebConfig({ host: { [CONFIG_KEY]: { allowUrlPrompt: false, storage: { "gebai.ui.style": "myapp.theme" } } }, store: s })
-    expect(off).toEqual({ written: ["gebai.ui.style"], allowUrlPrompt: false })
+    expect(off).toEqual({ written: ["gebai.ui.style"], allowUrlPrompt: false, themes: [] })
     expect(s.dump()["gebai.ui.style"]).toBe("matrix")
     expect(urlPromptAllowed()).toBe(false)
     applyWebConfig({ host: {}, store: s })
@@ -149,7 +200,7 @@ describe("applyWebConfig + urlPromptAllowed（URL 提示词开关）", () => {
 
   test("无配置文件时开关保持开启且不写任何键", () => {
     const s = store()
-    expect(applyWebConfig({ host: {}, store: s })).toEqual({ written: [], allowUrlPrompt: true })
+    expect(applyWebConfig({ host: {}, store: s })).toEqual({ written: [], allowUrlPrompt: true, themes: [] })
     expect(s.dump()).toEqual({})
   })
 })

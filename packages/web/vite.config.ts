@@ -1,7 +1,7 @@
 import { defineConfig, type Plugin } from "vite"
 import { fileURLToPath } from "node:url"
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
 /** 页面入口绝对路径（多入口：主界面 index.html + 文件工作台 files.html）。 */
 const page = (name: string): string => fileURLToPath(new URL(`./${name}`, import.meta.url))
@@ -22,6 +22,12 @@ const HTML_INJECTED = ["gebai.config.js", "gebai.custom.js"]
  * - 构建：结束时复制到 web 产物根（目录内没有已启用脚本则不产出）；
  * - HTML：在 `</body>` 前注入**存在的那几个**脚本引用。普通 script 同步执行，而入口模块脚本为
  *   deferred，故两者均早于应用初始化，使二开的本地存储初始化 / 注册登录先于应用初始化运行。
+ *
+ * 同一目录下的 `themes/*.css` 也在这里接入（二开域主题，见 `custom/README.md`）：构建时复制到
+ * 产物根 `themes/`、dev 时按 `/themes/<id>.css` 伺服。它们**不进 `/assets/`**：
+ * - 前端按 id 拼路径按需取（`theme-core.ts` 的 `themeCssUrl`），不经模块图；
+ * - `/assets/` 是内容 hash + 一年 immutable 缓存（`routes/static.ts` 的 `cacheControlFor`），
+ *   二开主题改一个色值若落在那里就得重新构建换 hash；产物根文件是 1 天缓存，改完刷新即见。
  */
 function customWebPlugin(): Plugin {
   /** 产物根（`configResolved` 后取 vite 解析值，`--outDir` 覆盖同样生效）。 */
@@ -34,31 +40,47 @@ function customWebPlugin(): Plugin {
       .sort()
       .map((name) => ({ src: join(CUSTOM_WEB_DIR, name), out: CUSTOM_WEB_OUTPUT[name] ?? name }))
   }
+  /** 二开主题样式（`custom/web/themes/*.css`）：产物根相对路径固定为 `themes/<文件名>`。 */
+  const themeEntries = (): Array<{ src: string; out: string }> => {
+    const dir = join(CUSTOM_WEB_DIR, "themes")
+    if (!existsSync(dir)) return []
+    return readdirSync(dir)
+      .filter((name) => name.endsWith(".css") && !name.endsWith(".example.css"))
+      .sort()
+      .map((name) => ({ src: join(dir, name), out: `themes/${name}` }))
+  }
   return {
     name: "gebai-custom-web",
     configResolved(config) {
       outDir = config.build.outDir
     },
-    // dev：按产物根路径伺服已启用的二开脚本；未命中交给 vite 常规处理
+    // dev：按产物根路径伺服已启用的二开脚本与主题样式；未命中交给 vite 常规处理
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const path = (req.url ?? "").split("?")[0]
         const name = path.startsWith("/") ? path.slice(1) : path
         const hit = entries().find((e) => e.out === name)
-        if (!hit) return next()
-        res.setHeader("Content-Type", "text/javascript; charset=utf-8")
+        if (hit) {
+          res.setHeader("Content-Type", "text/javascript; charset=utf-8")
+          res.setHeader("Cache-Control", "no-cache")
+          res.end(readFileSync(hit.src))
+          return
+        }
+        const theme = themeEntries().find((e) => e.out === name)
+        if (!theme) return next()
+        res.setHeader("Content-Type", "text/css; charset=utf-8")
         res.setHeader("Cache-Control", "no-cache")
-        res.end(readFileSync(hit.src))
+        res.end(readFileSync(theme.src))
       })
     },
-    // 构建：二开脚本纳入 watch（`vite build --watch` 下改动触发重建；非 watch 构建为空操作）
+    // 构建：二开脚本与主题样式纳入 watch（`vite build --watch` 下改动触发重建；非 watch 构建为空操作）
     buildStart() {
-      for (const e of entries()) this.addWatchFile(e.src)
+      for (const e of [...entries(), ...themeEntries()]) this.addWatchFile(e.src)
     },
     // 构建：复制到产物根（与 public/ 同等待遇；在 clean-dist 之后、产物写盘收尾时执行）
     closeBundle() {
-      for (const e of entries()) {
-        mkdirSync(outDir, { recursive: true })
+      for (const e of [...entries(), ...themeEntries()]) {
+        mkdirSync(dirname(join(outDir, e.out)), { recursive: true })
         copyFileSync(e.src, join(outDir, e.out))
       }
     },
