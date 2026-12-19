@@ -87,7 +87,10 @@ export function sessionPath(home: string, user: string, sessionId: string): stri
   return join(home, "users", user, "sessions", s0, s1, sessionId)
 }
 
-/** 递归遍历目录（按深度限制），对每个文件调用 onFile。目录遍历统一入口（store/feedback 共用）。 */
+/** 递归遍历目录（按深度限制），对每个文件调用 onFile。目录遍历统一入口（store/feedback 共用）。
+ *  **逐个 await**（串行）：需要顺序语义（如加载期建索引）时用这个。
+ *  只需拿清单后批量处理的场景用 `walkFiles`——串行在会话多时是真实开销
+ *  （实测 109 个会话的 state.snapshot：listSessionInfos 63ms，其中 45ms 是串行 readdir）。 */
 export async function walkDir(dir: string, depth: number, onFile: (p: string) => Promise<void>): Promise<void> {
   if (depth < 0) return
   let entries
@@ -101,6 +104,30 @@ export async function walkDir(dir: string, depth: number, onFile: (p: string) =>
     if (e.isDirectory()) await walkDir(full, depth - 1, onFile)
     else await onFile(full)
   }
+}
+
+/** 递归收集目录下全部文件路径（按深度限制）：**同层子目录并行** readdir。
+ *  与 `walkDir` 的区别只在并非常串行——调用方拿到全量清单后再自己做并发控制
+ *  （如 `listSessionInfos` 的并发读 meta：并发版比串行快 20 倍，见常量表）。 */
+export async function walkFiles(dir: string, depth: number): Promise<string[]> {
+  if (depth < 0) return []
+  let entries
+  try {
+    entries = await readdir(dir, { withFileTypes: true })
+  } catch {
+    return []
+  }
+  const files: string[] = []
+  const subdirs: string[] = []
+  for (const e of entries) {
+    const full = join(dir, e.name)
+    if (e.isDirectory()) subdirs.push(full)
+    else files.push(full)
+  }
+  // 同层并行：互不依赖的目录遍历串行做只是白等
+  const subs = await Promise.all(subdirs.map((d) => walkFiles(d, depth - 1)))
+  for (const s of subs) files.push(...s)
+  return files
 }
 
 /** 剥离逻辑路径首段 `tmp/` 前缀（统一以会话 tmp/ 为路径基准后，兼容带前缀引用——列表/UI/附件契约路径

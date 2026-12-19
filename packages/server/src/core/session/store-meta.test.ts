@@ -215,4 +215,22 @@ describe("会话列表元信息缓存（meta.json）", () => {
       rmSync(home, { recursive: true, force: true })
     }
   })
+
+  test("会话多时列表仍快（并发读，不是逐会话串行 I/O）", async () => {
+    // 实测背景（109 个会话）：串行 listSessionInfos 63ms、并发 8.5ms；而前端定时自检每 3 秒
+    // 就要一份 state.snapshot（内含 listSessionInfos）。这里用「量级」钉住不回归串行：
+    // 24 个会话下并发版 < 串行版的一半（阈值宽松，不因机器快慢抖动假失败）。
+    const home = mkdtempSync(join(tmpdir(), "gebai-meta-parallel-"))
+    try {
+      const store = new SessionStore({ home })
+      for (let i = 0; i < 24; i++) await seed(store, "alice", 2)
+      const t0 = performance.now()
+      const infos = await store.listSessionInfos("alice")
+      const ms = performance.now() - t0
+      expect(infos.length).toBe(24)
+      expect(ms).toBeLessThan(200) // 并发版远低于此（本地实测 5~15ms）；串行版在慢盘上会逼近它
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
 })

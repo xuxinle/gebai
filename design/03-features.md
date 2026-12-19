@@ -1332,6 +1332,7 @@ COMPACT_E2E_LINES=60 bun run --cwd packages/server scripts/compact-e2e.ts   # �
 | WS 心跳间隔/超时 | 2 秒 / 5 秒 | `heartbeatIntervalMs`/`heartbeatTimeoutMs`；同时是自检内部快照/重放的超时口径（不用 60s 的 RPC 默认值，否则一次挂住吃掉 6 拍自检）。**判死延迟实测 6.5s**（三跑一致）。**误杀边界是 RTT ≥ timeout，与 interval 无关**：`sendHeartbeat` 在 `heartbeatPending` 时直接返回，每拍 ping 用自己的超时计时，而不是「两拍之间必须回来」（实测 5900ms 往返在 2s/5s 与 5s/10s 下都长时间稳定）——所以调小 interval 不降低 RTT 容忍度；代价是心跳频率（30 条/分钟，原 12 条） |
 | 重连退避 | 1s → 30s | `RECONNECT_BASE_MS`/`RECONNECT_MAX_MS`；`hurryReconnect()` 可打断并复位序列 |
 | 前端自检节流/预算/周期 | 1 秒 / 12 秒 / 3 秒 | `VERIFY_MIN_GAP_MS`/`VERIFY_BUDGET_MS`/`VERIFY_INTERVAL_MS`（`web/src/attach.ts`）。两条配套约束（由 `heartbeat-contract.test.ts` 盯住）：**周期必须小于判死延迟**（否则变红要等「判死 + 下一拍自检」）；**预算必须大于内部超时之和**（否则正常链路的慢一拍被误判为不可用）。在途自检用带自愈截止的标记：周期（3s）小于单次预算（12s）时并发多拍会自己堆死自己 |
+| 会话列表扫描（`listSessionInfos`） | 并发读（`walkFiles` + `Promise.all`） | 这条路径每 3 秒被 `state.snapshot`（前端定时自检）走一次。实测 109 个会话：串行 `walkDir` + 逐会话 `stat`/读 `meta.json` 要 **63ms**（其中串行 readdir 45ms），并发后 **8.5ms**；`state.snapshot` 同步从 63.25ms 降到 7.33ms。`walkFiles`（同层子目录并行 readdir）与 `walkDir`（保持原串行语义，用于需要顺序的加载期索引）并存 |
 | 启动期 REST 超时 | 8 秒 | `BOOT_REST_TIMEOUT_MS`（`web/src/boot-guard.ts`）：启动链上每个 REST 的上限，失败降级而非挂死 |
 | 子Agent 调用超时 | 不设 | 子Agent 调用不设整体超时（执行进度实时可见，中止仅由父任务取消传播；`SUBAGENT_TIMEOUT` 已移除） |
 | 子Agent 递归深度 | 3 层 | 子Agent 嵌套调用最大深度 |

@@ -259,7 +259,10 @@ describe("引擎级：整理 → 派生新会话（原会话留档）", () => {
       await engine.run(session.id, "default", "开始")
       const deadline = Date.now() + 20000
       let infos = await store.listSessionInfos("default")
-      while (Date.now() < deadline && infos.length < 3) {
+      // 等派生链**跑完**（假模 6 个片段用完后下一轮返回 done）：只看长度 >=3 就断言是竞态的——
+      // 那时交接还在进行（新一代已建、上一代尚未改名 【已交接】），窗口内必然撞上断言失败。
+      // 该窗口与存储快慢有关：快读取（并发 listSessionInfos）更容易逮到它。
+      while (Date.now() < deadline && (runs <= FRAGMENTS.length || infos.length < 3)) {
         await new Promise((r) => setTimeout(r, 50))
         infos = await store.listSessionInfos("default")
       }
