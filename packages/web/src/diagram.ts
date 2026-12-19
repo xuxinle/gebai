@@ -101,8 +101,33 @@ function normalizePlantUmlCode(code: string, p: DiagramPalette | null): string {
   return injectDark(base)
 }
 
-/** SVG 缓存（源码+色板 → SVG，同图同主题重复渲染零开销；主题切换自然分键）。 */
+/** 渲染缓存条目上限（各引擎共用同一口径）：超出按 LRU 淘汰最旧（内存不随运行时长单调增长）。
+ *  渲染结果是 SVG 全文，而图表源码每张都不同（模型几乎不会重画一模一样的图）——
+ *  无上限时这张 Map 只增不减。保留最近用过的 120 条（热门图就在最近几条里）。 */
+export const SVG_CACHE_MAX = 120
 const svgCache = new Map<string, Promise<string>>()
+
+/** 写入有界缓存：新键插入后超限则淘汰最旧条目（Map 迭代序即插入序；命中时重插实现 LRU）。
+ * 导出供单测直接锁死「有界」这件契约（不靠改常量反复试）。 */
+export function cacheSet(cache: Map<string, Promise<string>>, key: string, value: Promise<string>, max = SVG_CACHE_MAX): void {
+  cache.delete(key) // 命中重插：把它挪到最新位（LRU）
+  cache.set(key, value)
+  while (cache.size > max) {
+    const oldest = cache.keys().next().value
+    if (oldest === undefined) break
+    cache.delete(oldest)
+  }
+}
+
+/** 读缓存并刷新其“新近度”（命中重插）。没有则返回 undefined。 */
+export function cacheGet(cache: Map<string, Promise<string>>, key: string): Promise<string> | undefined {
+  const v = cache.get(key)
+  if (v !== undefined) {
+    cache.delete(key)
+    cache.set(key, v)
+  }
+  return v
+}
 
 /** @plantuml/core 渲染 API（TeaVM 编译的官方 PlantUML 引擎，本地渲染无网络请求）。 */
 type PlantUmlApi = {
@@ -185,10 +210,10 @@ export async function renderPlantUmlSvg(code: string): Promise<string> {
   const p = shouldUseTheme("plantuml", code)
   const full = normalizePlantUmlCode(code, p)
   const key = (p?.key ?? "light") + "\u0000" + full
-  let q = svgCache.get(key)
+  let q = cacheGet(svgCache, key)
   if (!q) {
     q = renderLocal(full, p)
-    svgCache.set(key, q)
+    cacheSet(svgCache, key, q)
   }
   try {
     return await q
@@ -316,7 +341,7 @@ function enqueueMermaid<T>(task: () => Promise<T>): Promise<T> {
 async function renderMermaidSvg(code: string): Promise<string> {
   const pal = shouldUseTheme("mermaid", code)
   const key = (pal?.key ?? "light") + "\u0000" + code
-  let pending: Promise<string> | undefined = mermaidCache.get(key)
+  let pending: Promise<string> | undefined = cacheGet(mermaidCache, key)
   if (!pending) {
     // 主题设置与 render 必须在同一串行段内（否则并发图互相覆盖主题）
     pending = enqueueMermaid<string>(async (): Promise<string> => {
@@ -331,7 +356,7 @@ async function renderMermaidSvg(code: string): Promise<string> {
       if (!clean) throw new Error("Mermaid 渲染结果安全校验失败")
       return explicitSvgSize(clean)
     })
-    mermaidCache.set(key, pending)
+    cacheSet(mermaidCache, key, pending)
   }
   try {
     return await pending
@@ -400,7 +425,7 @@ function enqueueD2<T>(task: () => Promise<T>): Promise<T> {
 async function renderD2Svg(code: string): Promise<string> {
   const pal = shouldUseTheme("d2", code)
   const key = (pal?.key ?? "light") + "\u0000" + code
-  let p = d2Cache.get(key)
+  let p = cacheGet(d2Cache, key)
   if (!p) {
     p = enqueueD2(async () => {
       const d2 = await loadD2()
@@ -417,7 +442,7 @@ async function renderD2Svg(code: string): Promise<string> {
       if (!clean) throw new Error("D2 渲染结果安全校验失败")
       return explicitSvgSize(clean)
     })
-    d2Cache.set(key, p)
+    cacheSet(d2Cache, key, p)
   }
   try {
     return await p
@@ -613,7 +638,7 @@ const echartsCache = new Map<string, Promise<string>>()
 async function renderEchartsSvg(code: string): Promise<string> {
   const pal = shouldUseTheme("echarts", code)
   const key = (pal?.key ?? "light") + "\u0000" + code
-  let p = echartsCache.get(key)
+  let p = cacheGet(echartsCache, key)
   if (!p) {
     p = (async () => {
       const echarts = await loadEcharts()
@@ -630,7 +655,7 @@ async function renderEchartsSvg(code: string): Promise<string> {
         chart.dispose()
       }
     })()
-    echartsCache.set(key, p)
+    cacheSet(echartsCache, key, p)
   }
   try {
     return await p

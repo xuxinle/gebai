@@ -127,6 +127,9 @@ export function createStickyScroll(el: HTMLElement, btn: HTMLElement, opts?: { i
     dispose() {
       el.removeEventListener("load", onLoad, true)
       unregisterJumpOwner(btn, owner)
+      // 释放跟随核心的监听与观察器（scroll/wheel/touch/pointer/keydown + MO/RO）：
+      // 只解绑 load 会让容器回收后整棵消息 DOM 被观察器钉住，每切一个会话多一份
+      core.dispose()
     },
   }
 }

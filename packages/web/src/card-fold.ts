@@ -95,6 +95,64 @@ function viewportW(): number {
   return typeof window === "undefined" ? Number.POSITIVE_INFINITY : window.innerWidth
 }
 
+/* ---------- 卡片移除后的自动释放 ----------
+ * 每张卡片在 makeCardFoldable 里注册了 window resize 监听 + ResizeObserver（内容高度跟动）。
+ * 卡片移除路径（审批通过、任务结束清理、同 reqId 替换）都只调 remove()，不会（也不会记得）
+ * 调 destroy()——不自动释放的话，长时间运行下每出过一张卡就多一份监听：一次 resize 要把
+ * 历史卡片的闭包全部跑一遍，而每个回调里都读 scrollHeight（强制布局），体感就是越用越卡。
+ *
+ * 做法：句柄按卡片根记入 WeakMap；给卡片父容器（#approvals）挂一个共享 MutationObserver，
+ * 子节点被移除时把对应句柄 destroy 掉（同帧被移回的不动，由 isConnected 判定）。
+ */
+
+/** 卡片根 → 句柄（容器移除后自动 destroy 的依据）。 */
+const foldHandles = new WeakMap<Node, CardFoldHandle>()
+/** 已挂观察器的容器（每个容器一个，避免逐卡建 MO）。 */
+const watchedParents = new WeakSet<Node>()
+
+function watchRemoval(parent: Node | null | undefined): void {
+  if (!parent || typeof MutationObserver === "undefined") return
+  if (watchedParents.has(parent)) return
+  watchedParents.add(parent)
+  const mo = new MutationObserver((records) => {
+    for (const rec of records) {
+      const removed = rec.removedNodes
+      const n = removed?.length ?? 0
+      for (let i = 0; i < n; i++) sweepDetached(removed[i] as HTMLElement)
+    }
+  })
+  mo.observe(parent, { childList: true })
+}
+
+/** 移除节点（及其 .foldable 子孙）已脱离文档的句柄：逐个 destroy。导出供单测直接驱动。 */
+export function sweepDetached(root: HTMLElement): number {
+  if (!root || (root as { isConnected?: boolean }).isConnected) return 0
+  let n = 0
+  if (destroyFoldableOf(root)) n++
+  try {
+    for (const inner of Array.from(root.querySelectorAll<HTMLElement>(".foldable") ?? [])) {
+      if (destroyFoldableOf(inner)) n++
+    }
+  } catch {
+    /* 测试替身缺选择器：忽略 */
+  }
+  return n
+}
+
+function destroyFoldableOf(root: HTMLElement): boolean {
+  const h = foldHandles.get(root)
+  if (!h) return false
+  foldHandles.delete(root)
+  h.destroy()
+  return true
+}
+
+/** 当前登记中的句柄数（诊断/测试用；WeakMap 不可枚举，另记计数）。 */
+let liveFoldables = 0
+export function liveFoldableCount(): number {
+  return liveFoldables
+}
+
 /**
  * 让一张交互卡片可折叠、可拖拽调高。
  * `root` 为卡片根（`.interaction-card`），`body` 为内容区（`.msg-body`，高度受控容器）。
@@ -231,7 +289,8 @@ export function makeCardFoldable(root: HTMLElement, body: HTMLElement, init: Car
   // 无 ResizeObserver 的环境（旧浏览器）：首帧布局完成后再校一次
   if (!ro && typeof requestAnimationFrame === "function") requestAnimationFrame(() => syncOffer())
 
-  return {
+  let destroyed = false
+  const handle: CardFoldHandle = {
     setCollapsed(v: boolean) {
       collapsed = v
       apply()
@@ -240,6 +299,10 @@ export function makeCardFoldable(root: HTMLElement, body: HTMLElement, init: Car
     isCollapsed: () => collapsed,
     state: () => ({ collapsed, height }),
     destroy() {
+      if (destroyed) return
+      destroyed = true
+      foldHandles.delete(root)
+      liveFoldables = Math.max(0, liveFoldables - 1)
       ro?.disconnect()
       window.removeEventListener("resize", onResize)
       btn.removeEventListener("click", toggle)
@@ -256,4 +319,15 @@ export function makeCardFoldable(root: HTMLElement, body: HTMLElement, init: Car
       delete root.dataset.folded
     },
   }
+  foldHandles.set(root, handle)
+  liveFoldables += 1
+  // 容器侧监听一次（幂等）：卡片被移除即自动释放（调用方无需记得调 destroy）
+  watchRemoval(root.parentNode)
+  if (!root.parentNode && typeof queueMicrotask === "function") {
+    // 调用方可能在 makeCardFoldable 之后才 append 进文档：下一微任务补挂
+    queueMicrotask(() => {
+      if (!destroyed) watchRemoval(root.parentNode)
+    })
+  }
+  return handle
 }

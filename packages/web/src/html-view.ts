@@ -112,7 +112,11 @@ function broadcastTheme(): void {
   }
 }
 
-/** 主题同步：轮询比较主题变量快照（主题 CSS 异步加载，属性监听时机不可靠）+ 主题切换事件立即广播（免 500ms 轮询延迟）。 */
+/** 主题同步：轮询比较主题变量快照（主题 CSS 异步加载，属性监听时机不可靠）+ 主题切换事件立即广播（免 500ms 轮询延迟）。
+ *
+ * 轮询只作兵底：采样一次要读 getComputedStyle 的 21 个变量（强制样式重算），而页面上大多
+ * 时候根本没有 HTML 预览 iframe——先判存在再采样，否则这 500ms 一拍会空转到页面关闭。
+ * 页面隐藏时不采样（不可见何必广播）。 */
 let themeSyncStarted = false
 export function ensureThemeSync(): void {
   if (themeSyncStarted) return
@@ -122,8 +126,16 @@ export function ensureThemeSync(): void {
     const c = currentThemeColors()
     return [c.bg, c.thumb, c.thumbHover, c.theme, ...Object.entries(c.vars).map(([k, v]) => `${k}${v}`)].join("|")
   }
+  const hasFrames = (): boolean => {
+    try {
+      return !!document.querySelector("iframe[data-html-frame]")
+    } catch {
+      return false
+    }
+  }
   last = sample()
   document.addEventListener("gebai:theme-change", () => {
+    if (!hasFrames()) return
     const cur = sample()
     if (cur !== last) {
       last = cur
@@ -131,6 +143,8 @@ export function ensureThemeSync(): void {
     }
   })
   setInterval(() => {
+    if (typeof document !== "undefined" && document.hidden) return
+    if (!hasFrames()) return // 无预览 iframe：不必采样（省一次强制样式计算）
     const cur = sample()
     if (cur !== last) {
       last = cur

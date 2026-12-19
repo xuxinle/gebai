@@ -76,6 +76,8 @@ export interface StickyFollowHandle {
   restore(top: number): void
   /** 用户导航（消息导航跳转等）显式解除跟随。 */
   stopFollowing(): void
+  /** 释放实例：解绑全部监听与观察器（容器回收时调用——不调则整棵消息 DOM 被观察器钉住不释放）。 */
+  dispose(): void
 }
 
 export function createStickyFollow(el: HTMLElement, opts: StickyFollowOptions = {}): StickyFollowHandle {
@@ -91,6 +93,8 @@ export function createStickyFollow(el: HTMLElement, opts: StickyFollowOptions = 
   let followOffset = 0
   /** 滚动条拖动进行中：期间位移不参与「向下滚到底恢复」（也不回正）。 */
   let gestureHold = false
+  /** 已释放标记：dispose 后所有回调直接返回（迟到的 rAF/事件不产生副作用）。 */
+  let disposed = false
 
   const isAtBottom = () => el.scrollHeight - el.scrollTop - el.clientHeight <= threshold
 
@@ -139,6 +143,7 @@ export function createStickyFollow(el: HTMLElement, opts: StickyFollowOptions = 
 
   let followRaf = false
   function contentChanged() {
+    if (disposed) return
     // 仅跟随中刷新静默窗口：未跟随时持续的内容变更（流式每 120ms 重解析）会让窗口永不关闭，
     // 非滚轮类滚动输入（中键自动滚动/查找定位/覆盖式滚动条）无法归因、每滚一下都被回正拽底——「滚动卡死」
     if (!canPin()) return
@@ -147,7 +152,7 @@ export function createStickyFollow(el: HTMLElement, opts: StickyFollowOptions = 
     followRaf = true
     requestAnimationFrame(() => {
       followRaf = false
-      if (!canPin()) return // 排期期间用户已上翻（输入事件先于 rAF 送达）：不拽回
+      if (disposed || !canPin()) return // 已释放 / 排期期间用户已上翻（输入事件先于 rAF 送达）：不拽回
       pin()
       noteActivity()
     })
@@ -166,7 +171,7 @@ export function createStickyFollow(el: HTMLElement, opts: StickyFollowOptions = 
   }
   function keepTick() {
     keepAligning = false
-    if (!canPin()) return
+    if (disposed || !canPin()) return
     // 几何不可用（NaN：未布局元素/测试替身）无从对齐，停转防死循环
     const height = el.scrollHeight
     const distance = height - el.scrollTop - el.clientHeight
@@ -210,42 +215,10 @@ export function createStickyFollow(el: HTMLElement, opts: StickyFollowOptions = 
     setState(next)
   }
 
-  /* ---------- 输入预判（只用于短期抑制程序回正，状态由位移判定） ---------- */
-
-  el.addEventListener(
-    "wheel",
-    (e) => {
-      // 用户在场：此后 80ms 内的位移不再归因为程序动作（否则锁底后紧跟的用户滚动会被吞掉）
-      lastInternalAt = -Infinity
-      if ((e as WheelEvent).deltaY < 0) {
-        upIntentAt = now()
-        opts.onScroll?.() // 输入即时表态：按钮/提示随「用户已上翻」立刻刷新
-      }
-    },
-    { passive: true },
-  )
+  /* ---------- 输入预判（只用于短期抑制程序回正，状态由位移判定） ----------
+   * 监听器统一在下方登记、dispose 时逐项解绑（见「监听器登记」）。 */
 
   let touchY = 0
-  el.addEventListener(
-    "touchstart",
-    (e) => {
-      lastInternalAt = -Infinity
-      touchY = (e as TouchEvent).touches[0]?.clientY ?? 0
-    },
-    { passive: true },
-  )
-  el.addEventListener(
-    "touchmove",
-    (e) => {
-      lastInternalAt = -Infinity
-      // 手指下移 = 内容上滚
-      if (((e as TouchEvent).touches[0]?.clientY ?? 0) - touchY > TOUCH_SLOP) {
-        upIntentAt = now()
-        opts.onScroll?.()
-      }
-    },
-    { passive: true },
-  )
 
   /* ---------- 显式输入（不等位移判定，立即表态） ---------- */
 
@@ -257,7 +230,79 @@ export function createStickyFollow(el: HTMLElement, opts: StickyFollowOptions = 
     setState(next)
   }
 
-  el.addEventListener("pointerdown", (e) => {
+  /* ---------- 滚动事件：交意图识别核判定 ---------- */
+
+  /* ---------- 监听器登记（dispose 时逐项解绑） ---------- */
+
+  /** 容器级监听（解绑用）。 */
+  const elListeners: Array<[string, EventListenerOrEventListenerObject, AddEventListenerOptions | boolean | undefined]> = []
+  /** 文档/窗口级监听（keyTarget 的 keydown）。 */
+  let keyListener: { target: EventTarget; fn: EventListener } | null = null
+  /** 内容变更观察器（MutationObserver / ResizeObserver）：不 disconnect 会把整棵消息 DOM 钉在内存里。 */
+  const observers: Array<{ disconnect(): void }> = []
+
+  const onScroll = () => {
+    if (disposed) return
+    opts.onScroll?.()
+    // quiet：程序落底/内容变化的迟到事件（用户在场时由 wheel/touch 监听清掉时间戳，
+    // 故用户自己的滚动始终参与判定，不会被归因为内部动作而反复拽回）
+    const quiet = now() - lastInternalAt <= INTERNAL_QUIET_MS
+    if (quiet) {
+      // 追最新期间的过期位置（内容已增长、事件与引发它的变化同帧/下一帧送达）→ 回正到底：
+      // 内容高度的异步修正不总能触发观察器，迟到事件是最后一道兼容旧契约的兜底
+      if (canPin() && !isAtBottom()) {
+        pin()
+        noteActivity()
+      }
+      return
+    }
+    // 拖动（gestureHold）不跳过判定——用户的位移照常可解除跟随，只是不允许「向下滚到底恢复」
+    // （拖到阈值区内不能被拽到底）
+    const next = intent.observe(el.scrollTop, el.scrollHeight, el.clientHeight, { quiet: false, allowResume: !gestureHold })
+    // 用户已往最新方向滚（向下位移）：上翻宽限失效，后续内容增长照常回正
+    if (intent.movingDown()) upIntentAt = -Infinity
+    // 跟随态内的位置就是用户的意图：记下他的距底位移，内容增长按它保留偏移
+    // （向下滚到真正到底时 offset 自然归 0）
+    if (next === "follow") syncFollowOffset()
+    setState(next)
+  }
+  el.addEventListener("scroll", onScroll, { passive: true })
+  elListeners.push(["scroll", onScroll, { passive: true }])
+
+  const onWheel = (e: Event) => {
+    if (disposed) return
+    // 用户在场：此后 80ms 内的位移不再归因为程序动作（否则锁底后紧跟的用户滚动会被吞掉）
+    lastInternalAt = -Infinity
+    if ((e as WheelEvent).deltaY < 0) {
+      upIntentAt = now()
+      opts.onScroll?.() // 输入即时表态：按钮/提示随「用户已上翻」立刻刷新
+    }
+  }
+  el.addEventListener("wheel", onWheel, { passive: true })
+  elListeners.push(["wheel", onWheel, { passive: true }])
+
+  const onTouchStart = (e: Event) => {
+    if (disposed) return
+    lastInternalAt = -Infinity
+    touchY = (e as TouchEvent).touches[0]?.clientY ?? 0
+  }
+  el.addEventListener("touchstart", onTouchStart, { passive: true })
+  elListeners.push(["touchstart", onTouchStart, { passive: true }])
+
+  const onTouchMove = (e: Event) => {
+    if (disposed) return
+    lastInternalAt = -Infinity
+    // 手指下移 = 内容上滚
+    if (((e as TouchEvent).touches[0]?.clientY ?? 0) - touchY > TOUCH_SLOP) {
+      upIntentAt = now()
+      opts.onScroll?.()
+    }
+  }
+  el.addEventListener("touchmove", onTouchMove, { passive: true })
+  elListeners.push(["touchmove", onTouchMove, { passive: true }])
+
+  const onPointerDown = (e: Event) => {
+    if (disposed) return
     const ev = e as PointerEvent
     if (ev.button === 1) {
       // 中键自动滚动：明确是「要滚动」而非「追最新」——已在阅读位置就即时表态
@@ -275,56 +320,49 @@ export function createStickyFollow(el: HTMLElement, opts: StickyFollowOptions = 
       window.addEventListener("pointerup", settleGesture, { once: true })
       window.addEventListener("pointercancel", settleGesture, { once: true })
     }
-  })
+  }
+  el.addEventListener("pointerdown", onPointerDown)
+  elListeners.push(["pointerdown", onPointerDown, undefined])
 
   if (opts.keyTarget) {
-    opts.keyTarget.addEventListener("keydown", (e) => {
+    const onKeyDown = (e: Event) => {
+      if (disposed) return
       const ev = e as KeyboardEvent
       if (!ev.key || ev.defaultPrevented || !UP_KEYS.has(ev.key)) return
       // 输入框内的方向键滚动的是文本光标，不是列表
       const t = ev.target as { closest?: (sel: string) => unknown } | null
       if (t && typeof t.closest === "function" && t.closest("input, textarea, [contenteditable='true']")) return
       setState(intent.stop())
-    })
+    }
+    opts.keyTarget.addEventListener("keydown", onKeyDown)
+    keyListener = { target: opts.keyTarget, fn: onKeyDown }
   }
-
-  /* ---------- 滚动事件：交意图识别核判定 ---------- */
-
-  el.addEventListener(
-    "scroll",
-    () => {
-      opts.onScroll?.()
-      // quiet：程序落底/内容变化的迟到事件（用户在场时由 wheel/touch 监听清掉时间戳，
-      // 故用户自己的滚动始终参与判定，不会被归因为内部动作而反复拽回）
-      const quiet = now() - lastInternalAt <= INTERNAL_QUIET_MS
-      if (quiet) {
-        // 追最新期间的过期位置（内容已增长、事件与引发它的变化同帧/下一帧送达）→ 回正到底：
-        // 内容高度的异步修正不总能触发观察器，迟到事件是最后一道兼容旧契约的兜底
-        if (canPin() && !isAtBottom()) {
-          pin()
-          noteActivity()
-        }
-        return
-      }
-      // 拖动（gestureHold）不跳过判定——用户的位移照常可解除跟随，只是不允许「向下滚到底恢复」
-      // （拖到阈值区内不能被拽到底）
-      const next = intent.observe(el.scrollTop, el.scrollHeight, el.clientHeight, { quiet: false, allowResume: !gestureHold })
-      // 用户已往最新方向滚（向下位移）：上翻宽限失效，后续内容增长照常回正
-      if (intent.movingDown()) upIntentAt = -Infinity
-      // 跟随态内的位置就是用户的意图：记下他的距底位移，内容增长按它保留偏移
-      // （向下滚到真正到底时 offset 自然归 0）
-      if (next === "follow") syncFollowOffset()
-      setState(next)
-    },
-    { passive: true },
-  )
 
   // 防御：测试环境可能无 MutationObserver（同下方 ResizeObserver 的守卫）
   if (opts.observeMutations && typeof MutationObserver !== "undefined") {
-    new MutationObserver(() => contentChanged()).observe(el, { childList: true, subtree: true, characterData: true })
+    const mo = new MutationObserver(() => contentChanged())
+    mo.observe(el, { childList: true, subtree: true, characterData: true })
+    observers.push(mo)
   }
   if (typeof ResizeObserver !== "undefined") {
-    new ResizeObserver(() => contentChanged()).observe(el)
+    const ro = new ResizeObserver(() => contentChanged())
+    ro.observe(el)
+    observers.push(ro)
+  }
+
+  function dispose(): void {
+    if (disposed) return
+    disposed = true
+    keepAligning = false
+    followRaf = false
+    for (const [type, fn, opts2] of elListeners) el.removeEventListener(type, fn, opts2 as EventListenerOptions | undefined)
+    elListeners.length = 0
+    if (keyListener) {
+      keyListener.target.removeEventListener("keydown", keyListener.fn)
+      keyListener = null
+    }
+    for (const o of observers) o.disconnect()
+    observers.length = 0
   }
 
   return {
@@ -339,5 +377,6 @@ export function createStickyFollow(el: HTMLElement, opts: StickyFollowOptions = 
     contentChanged,
     restore,
     stopFollowing: () => setState(intent.stop()),
+    dispose,
   }
 }

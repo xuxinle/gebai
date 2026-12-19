@@ -59,6 +59,11 @@ export const msgWindow: Virtualizer = {
   contentTop(): number {
     return active()?.contentTop() ?? 0
   },
+  dispose(): void {
+    // 容器回收不走这个转发层（msg-panes 拿 pane.virtualizer 直接 dispose）——
+    // 此处只转发到活动 pane，保持接口完整
+    active()?.dispose()
+  },
 }
 
 /** 尾部活动区挂载（新消息 / 在途流 / 工具卡 / 异常提示）：恒挂载在窗口化 spacer 之后。

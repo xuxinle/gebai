@@ -105,6 +105,7 @@ export function addApproval(sessionId: string, toolCallId: string, tool: string)
   no.append(el("span", "kbd-hint", "N"))
   /** 收卡：移除并解除输入锁定（决策送达或服务端已确认该请求失效时调用）。 */
   const drop = () => {
+    foldHandle.destroy() // 先释放监听与观察器（不调则每张卡留一份 window resize 监听）
     box.remove()
     syncLock()
     notifyPendingChange()
@@ -145,7 +146,7 @@ export function addApproval(sessionId: string, toolCallId: string, tool: string)
   box.append(body, actions)
   // 先入文档再装折叠：折叠控件按真实内容高度决定是否出现
   approvalsEl.appendChild(box)
-  makeCardFoldable(box, body)
+  const foldHandle = makeCardFoldable(box, body)
   applyApprovalVisibility() // 内含 syncLock：新卡入场即锁当前会话输入
   notifyPendingChange()
   // 当前会话弹出审批：锁定页面并聚焦到卡片（键盘焦点落到审批，输入已禁用）

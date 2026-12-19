@@ -63,6 +63,8 @@ export interface Virtualizer {
   setContentChangedHook(fn: (() => void) | null): void
   /** 容器内容原点（padding-top）：块坐标 → 屏幕坐标的换算偏移（导航高亮用）。 */
   contentTop(): number
+  /** 释放实例（容器回收时调用）：断开观察器与全局监听、取消排期——不调则每次会话切换多一份。 */
+  dispose(): void
 }
 
 /** 渲染失败占位（窗口化的降级路径）：一条消息块没渲染出来时，用户看得见“这里缺了一块”，
@@ -103,6 +105,8 @@ export function createVirtualizer(opts: VirtualizeOpts): Virtualizer {
   let resetting = false
   let followSource: (() => number | null) | null = null
   let contentChangedHook: (() => void) | null = null
+  /** 已释放标记：dispose 后排期的 rAF / 观察器回调不再干活（否则会向已摘除的容器写 DOM）。 */
+  let disposed = false
 
   const raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame.bind(globalThis) : (cb: () => void) => { cb(); return 0 }
 
@@ -377,7 +381,7 @@ const FALLBACK_VIEWPORT_H = 720
   }
 
   function sync() {
-    if (syncing) return
+    if (disposed || syncing) return
     const n = model.count()
     if (!n) return
     syncing = true
@@ -440,15 +444,16 @@ const FALLBACK_VIEWPORT_H = 720
   }
 
   function schedule() {
-    if (rafId) return
+    if (disposed || rafId) return
     rafId = raf(() => {
       rafId = 0
-      sync()
+      if (!disposed) sync()
     })
   }
 
   const onScroll = () => schedule()
   const onResize = () => {
+    if (disposed) return
     measureMetrics()
     schedule()
   }
@@ -533,6 +538,18 @@ const FALLBACK_VIEWPORT_H = 720
     },
     setContentChangedHook(fn) {
       contentChangedHook = fn
+    },
+    dispose() {
+      disposed = true
+      rafId = 0
+      container.removeEventListener("scroll", onScroll)
+      if (typeof window !== "undefined" && typeof window.removeEventListener === "function") window.removeEventListener("resize", onResize)
+      roContainer?.disconnect()
+      roBlocks?.disconnect()
+      blockIndexOf.clear()
+      blocks.length = 0
+      followSource = null
+      contentChangedHook = null
     },
   }
 }
