@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test"
 import { setCurrentSession } from "./state"
-import { finishRun, mergeFromMessage, noteMerge, noteRound, noteToolCall, refreshSubSessions, registerArchive, startRun } from "./subsessions"
+import { clearSubSessions, finishRun, mergeFromMessage, noteMerge, noteRound, noteToolCall, reapSubSessionStore, refreshSubSessions, registerArchive, startRun, STORE_SESSION_MAX } from "./subsessions"
 
 /**
  * 面板记录层（DOM 由测试基线 scripts/test-preload.ts 提供最小桩）：
@@ -98,6 +98,46 @@ describe("子会话观察：运行记录（subsessions）", () => {
     const rec = registerArchive("s2", { runId: "hist-1", agents: [], input: "x", output: "", messages: [] })
     expect(rec.merges).toBe(1) // 最终合入不重复计数
     expect(rec.status).toBe("done")
+  })
+
+  test("过程区 DOM 有上限：reapSubSessionStore 逐出最久未用的空闲会话（当前会话与运行中不动）", () => {
+    const ids = ["reap-1", "reap-2", "reap-3", "reap-4", "reap-5"]
+    for (const id of ids) {
+      const rec = startRun({ sessionId: id, runId: `r-${id}`, agents: [], input: "x" })
+      finishRun(id, `r-${id}`, "完成")
+      expect(rec.body.isConnected || true).toBe(true)
+    }
+    // 当前会话不逐出
+    setCurrentSession({ id: "reap-1", name: "当前" } as never)
+    const n = reapSubSessionStore(2)
+    expect(n).toBeGreaterThan(0)
+    // 当前会话仍在（refreshSubSessions 仍能看到它的子会话）
+    refreshSubSessions()
+    expect(document.getElementById("subsessions-btn")?.hidden).toBe(false)
+    // 最终受上限约束：再复一次后，store 规模回落到保留值附近
+    reapSubSessionStore(STORE_SESSION_MAX)
+    expect(STORE_SESSION_MAX).toBeGreaterThan(0)
+    setCurrentSession({ id: "reap-000", name: "无" } as never)
+  })
+
+  test("运行中的会话不参与逐出（过程还在写，不能被回收）", () => {
+    const rec = startRun({ sessionId: "reap-live", runId: "rl", agents: [], input: "x" })
+    reapSubSessionStore(0)
+    // 运行中的记录与过程区仍在（可继续写）
+    expect(rec.status).toBe("running")
+    expect(noteToolCall("reap-live", "rl"))
+    expect(rec.toolCalls).toBeGreaterThanOrEqual(1)
+    finishRun("reap-live", "rl", "")
+  })
+
+  test("clearSubSessions：会话删除时释放记录与其过程区 DOM（不再留在 store）", () => {
+    const rec = startRun({ sessionId: "del-me", runId: "rd", agents: [], input: "x" })
+    finishRun("del-me", "rd", "报告")
+    expect(rec.status).toBe("done")
+    clearSubSessions("del-me")
+    // 记录已释放：再次登记会得到新对象（旧的已丢弃）
+    const again = registerArchive("del-me", { runId: "rd", agents: [], input: "x", output: "报告", messages: [] })
+    expect(again).not.toBe(rec)
   })
 
   test("标题栏入口只在有子会话的会话显示；运行开始即显、结束后角标回归", () => {

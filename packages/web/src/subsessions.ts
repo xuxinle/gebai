@@ -52,8 +52,68 @@ interface RunRecord {
   stateText: string
 }
 
-/** 会话 → (runId → 记录)。按会话隔离：切换会话时面板只展示当前会话的运行。 */
+/** 会话 → (runId → 记录)。按会话隔离：切换会话时面板只展示当前会话的运行。
+ *
+ * **有上限的 LRU**（`STORE_SESSION_MAX`）：每条记录的 `body` 是常驻 DOM（过程区，挂在隐藏 staging
+ * 里），不回收的话「每打开一个含子会话的会话就多一份过程 DOM」，会话越用越多——长时间运行内存
+ * 只增不减。保留最近看过的 N 个会话；被逐出的会话下次打开时从历史/存档重新登记。
+ * 运行中的会话（有 running 记录）**不参与逐出**。 */
 const store = new Map<string, Map<string, RunRecord>>()
+/** 保留的会话数上限（超过按最近使用逐出最久未用的空闲会话）。 */
+export const STORE_SESSION_MAX = 24
+
+/** 逐出最久未用的会话记录（释放其过程区 DOM）：运行中的会话不动。返回释放的会话数。 */
+export function reapSubSessionStore(keep = STORE_SESSION_MAX): number {
+  if (store.size <= keep) return 0
+  const idle: Array<{ id: string; last: number }> = []
+  for (const [id, runs] of store) {
+    if (id === getCurrentSession()?.id) continue // 当前会话不逐出
+    let last = 0
+    let running = false
+    for (const r of runs.values()) {
+      if (r.status === "running") running = true
+      last = Math.max(last, r.endedAt ?? r.startedAt)
+    }
+    if (!running) idle.push({ id, last })
+  }
+  const excess = store.size - keep
+  if (excess <= 0) return 0
+  idle.sort((a, b) => a.last - b.last) // 最久未用在前
+  let n = 0
+  for (const { id } of idle.slice(0, excess)) {
+    dropSessionStore(id)
+    n++
+  }
+  return n
+}
+
+/** 释放一个会话的全部子会话记录（含其过程区 DOM）：逐出与会话删除共用。 */
+function dropSessionStore(sessionId: string): boolean {
+  const runs = store.get(sessionId)
+  if (!runs) return false
+  for (const r of runs.values()) {
+    try {
+      r.body.remove()
+    } catch {
+      /* 已脱离/替身环境无 remove：忽略 */
+    }
+  }
+  // 选中项属于被释放的会话则清空（否则面板会拿着一个已不存在的 runId）
+  if (selected && runs.has(selected)) selected = null
+  store.delete(sessionId)
+  return true
+}
+
+/** 会话删除/清空时调用：释放该会话的子会话记录与过程区 DOM（会话已不在，记录无用）。 */
+export function clearSubSessions(sessionId: string): void {
+  if (dropSessionStore(sessionId)) {
+    if (open) {
+      renderList()
+      renderDetail()
+    }
+    syncButton()
+  }
+}
 /** 当前选中的 runId。 */
 let selected: string | null = null
 /** 面板是否展开（内存态：刷新页面回到收起）。 */
@@ -541,6 +601,8 @@ export function refreshSubSessions(): void {
     renderDetail()
   }
   syncButton()
+  // 切会话后顺手回收：保留最近看过的 STORE_SESSION_MAX 个会话的过程 DOM
+  reapSubSessionStore()
 }
 
 export function bindSubSessions(): void {

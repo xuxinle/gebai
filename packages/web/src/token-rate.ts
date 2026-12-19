@@ -57,6 +57,11 @@ export function setTokenRateSetting(v: TokenRateSetting): void {
 /** 各会话最近一次速率帧（即展示值本身：帧之间不刷新，仪表保持它）。 */
 const frames = new Map<string, TokenRatePayload>()
 
+/** 会话删除时清理速率帧（不清理则每个历史会话的帧永久留在 Map 里）。 */
+export function forgetSessionRate(sessionId: string): void {
+  frames.delete(sessionId)
+}
+
 /** 服务端速率帧（`event.session.tps`）：生成中周期推送 + 调用结束收尾帧。 */
 export function noteTpsFrame(sessionId: string, payload: TokenRatePayload): void {
   if (!isTokenRateEnabled()) return

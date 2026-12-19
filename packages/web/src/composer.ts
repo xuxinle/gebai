@@ -120,6 +120,11 @@ export function firstInputOf(sessionId: string): string | undefined {
   return firstInputs.get(sessionId)
 }
 
+/** 会话删除时清理首条输入记录（不清理则每个历史会话的首条输入永久留在 Map 里）。 */
+export function forgetFirstInput(sessionId: string): void {
+  firstInputs.delete(sessionId)
+}
+
 /** 记录一次已发送的输入：全局历史按最后使用去重排序；会话首条输入供自动标题。 */
 export function recordInput(sessionId: string, text: string) {
   if (!firstInputs.has(sessionId)) firstInputs.set(sessionId, text)

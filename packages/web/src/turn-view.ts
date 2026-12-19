@@ -20,6 +20,11 @@ export function formatTurnDuration(ms: number): string {
 /** 各会话计时状态：累计净耗时（总运行时 tip）与最后定格时长（切回该会话时恢复显示）。 */
 const sessionTimers = new Map<string, { totalMs: number; lastElapsed: number }>()
 
+/** 会话删除时清理计时记录（不清理则每个历史会话的计时永久留在 Map 里）。 */
+export function forgetSessionTimer(sessionId: string): void {
+  sessionTimers.delete(sessionId)
+}
+
 /** 时长分级（颜色渐进，冷→暖）：<10s 极淡 / 10-30s 中性 / 30s-1m 工具青绿 / 1-3m 主题色 / 3-5m 警告 / ≥5m 危险。 */
 function turnDurLevel(ms: number): 0 | 1 | 2 | 3 | 4 | 5 {
   if (ms >= 300_000) return 5

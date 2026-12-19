@@ -107,6 +107,12 @@ let jumper: SegJumper | null = null
 let tooltip: HTMLElement | null = null
 let rafPending = false
 let activeIdx = -1 // 当前位置高亮的短横线索引（-1 = 无）
+/** 上次已写盘的布局签名（段数 + 可用高度 + 可滚动）：不变时跳过 n 次 style 写。
+ *  短横线位置只由这三个量决定（等距紧凑排列，与消息实际高度无关）——
+ *  流式期间 MutationObserver 每批变更都会调到这里，不跳过就是每 120ms 写上百次 style。 */
+let lastLayoutKey = ""
+/** 上次高亮判定的输入签名（段数 / 视口中心 / 滚动高度）：都未变时跳过探测（每次探测含 DOM 查询）。 */
+let lastActiveKey = ""
 
 function makeTooltip(): HTMLElement {
   const tip = document.createElement("div")
@@ -130,6 +136,8 @@ export function setMsgNavSegs(list: MsgNavSeg[]) {
   msgNav.innerHTML = ""
   for (const seg of segs) msgNav.appendChild(seg.bar)
   activeIdx = -1
+  lastLayoutKey = "" // 新建的 bar 无 style.top：强制写一轮
+  lastActiveKey = ""
   hideTooltip()
   updateMsgNav()
 }
@@ -156,6 +164,8 @@ export function setMsgNavJumper(fn: SegJumper): void {
 export function clearMsgNav() {
   segs = []
   activeIdx = -1
+  lastLayoutKey = ""
+  lastActiveKey = ""
   msgNav.innerHTML = ""
   msgNav.hidden = true
   hideTooltip()
@@ -186,15 +196,19 @@ function runUpdate() {
   const navH = msgNav.clientHeight - NAV_PAD * 2
   if (navH <= 0) return
 
-  // 固定垂直间距紧凑排列：短横线按固定步长聚在一起，整体在导航列垂直居中；
-  // 仅当条数过多超出可用高度时压缩间距，避免溢出
   const n = segs.length
-  const gap = Math.max(2, Math.min(SEG_GAP, (navH - n * SEG_H) / Math.max(1, n - 1)))
-  const step = SEG_H + gap
-  const blockH = n * step - gap
-  const startTop = NAV_PAD + (navH - blockH) / 2
-  for (let i = 0; i < n; i++) {
-    segs[i].bar.style.top = `${Math.round(startTop + i * step)}px`
+  const layoutKey = `${n}|${navH}|${scrollable ? 1 : 0}`
+  if (layoutKey !== lastLayoutKey) {
+    lastLayoutKey = layoutKey
+    // 固定垂直间距紧凑排列：短横线按固定步长聚在一起，整体在导航列垂直居中；
+    // 仅当条数过多超出可用高度时压缩间距，避免溢出
+    const gap = Math.max(2, Math.min(SEG_GAP, (navH - n * SEG_H) / Math.max(1, n - 1)))
+    const step = SEG_H + gap
+    const blockH = n * step - gap
+    const startTop = NAV_PAD + (navH - blockH) / 2
+    for (let i = 0; i < n; i++) {
+      segs[i].bar.style.top = `${Math.round(startTop + i * step)}px`
+    }
   }
   updateActiveSeg() // 消息增删 / 初次定位时同步当前位置高亮
 }
@@ -227,6 +241,9 @@ function updateActiveSeg() {
   // 屏幕坐标（与段定位同一坐标系）
   const el = scrollEl()
   const center = el.getBoundingClientRect().top + el.clientHeight / 2
+  const key = `${segs.length}|${Math.round(center)}|${Math.round(el.scrollHeight)}`
+  if (key === lastActiveKey && activeIdx >= 0) return
+  lastActiveKey = key
   let best = activeIdx >= 0 && activeIdx < segs.length ? activeIdx : 0
   let guard = 0
   while (best < segs.length - 1 && guard++ < 2000) {

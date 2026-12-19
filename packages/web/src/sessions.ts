@@ -33,6 +33,7 @@ import {
   saveDraft,
   getDraft,
   clearDraft,
+  forgetSessionState,
 } from "./state"
 import { markdownBlock } from "./markdown"
 import { batchExportFileName, buildExportFile, detailToImportData, downloadJson, parseImportText, singleExportFileName } from "./session-io"
@@ -41,8 +42,10 @@ import { clearUnread, isFollowing, lockToBottom, restoreScroll, stopFollowing } 
 import { applyApprovalSkip } from "./approval-skip"
 import { applyApprovalVisibility } from "./approvals"
 import { applyInteractionVisibility } from "./messages"
-import { appendArchiveMessage, mergeFromMessage, refreshSubSessions, registerArchive } from "./subsessions"
-import { autosize, firstInputOf, resetHistoryNav, syncSendButton } from "./composer"
+import { appendArchiveMessage, clearSubSessions, mergeFromMessage, refreshSubSessions, registerArchive } from "./subsessions"
+import { autosize, firstInputOf, forgetFirstInput, resetHistoryNav, syncSendButton } from "./composer"
+import { forgetSessionRate } from "./token-rate"
+import { forgetSessionTimer } from "./turn-view"
 import { autoHideScrollbar, confirmDialog, desktopDownloadHint, toast } from "./ui"
 import { renderShortcutButtons } from "./shortcuts"
 import { clearMsgNav, setMsgNavJumper, setMsgNavLocator, setMsgNavSegs, updateMsgNav, type MsgNavSeg } from "./msg-nav"
@@ -75,13 +78,30 @@ let loadSeq = 0
  *  消息列高度含未渲染块的估高，绝对 scrollTop 跨会话不可复现；锚点在目标块挂载后精确落位。 */
 const scrollMemory = new Map<string, { key: string; offset: number } | null>()
 
+/** 各会话待发附件缓存上限：附件项持 Blob（可能是大图/视频），会话开得多时只增不减——
+ * 超过上限按「最久未切到」逐出（保留最近切过的几份未发送附件）。 */
+const PENDING_FILES_SESSIONS_MAX = 12
+
 /** 保存当前会话的草稿/附件/阅读位置（切换会话前调用）。 */
 function saveSessionViewState(sessionId: string) {
   saveDraft(sessionId)
+  // 重插到末尾：Map 的插入顺序充当 LRU 序（逐出时取最早的）
+  pendingFilesBySession.delete(sessionId)
   pendingFilesBySession.set(sessionId, pendingFiles)
+  while (pendingFilesBySession.size > PENDING_FILES_SESSIONS_MAX) {
+    const oldest = pendingFilesBySession.keys().next().value
+    if (oldest === undefined || oldest === sessionId) break
+    pendingFilesBySession.delete(oldest)
+  }
   // 阅读位置：由跟随意图决定「下次落底」还是「恢复位置」——几何贴底在运行中会话会被流式增长
   // 反复打破（距底超出阈值），据此存锚点会把「看最新」的会话错记成阅读位置
   scrollMemory.set(sessionId, isFollowing() ? null : msgWindow.anchor())
+  // 阅读位置同样按会话留一份：跟附件缓存同口径设上限（否则开过的会话都留一条）
+  while (scrollMemory.size > PENDING_FILES_SESSIONS_MAX) {
+    const oldest = scrollMemory.keys().next().value
+    if (oldest === undefined || oldest === sessionId) break
+    scrollMemory.delete(oldest)
+  }
 }
 
 /** 恢复目标会话的草稿/附件（切换会话后调用）。 */
@@ -92,11 +112,18 @@ function restoreSessionViewState(sessionId: string) {
   renderAttachments()
 }
 
-/** 清空会话草稿（新会话创建/会话删除时调用，防残留串台）。 */
+/** 清空会话状态（新会话创建/会话删除时调用，防残留串台）。
+ *  同时释放会话级缓存（否则每个历史会话在 Map 里永久留痕：Blob / 草稿 / ETag 以外的状态）。 */
 export function clearSessionViewState(sessionId: string) {
   clearDraft(sessionId)
-  pendingFilesBySession.delete(sessionId)
+  forgetSessionState(sessionId)
   scrollMemory.delete(sessionId)
+  todoState.delete(sessionId)
+  autoNamed.delete(sessionId)
+  forgetFirstInput(sessionId)
+  forgetSessionTimer(sessionId)
+  forgetSessionRate(sessionId)
+  clearSubSessions(sessionId)
   // 当前会话自身被清（新建会话）：输入框与附件列表同步清空
   if (getCurrentSession()?.id === sessionId) {
     input.value = ""

@@ -126,6 +126,12 @@ export function clearDraft(sessionId: string): void {
 /** 各会话待发送附件（切换时保存/恢复）；pendingFiles 保持「当前会话附件」语义。 */
 export const pendingFilesBySession = new Map<string, Array<{ name: string; mime: string; size: number; blob: Blob }>>()
 
+/** 会话删除时释放会话级状态（草稿与附件 Blob）：不释放则附件 Blob 被 Map 永久持住（大图/视频）。 */
+export function forgetSessionState(sessionId: string): void {
+  drafts.delete(sessionId)
+  pendingFilesBySession.delete(sessionId)
+}
+
 export let emptyState: HTMLElement | null = null
 export function setEmptyState(e: HTMLElement | null): void {
   emptyState = e
@@ -294,19 +300,30 @@ export function filesPreview(sessionId: string, path: string, download = false):
  * 取到响应头后立即取消 body，大文件不会被完整下载两遍。
  */
 const mediaEtag = new Map<string, string>()
+/** 媒体 ETag 缓存上限（LRU）：键是 URL，会话越长/媒体越多越大——无上限时只增不减。 */
+export const MEDIA_ETAG_MAX = 400
+function rememberMediaEtag(url: string, tag: string): void {
+  mediaEtag.delete(url) // 命中重插：把它挪到最新位（LRU）
+  mediaEtag.set(url, tag)
+  while (mediaEtag.size > MEDIA_ETAG_MAX) {
+    const oldest = mediaEtag.keys().next().value
+    if (oldest === undefined) break
+    mediaEtag.delete(oldest)
+  }
+}
 export function refreshMedia(el: HTMLImageElement | HTMLVideoElement | HTMLAudioElement, url: string): void {
   el.src = url
   const known = mediaEtag.get(url)
   if (known === undefined) {
     // 首次见到：首加载本来就会回源，顺手记下当下的内容标识，供后续比较
     void fetchEtag(url).then((tag) => {
-      if (tag) mediaEtag.set(url, tag)
+      if (tag) rememberMediaEtag(url, tag)
     })
     return
   }
   void fetchEtag(url).then((tag) => {
     if (!tag || tag === known) return
-    mediaEtag.set(url, tag)
+    rememberMediaEtag(url, tag)
     // 内容真的变了：只能换 URL（媒体缓存不认响应头）
     el.src = `${url}${url.includes("?") ? "&" : "?"}_t=${Date.now()}`
   })
