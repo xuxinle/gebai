@@ -968,3 +968,93 @@ ST_TEST(shadow_run_grouping_matches_per_pixel_blend) {
   }
 }
 
+// ————————————————————————————————————————————————————————————————
+// `blur_mask`（三遍盒式模糊）的逐字节等价性
+//
+// 为何必须有：`box_blur_pass` 为了提速做了三处改写（除法→乘法倒数、去掉
+// `std::clamp`、行指针），每一处都可能偏一个方向的 1 级或错位一条线。
+// 阴影遮罩的偏差**不会报错、不会崩**，只是“看起来有点不对”（边缘发脏/偏亮），
+// 所以必须把「改写后」与「直白的滑动窗口参照实现」逐字节比。
+//
+// 参照实现就写在用例里（不调生产函数）：用最直白的 clamp + 整除重写一遍
+// 同样的 3 遍水平/垂直盒式模糊，输入取带边界特征（边缘全亮、中间空心）的遮罩。
+// 边界夹取的口径（超界重复取边缘像素）必须完全一致。
+namespace {
+
+/// 参照：直白的滑动窗口盒式模糊（与 `blur_mask` 同口径）。
+void reference_box_blur(std::vector<std::uint8_t>& values, int width, int height, int radius,
+                        bool horizontal) {
+  const int outer = horizontal ? height : width;
+  const int inner = horizontal ? width : height;
+  std::vector<std::uint32_t> line(static_cast<std::size_t>(inner));
+  for (int index = 0; index < outer; ++index) {
+    for (int position = 0; position < inner; ++position) {
+      const int x = horizontal ? position : index;
+      const int y = horizontal ? index : position;
+      line[static_cast<std::size_t>(position)] =
+          values[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
+                 static_cast<std::size_t>(x)];
+    }
+    std::uint32_t sum = 0;
+    for (int offset = -radius; offset <= radius; ++offset) {
+      sum += line[static_cast<std::size_t>(std::clamp(offset, 0, inner - 1))];
+    }
+    const auto divisor = static_cast<std::uint32_t>(2 * radius + 1);
+    for (int position = 0; position < inner; ++position) {
+      const int x = horizontal ? position : index;
+      const int y = horizontal ? index : position;
+      values[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
+             static_cast<std::size_t>(x)] = static_cast<std::uint8_t>(sum / divisor);
+      sum -= line[static_cast<std::size_t>(std::clamp(position - radius, 0, inner - 1))];
+      sum += line[static_cast<std::size_t>(std::clamp(position + radius + 1, 0, inner - 1))];
+    }
+  }
+}
+
+}  // namespace
+
+ST_TEST(blur_mask_matches_reference_sliding_window) {
+  struct Case {
+    const char* name;
+    int width;
+    int height;
+    float blur;
+  };
+  const Case cases[] = {
+      {"小卡 blur6", 80, 60, 6.0f},      {"中卡 blur22", 160, 120, 22.0f},
+      {"窄条 blur33", 40, 120, 33.0f},   {"极小半径", 30, 30, 1.0f},
+      {"大半径（超短边）", 24, 20, 40.0f},
+  };
+  for (const Case& item : cases) {
+    st::raster::Mask mask(item.width, item.height);
+    // 边缘全亮 + 中间空心的环状图案：边界夹取与每条带的斜率都会体现出来。
+    for (int y = 0; y < item.height; ++y) {
+      for (int x = 0; x < item.width; ++x) {
+        const bool edge = x < 4 || y < 4 || x >= item.width - 4 || y >= item.height - 4;
+        mask.set(x, y, edge ? static_cast<std::uint8_t>(200 + (x * 7 + y * 13) % 56)
+                            : static_cast<std::uint8_t>((x + y) % 3 == 0 ? 90 : 0));
+      }
+    }
+    std::vector<std::uint8_t> reference(mask.values().begin(), mask.values().end());
+    st::raster::blur_mask(mask, item.blur);
+
+    const int box = static_cast<int>(std::lround(item.blur * 0.5f));
+    if (box > 0) {
+      for (int pass = 0; pass < 3; ++pass) {
+        reference_box_blur(reference, item.width, item.height, box, true);
+        reference_box_blur(reference, item.width, item.height, box, false);
+      }
+    }
+    std::size_t differing = 0;
+    int worst = 0;
+    const auto actual = mask.values();
+    for (std::size_t i = 0; i < reference.size(); ++i) {
+      if (actual[i] == reference[i]) continue;
+      ++differing;
+      worst = std::max(worst, std::abs(static_cast<int>(actual[i]) - static_cast<int>(reference[i])));
+    }
+    st::log::out("[blur-mask] {}：{} 像素不同（最大差 {}）\n", item.name, differing, worst);
+    ST_CHECK_EQ(differing, std::size_t{0});
+  }
+}
+

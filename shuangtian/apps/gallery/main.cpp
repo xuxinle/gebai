@@ -50,6 +50,7 @@
 #include "st/ui/components/layout/window_frame.hpp"   // 自绘外壳（标题栏 + 内容槽 + 缩放边缘）
 #include "st/ui/dsl/dsl.hpp"   // 声明式页的宿主（`dsl::mount_into`）
 #include "st/ui/graphics/icon.hpp"
+#include "st/ui/graphics/svg.hpp"   // parse_color（预热要收真实文字色）
 
 // 展示集登记真源（tests 与 gallery 共用；树自检的对账基准，不手抄）。
 #include "../../tests/support/gallery_exhibits.hpp"
@@ -368,20 +369,17 @@ class GalleryNativeHostSource final : public gallery::NativeHostSource {
     status_ = "浏览器已启动，等待窗口…";
     // 窗口不是 CreateProcess 返回就能用的：浏览器还要建窗口、加载页面。
     //
-    // ⚠ 这里是**主线程**（按钮回调中）——探测循环的上限直接就是“界面冻结多久”。
-    // 所以上限给得很小（0.8s）：换一个“稍后再点一次”的诚实提示，而不是把界面
-    // 冻上几秒假装在忙。实测浏览器冷启动窗口通常 1~2s 才出来，第二次点击
-    //（`acquire` 会再被调）就命中缓存。
-    for (int attempt = 0; attempt < 8; ++attempt) {
-      if (!process_.still_running()) break;
-      window_ = app_.find_window_by_process(process_.process_id());
-      if (window_ != nullptr) {
-        status_ = "已就绪";
-        return window_;
-      }
-      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    // ⚠ 这里是**主线程**（按钮回调中）——不能在这里把等窗口的循环跑完：
+    // 旧写法是 8 × sleep(100ms) = **最多冻结 0.8 秒**（注释自己写了“上限直接就是
+    // 界面冻结多久”，但 0.8s 对界面依旧是一大卡）。
+    // 改为**非阻塞的一次探测**：找不到就如实报“正在启动”，下一次点击（或下一帧
+    // 重新 acquire）再查；浏览器冷启动那个窗口出现时自然会命中。
+    window_ = app_.find_window_by_process(process_.process_id());
+    if (window_ != nullptr) {
+      status_ = "已就绪";
+      return window_;
     }
-    status_ = process_.still_running() ? "没等到窗口（稍后再点一次）" : "浏览器进程已退出";
+    status_ = process_.still_running() ? "正在启动浏览器，稍后再点一次" : "浏览器进程已退出";
     return nullptr;
   }
 
@@ -504,30 +502,81 @@ class GlyphWarmup {
 
   void set_pages(std::span<Element* const> pages) { pages_ = pages; }
 
-  /// 每帧调一次：在启动延迟之后，按预算推进。
+  /// 每帧调一次：在启动延迟之后，把预热交给**后台线程**。
+  ///
+  /// ## 为何必须放后台线程（2026-12-20 实测）
+  ///
+  /// 旧实现（即使改成了按码点切片）在**主线程**跑：实测 `glyph_raster_ms`
+  /// 每秒 **500~900 ms**、连续 **40+ 秒**（`frames` 一直停在 4）；
+  /// 期间每次点击的延迟是 **17~36 ms**（帧本身只 5~6 ms）——用户原话：
+  /// 「一开始鼠标悬浮反应都很慢，可能是阻塞了主线程」。逐码点切片只能把单次
+  /// 抢占从“几十毫秒”压到“一个码点的 16 相位 ≈ 1.9~6.2 ms”，但总量不变：
+  /// 主线程仍被连续抢掉 40 秒。
+  ///
+  /// 框架对这两条路径的线程契约（`include/st/text/text.hpp` 的 `warm_text` 注释）：
+  /// “内部走 `glyph_bitmap` 的同一条加锁路径（`cache_->mutex`），与绘制并发是安全的”。
+  /// 为了让这句在「后台预热 + 主线程切 DPI/主题」下也成立，`glyph_bitmap` 改在锁内
+  /// 一次抄下全部配置浮点（`ConfigSnap`，见 `src/text/text.cpp`），`set_*` 也改成
+  /// **锁内写**——否则就是数据竞争（且键与内容可能取自不同配置）。
   void pump(st::app::Application& app) {
     if (finished_ || pages_.empty()) return;
     const std::int64_t now = st::time::now_ms();
     if (now - started_at_ms_ < kStartDelayMs) return;
-    if (pending_.empty()) {
-      // 第一次真正开始：收集文本（元素树在启动几秒后已稳定，不像首帧那样还在建）
+    if (!collect_done_) {
+      // 收集文本必须在主线程（要读元素树）。收集完就起后台线程。
       for (const Element* page : pages_) collect(page);
+      collect_done_ = true;
       if (pending_.empty()) {
         finished_ = true;
         return;
       }
-    }
-    const auto deadline = std::chrono::steady_clock::now() +
-                          std::chrono::duration<double, std::milli>(kBudgetMs);
-    while (!pending_.empty() && std::chrono::steady_clock::now() < deadline) {
-      const Pending& item = pending_.back();
-      (void)app.warm_text(item.text, item.size, std::nullopt, st::text::FontRole::Proportional,
-                          false, 0x000000U, 4, 4);
-      pending_.pop_back();
-    }
-    if (pending_.empty()) {
-      finished_ = true;
-      st::log::out("[warm] 字形预热完成，共 {} 段文本\n", collected_);
+      // 把待预热项搬进后台任务（之后主线程不再碰 pending_）。
+      // 把 device_scale 在这里（主线程）固定下来：后台线程不得读 `impl_->device_scale` ——
+      // 用户拖 DPI 时主线程会写它（普通 float），那就是数据竞争。
+      const float scale = app.device_scale();
+      std::vector<Pending> work = std::move(pending_);
+      pending_.clear();
+      const std::size_t total = collected_;
+      auto [future, handle] = app.tasks().run_async(
+          [work = std::move(work), total, scale, &app](std::stop_token token) {
+            for (const Pending& item : work) {
+              if (token.stop_requested()) return;
+              std::size_t cursor = 0;
+              while (cursor < item.text.size()) {
+                const auto byte = static_cast<unsigned char>(item.text[cursor]);
+                char32_t codepoint = byte;
+                std::size_t length = 1;
+                if (byte >= 0x80U) {
+                  if ((byte & 0xE0U) == 0xC0U && cursor + 1 < item.text.size()) {
+                    codepoint = ((byte & 0x1FU) << 6U) |
+                                (static_cast<unsigned char>(item.text[cursor + 1]) & 0x3FU);
+                    length = 2;
+                  } else if ((byte & 0xF0U) == 0xE0U && cursor + 2 < item.text.size()) {
+                    codepoint = ((byte & 0x0FU) << 12U) |
+                                ((static_cast<unsigned char>(item.text[cursor + 1]) & 0x3FU) << 6U) |
+                                (static_cast<unsigned char>(item.text[cursor + 2]) & 0x3FU);
+                    length = 3;
+                  } else if ((byte & 0xF8U) == 0xF0U && cursor + 3 < item.text.size()) {
+                    codepoint = ((byte & 0x07U) << 18U) |
+                                ((static_cast<unsigned char>(item.text[cursor + 1]) & 0x3FU) << 12U) |
+                                ((static_cast<unsigned char>(item.text[cursor + 2]) & 0x3FU) << 6U) |
+                                (static_cast<unsigned char>(item.text[cursor + 3]) & 0x3FU);
+                    length = 4;
+                  }
+                }
+                cursor += length;
+                if (codepoint == U'\n' || codepoint == U'\r') continue;
+                (void)app.warm_codepoint(codepoint, item.size, scale,
+                                         st::text::FontRole::Proportional, item.bold, item.color, 4,
+                                         4);
+              }
+            }
+            st::log::out("[warm] 字形预热完成，共 {} 段文本", total);
+          });
+      warm_future_ = std::move(future);
+      warmed_handle_ = std::move(handle);
+      finished_ = true;   // 已交给后台：主线程的切片循环结束
+      return;
     }
   }
 
@@ -535,28 +584,42 @@ class GlyphWarmup {
   struct Pending {
     std::string text;
     float size{14.0f};
+    bool bold{false};
+    std::uint32_t color{0xFFFFFFU};
+    std::size_t cursor{0};   ///< 下一个待预热的码点的 UTF-8 字节偏移
   };
 
   /// 递归收集元素树里的文本。
   ///
-  /// **只收 `Text` 类型**：其它组件（按钮/输入框）的 `text` 属性是**内容**，
-  /// 也会被画出来——所以这里不限类型，只要 `get_property("text")` 非空就收。
-  /// 但**跳过隐藏子树**没有意义（预热的目的正是为它们将来可见时省时间），
-  /// 所以不判 visible。
+  /// **三个维度必须从元素读真实值**（字号 / 字重 / 文字色）：
+  /// 字形位图的缓存键含 `size_bucket`、`luminance_bucket`（文字色每通道 3 bit）
+  /// 与 `sharpness_bucket`（由文字色亮度分流），任一项不一致就是**不同位图**
+  /// ——曾经用硬编码的 `0x000000U` + `bold=false` 预热，实际绘制用的是主题色
+  ///（暗色 `#FFFFFF`）与 `SemiBold`，一夜之间白做。
   void collect(const Element* element) {
     if (element == nullptr) return;
     const std::optional<std::string> maybe_text = element->get_property("text");
     const std::string& text = maybe_text.value_or(std::string{});
     if (!text.empty()) {
-      // 字号：`Text` 元素有 `font_size`；取不到就按正文默认。取错只是少量
-      // 预热到无用档位，不影响正确性。
       float size = 14.0f;
       const std::string size_text = element->get_property("font_size").value_or(std::string{});
       if (!size_text.empty()) {
         size = std::strtof(size_text.c_str(), nullptr);
         if (!(size > 0.0f)) size = 14.0f;
       }
-      pending_.push_back(Pending{text, size});
+      bool bold = false;
+      const std::string weight = element->get_property("weight").value_or(std::string{});
+      bold = weight == "bold" || weight == "semi_bold";
+      std::uint32_t color = 0xFFFFFFU;
+      const std::string css = element->get_property("color").value_or(std::string{});
+      if (!css.empty()) {
+        if (const auto parsed = st::ui::svg::parse_color(css); parsed.has_value()) {
+          color = (static_cast<std::uint32_t>(parsed->r) << 16U) |
+                  (static_cast<std::uint32_t>(parsed->g) << 8U) |
+                  static_cast<std::uint32_t>(parsed->b);
+        }
+      }
+      pending_.push_back(Pending{text, size, bold, color, 0});
       ++collected_;
     }
     for (const auto& child : element->children()) collect(child.get());
@@ -566,7 +629,12 @@ class GlyphWarmup {
   std::vector<Pending> pending_{};
   std::int64_t started_at_ms_{0};
   std::size_t collected_{0};
+  bool collect_done_{false};   ///< 收集只做一次（旧代码用 `pending_.empty()` 判，码点级循环下不能用）
   bool finished_{false};
+  /// 后台预热任务（保持句柄：`Tasks` 析构时 join；这里只是存档，不取 future——
+  /// 取 .get() 会把主线程阻塞到预热完，正是要避开的）。
+  std::future<void> warm_future_{};
+  st::app::AsyncHandle warmed_handle_{};
 };
 
 [[nodiscard]] auto make_nav_item(std::string_view icon, const std::string& label)

@@ -533,6 +533,19 @@ class Application final : public control::Host, public ui::WindowControl {
                  std::uint32_t text_color = 0x000000U, int phases_x = 4, int phases_y = 4)
       -> std::size_t;
 
+  /// 预热**单个码点**：`warm_text` 的细分入口，供“按预算切片”的调度器用。
+  ///
+  /// 为何必须有：`warm_text` 一次处理整段文本（一句可能有几十个码点）× 16 个相位，
+  /// 单次调用就能跑几十到几百毫秒——把预算检查放到调用**前面**形同虚设（实测：
+  /// gallery 启动后的预热把主线程占满 26 秒，每秒 `glyph_raster_ms` 700~900ms，
+  /// `frames` 一直停在 4——用户看到的就是“一开始鼠标悬浮都很慢、全部点过一遍才快”）。
+  ///
+  /// `phases` 是横向/纵向相位数（1~4）。
+  auto warm_codepoint(char32_t codepoint, float size, std::optional<float> device_scale = std::nullopt,
+                      text::FontRole role = text::FontRole::Proportional, bool bold = false,
+                      std::uint32_t text_color = 0x000000U, int phases_x = 4, int phases_y = 4)
+      -> std::size_t;
+
   [[nodiscard]] auto metrics() const -> control::Metrics override;
   /// 控制通道 `perf` 用：报告 JSON（同 `st::perf::to_json` schema）。
   /// `capacity > 0` 时顺带把剖析器容量扩到该值（“我现在要采 2000 帧”）。

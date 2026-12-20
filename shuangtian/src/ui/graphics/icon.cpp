@@ -426,33 +426,80 @@ auto Icon::find(std::string_view name) noexcept -> const IconGlyph* {
   return nullptr;
 }
 
+namespace {
+
+/// 每个内置图标的**一次解析结果**（惰性缓存）。
+///
+/// ## 为何必须有（2026-12-20 实测）
+///
+/// 未缓存时：`Icon::draw` → `Icon::path` → `view_bounds` → `optical_fit` →
+/// `view_bounds`（又一次），每层都调 `svg::parse_path(整段 d)`——**一个图标
+/// 每帧 3 次全文解析**。`tools/icon_probe.cpp` 实测全表一轮：
+/// `Icon::path` **3.65 ms**、`Icon::view_bounds` **1.19 ms**。
+/// gallery `components` 页有 115 个 `IconCell` + 18 个 `SvgIconCell`，
+/// GPU 路径下它们每帧占 **16 ms**（该页整帧 13.4 ms 里的一半以上），
+/// 而描边原语只占 0.22 ms——钱的流向了重复解析。
+///
+/// 图标表是 `constexpr`（不可变、进程生存期），所以「按 glyph 算一次」
+/// 完全安全；存的是**归一化前**的路径命令，缩放/归一化仍按 box 当场算。
+struct ParsedIcon {
+  bool ok{false};                    ///< `parse_path` 是否成功
+  std::vector<math::PathCommand> commands;  ///< 原 24×24 视框命令（未归一化）
+  math::Rect view_bounds{0.0f, 0.0f, 24.0f, 24.0f};
+  float optical_fit{1.0f};
+};
+
+[[nodiscard]] auto parsed_icon(const IconGlyph& glyph) -> const ParsedIcon& {
+  // 惰性、一次性：图标表在编译期就固定（`inline constexpr`），
+  // 之后不会变——缓存与表同生命周期。`kIcons` 是 `std::array`，
+  // 下标由指针算出来（同一进程内稳定）。
+  // lint-allow: L8 进程级图标解析缓存（按设计跨实例共享，持有不可变数据）
+  static std::vector<ParsedIcon> cache;
+  if (cache.empty()) {
+    cache.resize(kIcons.size());
+    for (std::size_t index = 0; index < kIcons.size(); ++index) {
+      const IconGlyph& item = kIcons[index];
+      ParsedIcon& entry = cache[index];
+      const auto parsed = svg::parse_path(item.data);
+      if (!parsed.has_value()) continue;
+      entry.ok = true;
+      entry.commands.assign(parsed->commands().begin(), parsed->commands().end());
+      // view_bounds：与旧实现同口径（`raw_points()` 的包围盒；圆弧已由解析器转贝塞尔）
+      auto points = parsed->raw_points();
+      if (!points.empty()) {
+        float min_x = points.front().x, min_y = points.front().y;
+        float max_x = min_x, max_y = min_y;
+        for (const auto& point : points) {
+          min_x = std::min(min_x, point.x);
+          min_y = std::min(min_y, point.y);
+          max_x = std::max(max_x, point.x);
+          max_y = std::max(max_y, point.y);
+        }
+        entry.view_bounds = math::Rect::from_ltrb(min_x, min_y, max_x, max_y);
+      }
+      const float stroke_units = item.filled ? 0.0f : item.stroke;
+      const float geometry = std::max(entry.view_bounds.width, entry.view_bounds.height);
+      entry.optical_fit = geometry <= 0.0f
+                              ? 1.0f
+                              : std::clamp((kOpticalTargetPx - stroke_units) / geometry,
+                                           kOpticalMinScale, kOpticalMaxScale);
+    }
+  }
+  const std::size_t index = static_cast<std::size_t>(&glyph - kIcons.data());
+  if (index >= cache.size()) return cache.front();
+  return cache[index];
+}
+
+}  // namespace
+
 auto Icon::view_bounds(std::string_view name) -> math::Rect {
   const IconGlyph* glyph = find(name);
   if (glyph == nullptr) return math::Rect{0.0f, 0.0f, 24.0f, 24.0f};
-  // **与 `Icon::path` 走同一个解析器**（`svg::parse_path`）。
-  //
-  // 两处各用一份解析的话，“画多大”（绘制）与“占多宽”（排版）会静默脱钩：
-  // 本函数给出错误的墨迹范围 → `optical_fit` 算错缩放 → 图标被画到 box 外。
-  // 早先这里用的是只认 `M/L/C/Z` 的手写循环，带 `A` 的图标一旦出现，
-  // 包围盒会直接回退成“整个 24 视框”，于是圆弧字形被当成满尺寸对齐。
-  const auto parsed = svg::parse_path(glyph->data);
-  if (!parsed.has_value()) return math::Rect{0.0f, 0.0f, 24.0f, 24.0f};
-  // `raw_points()` 按命令流展开：MoveTo→1 点、LineTo→1 点、QuadTo→2 点、
-  // CubicTo→3 点（含控制点，包围盒偏大无妨——它是凸包，包含真实墨迹）。
-  // 圆弧已由解析器转成贝塞尔，因此也覆盖在内。
-  const auto points = parsed->raw_points();
-  if (points.empty()) return math::Rect{0.0f, 0.0f, 24.0f, 24.0f};
-  float min_x = points.front().x;
-  float min_y = points.front().y;
-  float max_x = min_x;
-  float max_y = min_y;
-  for (const auto& point : points) {
-    min_x = std::min(min_x, point.x);
-    min_y = std::min(min_y, point.y);
-    max_x = std::max(max_x, point.x);
-    max_y = std::max(max_y, point.y);
-  }
-  return math::Rect::from_ltrb(min_x, min_y, max_x, max_y);
+  // **与 `Icon::path` 走同一个缓存**（`parsed_icon`）：两处各算一份的话
+  //“画多大”与“占多宽”会静默脱钩。
+  const ParsedIcon& parsed = parsed_icon(*glyph);
+  if (!parsed.ok) return math::Rect{0.0f, 0.0f, 24.0f, 24.0f};
+  return parsed.view_bounds;
 }
 
 namespace {
@@ -466,17 +513,9 @@ namespace {
 /// 描边式图标用 `stroke_path` 画，线宽**跨在路径上**（两侧各外扩半个线宽），
 /// 所以实际墨迹 = 几何 × fit + 描边；实心图标无这层外扩。
 [[nodiscard]] auto optical_fit(const IconGlyph& glyph) -> float {
-  const math::Rect ink = Icon::view_bounds(glyph.name);
-  const float stroke_units = glyph.filled ? 0.0f : glyph.stroke;
-  const float geometry = std::max(ink.width, ink.height);
-  if (geometry <= 0.0f) return 1.0f;
-  // 归一化后的实际墨迹 = 几何 × fit + 描边，要它等于目标，fit 就该是
-  // `(target - stroke) / geometry`——**描边从目标里扣掉**，而不是加进分母
-  //（两者只差 1~2%，但后者会让描边粗的图标系统性偏大，方向是反的）。
-  //
-  // 上下夹取只是防极端值（远离目标的病态数据）把图标拉爆。
-  return std::clamp((kOpticalTargetPx - stroke_units) / geometry, kOpticalMinScale,
-                    kOpticalMaxScale);
+  // 与 `view_bounds` 用同一份缓存（旧实现这里又调了一次 `view_bounds`，
+  // 于是 `Icon::path` 一次就解析了 3 遍 `svg::parse_path`）。
+  return parsed_icon(glyph).optical_fit;
 }
 
 }  // namespace
@@ -543,21 +582,17 @@ auto Icon::path(std::string_view name, math::Rect box, float stroke_width) -> ma
     return math::Point{box_cx + (x * scale - ink_cx) * fit, box_cy + (y * scale - ink_cy) * fit};
   };
 
-  // —— 解析 ——
+  // —— 变换 ——
   //
-  // **复用 `svg::parse_path`**（单一事实源）：它支持全指令
-  // M/L/H/V/C/S/Q/T/A/Z + 大小写（相对坐标）+ 隐式重复 + 科学计数法，
-  // 而本文件早先那段手写循环只认 `M/L/C/Z`——其余指令落进 `default: break`
-  // **静默跳过**，于是任何带 `A`（圆弧）或相对坐标的图标都画成残废。
-  //
-  // 实测代价：给图标表加 C/C++ 的圆弧字形时，`A` 被跳过，C 的轮廓完全缺失，
-  // 画面上只剩两个加号——而且**没有任何报错**，看上去像“路径写错了”。
-  const auto parsed = svg::parse_path(glyph->data);
-  if (!parsed.has_value()) return path;
+  // 路径数据已由 `parsed_icon` 预解析（每个图标一次，跨帧复用）：
+  // 旧实现这里每帧都跑 `svg::parse_path`（圆弧转贝塞尔很贵），
+  // 且前面 `view_bounds`/`optical_fit` 又各解析了一遍。
+  const ParsedIcon& parsed = parsed_icon(*glyph);
+  if (!parsed.ok) return path;
 
   // 把 viewBox 空间的路径点按光学归一化的 `map` 变换到目标 box：
   // 逐命令重建（`Path` 只接受构造式写入，没有原地改点的公开入口）。
-  for (const auto& command : parsed->commands()) {
+  for (const auto& command : parsed.commands) {
     const math::Point p1 = map(command.p1.x, command.p1.y);
     switch (command.kind) {
       case math::PathCommand::Kind::MoveTo:

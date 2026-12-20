@@ -544,6 +544,13 @@ struct CodeEditorPage : Component {
   bool git_log_paging_{false};
   /// 要取下一页的意图（帧首泵消费——渲染期起子进程会崩）。
   bool git_log_page_wanted_{false};
+  /// **正在后台取下一页 / 跳到目标**（防止重复提交）。
+  ///
+  /// 为何要有它：`git log` 分页一次 350ms、跳到目标最多 40 页——旧实现
+  /// **同步在主线程跑**（帧首泵，每帧一次），用户滚到底就冻结 350ms。
+  /// 现在读在 `Tasks::run_async`，读完后 `post_ui` 回主线程落地（`git_log_` 与 `State`
+  /// 只能在主线程写）。没有这个防重复位，帧首泵会每帧再交一个任务。
+  bool git_log_page_loading_{false};
   /// 点悬空箭头时指定的目标提交：**一直加载到它出现**（2026-11-30）。
   ///
   /// 为何要单独一个字段而不是复用 `git_log_page_wanted_`：后者的语义是
@@ -623,6 +630,8 @@ struct CodeEditorPage : Component {
   State<st::text::FileDiff> diff_file_{};
   /// 需求打开差异（帧首泵读文本——渲染期起子进程会崩，与 `ensure_git_log` 同理）。
   bool diff_wanted_{false};
+  /// 正在后台读两侧文本（防帧首泵重复提交）。
+  bool diff_loading_{false};
   std::string diff_pending_title_{};
   gbcode::CompareOptions diff_pending_options_{};
   std::string diff_pending_path_{};
@@ -1817,6 +1826,11 @@ auto shutdown() -> void;
   /// 与诊断/差异共存时由调用方决定优先级——blame 只在开关打开时写，
   /// 而那个开关默认关，所以不会把别的装饰意外抹掉。
    void apply_blame_decorations();
+   /// 把 blame 读结果落到 `blame_lines_` 并重贴装饰（主线程；同步退路与后台回调共用）。
+   void finish_blame(std::size_t first, std::size_t last,
+                      const std::vector<gbcode::BlameLine>& lines);
+   /// 正在后台读 blame（防帧首泵重复提交）。
+   bool blame_loading_{false};
    /// 光标移动后刷新 blame 注解（只重画光标那一行）。
    void refresh_blame_for_cursor();
 
@@ -1834,7 +1848,13 @@ auto shutdown() -> void;
   void load_git_log_sync();
 
   /// 取下一页提交（帧首泵；接续已装载的那批）。
+  ///
+  /// 读在后台（`Tasks::run_async`）：`git log` 一页 350ms、跳到目标最多 40 页——
+  /// 旧实现同步在主线程 = 滚到底就冻一次界面。读完经 `post_ui` 回主线程落地。
   void ensure_git_log_page();
+
+  /// 同步版（无调度器时的退路：单测/嵌入式）。
+  void ensure_git_log_page_sync();
 
   /// 重读日志首屏（换 ref / 清筛选时用）。
   void reload_log(const std::string& ref);
@@ -1850,6 +1870,11 @@ auto shutdown() -> void;
   /// 两者都靠 `DiffLine.old_line/new_line`。统一到“取文本 + 本地比”只剩一条路，
   /// 而且将来做“与 HEAD 比当前未保存内容”时不用再换实现。
    void ensure_diff();
+
+   /// 把两侧读结果落成 `FileDiff`（主线程；同步退路与后台回调共用）。
+   void finish_diff(const std::string& root, const std::string& path, const std::string& title,
+                     std::size_t context, const gbcode::ContentAt& old_side,
+                     const gbcode::ContentAt& new_side);
 
   /// 右栏被编辑后重算差异（新侧取**编辑器里的文本**，不重读磁盘）。
   ///

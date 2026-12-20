@@ -265,6 +265,14 @@ class Canvas final : public Surface {
   void set_skip_redundant_clear_fill_enabled(bool enabled) noexcept {
     skip_redundant_clear_fill_ = enabled;
   }
+  /// 运行时开关「`blend_coverage_bitmap` 走位图级一次预检」（默认开）。
+  ///
+  /// **验证必备**：这条快路径把裁剪/遮罩/查表提到位图级一次算完（消除文字小字形
+  /// 的每行固定开销）。零容差的验证只能靠“开与不开逐位相同”——同
+  /// `set_geometry_cache_enabled`。
+  void set_bitmap_coverage_fastpath_enabled(bool enabled) noexcept {
+    bitmap_coverage_fastpath_enabled_ = enabled;
+  }
   /// 清空几何 sprite 缓存（`resize` / 帧循环重启时调）。
   void clear_geometry_sprites();
 
@@ -341,8 +349,16 @@ class Canvas final : public Surface {
   /// `src-over` 对 `Src` 预乘色成立）。线条绕向/孔洞由带符号覆盖率保留。
   struct GeometrySprite {
     std::shared_ptr<const std::vector<std::uint32_t>> pixels{};  ///< 预乘，行优先
-    /// 每行 [first, last] 的非零跨度（相对贴图原点）；`first < 0` = 该行全零。
-    std::shared_ptr<const std::vector<std::pair<int, int>>> spans{};
+    /// 每行**非零游程**（相对贴图原点）：`runs` 是扁平数组（每项 [first, last]），
+    /// `row_offsets` 长 `height + 1`——第 `row` 行的游程是 `runs[off[row]..off[row+1])`。
+    ///
+    /// 为何不是“每行一个 [first,last]”：圆角边框环、圆环、图标轮廓这些**中空**
+    /// 形状每行只有左右两个边缘像素非零，而单游程会把中间的空白一并混合——
+    /// 实测一帧 24 个圆角边框环（卡片/输入框）因此白做整行宽度的 SIMD 乘加。
+    /// 按游程记录后只混真正有覆盖的像素，且与逐像素结果逐位相同（空白区
+    /// alpha=0，`tint_over_row` 对他是恒等，跳过它不是改结果）。
+    std::shared_ptr<const std::vector<std::pair<int, int>>> runs{};
+    std::shared_ptr<const std::vector<std::uint32_t>> row_offsets{};
     int x{0};
     int y{0};
     int width{0};
@@ -486,6 +502,8 @@ class Canvas final : public Surface {
   bool cleared_fresh_{false};
   /// 是否启用「清屏 + 首层同色整屏底」合并（默认开；关掉可供 A/B 验证）。
   bool skip_redundant_clear_fill_{true};
+/// 是否启用「`blend_coverage_bitmap` 位图级一次预检」（默认开；关掉可供 A/B 验证）。
+bool bitmap_coverage_fastpath_enabled_{true};
   PaintProfiler* profiler_{nullptr};  ///< 空 = 不剖析
 };
 

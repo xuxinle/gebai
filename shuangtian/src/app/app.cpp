@@ -18,6 +18,7 @@
 #include "st/core/log.hpp"
 #include "st/core/process.hpp"
 #include "st/core/string.hpp"
+#include "st/core/thread_role.hpp"
 #include "st/core/time.hpp"
 #include "st/core/wait.hpp"
 #include "st/core/json.hpp"
@@ -782,6 +783,11 @@ struct Application::Impl {
 Application::Application(std::string name, std::string version, AppOptions options)
     : impl_(std::make_unique<Impl>()), name_(std::move(name)), version_(std::move(version)),
       options_(std::move(options)) {
+  // **构造 = 主线程**：`Application` 一定在跑 `tick()` 的那个线程上构造。
+  // 标记后，框架的阻塞原语（`process::run` / `sleep_ms` / `fs::read_text`）在
+  // 帧内被调时会报警——「哪些操作在阻塞主线程」变成日志里的一行确定的事实，
+  // 而不是靠 grep 源码猜（机制说明见 `st/core/thread_role.hpp`）。
+  thread_role::mark_ui_thread();
   log::set_level(log::level_from_name(options_.log_level));
   // 帧时序与日志尾部改用环形缓冲：容量一次给定（旧实现是"超了 erase(begin())"）
   impl_->frame_times.set_capacity(kFrameSampleCapacity);
@@ -1598,6 +1604,11 @@ auto Application::metrics() const -> control::Metrics {
   };
   metrics.nodes = count_nodes(count_nodes, root_.visual_tree());
   metrics.requests = 0;
+  {
+    const auto blocking = thread_role::blocking_stats();
+    metrics.blocking_count = blocking.count;
+    metrics.blocking_max_ms = blocking.max_ms;
+  }
   return metrics;
 }
 
@@ -1618,6 +1629,16 @@ auto Application::warm_text(std::string_view utf8, float size, std::optional<flo
   const float scale = device_scale.value_or(impl_->device_scale);
   return impl_->renderer->warm_text(utf8, size, scale, role, bold, text_color, phases_x,
                                     phases_y);
+}
+
+auto Application::warm_codepoint(char32_t codepoint, float size,
+                                  std::optional<float> device_scale, text::FontRole role,
+                                  bool bold, std::uint32_t text_color, int phases_x,
+                                  int phases_y) -> std::size_t {
+  if (impl_->renderer == nullptr) return 0;
+  const float scale = device_scale.value_or(impl_->device_scale);
+  return impl_->renderer->warm_codepoint(codepoint, size, scale, role, bold, text_color,
+                                         phases_x, phases_y);
 }
 
 
@@ -3081,6 +3102,9 @@ auto Application::tasks() -> app::Tasks& { return impl_->tasks; }
 
 void Application::tick() {
   if (impl_->backend == nullptr) return;
+  // **本函数内部 = 帧内**：事件派发/重组/排版/绘制/控制通道轮询全在里面。
+  // `thread_role` 的阻塞告警只在帧内生效（`pace_loop` 那个合法睡眠在帧外，不报）。
+  thread_role::FrameScope frame_scope;
   // 单实例：另一个进程刚启动并要求“把已有窗口调出来”。
   //
   // 为何在主循环取而不是在等待线程里直接恢复窗口：Win32 的
@@ -3149,26 +3173,59 @@ void Application::tick() {
     root_.mark_dirty_all();
     impl_->repaint = true;
   }
+  // —— 输入事件**必须在渲染之前**消化 ——
+  //
+  // 为何（2026-12-20 实测）：旧顺序把 `poll_event()` 放在 `render_frame()` **之后**，
+  // 于是点击事件在上面那一帧已经画完后才被派发 → 置 `repaint = true` →
+  // `pace_loop` 看到“有活干”就**睡满一帧预算**（16.7ms）→ 下一轮才真正绘。
+  // 实测（gallery 点 Tabs 标签，headless GPU / 2353×1281）：
+  //   **点击→画面更新 17~31 ms，而那一帧的绘制只要 2.7 ms**。
+  // 多出来的 ~16 ms 就是那一次白睡——这是**每一次点击都稳定发生**的，与具体组件无关。
+  // 同一份文件里 `tasks.pump()` 的注释已经把这个原则写明了：“放 render 之后则永远慢一帧”，
+  // 事件派发是同一类状态变更源，只是当时没一并搬过来。
+  //
+  // 指针移动走**合并器**（drag 时 125~1000 次/秒）：合并在这里做而不是在 `dispatch`，
+  // 因为只有这里有“帧”的概念。`repaint` **只由真派发的事件置位**（否则 hover 125Hz
+  // 会变成每秒 125 次整窗重绘，实测纯软件 WARP 下 509% 单核）；被合并器收下的 move
+  // 本帧不置位，等帧末 `flush_coalesced_moves` 真的改了 UI 时由 `dirty` 驱动。
+  {
+    while (true) {
+      auto event = impl_->backend->poll_event();
+      if (!event.has_value()) break;
+      const bool coalesced = root_.feed_pointer_move(*event);
+      if (!coalesced) {
+        (void)root_.dispatch(*event);
+        impl_->repaint = true;
+      }
+    }
+    // 把合并的移动派发出去（位置取最新；本帧走过的那段由合并器的 `earliest` 记录）。
+    // 派发后 UI 真变了才置 repaint（见上：未变不能白拉一帧）。
+    if (root_.flush_coalesced_moves() > 0 && root_.dirty()) impl_->repaint = true;
+  }
+  // 控制通道轮询也必须在**渲染之前**：`handle_set`/`handle_invoke` 等命令处理完会置
+  // `repaint = true`，若排在渲染后，就又变成“这拍只置位不画、下一拍才画”——
+  // 实测（headless GPU，控制通道 input.mouse 点 Tabs 标签）：
+  //   排在后面时 **set/invoke → 画面更新 15~25 ms**（那一帧只 2.6 ms）；
+  //   挪到前面后同一操作 **~5 ms**。
+  // 原本它在 `render_frame` 之后（注释只说“`poll()` 收到命令会置 repaint”），
+  // 与输入事件同一个教训：**所有能把 repaint 置真的源都要在渲染之前**。
+  if (impl_->server != nullptr) impl_->server->poll();
   if (impl_->repaint || root_.dirty()) render_frame();
   // 脚本定时器：按帧推进，不额外起线程（ST_NO_SCRIPT 下恒空，编译期消除）
 #ifndef ST_NO_SCRIPT
   if (impl_->script != nullptr) (void)impl_->script->tick(0.0);
   if (impl_->script != nullptr && impl_->script->take_repaint_request()) impl_->repaint = true;
 #endif
-  if (impl_->server != nullptr) impl_->server->poll();
   // 嵌入浏览器：把端口里攒了一帧的事件转交给界面树。
   //
-  // ## 为何必须在帧循环里做（而不是在 COM 回调里直接改组件）
+  // 为何必须在帧循环里做（而不是在 COM 回调里直接改组件）：回调跑在 WebView2 的
+  // STA 消息派发中，那一刻界面树可能正处在排版/绘制中途；直接改它 = 在遍历时改容器。
+  // 而 `UiRoot::dispatch_webview_events` 是“攒一帧、按帧消费”，与事件派发同一姿态。
   //
-  // 回调跑在 WebView2 的 STA 消息派发中，那一刻界面树可能正处在排版/绘制中途；
-  // 直接改它 = 在遍历时改容器。而 `UiRoot::dispatch_webview_events` 是
-  // “攒一帧、按帧消费”，与 `poll_event` 同一姿态。
-  //
-  // ## 为何不需要“有事件才请求下一帧”
-  //
-  // 事件带来的变化（标题/地址/就绪状态）都由组件在消费时自己标脏（`mark_dirty`），
-  // 于是下一帧自然到来。而“现在有没有新事件”只能靠泵消息得知——那已经是
-  // `poll_event` 做的事了（`pump_events` 每帧都在跑）。
+  // 位置：放在**本帧渲染之后**（下一帧图标/标题才更新）——与输入事件不同：
+  // 浏览器事件是要“成批”消费的，跟输入一样放前面会把这帧的绘制拖到它们之后，
+  // 但它们通常是后台状态更新、不要求同一帧落屏（且会在同一 tick 里置 repaint，
+  // 下一轮 `render_frame` 就画）。
   if (impl_->webview_port != nullptr) {
     auto events = impl_->webview_port->webview_take_events();
     if (!events.empty()) {
@@ -3176,29 +3233,6 @@ void Application::tick() {
       impl_->repaint = true;
     }
   }
-  // 排空后端事件。**指针移动走合并**（见 `input_coalescer.hpp`）：拖动时
-  // `WM_MOUSEMOVE` 可达 125~1000 次/秒，逐个派发会让绘制类应用在一帧里改几百次文档
-  //（并推几百条撤销记录）。合并在**这里**（帧循环）而不是 `UiRoot::dispatch`：
-  // 只有这里有"帧"的概念，而测试/控制通道期望"调一次派发一次"。
-  //
-  // ⚠ **repaint 只由真派发的事件置位**（2026-10-29 修"鼠标一动 CPU 拉满"）：
-  // 被合并器收下的 move 在这里对 UI 零影响——若也置 repaint，125Hz 的移动就
-  // 变成每秒 125 次"无条件整窗重绘"（实测纯软件 WARP 下 509% 单核）。
-  // 合并结果在帧末 flush，届时 UI 真变了（hover 进入/离开 → set_hovered →
-  // mark_dirty）自然有 dirty 驱动下一帧，不需要这里预先拉。
-  while (true) {
-    auto event = impl_->backend->poll_event();
-    if (!event.has_value()) break;
-    const bool coalesced = root_.feed_pointer_move(*event);
-    if (!coalesced) {
-      (void)root_.dispatch(*event);
-      impl_->repaint = true;
-    }
-  }
-  // 帧末把合并的移动派发出去（位置取最新；本帧走过的整段由合并器的 `earliest` 记录）。
-  // flush 后的 UI 变化走 dirty 路径驱动下一帧——鼠标停在原处时（hover 已稳定）
-  // 不再有任何帧，CPU 归零。
-  if (root_.flush_coalesced_moves() > 0 && root_.dirty()) impl_->repaint = true;
 }
 
 Application::~Application() {

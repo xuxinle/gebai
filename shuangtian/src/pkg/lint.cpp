@@ -27,7 +27,7 @@ struct RuleSpec {
 };
 
 /// 规则表（与 `CONVENTIONS.md` §8 一一对应）。
-constexpr std::array<RuleSpec, 22> kRules{{
+constexpr std::array<RuleSpec, 23> kRules{{
     {"L1", "禁止裸 new/delete/malloc/free（用 unique_ptr/RAII/容器）",
      R"(\bnew\s|\bdelete\s|\bmalloc\s*\(|\bfree\s*\(|\brealloc\s*\()"},
     {"L2", "禁止 C 风格强制转换（用 static_cast/bit_cast）",
@@ -224,6 +224,21 @@ constexpr std::array<RuleSpec, 22> kRules{{
     //   位宽/掩码/容量上限这类**调用方也要知道**的值；
     // · 模板/constexpr 函数——它们**必须**在头里（否则无法实例化）。
     {"L22", "头文件只放协议：浮点/整型参数常量与大段函数体下沉到 .cpp", ""},
+    // L23：**帧路径函数里不得同步做耗时 IO / 起子进程**（专用检查：需看函数体与函数名）。
+    //
+    // 为何值得成规则（2026-12-20 实测）：同一个毛病在本仓反复出现，而每次都是靠用户
+    // 报“卡”才被发现 —— gallery 的字形预热在主线程跑了 40+ 秒（点击 17~36ms 而帧本身
+    // 只 5~6ms）；gbcode 在帧首泵里同步跑 `git status`（513ms/次）与 `git log`（3300ms）。
+    // 文档写了“不要在主线程阻塞”不够——没人执行。这条规则把“帧路径函数里出现同步
+    // 阻塞原语”变成一条 lint 失败。
+    //
+    // 判据（刻意收窄）：只看 `apps/` 与 `src/ui/` 的 .cpp；只看帧路径函数名
+    // （pump*/ensure_*/refresh_*/tick/paint*/layout*/show_*/update_*/build_*）；
+    // 只看阻塞原语（sleep_for / process::run / fs::read_text / fs::list_dir /
+    // st::git::read_* / read_log_page / read_blame / read_snapshot / …）。
+    {"L23", "帧路径（pump/ensure/refresh/tick/paint/layout/show/update/build）里不得同步阻塞"
+             "（子进程/大文件/睡眠）——移到后台 Tasks::run_async",
+     ""},
 }};
 
 // 词法净化（去注释 / 去字符串内容）已抽到 `st/pkg/cpp_lex.hpp` 共用：
@@ -969,6 +984,156 @@ constexpr std::array<std::string_view, 19> kElementStateMembers{
   return violations;
 }
 
+/// **L23：帧路径函数里不得同步做耗时 IO / 起子进程**
+///（专用检查：需看函数体与函数名，单行正则做不到）。
+///
+/// ## 为何值得成规则（2026-12-20 实测）
+///
+/// 同一个毛病在本仓反复出现，而且每次都是靠用户报“卡”才被发现：
+///   · gallery 的字形预热在主线程跑了 40+p 秒（点击 17~36ms 而帧本身只 5~6ms）；
+///   · gbcode 在帧首泵里同步跑 `git status`（513ms/次）与 `git log`（3300ms）。
+///
+/// 文档写了“不要在主线程阻塞”不够——没人执行。这条规则把“帧路径函数里出现
+/// 同步阻塞原语”变成一条 lint 失败，而不再是靠代码评审或用户反馈。
+///
+/// ## 判据（刻意收窄）
+///
+/// ① **只看** `apps/` 与 `src/ui/`（框架自身的启动/工具链代码不归它管）；
+/// ② **只看帧路径函数名**：`pump*` / `ensure_*` / `refresh_*` / `tick` / `paint*` /
+///    `layout*` / `show_*` / `update_*` / `build_*`（这些在帧内被调）；
+/// ③ **阻塞原语**：`std::this_thread::sleep_for/until`、`process::run`、`fs::read_text` /
+///    `fs::list_dir` / `fs::walk`、`st::git::read_*`、`read_log_page` / `read_blame` /
+///    `read_snapshot` / `read_file_history` / `read_commit_summaries` / `read_content_at`。
+///
+/// 豁免：行内 `// lint-allow: L23 原因`（比如确实已在工作线程上跑的帧泵），
+/// 或清单 `lint.exempt.L23`。
+[[nodiscard]] auto check_blocking_in_frame_paths(const std::vector<std::string_view>& lines,
+                                                 std::string_view path,
+                                                 std::size_t& suppressed)
+    -> std::vector<LintViolation> {
+  std::string normalized{path};
+  for (char& character : normalized) {
+    if (character == '\\') character = '/';
+  }
+  const bool governed = normalized.contains("apps/") || normalized.contains("src/ui/");
+  if (!governed) return {};
+
+  // 只对 .cpp（头里一般不写实现体；头里的内联帧路径极罕见）。
+  if (!normalized.ends_with(".cpp")) return {};
+
+  // 先把逐行文本拼回整串（函数体跨行），并保留行号映射。
+  std::string joined;
+  joined.reserve(lines.size() * 64);
+  std::vector<std::size_t> offsets;   // 每行起始偏移
+  offsets.reserve(lines.size());
+  for (const std::string_view line : lines) {
+    offsets.push_back(joined.size());
+    joined.append(line);
+    joined.push_back('\n');
+  }
+  const auto line_of = [&offsets](std::size_t offset) -> int {
+    const auto it = std::upper_bound(offsets.begin(), offsets.end(), offset);
+    return static_cast<int>((it == offsets.begin() ? 0 : (it - offsets.begin() - 1))) + 1;
+  };
+
+  // 函数头：以 `{` 结尾、前面有一个限定名 `Name(`。会误捕 `if (`/`for (` 等，
+  // 故用关键字黑名单排除。
+  static const std::regex kFunctionHeader(
+      R"((?:^|\n)[ \t]*[\w:<>\*&,\s]+?\s+([\w:]+)\s*\([^;{}]*\)\s*(?:const\s*)?(?:noexcept\s*)?(?:override\s*)?(?::[^{;]*)?\{)");
+  static const std::regex kFramePathName(
+      R"((?:^|::)(?:pump\w*|ensure_\w+|refresh_\w+|tick|paint\w*|layout\w*|show_\w+|update_\w+|build_\w+)$)");
+  static const std::regex kBlocking(
+      R"(std::this_thread::sleep_for|std::this_thread::sleep_until|process::run\s*\(|fs::read_text\s*\(|fs::list_dir\s*\(|fs::walk\s*\(|st::git::read_|read_log_page\s*\(|read_blame\s*\(|read_snapshot\s*\(|read_file_history\s*\(|read_commit_summaries\s*\(|read_content_at\s*\(")");
+  static const std::set<std::string, std::less<>> kKeywords{
+      "if", "for", "while", "switch", "else", "catch", "return", "sizeof", "static_assert"};
+
+  std::vector<LintViolation> violations;
+  for (auto header = std::sregex_iterator(joined.begin(), joined.end(), kFunctionHeader);
+       header != std::sregex_iterator(); ++header) {
+    const std::string full_name = (*header)[1].str();
+    if (kKeywords.contains(full_name)) continue;
+    if (!std::regex_search(full_name, kFramePathName)) continue;
+    const std::size_t body_start = static_cast<std::size_t>((*header)[0].second - joined.begin());
+    // 找函数体结束（花括号配平）
+    std::size_t cursor = body_start;
+    int depth = 1;
+    while (cursor < joined.size() && depth > 0) {
+      if (joined[cursor] == '{') ++depth;
+      else if (joined[cursor] == '}') --depth;
+      ++cursor;
+    }
+    if (cursor <= body_start) continue;
+    const std::string body = joined.substr(body_start, cursor - body_start);
+    (void)body;
+    // **后台 lambda 体不算阻塞**：`run_async(...)` / `submit(...)` 的回调本来就跑在
+    // 工作线程上。旧写法把整个函数体逐行扫，会把 `refresh_git` 里
+    // `tasks->run_async([...](std::stop_token){ read_snapshot(...) })` 误报成
+    // “帧路径同步阻塞”——那是完全正确的写法，误报会把这条规则逼成“天天喊狼来了”。
+    //
+    // 判据：从函数体内逐字符走一遭，记住哪里是 `run_async`/`submit` 的**括号范围**；
+    // 在它里的 `{...}` 体内的行全部跳过。（`post_ui` 不算：那是回主线程的，照样阻塞。）
+    std::vector<bool> in_worker_body(cursor - body_start + 1, false);
+    {
+      const std::string_view view(joined.data() + body_start, cursor - body_start);
+      int paren = 0;
+      int worker_paren = -1;   // 正在扫描的 run_async/submit 的括号层（-1 = 没有）
+      int worker_depth = 0;    // 该调用内部当前的花括号嵌套深度
+      for (std::size_t at = 0; at < view.size(); ++at) {
+        const char c = view[at];
+        if (c == '(') {
+          ++paren;
+        } else if (c == ')') {
+          if (worker_paren == paren) worker_paren = -1;
+          --paren;
+        } else if (c == '{') {
+          if (worker_paren >= 0) ++worker_depth;
+        } else if (c == '}') {
+          if (worker_paren >= 0 && worker_depth > 0) --worker_depth;
+        }
+        // 识别 `run_async` / `submit`（前导非标识符字符才算——避免命中 `resubmit` 之类）
+        const bool word_boundary =
+            at == 0 || (!std::isalnum(static_cast<unsigned char>(view[at - 1])) &&
+                        view[at - 1] != '_');
+        if (word_boundary && (view.substr(at, 9) == "run_async" || view.substr(at, 6) == "submit")) {
+          const std::size_t id_end = at + (view.substr(at, 9) == "run_async" ? 9U : 6U);
+          std::size_t probe = id_end;
+          while (probe < view.size() && view[probe] == ' ') ++probe;
+          if (probe < view.size() && view[probe] == '(') {
+            worker_paren = paren + 1;
+            worker_depth = 0;
+          }
+        }
+        if (worker_paren >= 0 && worker_depth > 0) in_worker_body[at] = true;
+      }
+    }
+    // 逐行扫体（沿偏移算行号 + 支持行内豁免）
+    std::size_t line_cursor = body_start;
+    while (line_cursor < cursor) {
+      const std::size_t next = joined.find('\n', line_cursor);
+      const std::size_t end = next == std::string::npos || next > cursor ? cursor : next;
+      const std::string_view body_line = std::string_view(joined).substr(line_cursor, end - line_cursor);
+      const int line_number = line_of(line_cursor);
+      const bool worker_line = in_worker_body[line_cursor - body_start];
+      if (!worker_line && std::regex_search(std::string(body_line), kBlocking)) {
+        if (has_allow_comment(body_line, "L23")) {
+          ++suppressed;
+        } else {
+          const std::string_view trimmed = st::trim(body_line);
+          LintViolation violation;
+          violation.file = std::string(path);
+          violation.line = line_number;
+          violation.rule = "L23";
+          violation.text = std::format("帧路径函数 `{}` 里同步阻塞：{}（移到后台 Tasks::run_async 或按帧分片）",
+                                       full_name, trimmed);
+          violations.push_back(std::move(violation));
+        }
+      }
+      line_cursor = end + 1;
+    }
+  }
+  return violations;
+}
+
 [[nodiscard]] auto check_std_includes_self_contained(
     const std::vector<std::string_view>& lines, std::string_view path,
     std::size_t& suppressed) -> std::vector<LintViolation> {
@@ -1096,6 +1261,9 @@ constexpr std::array<std::string_view, 19> kElementStateMembers{
     violations.push_back(std::move(violation));
   }
   for (auto& violation : check_header_protocol_only(lines, path, suppressed)) {
+    violations.push_back(std::move(violation));
+  }
+  for (auto& violation : check_blocking_in_frame_paths(lines, path, suppressed)) {
     violations.push_back(std::move(violation));
   }
   return violations;

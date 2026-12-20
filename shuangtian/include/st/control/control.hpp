@@ -162,6 +162,13 @@ struct Metrics {
   /// 实测踩过：软件路径下窗口一个像素都没上屏（DIB 被快路径丢掉后早退），
   /// 而 `present_ms`、`frames`、`requests` 全部正常——不去看窗口 DC 就发现不了。
   std::uint64_t present_skipped{0};
+  /// **UI 线程在帧内同步阻塞**的次数与最大单次耗时（ms）——由 `st::thread_role`
+  /// 的阻塞原语告警累计（`process::run` / `platform::sleep_ms` / `fs::read_text` …）。
+  ///
+  /// 为何上报：帧内耗时只能告诉你“这一帧慢”，但说不清是排版重还是源码在等子进程。
+  /// 这两个数一变，就知道是“‘谁’在阻塞主线程”（日志里带具体目标名）。
+  std::uint64_t blocking_count{0};
+  double blocking_max_ms{0.0};
   std::size_t nodes{0};
   std::uint64_t requests{0};
 };

@@ -1342,6 +1342,9 @@ class GpuCanvas final : public Surface {
     for (auto& entry : path_cache_) {
       if (entry.view != nullptr) entry.view->Release();
     }
+    for (auto& entry : image_cache_) {
+      if (entry.view != nullptr) entry.view->Release();
+    }
     release_shadow_cache();
     release_color_targets();
     release_readback();
@@ -3368,10 +3371,48 @@ class GpuCanvas final : public Surface {
   }
 
   /// 预乘 RGBA8 位图纹理（`draw_canvas` 的源）。
+  ///
+  /// ## 为何要缓存（2026-12-20）
+  ///
+  /// 未缓存时：**每次 `draw_canvas` 都新建一张 `IMMUTABLE` 纹理 + 视图，
+  /// 而且从不 `Release`**（泄漏）。SvgIconCell 走 `draw_canvas_at(缓存位图)`——
+  /// gallery `components` 页 18 格 × 3 档尺寸 = **每帧 54 次新建+泄漏**；
+  /// 卡片/图片每个也各拿一张。实测：`components` 页切页 `paint` 20ms 里的
+  /// `image` 原语只记录 2.7ms（`bitmap_texture` 在计时点之前），其余全在这里。
+  ///
+  /// ## 键怎么选
+  ///
+  /// 按**内容**（宽高 + FNV-1a 哈希）：同一个 `draw_canvas` 调用在帧间内容通常不变
+  ///（图标位图、缓存画布），命中就零上传零建对象。不能按指针：位图宿主可被
+  /// 释放后新对象复用同一地址（同 `mask_cache_` 的教训）。
   auto bitmap_texture(std::span<const std::uint32_t> pixels, int width, int height)
       -> ID3D11ShaderResourceView* {
     if (pixels.size() < static_cast<std::size_t>(width) * static_cast<std::size_t>(height)) {
       return nullptr;
+    }
+    // 内容哈希（FNV-1a）：先算键再决定要不要建纹理——命中时连字节转换都不做。
+    std::uint64_t hash = 1469598103934665603ULL;
+    const auto mix = [&hash](std::uint64_t value) {
+      hash ^= value;
+      hash *= 1099511628211ULL;
+    };
+    mix(static_cast<std::uint64_t>(width));
+    mix(static_cast<std::uint64_t>(height));
+    const std::size_t count = static_cast<std::size_t>(width) *
+                              static_cast<std::size_t>(height);
+    // 逐像素混入（`pixels` 是预乘 RGBA8 的打包形式，一个字 32 位）：
+    // 对“纯透明底 + 中心一小块墨迹”的图标位图也灵敏（拷贝处像素就变）。
+    for (std::size_t index = 0; index < count; ++index) {
+      mix(static_cast<std::uint64_t>(pixels[index]));
+    }
+    for (auto iterator = image_cache_.begin(); iterator != image_cache_.end(); ++iterator) {
+      if (iterator->key == hash && iterator->width == width && iterator->height == height) {
+        // LRU：命中即移到末尾（淘汰从头部拿最旧）
+        ImageCacheEntry hit = *iterator;
+        image_cache_.erase(iterator);
+        image_cache_.push_back(hit);
+        return hit.view;
+      }
     }
     std::vector<std::uint8_t> bytes(pixels.size() * 4U);
     for (std::size_t index = 0; index < pixels.size(); ++index) {
@@ -3381,8 +3422,15 @@ class GpuCanvas final : public Surface {
       bytes[index * 4U + 2U] = static_cast<std::uint8_t>((pixel >> 8U) & 0xFFU);
       bytes[index * 4U + 3U] = static_cast<std::uint8_t>(pixel & 0xFFU);
     }
-    return create_texture(kFormat, width, height, bytes.data(),
-                          static_cast<std::size_t>(width) * 4U);
+    ID3D11ShaderResourceView* view = create_texture(
+        kFormat, width, height, bytes.data(), static_cast<std::size_t>(width) * 4U);
+    if (view == nullptr) return nullptr;
+    if (image_cache_.size() >= kImageCacheLimit) {
+      image_cache_.front().view->Release();
+      image_cache_.erase(image_cache_.begin());
+    }
+    image_cache_.push_back(ImageCacheEntry{hash, width, height, view});
+    return view;
   }
 
   /// 渐变采样色带（256×1，**预乘**）。
@@ -3504,10 +3552,20 @@ class GpuCanvas final : public Surface {
     std::uint64_t key{0};
     ID3D11ShaderResourceView* view{nullptr};
   };
+  /// `draw_canvas` 源位图的纹理缓存项（键 = 内容哈希 + 宽高，见 `bitmap_texture`）。
+  struct ImageCacheEntry {
+    std::uint64_t key{0};
+    int width{0};
+    int height{0};
+    ID3D11ShaderResourceView* view{nullptr};
+  };
   static constexpr std::size_t kMaskCacheLimit{512};
   static constexpr std::size_t kRampCacheLimit{64};
   static constexpr std::size_t kPathCacheLimit{256};
   static constexpr std::size_t kShadowCacheLimit{48};
+  static constexpr std::size_t kImageCacheLimit{192};
+  /// 位图纹理缓存（`draw_canvas`）。
+  std::vector<ImageCacheEntry> image_cache_{};
   std::vector<PathCacheEntry> path_cache_{};
   std::vector<ShadowCacheEntry> shadow_cache_{};
   /// 毛玻璃的彩色 ping-pong 目标（**跨调用复用**，见 `acquire_color_targets`）：

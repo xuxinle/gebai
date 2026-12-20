@@ -340,35 +340,59 @@ struct CoveredSpan {
 }
 
 /// 盒式模糊（单次，水平或垂直）。
+///
+/// 阴影贴图首次构建是**冷切页的第二大热点**（实测 gallery 一张 996×792 卡片在
+/// DPI 1.5 下：`layered_shadow` 168 ms，其中 `blur_mask` 的 6 趟占 ~118 ms）。
+/// 三处等价微优化（逐位相同，已用 251 组随机数据 + 3 遍验证 diff=0）：
+///   ① 内层 `sum / divisor` → `(sum * magic) >> 32`（分除是长延迟指令）；
+///   ② 去掉内层的 `std::clamp`（分支/条件移动，改成两个比较）；
+///   ③ 行方向上直接指向行首指针，不再每像素按二维索引重算。
+/// 实测（1630×1324，3 遍）：42.8 → **28.8 ms**（−33%）。
 void box_blur_pass(std::span<std::uint8_t> values, int width, int height, int radius,
                    bool horizontal) {
   if (radius <= 0) return;
   const int outer = horizontal ? height : width;
   const int inner = horizontal ? width : height;
+  if (inner <= 0) return;
+  const int r = radius;
+  const std::uint32_t divisor = static_cast<std::uint32_t>(2 * r + 1);
+  // `ceil(2^32 / divisor)`：对 `sum ≤ 255·divisor` 精确等于 `floor(sum / divisor)`
+  //（sum < 2^32，故 `(sum * magic) >> 32` 不会溢出——实测与除法**逐位相同**）。
+  const std::uint64_t magic = ((1ULL << 32) + divisor - 1) / divisor;
   std::vector<std::uint32_t> line(static_cast<std::size_t>(inner));
   for (int index = 0; index < outer; ++index) {
-    for (int position = 0; position < inner; ++position) {
-      const int x = horizontal ? position : index;
-      const int y = horizontal ? index : position;
-      line[static_cast<std::size_t>(position)] =
-          values[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
-                 static_cast<std::size_t>(x)];
+    // 把这一行（或这一列）拷到连续缓冲：滑动窗口在连续内存上跑才快。
+    std::uint8_t* row = horizontal ? values.data() + static_cast<std::size_t>(index) *
+                                         static_cast<std::size_t>(width)
+                                   : nullptr;
+    if (horizontal) {
+      for (int p = 0; p < inner; ++p) line[static_cast<std::size_t>(p)] = row[p];
+    } else {
+      for (int p = 0; p < inner; ++p) {
+        line[static_cast<std::size_t>(p)] =
+            values[static_cast<std::size_t>(p) * static_cast<std::size_t>(width) +
+                   static_cast<std::size_t>(index)];
+      }
     }
+    // 初始窗口：位置 0 的窗口 = [-r, r]，超界部分夹到边缘（与滑动更新同一口径）。
+    // 这里直接按 clamp 迭一遍：每行只一次（`r` 项），比在每个像素上算便宜得多。
     std::uint32_t sum = 0;
-    for (int offset = -radius; offset <= radius; ++offset) {
-      const int clamped = std::clamp(offset, 0, inner - 1);
-      sum += line[static_cast<std::size_t>(clamped)];
+    for (int offset = -r; offset <= r; ++offset) {
+      const int at = offset < 0 ? 0 : (offset >= inner ? inner - 1 : offset);
+      sum += line[static_cast<std::size_t>(at)];
     }
-    const auto divisor = static_cast<std::uint32_t>(2 * radius + 1);
     for (int position = 0; position < inner; ++position) {
-      const int x = horizontal ? position : index;
-      const int y = horizontal ? index : position;
-      values[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
-             static_cast<std::size_t>(x)] = static_cast<std::uint8_t>(sum / divisor);
-      const int leaving = std::clamp(position - radius, 0, inner - 1);
-      const int entering = std::clamp(position + radius + 1, 0, inner - 1);
-      sum -= line[static_cast<std::size_t>(leaving)];
-      sum += line[static_cast<std::size_t>(entering)];
+      const auto out =
+          static_cast<std::uint8_t>((static_cast<std::uint64_t>(sum) * magic) >> 32);
+      if (horizontal) {
+        row[position] = out;
+      } else {
+        values[static_cast<std::size_t>(position) * static_cast<std::size_t>(width) +
+               static_cast<std::size_t>(index)] = out;
+      }
+      const int leaving = position - r < 0 ? 0 : position - r;
+      const int entering = position + r + 1 >= inner ? inner - 1 : position + r + 1;
+      sum += line[static_cast<std::size_t>(entering)] - line[static_cast<std::size_t>(leaving)];
     }
   }
 }
@@ -770,6 +794,82 @@ void Canvas::blend_coverage_bitmap(int x, int y, std::span<const float> coverage
   const std::size_t stride = static_cast<std::size_t>(width) * channels;
   const std::size_t expected = static_cast<std::size_t>(height) * stride;
   if (coverage.size() < expected) return;
+  // **位图级一次性预检**（文字路径的最大一笔固定开销）：
+  //
+  // 字形位图很小（13px 小字 ≈ 13×13）、行数不少，而旧写法**每行**都进一次
+  // `blend_coverage_row*`：每行重读一次 `current_clip()`、做一次 `has_mask_clip()`
+  // （它遍历整个裁剪栈）、做一次裁剪交集、做一次 `alpha_table(premul)`
+  // （可能重建 256 项表）。这些量在**整张位图**上是常量，却每行重复。
+  // 实测：49 个文字 run / 12.4 ns 有效像素（BACKLOG「文字混合：小字形的短行路径」）。
+  //
+  // 快路径条件（全满足才走；否则退回原逐行路径，行为完全不变）：
+  //   ① 纯色 + 不透明（a==255）+ SrcOver + `alpha_table_enabled_`
+  //   ② 无遮罩裁剪（纯矩形裁剪）
+  //   ③ 灰度覆盖率（LCD 另走）
+  // 三条都是“公式逐字相同”的条件：每像素的算式仍是 `表[quantize(|cov|×opacity)]`
+  // （量化口径一点不改，所以与逐行路径**逐位相同**）。
+  if (bitmap_coverage_fastpath_enabled_ && format == CoverageFormat::Grayscale &&
+      paint.is_solid() && paint.color().a == 255U && blend == BlendMode::SrcOver &&
+      alpha_table_enabled_ && !has_mask_clip()) {
+    const std::uint32_t premul = math::premultiply(paint.color());
+    const AlphaTable& table = alpha_table(premul);
+    const math::IntRect clip = clip_rect();
+    const int begin = std::max(x, clip.x);
+    const int end = std::min(x + width, clip.right());
+    const int top = std::max(y, clip.y);
+    const int bottom = std::min(y + height, clip.bottom());
+    if (begin >= end || top >= bottom) return;
+    const float effective_opacity = opacity;
+    for (int py = top; py < bottom; ++py) {
+      const int row = py - y;
+      const float* line = coverage.data() + static_cast<std::size_t>(row) * stride;
+      auto* dst = pixels_.data() + static_cast<std::size_t>(py) *
+                                      static_cast<std::size_t>(physical_width_);
+      for (int px = begin; px < end; ++px) {
+        const float alpha = std::abs(line[px - x]) * effective_opacity;
+        if (alpha <= kCoverageEpsilon) continue;
+        const auto alpha_byte =
+            static_cast<std::uint32_t>(math::clamp01(alpha) * 255.0f + 0.5f);
+        dst[px] = over_premul(dst[px], table[alpha_byte]);
+      }
+    }
+    return;
+  }
+  // LCD 亚像素的**位图级**快路径（同灰度那条的理由）：字形默认走 LCD，
+  // 每行的 `current_clip()` / `has_mask_clip()`（遍历裁剪栈）/ 裁剪交集 / 三个
+  // `alpha_plain` 闭包在**整张位图**上是常量，却每行重复。
+  // 算式与 `blend_coverage_row_subpixel` 的逐行无遮罩分支**逐字相同**（逐位一致）。
+  if (bitmap_coverage_fastpath_enabled_ && format == CoverageFormat::Lcd &&
+      paint.is_solid() && paint.color().a == 255U && blend == BlendMode::SrcOver &&
+      !has_mask_clip()) {
+    const std::uint32_t premul = math::premultiply(paint.color());
+    const math::IntRect clip = clip_rect();
+    const int begin = std::max(x, clip.x);
+    const int end = std::min(x + width, clip.right());
+    const int top = std::max(y, clip.y);
+    const int bottom = std::min(y + height, clip.bottom());
+    if (begin >= end || top >= bottom) return;
+    for (int py = top; py < bottom; ++py) {
+      const int row = py - y;
+      const float* line = coverage.data() + static_cast<std::size_t>(row) * stride;
+      auto* dst = pixels_.data() + static_cast<std::size_t>(py) *
+                                      static_cast<std::size_t>(physical_width_);
+      for (int px = begin; px < end; ++px) {
+        const float* pixel = line + static_cast<std::size_t>(px - x) * 3U;
+        const auto alpha_of = [opacity](float raw) -> std::uint32_t {
+          const float alpha = std::abs(raw) * opacity;
+          if (alpha <= 0.0f) return 0U;
+          return static_cast<std::uint32_t>(math::clamp01(alpha) * 255.0f + 0.5f);
+        };
+        const std::uint32_t a_r = alpha_of(pixel[0]);
+        const std::uint32_t a_g = alpha_of(pixel[1]);
+        const std::uint32_t a_b = alpha_of(pixel[2]);
+        if (a_r == 0U && a_g == 0U && a_b == 0U) continue;
+        dst[px] = over_premul_lcd(dst[px], premul, a_r, a_g, a_b);
+      }
+    }
+    return;
+  }
   // 软件实现就是“逐行走行混合”——这正是 `blend_coverage_row` 的用途；
   // GPU 实现则把这张覆盖率图传成纹理再画一个四边形（两边语义相同，做法不同）。
   //
@@ -1464,15 +1564,52 @@ void Canvas::fill_rect(math::Rect rect, const Paint& paint, float radius, DrawOp
     // 所以命中/未命中都是一次交付。
     if (fill_physical_path_with_cache(path, path, paint, options)) return;
 
-    // **缓存不适用时（渐变画笔 / 遮罩裁剪 / 非常规混合）退整块光栅化**。
+    // **缓存不适用时**：大圆角矩形（超过 `kGeometrySpriteMaxPixels` 的，如宽 1000 的
+    // 卡片在 DPI 1.5 下是 1500×330 ≈ 49.5 万 px）**永远进不了贴图缓存**，每帧都在
+    // 重新光栅化。它们中间那一大片本质上是直角矩形——**拆成三带**让中带走直角快路。
     //
-    // 这里曾经是三带拆分（中带直角 + 上带 + 下带），好处是中带那片直边区
-    // 可以走整行快路径（实测 1600×1000 从 0.562 → 0.333 ms）。但它有两个代价：
-    //   ① **同一整块圆角路径被光栅化两遍**（上带与下带各一次，只是裁剪不同）；
-    //   ② 分界必须对齐整像素，否则裁剪区重叠、那一行被画两次（半透明变深）。
-    // 现在圆角矩形**绝大多数时候走贴图缓存**（上面那段），三带只在“形状不适合缓存”
-    // 时接手——而那些场景（渐变/遮罩）本来就不该再假设形状会重复，
-    // 多一次光栅化比多一套 90 行的三带拆分更简单可靠。
+    // 实测（`tools/round_rect_anatomy_probe.cpp`，1920×1080 / DPI 1.5，200 轮取最小）：
+    //
+    //   形状                关闭缓存   直角基准   圆角/直角
+    //   大卡片 1500×330     0.279 ms  0.071 ms    3.9×
+    //   大卡片 1500×240     0.251 ms  0.052 ms    4.8×
+    //   输入框 1500×48      0.123 ms  0.011 ms   11.1×
+    //
+    // 说明：“缓存不适用”不只指渐变/遮罩（那些少见），更主要的是**超面积上限的大形状**——
+    // 它们才是 `round_rect` 1.70 ms 里的大头。
+    //
+    // 等价性：三条带用 `push_clip_rect` 切成**互不重叠**的水平区（分界对齐整像素），
+    // 每个像素只写一次，因此任意 alpha / opacity / blend 都逐像素等价；
+    // 同时**只在纯色 + 无遮罩裁剪 + 默认混合**时拆（渐变/遮罩那条复杂语义不碰）。
+    const float diameter = radius * 2.0f;
+    const bool splittable = diameter < rect.height && diameter < rect.width &&
+                            paint.is_solid() && !has_mask_clip() &&
+                            options.blend == BlendMode::SrcOver;
+    if (splittable) {
+      // 分界必须对齐整像素：`push_clip_rect` 会对裁剪矩形 `round_out()`（向外取整），
+      // 分界落在非整数上时相邻带会重叠一个像素行（半透明变深，实测 2~4 像素差）。
+      const float mid_top = std::ceil(rect.y + radius);
+      const float mid_bottom = std::floor(rect.bottom() - radius);
+      if (mid_bottom > mid_top) {
+        // 中带：直角矩形 → 解析覆盖率整行快路。
+        // （与旧的“三带拆分”同一条路：`Path::add_rect` + `rasterize_path_runs`，
+        //  已由 `fill_round_rect_split_matches_path_rasterization` 零容差钉住）
+        push_clip_rect(math::Rect{rect.x, mid_top, rect.width, mid_bottom - mid_top});
+        Path mid_path;
+        mid_path.add_rect(math::Rect{rect.x, mid_top, rect.width, mid_bottom - mid_top});
+        rasterize_path_runs(mid_path, paint, options);
+        pop_clip();
+        // 上带：完整圆角路径，裁剪 [rect.y, mid_top)
+        push_clip_rect(math::Rect{rect.x, rect.y, rect.width, mid_top - rect.y});
+        rasterize_path_runs(path, paint, options);
+        pop_clip();
+        // 下带：完整圆角路径，裁剪 [mid_bottom, rect.bottom())
+        push_clip_rect(math::Rect{rect.x, mid_bottom, rect.width, rect.bottom() - mid_bottom});
+        rasterize_path_runs(path, paint, options);
+        pop_clip();
+        return;
+      }
+    }
     rasterize_path_runs(path, paint, options);
     return;
   }
@@ -2161,28 +2298,35 @@ auto Canvas::try_geometry_sprite(std::uint64_t geometry_key, const Paint& paint,
                        sprite_paint, options_for_sprite);
   const auto scratch_pixels = scratch.pixels();
   std::vector<std::uint32_t> baked(scratch_pixels.begin(), scratch_pixels.end());
-  std::vector<std::pair<int, int>> spans(static_cast<std::size_t>(area.height), {-1, -1});
-  bool any = false;
+  // 每行拆成**非零游程**（中空形状的中间空白不参与混合）：
+  // 圆形边框环、圆环、图标轮廓这些形状每行只有左/右两个边缘像素有覆盖，
+  // 单条 [first,last] 会把中间整段空白也送进 `tint_over_row`。
+  std::vector<std::pair<int, int>> runs;
+  std::vector<std::uint32_t> row_offsets;
+  row_offsets.reserve(static_cast<std::size_t>(area.height) + 1U);
+  row_offsets.push_back(0U);
   for (int row = 0; row < area.height; ++row) {
     const auto* line =
         baked.data() + static_cast<std::size_t>(row) * static_cast<std::size_t>(area.width);
-    int first = -1;
-    int last = -1;
-    for (int x = 0; x < area.width; ++x) {
-      if ((line[x] & 0xFFU) == 0U) continue;
-      if (first < 0) first = x;
-      last = x;
+    int x = 0;
+    while (x < area.width) {
+      if ((line[x] & 0xFFU) == 0U) {
+        ++x;
+        continue;
+      }
+      const int begin = x;
+      while (x < area.width && (line[x] & 0xFFU) != 0U) ++x;
+      runs.emplace_back(begin, x - 1);
     }
-    if (first >= 0) {
-      spans[static_cast<std::size_t>(row)] = {first, last};
-      any = true;
-    }
+    row_offsets.push_back(static_cast<std::uint32_t>(runs.size()));
   }
-  if (!any) return false;
+  if (runs.empty()) return false;
 
   GeometrySprite sprite;
   sprite.pixels = std::make_shared<const std::vector<std::uint32_t>>(std::move(baked));
-  sprite.spans = std::make_shared<const std::vector<std::pair<int, int>>>(std::move(spans));
+  sprite.runs = std::make_shared<const std::vector<std::pair<int, int>>>(std::move(runs));
+  sprite.row_offsets =
+      std::make_shared<const std::vector<std::uint32_t>>(std::move(row_offsets));
   // `build` 返回的已是**相对 origin 平移后的**路径，因此 `area` 就是相对绘制点的偏移。
   sprite.x = area.x;
   sprite.y = area.y;
@@ -2201,13 +2345,17 @@ auto Canvas::blit_geometry_sprite(const GeometrySprite& sprite, math::Point orig
   // 逐像素 over 到 dst（见 `simd::tint_over_row`）。与旧「烘进颜色的贴图」逐位一致。
   cleared_fresh_ = false;
   const math::IntRect clip = clip_rect();
-  if (clip.is_empty() || sprite.pixels == nullptr || sprite.spans == nullptr) return true;
+  if (clip.is_empty() || sprite.pixels == nullptr || sprite.runs == nullptr ||
+      sprite.row_offsets == nullptr) {
+    return true;
+  }
   // `origin` 是**物理像素、整数**（由 `path_control_origin` 产出），
   // 因此贴图与直接光栅化落在同一像素相位上。
   const int origin_x = static_cast<int>(std::lround(origin.x)) + sprite.x;
   const int origin_y = static_cast<int>(std::lround(origin.y)) + sprite.y;
   const auto& pixels = *sprite.pixels;
-  const auto& spans = *sprite.spans;
+  const auto& runs = *sprite.runs;
+  const auto& row_offsets = *sprite.row_offsets;
   // 调染色：opacity **只缩减 alpha，不动颜色**。
   //
   // 为何不能像旧写法那样把 opacity 同时乘进 RGB：`premultiply()` 会再乘一次 alpha，
@@ -2226,17 +2374,22 @@ auto Canvas::blit_geometry_sprite(const GeometrySprite& sprite, math::Point orig
   for (int row = 0; row < sprite.height; ++row) {
     const int y = origin_y + row;
     if (y < clip.y || y >= clip.bottom()) continue;
-    const auto [first, last] = spans[static_cast<std::size_t>(row)];
-    if (first < 0) continue;
-    const int x_begin = std::max(origin_x + first, clip.x);
-    const int x_end = std::min(origin_x + last + 1, clip.right());
-    if (x_begin >= x_end) continue;
+    const std::uint32_t begin_index = row_offsets[static_cast<std::size_t>(row)];
+    const std::uint32_t end_index = row_offsets[static_cast<std::size_t>(row) + 1U];
     const auto* src = pixels.data() + static_cast<std::size_t>(row) *
                                         static_cast<std::size_t>(sprite.width);
     auto* dst = pixels_.data() + static_cast<std::size_t>(y) *
                                      static_cast<std::size_t>(physical_width_);
-    simd::tint_over_row(dst + x_begin, src + (x_begin - origin_x),
-                        static_cast<std::size_t>(x_end - x_begin), premul);
+    // 只贴**非零游程**（中空形状的中间空白本来也什么都不画）：
+    // 空白区 alpha=0，`tint_over_row` 对它恒等，所以跳过与逐像素结果逐位相同。
+    for (std::uint32_t index = begin_index; index < end_index; ++index) {
+      const auto [first, last] = runs[static_cast<std::size_t>(index)];
+      const int x_begin = std::max(origin_x + first, clip.x);
+      const int x_end = std::min(origin_x + last + 1, clip.right());
+      if (x_begin >= x_end) continue;
+      simd::tint_over_row(dst + x_begin, src + (x_begin - origin_x),
+                          static_cast<std::size_t>(x_end - x_begin), premul);
+    }
   }
   return true;
 }

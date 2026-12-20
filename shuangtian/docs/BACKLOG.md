@@ -1490,7 +1490,14 @@ clawd 同类），都是靠“抽帧发现画面空了”才定位。
 
 **方向**（按收益/风险）：
 
-1. **位图级一次性算好裁剪交集**，再逐行用局部坐标混合（去掉每行的全局查询）；
+1. ~~**位图级一次性算好裁剪交集**，再逐行用局部坐标混合（去掉每行的全局查询）；~~
+   **已做（2026-12-20）**：`Canvas::blend_coverage_bitmap` 加了灰度 + LCD 两条位图级快路径
+   （条件：纯色 + a==255 + SrcOver + `alpha_table_enabled_` + 无遮罩裁剪），
+   把 `current_clip()` / `has_mask_clip()` / 裁剪交集 / 查表提到位图级一次算完。
+   逐位不变（量化口径一字未改），回归 `tests/raster_alpha_table_test.cpp` 两条
+   `bitmap_coverage_fastpath_matches_row_by_row` / `lcd_...`（零容差，逆向验证变红）。
+   gallery：text 1.20 → **1.05 ms**（−12%）。
+   **剩下的还是第 2、3 项**：短行专用核与同色相邻 run 合并。
 2. **短行（长度 ≤ 8）专用核**：去掉 SIMD 门限与循环开销，直接展开；
 3. **同色相邻 run 合并**：同一行里同颜色的连续字形段合并成一次调用
    （编辑器场景里一整行就是同色 plain，现在却逐 token 各调一次）。
@@ -8276,6 +8283,79 @@ clangd 已装环境，对 gbcode 逐功能实测。下面每条都附「现象 �
 最多再省 ~0.2 s/页（一次性）。而方向 1 要给八个页面加接口并保持同步
 ——**页面新增内容时忘了报就会悄悄退化**，这类"容易腐化的优化"要配一条
 "预热覆盖率"的可观测指标才划算（例如首切时 `glyph_raster_count` 应接近 0）。
+
+**2026-12-20 补一轮**：发现预热调用写死了 `0x000000U` 与 `bold=false`，而字形缓存键含
+`luminance_bucket`（文字色每通道 3 bit）与 `sharpness_bucket`（由文字色亮度分流）——
+暗色主题正文是 `#FFFFFF`、标题是 SemiBold（真粗体面）。已改为从元素读真实的
+`color` / `weight`（`apps/gallery/main.cpp` 的 `GlyphWarmup::collect`）。
+audit 页首切未命中 724 → **493**（剩余的仍是运行时拼的文本，即本条描述的那个缺口）。
+
+### 切页冷态第二大成本：阴影贴图首次构建（2026-12-20）
+
+**现象**：gallery 首次切到分页时 paint 318ms（audit）= text 159.6 + **shadow 152.6**。
+`layered_shadow` 对一张 996×792 的卡片（DPI 1.5 → 1494×1188 px）建两次遮罩：
+每层都 `rasterize_mask` + `blur_mask`（3 遍 × 2 方向的盒式模糊）。
+
+**已做**：`box_blur_pass` 三处逐位等价的改写（除法→乘法倒数 / 去 clamp / 行首指针）→
+大卡片首次 168.3 → **89.9 ms**（−47%）；回归 `blur_mask_matches_reference_sliding_window`。
+
+**剩下的（未做）**：
+- 阴影贴图的 **blur 可以用更少遍数**（现在 3 遍近似高斯）——但会改变观感，需先定口径；
+- 行的 **blur 本身不并行**（BACKLOG「行带并行」已实测否定：带宽墙）；
+- `scene-cube`（`SceneView`）首帧 524 ms（capabilities 页首切 746 ms 里的大头），
+  与本条无关、单独一个量级。
+
+### 已做：tick 的 repaint 源顺序（“稳定地顿一下”的根因，2026-12-20）
+
+`Application::tick()` 旧顺序 `render_frame() → server->poll() → poll_event()`：输入/命令
+在本拍画完后才处理 → 置 `repaint = true` → `pace_loop` 睡满一帧预算（16.7ms）→ 下一拍才画。
+长连接测（gallery / headless GPU / 3533×1922）：**点击→画面更新 15~31 ms，而该帧只需 2.6~3.6 ms**。
+已把 `poll_event()`（含合并器 flush）与 `server->poll()` 挪到 `render_frame()` 之前：
+**4.5~5.1 ms**（稳定）。逆向验证：顺序改回去 → 回到 4~16ms 不稳。
+
+**同类遗留（未做，警惕）**：`script->tick()` 与 webview 事件仍在 render 之后——
+它们置的 `repaint` 同样要白睡一帧。脚本定时器影响小（后台），webview 是刻意放后面。
+下次再动 `tick()` 顺序时记住：**所有能把 `repaint` 置真的源都应在 `render_frame` 之前**。
+
+### 已做：字形预热搬到后台线程 + 配置快照入锁（“一开始悬浮都很慢”的根因，2026-12-20）
+
+`apps/gallery/main.cpp` 的 `GlyphWarmup` 旧在主线程每帧切片预热，实测 `glyph_raster_ms`
+**每秒 500~900 ms、连续 40+ 秒**（`frames` 停在 4）——预热期间每次点击 17~36 ms
+（该帧本身只 5~6 ms）。改到 `app.tasks().run_async` 后台线程后，预热期间点击
+**5.6~6.4 ms**。单次 `warm_codepoint` 一个汉字 ×16 相位实测 **1.9~6.2 ms**。
+
+随之补并发：`glyph_bitmap` 原本锁外读 `supersample_`/`coverage_contrast_` 等 8 个配置
+float（主线程切 DPI/主题时 `set_*` 写它们 → 数据竞争）；现在锁内一次抄成 `ConfigSnap`，
+`set_*` 也锁内写。预热有效：首切未命中 components 667→444・properties 498→244・
+audit 857→**0**・about 537→218。
+
+### 未做：预热总量 59551 > 缓存上限 32768（自我淘汰）+ 后台写入挤前台
+
+预热完成后首次切页仍有一半未命中——预热建了 59551 张位图，而 `kMaxEntries = 32768`
+（128 MiB）：后半段把自己前半段挤掉了。且预热写入时仍会把前台刚用到的字形挤掉
+（预热期重复点同一页，每帧仍有 16~51 个未命中、帧 7~8ms）。
+方向：按页/按屏预热、「前台刚用过」保护（双 LRU / 预留份额）、或提高条目上限。
+
+### 已做：“主线程不得阻塞”变成机制（2026-12-20）
+
+- **运行期告警** `st/core/thread_role.hpp`：`Application` 构造时 `mark_ui_thread()`，
+  `tick()` 入口 `FrameScope`（`in_frame()`）。阻塞原语（`process::run` / `platform::sleep_ms` /
+  `fs::read_text` / `fs::list_dir`）结束时 `report_blocking()`：只在“UI 线程 + 帧内
+  + ≥ 12ms”打 `[blocking]` WARN（带目标名）+ 累计计数；`metrics.blocking_count` /
+  `blocking_max_ms` 上报。测试 `tests/thread_role_test.cpp`（4 条）。
+- **静态检查** `st lint` L23：帧路径函数（pump*/ensure_*/refresh_*/tick/paint*/
+  layout*/show_*/update_*/build*）里出现同步阻塞原语即失败（只看 apps/ 与 src/ui/
+  的 .cpp；后台 run_async/submit lambda 体不算）。首次跑拓出 5 处，全在 gbcode 帧首泵：
+  `ensure_git_log_page` / `ensure_file_history` / `ensure_blame` / `ensure_diff`
+  （`read_log_page` 350ms/页、`git blame`、`git show` 子进程）——已改 `run_async` +
+  `post_ui`。逆向验证：拆掉告警接入、rules 探针，都能变红。
+
+### 已做：图标热路径与 GPU 位图纹理（2026-12-20）
+
+- `Icon::path` 每帧重解析 3 遍 `svg::parse_path`（`view_bounds` → `optical_fit` → `view_bounds`）——
+  加 `parsed_icon()` 缓存后全表 3.65 → **0.056 ms**（−65×）。
+- GPU `draw_canvas` 的 `bitmap_texture` 每次新建 `CreateTexture2D` 且**从不 Release**（泄漏）；
+  加内容哈希的 `image_cache_`（192 条 LRU）后 `SvgIconCell` 0.13 → **0.031 ms**。
 
 ### 等宽像素吸附只接进了 code_editor：terminal / completion_popup 未接（2026-12-04）
 

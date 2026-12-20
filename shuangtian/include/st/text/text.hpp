@@ -359,7 +359,9 @@ class TextRenderer {
   /// **位图网格与开关无关**：两种模式算出的 `width/height/offset_x/offset_y` 完全相同，
   /// 所以开与关只改变边缘合成方式，不会让文字挪位（排版稳定是硬约束）。
   /// 缓存键含模式位：两种位图**共存而不混淆**（切换无需清缓存）。
-  void set_subpixel(bool enabled) noexcept { subpixel_ = enabled; }
+  ///
+  /// 写配置与后台预热的读同受 `cache_->mutex` 保护（实现见 `text.cpp`）。
+  void set_subpixel(bool enabled) noexcept;
   [[nodiscard]] auto subpixel() const noexcept -> bool { return subpixel_; }
 
 
@@ -635,9 +637,9 @@ class TextRenderer {
   /// 返回**实际新建的位图数**（命中已有缓存的不计）——调用方据此判断本轮预热
   /// 是否还有活、要不要继续切片（避免一口气卡住主线程）。
   ///
-  /// 线程安全：内部走 `glyph_bitmap` 的同一条加锁路径（`cache_->mutex`），
-  /// 与绘制并发是安全的；但**不要在后台线程同时操作同一个 `TextRenderer` 的
-  /// 非缓存状态**（`set_*` 系列）。见 `offline_warm` 的用法约定。
+  /// 线程安全：内部走 `glyph_bitmap` 的同一条加锁路径（`cache_->mutex`）——
+  /// 配置读取（`ConfigSnap`）与 `set_*` 的写入也都在该锁内，因此可与绘制并发、
+  /// 也可与主线程调 `set_*`（切 DPI/主题）并发。
   /// `device_scale` 必须与**绘制路径**一致（`draw` 用 `size × device_scale` 算像素尺寸）。
   /// 传错的后果不是崩溃，而是**预热到另一个字号档的缓存里**——绘制时全部未命中，
   /// 表现为「预热跑完了却一点没快」。这个参数不能有默认值，正是为了让调用方

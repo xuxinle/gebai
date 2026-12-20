@@ -933,6 +933,8 @@ auto glyph_class_of(char32_t codepoint) noexcept -> GlyphClass {
 }
 
 void TextRenderer::set_supersample(float factor) {
+  // 写配置与后台预热的读同受 `cache_->mutex` 保护（见 `glyph_bitmap` 的配置快照）。
+  const std::scoped_lock lock(cache_->mutex);
   supersample_ = factor < 1.0f ? 1.0f : factor;
   // ## 这里是**切 DPI 的唯一入口**，但不该碰加墨
   //
@@ -948,7 +950,6 @@ void TextRenderer::set_supersample(float factor) {
   //
   // 锐度同理：不在切 DPI 时重置。它是宿主的旋钮（`ST_TEXT_SHARPNESS`），
   // 渲染器擅自写值会重现上面那个“切 DPI 后画面变了”的问题。
-  const std::scoped_lock lock(cache_->mutex);
   cache_->glyphs.clear();
   cache_->lru_order.clear();
   cache_->glyph_bytes = 0;
@@ -1347,12 +1348,18 @@ void TextRenderer::trim_cache(std::size_t incoming_bytes) const {
   }
 }
 
+void TextRenderer::set_subpixel(bool enabled) noexcept {
+  const std::scoped_lock lock(cache_->mutex);
+  subpixel_ = enabled;
+}
+
 void TextRenderer::set_coverage_contrast(float contrast) noexcept {
   const float clamped = std::clamp(contrast, 0.0f, 1.0f);
+  // 写配置（含提前返回路径）与后台预热的读同受 `cache_->mutex` 保护。
+  const std::scoped_lock lock(cache_->mutex);
   if (clamped == coverage_contrast_) return;
   coverage_contrast_ = clamped;
   // 对比度改的是**位图内容**（不同 LUT），旧位图必须作废。
-  const std::scoped_lock lock(cache_->mutex);
   cache_->glyphs.clear();
   cache_->lru_order.clear();
   cache_->glyph_bytes = 0;
@@ -1363,10 +1370,10 @@ void TextRenderer::set_coverage_gamma(float gamma) noexcept {
   // sRGB(0) / 线性(1) / 幂函数三档。过大的值会把 LUT 推到纯白/纯黑两端
   // （中间调全失），表现为“文字只剩一圈边”——那不是可用的档位。
   const float clamped = std::clamp(gamma, 0.0f, 4.0f);
+  const std::scoped_lock lock(cache_->mutex);
   if (clamped == coverage_gamma_) return;
   coverage_gamma_ = clamped;
   // 与对比度同理：换 gamma = 换 LUT = 换位图，旧条目必须作废。
-  const std::scoped_lock lock(cache_->mutex);
   cache_->glyphs.clear();
   cache_->lru_order.clear();
   cache_->glyph_bytes = 0;
@@ -1376,10 +1383,10 @@ void TextRenderer::set_coverage_post_gamma(float gamma) noexcept {
   // 下界 1.0：小于 1 是「加实」方向，而那条路在 LUT 里已经有对比度可走；
   // 上界 3 是护栏（3 以上笔画会细到断线，不是可用档位）。
   const float clamped = std::clamp(gamma, 1.0f, 3.0f);
+  const std::scoped_lock lock(cache_->mutex);
   if (clamped == coverage_post_gamma_) return;
   coverage_post_gamma_ = clamped;
   // 后置曲线同样改位图内容，旧条目必须作废。
-  const std::scoped_lock lock(cache_->mutex);
   cache_->glyphs.clear();
   cache_->lru_order.clear();
   cache_->glyph_bytes = 0;
@@ -1397,11 +1404,11 @@ void TextRenderer::set_stem_darkening(float exponent) noexcept {
   // 下界 0.05：再小会把 50% 覆盖率推到 1.0，整字变纯黑块（不是“加墨”而是否掉灰阶）。
   // 上界 2.0：再大笔画会细到断线，不是可用档位。
   const float clamped = std::clamp(exponent, 0.05f, 2.0f);
+  const std::scoped_lock lock(cache_->mutex);
   if (clamped == stem_darkening_) return;
   stem_darkening_ = clamped;
   // 加墨改的是**位图内容**，与对比度/gamma 同理：旧条目必须作废。
   // 漏了会让新旧强度混用（位图按强度分键，但旧键的条目还占着缓存预算）。
-  const std::scoped_lock lock(cache_->mutex);
   cache_->glyphs.clear();
   cache_->lru_order.clear();
   cache_->glyph_bytes = 0;
@@ -1410,13 +1417,13 @@ void TextRenderer::set_stem_darkening(float exponent) noexcept {
 void TextRenderer::set_subpixel_sharpness(float light, float dark) noexcept {
   const float clamped_light = std::clamp(light, 0.0f, 1.0f);
   const float clamped_dark = std::clamp(dark, 0.0f, 1.0f);
+  const std::scoped_lock lock(cache_->mutex);
   if (clamped_light == subpixel_sharpness_light_ && clamped_dark == subpixel_sharpness_dark_) {
     return;
   }
   subpixel_sharpness_light_ = clamped_light;
   subpixel_sharpness_dark_ = clamped_dark;
   // 核宽改的是 FIR 核的输出，同样是**位图内容**——旧条目必须作废。
-  const std::scoped_lock lock(cache_->mutex);
   cache_->glyphs.clear();
   cache_->lru_order.clear();
   cache_->glyph_bytes = 0;
@@ -1467,6 +1474,34 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
   (void)glyph_class;
   const std::uint32_t size_bucket = size_key(pixel_size);
   const int steps = std::clamp(embolden_steps, 0, TextRenderer::kMaxEmboldenSteps);
+  // —— 配置快照（**锁内一次取全**）——
+  // 预热现在跑在**后台线程**（`Application` 的 `warm_codepoint` 可以从任意线程调），
+  // 而主线程会在切主题/切 DPI 时调 `set_*` 写下面这些配置字段。
+  // 旧写法在锁外逐个读 `supersample_` / `coverage_contrast_` ...，与 `set_*` 的写
+  // 构成数据竞争（且同一张位图的键与内容可能取自不同配置，拼出一份错的位图）。
+  // 现在全部从这一次锁内快照读，`set_*` 也改成**锁内写**。
+  struct ConfigSnap {
+    float supersample;
+    bool subpixel;
+    float sharpness_light;
+    float sharpness_dark;
+    float contrast;
+    float gamma;
+    float post_gamma;
+    float darkening;
+  };
+  ConfigSnap cfg{};
+  {
+    const std::scoped_lock lock(cache_->mutex);
+    cfg.supersample = supersample_;
+    cfg.subpixel = subpixel_;
+    cfg.sharpness_light = subpixel_sharpness_light_;
+    cfg.sharpness_dark = subpixel_sharpness_dark_;
+    cfg.contrast = coverage_contrast_;
+    cfg.gamma = coverage_gamma_;
+    cfg.post_gamma = coverage_post_gamma_;
+    cfg.darkening = stem_darkening_;
+  }
   // 缓存键 = 逐字段 FNV-1a 混合，而不是"移位后 XOR 拼装"。
   //
   // 两者看起来等价，实际不然：XOR 拼装**只有位段互不重叠**时才等价于元组，
@@ -1476,14 +1511,15 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
   const auto mix = [](std::uint64_t seed, std::uint64_t value) noexcept -> std::uint64_t {
     return (seed ^ value) * 1099511628211ULL;
   };
-  const auto supersample_bucket = static_cast<std::uint64_t>(std::lround(supersample_ * 8.0f));
+  const auto supersample_bucket =
+      static_cast<std::uint64_t>(std::lround(cfg.supersample * 8.0f));
   // 渲染模式**必须进键**：灰度与亚像素的覆盖率位图排布不同（1 项/像素 vs 3 项/像素），
   // 混用等于按错误长度解读（表现是"字缺一块"或"字整片消失"，且只在切换模式的那一刻出现）。
   //
   // **大字号自动关亚像素**（Skia 的 `SK_MAX_SIZE_FOR_LCDTEXT = 48`，见
   // `SkScalerContext.cpp:1156-1176`）：超过该字号时亚像素的提升不可觉察，
   // 却总是更占内存、画得更慢。
-  const bool lcd = subpixel_ && pixel_size < kMaxSizeForLcd;
+  const bool lcd = cfg.subpixel && pixel_size < kMaxSizeForLcd;
 
   // ## 特效强度：随字号**平滑关掉**所有观感修正
   //
@@ -1533,20 +1569,20 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
   // **随字号淡出**：`effect_strength` 为 0 时直接取 `1.0`（原版 Skia 核），
   // 等于“大字号不做任何核调整”。
   const float base_sharpness =
-      light_text ? subpixel_sharpness_light_ : subpixel_sharpness_dark_;
+      light_text ? cfg.sharpness_light : cfg.sharpness_dark;
   const float sharpness_now = 1.0f - (1.0f - base_sharpness) * effect_strength;
   // 核宽改的是位图内容，**必须进缓存键**（见下面的 `sharpness_bucket`）。
   const FirCoeffs fir_coeffs = mixed_fir_coefficients(sharpness_now, light_text, effect_strength);
   // **对比度进键**：它改的是位图映射（不同 contrast = 不同 LUT = 不同位图）。
   const auto contrast_bucket =
-      static_cast<std::uint64_t>(std::lround(coverage_contrast_ * 100.0f));
+      static_cast<std::uint64_t>(std::lround(cfg.contrast * 100.0f));
   // **gamma 也必须进键**：它同样改 LUT（见 `set_coverage_gamma`）。
   // 漏了就重现“切主题后字重不变”的假象：暗底换了 gamma，但命中的是亮底那份位图。
-  const auto gamma_bucket = static_cast<std::uint64_t>(std::lround(coverage_gamma_ * 100.0f));
+  const auto gamma_bucket = static_cast<std::uint64_t>(std::lround(cfg.gamma * 100.0f));
   // 后置 gamma 同样进键（它改的是位图内容）。同为 Centi 粒度：
   // 低于 0.01 的变化不可能肉眼分辨，但必须**分开缓存**（否则切档看不出变化）。
   const auto post_gamma_bucket =
-      static_cast<std::uint64_t>(std::lround(coverage_post_gamma_ * 100.0f));
+      static_cast<std::uint64_t>(std::lround(cfg.post_gamma * 100.0f));
   // **亚像素相位也必须进键**：同一字形的 4 个相位是**不同位图**（边缘相位不同），
   // 混用等于把上一个相位的位图当这个用——症状是"某些字突然变模糊/变锐"。
   // 按 Skia 的 `SkPackedGlyphID` 语义：它把亚像素位置直接编进字形 ID。
@@ -1572,7 +1608,7 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
   //
   // **笔画加墨也必须进键**（同理由）：它改变的是位图内容，不是绘制方式；
   // 漏了会让新旧强度混用——症状是“部分字锐、部分字糊”。
-  const auto darkening_bucket = static_cast<std::uint64_t>(std::lround(stem_darkening_ * 100.0f));
+  const auto darkening_bucket = static_cast<std::uint64_t>(std::lround(cfg.darkening * 100.0f));
   // **核宽也必须进键**（同上理由）：它改的是卷积系数 ⇒ 位图内容。
   // 用实际选中的那一档（按文字色分流后的值），这样同一个字形在亮/暗两侧
   // 各有一份位图，互不复用。
@@ -1618,7 +1654,7 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
   //
   // 向上取整的代价是内存（超采样²）与光栅化时间，但**正确性优先**：
   // 宁可多采一点，也不要“声明了缩放却没按那个密度采样”。
-  const int supersample = std::max(1, static_cast<int>(std::ceil(supersample_ - 0.001f)));
+  const int supersample = std::max(1, static_cast<int>(std::ceil(cfg.supersample - 0.001f)));
   // —— Skia 的校正表（`SkTMaskGamma<3,3,3>`）——
   //
   // 参数取 Skia 的量化口径（gamma 2.6 定点、contrast 8bit），建表用**量化后**还原的值，
@@ -1629,8 +1665,8 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
   // 在暗底衰减到零，而 gamma 在暗底上作用显著——所以“亮底加实”与“暗底减薄”
   // 用的是不同旋钮，互不干扰（实测数据见 `set_coverage_gamma` 的注释）。
   const skia::MaskGamma skia_gamma = skia::MaskGamma::build(
-      skia::external_contrast(skia::internal_contrast(coverage_contrast_)),
-      skia::external_gamma(skia::internal_gamma(coverage_gamma_)));
+      skia::external_contrast(skia::internal_contrast(cfg.contrast)),
+      skia::external_gamma(skia::internal_gamma(cfg.gamma)));
   // ⚠ 挑表用**文字色**，不是覆盖率（Skia `SkScalerContext.cpp:173` →
   // `SkMaskGamma.h:237`）。按覆盖率选桶会把校正的“方向性”彻底弄丢：
   // 同一字形随边缘浓淡去查 8 张语义互斥的表，边缘中间调被抽走。
@@ -1836,8 +1872,8 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
       // 为何需要它：暗底上 Skia 的两个旋钮都失效（对比度被 `linDst≈0.004` 归零、
       // gamma<1 直接砍 37%），而“轻微打薄”需要平滑的中间档。数据见
       // `set_coverage_post_gamma` 的注释。
-      if (coverage_post_gamma_ != 1.0f) {
-        const float exponent = coverage_post_gamma_;
+        if (cfg.post_gamma != 1.0f) {
+    const float exponent = cfg.post_gamma;
         for (float& value : bitmap->coverage) {
           value = std::pow(std::clamp(value, 0.0f, 1.0f), exponent);
         }
@@ -1931,7 +1967,7 @@ auto TextRenderer::glyph_bitmap(const FontFace& face, GlyphId glyph, float pixel
       const float auto_darkening = 1.0f - (1.0f - base_darkening) * effect_strength;
       // `stem_darkening_` 现在是**调试口**（`ST_TEXT_STEM_DARKENING`）：
       // 非 1.0 时强制覆盖自动判据，便于现场对照。
-      const float darkening = stem_darkening_ == 1.0f ? auto_darkening : stem_darkening_;
+      const float darkening = cfg.darkening == 1.0f ? auto_darkening : cfg.darkening;
 
       // 为何放在**最后**（post_gamma 之后）：它是一道“给小字号细笔画收窄”的
       // 观感修正，应当作用在完整链路算出的最终覆盖率上。若放在前面，

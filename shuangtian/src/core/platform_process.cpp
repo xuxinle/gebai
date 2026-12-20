@@ -19,6 +19,7 @@
 
 #include "st/core/fs.hpp"
 #include "st/core/string.hpp"
+#include "st/core/thread_role.hpp"
 #include "st/core/time.hpp"
 #include "process_env.hpp"   // merge_environment：子进程 env 覆盖语义的单一事实源（BACKLOG 315）
 
@@ -445,6 +446,10 @@ auto run(std::string_view program, const std::vector<std::string>& args, const O
   normalize_encoding(result.stdout_text);
   normalize_encoding(result.stderr_text);
   result.elapsed_ms = (time::now_ns() - start_ns) / 1'000'000;
+  // 主线程帧内同步起子进程 = 冻结界面（实测 `git status` 513ms/次）。
+  // 这里只上报（日志 + 计数），不抛不拦——拦截的责任在调用方 / `st lint` L23。
+  thread_role::report_blocking("process::run", program_text.c_str(),
+                               static_cast<double>(result.elapsed_ms));
   return result;
 #else
   PipeSet out_pipe;
@@ -577,6 +582,8 @@ auto run(std::string_view program, const std::vector<std::string>& args, const O
     }
   }
   result.elapsed_ms = (time::now_ns() - start_ns) / 1'000'000;
+  thread_role::report_blocking("process::run", program_text.c_str(),
+                               static_cast<double>(result.elapsed_ms));
   return result;
 #endif
 }

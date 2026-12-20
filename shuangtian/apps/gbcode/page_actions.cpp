@@ -1267,6 +1267,13 @@ void CodeEditorPage::load_active_text() {
   /// 记着同一个坑：实测崩点就在渲染期/派发期的同步 git 读）。
   /// 所以回调只置 `git_log_page_wanted_`，读在这里落地。
   void CodeEditorPage::ensure_git_log_page() {
+    // 后台正在取：不重复提交（帧首泵每帧都会到）。
+    if (git_log_page_loading_) return;
+    // 无调度器（单测/嵌入式）：退回同步退路（与 `ensure_git_log` 同一姿态）。
+    if (layout_tasks_ == nullptr) {
+      ensure_git_log_page_sync();
+      return;
+    }
     // —— 点悬空箭头：一路加载到目标提交出现 ——
     //
     // 为何要多拉几页而不是只一页：`--date-order` 会把拓扑上的父子拉开几百条
@@ -1291,10 +1298,115 @@ void CodeEditorPage::load_active_text() {
         status_.set("未找到提交 " + target.substr(0, 8) + "（可能已不在当前范围内）");
       } else {
         git_log_paging_ = true;
+        git_log_page_loading_ = true;
+        const std::string workspace = workspace_;
+        const std::string ref = git_log_ref_;
+        const std::size_t skip = git_log_.size();
+        st::app::Tasks* tasks = layout_tasks_;
+        tasks->run_async(
+            [this, tasks, workspace, ref, skip, target](std::stop_token stop) {
+              constexpr std::size_t kMaxJumpPages = 40;   // 40 × 300 = 12000 条
+              std::vector<gbcode::LogEntry> fetched;
+              bool has_more = false;
+              bool hit = false;
+              for (std::size_t page_index = 0; page_index < kMaxJumpPages; ++page_index) {
+                if (stop.stop_requested()) break;
+                gbcode::LogPage page = gbcode::read_log_page(
+                    workspace, ref, skip + fetched.size(), gbcode::kLogPageRows);
+                if (page.log.empty()) {
+                  has_more = false;
+                  break;
+                }
+                has_more = page.has_more;
+                for (gbcode::LogEntry& entry : page.log) {
+                  if (entry.hash == target) hit = true;
+                }
+                fetched.insert(fetched.end(), std::make_move_iterator(page.log.begin()),
+                               std::make_move_iterator(page.log.end()));
+                if (hit || !has_more) break;
+              }
+              tasks->post_ui([this, fetched = std::move(fetched), has_more, hit, target,
+                              skip]() mutable {
+                git_log_.insert(git_log_.end(), std::make_move_iterator(fetched.begin()),
+                                std::make_move_iterator(fetched.end()));
+                git_log_has_more_ = has_more;
+                git_log_paging_ = false;
+                git_log_page_loading_ = false;
+                git_log_page_wanted_ = false;
+                git_revision_.set(git_revision_.value() + 1);
+                if (hit) {
+                  // 选中并滚到它——这才是“点子箭头后看到了那条分支”的完整体验。
+                  git_selected_hash_ = target;
+                  git_log_scroll_to_hash_ = target;
+                  status_.set(std::format("已加载到提交 {}（共 {} 条）", target.substr(0, 8),
+                                           git_log_.size()));
+                } else {
+                  status_.set("未找到提交 " + target.substr(0, 8));
+                }
+                git_log_target_hash_.clear();
+                (void)skip;
+              });
+            });
+        return;
+      }
+    }
+
+    if (!git_log_page_wanted_ || git_log_paging_ || !git_log_has_more_) return;
+    if (workspace_.empty()) return;
+    git_log_page_wanted_ = false;
+    git_log_paging_ = true;
+    git_log_page_loading_ = true;
+    const std::string workspace = workspace_;
+    const std::string ref = git_log_ref_;
+    const std::size_t skip = git_log_.size();
+    st::app::Tasks* tasks = layout_tasks_;
+    tasks->run_async([this, tasks, workspace, ref, skip](std::stop_token) {
+      gbcode::LogPage page =
+          gbcode::read_log_page(workspace, ref, skip, gbcode::kLogPageRows);
+      tasks->post_ui([this, page = std::move(page)]() mutable {
+        git_log_paging_ = false;
+        git_log_page_loading_ = false;
+        if (page.log.empty()) {
+          // 读不到（或真的到头了）：如实收尾，别让滚动回调反复触发。
+          git_log_has_more_ = false;
+          status_.set(std::format("日志：已到底（{} 条提交）", git_log_.size()));
+          return;
+        }
+        git_log_.insert(git_log_.end(), std::make_move_iterator(page.log.begin()),
+                        std::make_move_iterator(page.log.end()));
+        git_log_has_more_ = page.has_more;
+        // 追加不改 `git_log_revision_`：列表控件按条数差走「只追加」那条路
+        //（前页的泳道与选中都不该重算）。
+        git_revision_.set(git_revision_.value() + 1);
+        status_.set(std::format("日志：已装载 {} 条提交{}", git_log_.size(),
+                                git_log_has_more_ ? "（继续下滑加载更多）" : "（已到底）"));
+      });
+    });
+  }
+
+  /// 同步版（无调度器时的退路，行为与旧实现逐行一致）。
+  /// lint-allow: L23 单测/嵌入式退路：`layout_tasks_ == nullptr` 时才跑到，无后台通道可用
+  void CodeEditorPage::ensure_git_log_page_sync() {
+    if (!git_log_target_hash_.empty() && !git_log_paging_) {
+      const std::string target = git_log_target_hash_;
+      const auto found = [this, &target] {
+        return std::any_of(git_log_.begin(), git_log_.end(),
+                           [&target](const gbcode::LogEntry& entry) {
+                             return entry.hash == target;
+                           });
+      };
+      if (found()) {
+        git_log_target_hash_.clear();
+        git_log_page_wanted_ = false;
+      } else if (!git_log_has_more_ || workspace_.empty()) {
+        git_log_target_hash_.clear();
+        status_.set("未找到提交 " + target.substr(0, 8) + "（可能已不在当前范围内）");
+      } else {
+        git_log_paging_ = true;
         constexpr std::size_t kMaxJumpPages = 40;   // 40 × 300 = 12000 条
         for (std::size_t page_index = 0; page_index < kMaxJumpPages; ++page_index) {
-          gbcode::LogPage page = gbcode::read_log_page(workspace_, git_log_ref_, git_log_.size(),
-                                                      gbcode::kLogPageRows);
+          gbcode::LogPage page = gbcode::read_log_page(   // lint-allow: L23 退路（+ 下一行）
+              workspace_, git_log_ref_, git_log_.size(), gbcode::kLogPageRows);
           if (page.log.empty()) {
             git_log_has_more_ = false;
             break;
@@ -1325,8 +1437,8 @@ void CodeEditorPage::load_active_text() {
     if (workspace_.empty()) return;
     git_log_page_wanted_ = false;
     git_log_paging_ = true;
-    gbcode::LogPage page =
-        gbcode::read_log_page(workspace_, git_log_ref_, git_log_.size(), gbcode::kLogPageRows);
+    gbcode::LogPage page = gbcode::read_log_page(   // lint-allow: L23 退路
+        workspace_, git_log_ref_, git_log_.size(), gbcode::kLogPageRows);
     git_log_paging_ = false;
     if (page.log.empty()) {
       // 读不到（或真的到头了）：如实收尾，别让滚动回调反复触发。
@@ -1345,11 +1457,13 @@ void CodeEditorPage::load_active_text() {
   }
 
   /// 同步版（无调度器时的退路，行为与旧实现逐行一致）。
+  /// lint-allow: L23 单测/嵌入式退路：`layout_tasks_ == nullptr` 时才跑到
   void CodeEditorPage::refresh_git_sync() {
     const bool write_status = !git_first_probe_;
     git_first_probe_ = false;
     git_probed_ = true;
-    adopt_git_snapshot(gbcode::read_snapshot(workspace_), workspace_, write_status);
+    // lint-allow: L23 退路同步读（无 Tasks）
+    adopt_git_snapshot(gbcode::read_snapshot(workspace_), workspace_, write_status);  // lint-allow: L23 退路
   }
 
   // —— 行尾 blame 注解（B5）——
@@ -1396,21 +1510,40 @@ void CodeEditorPage::load_active_text() {
   }
 
   /// 帧首泵：取历史（与 `ensure_diff` 同一理由：渲染期起子进程会崩）。
+  ///
+  /// **读在后台**：`git log --follow` 是子进程（大仓库数百毫秒），旧实现同步在
+  /// 帧首泵里跑 = 打开历史弹窗就冻结界面。读完后 `post_ui` 回主线程写 `State`。
   void CodeEditorPage::ensure_file_history() {
     if (!history_wanted_) return;
     history_wanted_ = false;
-      if (workspace_.empty() || history_path_.empty()) return;
-  std::error_code ec;
-  const auto path = std::filesystem::path(history_path_);
-  std::string relative = history_path_;
-  // 相对路径必须相对**仓库根**（git 只认仓库根口径的路径）。
-  if (const auto rel = std::filesystem::relative(path, path_root(), ec); !ec) {
-    relative = rel.generic_string();
-  }
-    history_entries_.set(gbcode::read_file_history(workspace_, relative, 100));
-    const std::size_t count = history_entries_.value().size();
-    status_.set(count == 0 ? "该文件没有历史（未跟踪 / 不在仓库里）"
-                           : std::format("文件历史：{} 条", count));
+    if (workspace_.empty() || history_path_.empty()) return;
+    std::error_code ec;
+    const auto path = std::filesystem::path(history_path_);
+    std::string relative = history_path_;
+    // 相对路径必须相对**仓库根**（git 只认仓库根口径的路径）。
+    if (const auto rel = std::filesystem::relative(path, path_root(), ec); !ec) {
+      relative = rel.generic_string();
+    }
+    if (layout_tasks_ == nullptr) {
+      // 无调度器（单测/嵌入式）：退回同步退路。
+      history_entries_.set(gbcode::read_file_history(workspace_, relative, 100));  // lint-allow: L23 退路
+      const std::size_t count = history_entries_.value().size();
+      status_.set(count == 0 ? "该文件没有历史（未跟踪 / 不在仓库里）"
+                             : std::format("文件历史：{} 条", count));
+      return;
+    }
+    const std::string workspace = workspace_;
+    st::app::Tasks* tasks = layout_tasks_;
+    tasks->run_async([this, tasks, workspace, relative](std::stop_token stop) {
+      if (stop.stop_requested()) return;
+      auto entries = gbcode::read_file_history(workspace, relative, 100);
+      tasks->post_ui([this, entries = std::move(entries)]() mutable {
+        history_entries_.set(std::move(entries));
+        const std::size_t count = history_entries_.value().size();
+        status_.set(count == 0 ? "该文件没有历史（未跟踪 / 不在仓库里）"
+                               : std::format("文件历史：{} 条", count));
+      });
+    });
   }
 
   /// 拉取视口行的 blame（帧首泵做：`git blame` 是子进程，渲染期起会崩）。
@@ -1419,6 +1552,7 @@ void CodeEditorPage::load_active_text() {
   /// 已取过的段记在 `blame_fetched_` 里，避免同一段反复起进程。
   void CodeEditorPage::ensure_blame() {
     if (!blame_on_.value() || editor == nullptr) return;
+    if (blame_loading_) return;   // 后台正在读：不重复提交
     const auto list = buffers_.value();
     if (list.empty()) return;
     const std::string path = list[active_.value()].path;
@@ -1455,7 +1589,31 @@ void CodeEditorPage::load_active_text() {
       relative = rel.generic_string();
     }
     const std::size_t count = last - first + 1;
-    const auto lines = gbcode::read_blame(workspace_, {}, relative, first, count);
+    if (layout_tasks_ == nullptr) {
+      // 无调度器（单测/嵌入式）：退回同步退路。
+      const auto lines = gbcode::read_blame(workspace_, {}, relative, first, count);  // lint-allow: L23 退路
+      finish_blame(first, last, lines);
+      return;
+    }
+    // **读在后台**：`git blame` 是子进程（一次几百毫秒）——旧实现同步在帧首泵里跑，
+    // 开 blame 后每滚动一段就冻结一次界面。
+    blame_loading_ = true;
+    const std::string workspace = workspace_;
+    st::app::Tasks* tasks = layout_tasks_;
+    tasks->run_async([this, tasks, workspace, relative, first, last,
+                      count](std::stop_token stop) {
+      if (stop.stop_requested()) return;
+      auto lines = gbcode::read_blame(workspace, {}, relative, first, count);
+      tasks->post_ui([this, first, last, lines = std::move(lines)]() mutable {
+        blame_loading_ = false;
+        finish_blame(first, last, lines);
+      });
+    });
+  }
+
+  /// 把 blame 读结果落到 `blame_lines_` 并重贴装饰（**主线程**；同步退路与后台回调共用）。
+  void CodeEditorPage::finish_blame(std::size_t first, std::size_t last,
+                                     const std::vector<gbcode::BlameLine>& lines) {
     if (lines.empty()) {
       // 取不到（未跟踪文件 / 不在仓库里）：记一下，别每帧重试。
       blame_fetched_.emplace_back(first, last);
@@ -1669,6 +1827,7 @@ void CodeEditorPage::load_active_text() {
       }
     }
     if (!diff_wanted_) return;
+    if (diff_loading_) return;   // 后台正在读：不重复提交
     diff_wanted_ = false;
     if (workspace_.empty() || diff_pending_path_.empty()) return;
     const gbcode::CompareOptions& options = diff_pending_options_;
@@ -1686,14 +1845,45 @@ void CodeEditorPage::load_active_text() {
     // 那样拼出来会多套一层 ⇒ 文件读不到 ⇒ 被判定为“删除文件”，
     // 右栏只剩对齐填充行（实测：工作区 `gebai/shuangtian` / 仓库根 `gebai`）。
     const std::string& root = path_root();
-    const auto old_side = gbcode::read_content_at(root, from, diff_pending_path_);
-    const auto new_side = gbcode::read_content_at(root, to, diff_pending_path_);
+    const std::string path = diff_pending_path_;
+    const std::string title = diff_pending_title_;
+    const std::size_t context = options.context;
+    if (layout_tasks_ == nullptr) {
+      // 无调度器（单测/嵌入式）：退回同步退路。
+      const auto old_side = gbcode::read_content_at(root, from, path);  // lint-allow: L23 退路
+      const auto new_side = gbcode::read_content_at(root, to, path);  // lint-allow: L23 退路
+      finish_diff(root, path, title, context, old_side, new_side);
+      return;
+    }
+    // **读在后台**：`read_content_at` 对非工作区端点会起 `git show` 子进程
+    //（一次几百毫秒）——旧实现同步在帧首泵里跑 = 点变更项就冻结界面。
+    diff_loading_ = true;
+    st::app::Tasks* tasks = layout_tasks_;
+    tasks->run_async([this, tasks, root, path, title, context, from,
+                      to](std::stop_token stop) {
+      if (stop.stop_requested()) return;
+      auto old_side = gbcode::read_content_at(root, from, path);
+      auto new_side = gbcode::read_content_at(root, to, path);
+      tasks->post_ui([this, root, path, title, context, old_side = std::move(old_side),
+                      new_side = std::move(new_side)]() mutable {
+        diff_loading_ = false;
+        finish_diff(root, path, title, context, old_side, new_side);
+      });
+    });
+  }
+
+  /// 把两侧读结果落成 `FileDiff`（**主线程**；同步退路与后台回调共用）。
+  void CodeEditorPage::finish_diff(const std::string& root, const std::string& path,
+                                    const std::string& title, std::size_t context,
+                                    const gbcode::ContentAt& old_side,
+                                    const gbcode::ContentAt& new_side) {
+    (void)root;
     // 记下两侧**原文**：整文件模式的两栏内容 + 自动重算的基线。
     diff_old_text_ = old_side.text;
     diff_current_text_ = new_side.text;
     st::text::FileDiff file;
-    file.old_path = diff_pending_path_;
-    file.new_path = diff_pending_path_;
+    file.old_path = path;
+    file.new_path = path;
     file.binary = old_side.binary || new_side.binary;
     file.added = old_side.missing && new_side.ok;
     file.deleted = new_side.missing && old_side.ok;
@@ -1705,15 +1895,15 @@ void CodeEditorPage::load_active_text() {
       file.message = "删除文件";
     }
     if (!file.binary) {
-      file.hunks = st::text::diff_hunks(old_side.text, new_side.text, options.context);
+      file.hunks = st::text::diff_hunks(old_side.text, new_side.text, context);
       const auto [additions, deletions] = st::text::count_changes(file.hunks);
       file.additions = additions;
       file.deletions = deletions;
     }
     diff_file_.set(file);
-    diff_title_.set(diff_pending_title_);
-    status_.set(std::format("差异：{} · {} 处改动 · +{} −{}", diff_pending_path_,
-                            file.hunks.size(), file.additions, file.deletions));
+    diff_title_.set(title);
+    status_.set(std::format("差异：{} · {} 处改动 · +{} −{}", path, file.hunks.size(),
+                            file.additions, file.deletions));
   }
 
   /// 右栏被编辑后重算差异（新侧 = 编辑器里的当前文本）。

@@ -176,4 +176,52 @@ ST_TEST(geometry_sprite_semi_transparent_opacity_applied_once) {
   }
 }
 
+// ————————————————————————————————————————————————————————————————
+// 中空形状（圆角边框环）的贴图缓存命中与直接画**逐像素相同**
+//
+// 为何要单独一条：卡片/输入框的描边是一个“环形”路径（外圈 + 内圈，中间是空的）。
+// 贴图缓存为了不把中间那一大片空白也送进调染，每行拆成**非零游程**（runs/row_offsets）。
+// 这条改动如果少算一个游程或算错边界，画面不会报错，只是“边框少一边”或“内部被染上”。
+// 所以拿同一几何、同一颜色：一份走缓存命中（调染），一份每遍清缓存（直接光栅化）逐像素比。
+ST_TEST(geometry_sprite_hollow_ring_matches_fresh_raster) {
+  const Color color = Color::rgb(0x22, 0x88, 0xEE);
+  const Path ring = st::math::make_rounded_border_ring({20.0F, 20.0F, 120.0F, 64.0F}, 12.0F, 2.0F);
+  const auto render = [&ring, color](bool cache_enabled) {
+    Canvas canvas = canvas_with_background();
+    canvas.set_geometry_cache_enabled(cache_enabled);
+    for (int round = 0; round < 3; ++round) {
+      canvas.fill_path(ring, Paint::solid(color));
+    }
+    return canvas;
+  };
+  const Canvas cached = render(true);
+  const Canvas direct = render(false);
+  std::size_t mismatched = 0;
+  std::uint32_t worst = 0;
+  const auto cached_pixels = cached.pixels();
+  const auto direct_pixels = direct.pixels();
+  for (std::size_t index = 0; index < cached_pixels.size(); ++index) {
+    if (cached_pixels[index] == direct_pixels[index]) continue;
+    ++mismatched;
+    st::log::out("[geometry-sprite] 差异像素 at ({},{}) cached={:08x} direct={:08x}\n",
+                 static_cast<int>(index % static_cast<std::size_t>(kWidth)),
+                 static_cast<int>(index / static_cast<std::size_t>(kWidth)),
+                 cached_pixels[index], direct_pixels[index]);
+    // 逐个通道比（不能整字相减：借位会把 1 LSB 算成 255）。
+    for (int shift = 0; shift < 32; shift += 8) {
+      const int lhs = static_cast<int>((cached_pixels[index] >> shift) & 0xFFU);
+      const int rhs = static_cast<int>((direct_pixels[index] >> shift) & 0xFFU);
+      const std::uint32_t channel_diff = static_cast<std::uint32_t>(lhs > rhs ? lhs - rhs : rhs - lhs);
+      worst = channel_diff > worst ? channel_diff : worst;
+    }
+  }
+  st::log::out("[geometry-sprite] 环形 命中 vs 整块直接光栅化：{} 像素不同（最大通道差 {}）\n",
+               mismatched, worst);
+  // 允许贴图量化固有的 1 LSB（见 BACKLOG「贴图机制固有代价」），
+  // 但**不允许真丢块**：runs 少一个游程会丢掉整条边框（上百像素），
+  // 所以判据是“差异极少且至多 1 LSB”。
+  ST_CHECK(mismatched <= 4U);
+  ST_CHECK(worst <= 1U);
+}
+
 }  // namespace

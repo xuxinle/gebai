@@ -102,6 +102,107 @@ ST_TEST(alpha_table_matches_per_pixel_scaling) {
   }
 }
 
+/// 位图级快路径（`blend_coverage_bitmap` 里新增的整张位图一次预检）必须与
+/// 逐行路径**逐位一致**。
+///
+/// 为何必须有：那条快路径是为了消除小字形位图的「每行固定开销」而加的——
+/// 它把 `current_clip()` / `has_mask_clip()` / 裁剪交集 / 查表提到位图级一次算完。
+/// 它一旦把量化口径或裁剪算错（差 1 像素、差 1 LSB），画面不会报错，只会“字看起来不同”。
+/// 这里把**同一张位图**走两条路（位图级 vs 逐行）逐像素比对，零容差。
+///
+/// 开关：`set_bitmap_coverage_fastpath_enabled(false)` 走逐行原路。
+ST_TEST(bitmap_coverage_fastpath_matches_row_by_row) {
+  // 构造一张多行、多形状的覆盖率位图（灰度）：含空行、稀疏行、满格行、弧线边缘。
+  constexpr int kBitmapWidth = 17;
+  constexpr int kBitmapHeight = 15;
+  std::vector<float> coverage(static_cast<std::size_t>(kBitmapWidth) * kBitmapHeight, 0.0f);
+  for (int y = 0; y < kBitmapHeight; ++y) {
+    for (int x = 0; x < kBitmapWidth; ++x) {
+      // 斜带 + 零散点：既有满格、也有 0.1~0.99 的边缘，也有整行空白。
+      const float a = static_cast<float>(x) * 0.11f + static_cast<float>(y) * 0.07f;
+      const float value = a < 0.15f ? 0.0f : (a > 0.95f ? 1.0f : a);
+      coverage[static_cast<std::size_t>(y) * kBitmapWidth + x] = value;
+    }
+  }
+
+  struct Case {
+    const char* name;
+    Color color;
+    float opacity;
+    int x;
+    int y;
+  };
+  const Case cases[] = {
+      {"深色不透明", Color::rgb(40, 44, 52), 1.0f, 20, 20},
+      {"白色不透明（查表哨兵色）", Color{0xFF, 0xFF, 0xFF, 0xFF}, 1.0f, 20, 20},
+      {"半透明色", Color{200, 60, 60, 128}, 1.0f, 20, 20},
+      {"opacity 0.5", Color::rgb(40, 44, 52), 0.5f, 20, 20},
+      {"偏移到裁剪边界外", Color::rgb(40, 44, 52), 1.0f, 150, 110},
+  };
+
+  for (const Case& item : cases) {
+    const auto render = [&item, &coverage](bool fastpath) {
+      Canvas canvas = make_canvas();
+      canvas.set_bitmap_coverage_fastpath_enabled(fastpath);
+      canvas.blend_coverage_bitmap(item.x, item.y, coverage, kBitmapWidth, kBitmapHeight,
+                                   Paint::solid(item.color), item.opacity,
+                                   st::raster::BlendMode::SrcOver, 0,
+                                   st::raster::CoverageFormat::Grayscale);
+      return canvas;
+    };
+    const Canvas fast = render(true);
+    const Canvas slow = render(false);
+    const auto [differing, worst] = diff_of(fast, slow);
+    st::log::out("[bitmap-fastpath] {}：差异 {} px（Δ≤{}）\n", item.name, differing, worst);
+    ST_CHECK(differing == 0);
+    ST_CHECK(worst == 0);
+  }
+}
+
+/// LCD 亚像素同一条快路径的等价性（gallery 默认走 LCD）。
+ST_TEST(lcd_bitmap_coverage_fastpath_matches_row_by_row) {
+  constexpr int kBitmapWidth = 13;
+  constexpr int kBitmapHeight = 14;
+  // LCD 是每像素 R/G/B 三个覆盖率（交错）。
+  std::vector<float> coverage(static_cast<std::size_t>(kBitmapWidth) * kBitmapHeight * 3U, 0.0f);
+  for (int y = 0; y < kBitmapHeight; ++y) {
+    for (int x = 0; x < kBitmapWidth; ++x) {
+      const std::size_t base = (static_cast<std::size_t>(y) * kBitmapWidth + x) * 3U;
+      const float a = static_cast<float>(x) * 0.09f + static_cast<float>(y) * 0.05f;
+      coverage[base + 0U] = a < 0.1f ? 0.0f : std::min(1.0f, a);
+      coverage[base + 1U] = a < 0.1f ? 0.0f : std::min(1.0f, a * 0.7f);
+      coverage[base + 2U] = a < 0.1f ? 0.0f : std::min(1.0f, a * 1.2f);
+    }
+  }
+  struct Case {
+    const char* name;
+    Color color;
+    float opacity;
+  };
+  const Case cases[] = {
+      {"深色不透明", Color::rgb(40, 44, 52), 1.0f},
+      {"白色不透明", Color{0xFF, 0xFF, 0xFF, 0xFF}, 1.0f},
+      {"opacity 0.5", Color::rgb(40, 44, 52), 0.5f},
+  };
+  for (const Case& item : cases) {
+    const auto render = [&item, &coverage](bool fastpath) {
+      Canvas canvas = make_canvas();
+      canvas.set_bitmap_coverage_fastpath_enabled(fastpath);
+      canvas.blend_coverage_bitmap(20, 20, coverage, kBitmapWidth, kBitmapHeight,
+                                   Paint::solid(item.color), item.opacity,
+                                   st::raster::BlendMode::SrcOver, 0,
+                                   st::raster::CoverageFormat::Lcd);
+      return canvas;
+    };
+    const Canvas fast = render(true);
+    const Canvas slow = render(false);
+    const auto [differing, worst] = diff_of(fast, slow);
+    st::log::out("[lcd-bitmap-fastpath] {}：差异 {} px（Δ≤{}）\n", item.name, differing, worst);
+    ST_CHECK(differing == 0);
+    ST_CHECK(worst == 0);
+  }
+}
+
 /// 覆盖率 < 1 必须**真的画出墨**（而不只是“开表与关表一致”）。
 ///
 /// 为何必须有这一条：上面那条只比“开表 / 关表”，两者走的是**同一个缺陷**时

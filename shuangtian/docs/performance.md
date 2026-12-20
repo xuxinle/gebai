@@ -404,6 +404,248 @@ st perf gallery --st-frames 80      # 复现
 
 ---
 
+### 5.7 全面优化一轮：gallery 完整帧的 3 个框架级热点（2026-12-20）
+
+口径：dev 档（也做了 release 对照） / headless / DPI 1.5 / 1280×720 /
+`--st-frames 120`（`st perf` 默认 `--st-bench` 每帧全量重绘）/ `ST_PAINT_PROFILE=1`。
+
+| 指标 | 优化前（dev） | 优化后（dev） | 变化 |
+|---|---|---|---|
+| frame p50 | 10.536 ms | **8.60~8.72 ms**（4 次：9.11 / 8.72 / 8.64 / 8.60） | **−17~18%** |
+| frame p95 | 11.437 ms | **9.25~9.37 ms** | **−18%** |
+| frame max | 19.484 ms | 11.4~12.4 ms | −36~42% |
+| layout 均值 | 1.733 ms | **1.15 ms** | −34% |
+| paint 均值 | 9.122 ms | **7.55~7.67 ms** | −16% |
+| round_rect（24 次） | 1.84 ms | **0.86 ms** | −53% |
+| text（51 次） | 1.20 ms | **1.04 ms** | −13% |
+
+（稳定后三次 8.72/8.64/8.60；第一次 9.11 时有后台编译抢 CPU。
+单项原语存在噪声：`clear` 0.42~0.67、`shadow` 0.49~0.76，不要拿它们做 A/B 判据。）
+
+`release` 档对照（同一量法）：frame p50 **10.057 → 9.296 ms（−7.6%）**、
+p95 **11.202 → 10.368 ms（−7.4%）**。
+
+`wall_p50` 从 11.1 → 15.0 ms——**不是变慢，是限帧**（`findings` 的 `pacing` 条：
+帧内 9.1ms 小于 16.67ms 预算 → `pace_loop` 睡到预算边界）。看 `frame_*` 不看 `wall_*`。
+
+三处根因（逐项实测、逐项回退验证）：
+
+1. **`UiRoot::layout()` 把整棵内容树 arrange 了两遍**（`src/ui/core/ui_root.cpp`）。
+   一条 `layout_subtree(*content_, ...)` 在几何签名段之前（第 267 行）与签名段之内
+   （第 320 行）**各出现一次**——后者是“引入 geometry_signature 时忘了删旧调用”的重复。
+   后果不只是白跑一遗整棵树：**`before` 签名已经是 arrange 后的几何**，于是
+   `before == after` 恒成立 → `pending_full_` / `layout_forced_full_` 永不置位，
+   几何变了却漏报整帧（“重排后的脏区”）。修：删掉前一次，只留签名段里那一次。
+   → layout 1.73 → **1.15 ms**（每帧白省的重复 arrange）。
+
+2. **大圆角矩形的“三带拆分”在引入 sprite 缓存时被删掉，而它们永远进不了缓存**
+   （`src/raster/canvas.cpp` 的 `fill_rect`）。
+   缓存限 `kGeometrySpriteMaxPixels = 65536`；大卡片在 DPI 1.5 下是 1500×330 ≈ 49.5 万 px
+   —— **永远被拒**（`metrics.sprite_rejected` 每帧 33 次），于是每帧重新整路径光栅化。
+   实测（一次性解剖量尺，已删；1920×1080 / DPI 1.5，200 轮取最小）：
+
+   | 形状 | 关闭缓存 | 直角基准 | 圆角/直角 |
+   |---|---:|---:|---:|
+   | 大卡片 1500×330 | 0.279 ms | 0.071 ms | 3.9× |
+   | 大卡片 1500×240 | 0.251 ms | 0.052 ms | 4.8× |
+   | 输入框 1500×48 | 0.123 ms | 0.011 ms | 11.1× |
+
+   修：把三带拆分恢复到**缓存不适用**的回落路径上（条件：`paint.is_solid()` +
+   无遮罩裁剪 + SrcOver；这三条保证与整块路径**逐像素等价**）。
+   → round_rect 1.84 → **0.86 ms**。
+   先试过“提高面积上限到 512² / 1024²”：**反而变慢**（round_rect 1.68 → 1.91，
+   frame_max +30.7%）——大贴图把 sprite 缓存挤掉且建图本身比画一次贵。回退了。
+
+3. **文字覆盖率位图：每行重复做一次裁剪/遮罩/查表查询**（`src/raster/canvas.cpp` 的
+   `blend_coverage_bitmap`）。字形位图很小（13px 小字 ≈ 13×13，14 行）、
+   而旧写法**每行**都进一次 `blend_coverage_row*`：重新读 `current_clip()`、
+   重新 `has_mask_clip()`（遍历裁剪栈）、重新做裁剪交集、重新 `alpha_table(premul)`。
+   这些量在**整张位图**上是常量。修：位图级一次预检（灰度 + LCD 两条路都加），
+   算术逐字照搬（量化口径一点不改 → 逐位相同）。
+   → text 1.20 → **1.04 ms**。
+   已排除（未采用）：把 `blend_coverage_row_subpixel` 改成查表（会引入两步量化，
+   实测 opacity=0.9/0.75/0.5 下 19~25% 组合差 1 LSB）。
+
+**回归护栏**（`tests/raster_alpha_table_test.cpp`，均做过逆向验证）：
+- `bitmap_coverage_fastpath_matches_row_by_row`：灰度路径，位图级 vs 逐行走同一张位图，零容差。
+  逆向：把 `begin = x` 改成 `x+1` → 用例变红（5 档全部报差异）。
+- `lcd_bitmap_coverage_fastpath_matches_row_by_row`：LCD 亚像素同口径（gallery 默认走 LCD）。
+- `tests/raster_geometry_sprite_tint_test.cpp` 的 `geometry_sprite_hollow_ring_matches_fresh_raster`：
+  中空圆角边框环走贴图缓存（每行非零游程）vs 关闭缓存直接光栅化——留 2 像素/1 LSB
+  （贴图预乘量化的固有代价），判据 `mismatched ≤ 4 && worst ≤ 1`。
+  逆向：只贴每行第一个游程（丢右边那条边）→ 差异像素上百、`worst` 远超 1 → 变红。
+
+**已排除项（不要重试）**：
+- 圆角边框环的四边带快路径：实测收益只有 1.5×（大卡片 0.174 → 0.113 ms），而**非整坐标下
+  16 像素不等价**（`fill_rect` 的边缘抗锯齿与路径不同口径）；收益不值代价。
+- `fill_physical_path_with_cache` 里先量面积再算几何键：提前量面积要多走一遍命令流，
+  实测 fill_path 1.65 → 1.71（小形状本来就命中缓存、白付了预判）。回退。
+
+**组件层发现**：gallery 的热点元素（Card 0.339ms、Button 0.084ms）里几乎全部时间是
+共享的 `Element::paint_box`（边框环 + shadow + 边框）；组件自身 `paint_content` 很少。
+所以组件层的改动收不到钱——**这一轮的收益全在共享原语上**。
+
+### 5.8 「切标签页很卡」：切页冷态的两大成本（2026-12-20）
+
+口径：dev / headless / DPI 1.5 / 1280×720。切页 = `show_page`：`set_visible` 十二页
+（只有当前页可见）+ `mark_dirty_all` → 整帧 paint。热态（该页已显示过）**6~18 ms**；
+**冷态（首次显示）239~746 ms**。冷切那一帧的 paint 拆开（`ST_PAINT_PROFILE=1`）：
+
+| 原语 | 调用 | ms |
+|---|---:|---:|
+| text | 60~73 | **118~160** |
+| shadow | 2 | **87~153** |
+| fill_path / round_rect / stroke / clear | — | 共 ~3 |
+
+两条根因（都有量尺量化）：
+
+**① 阴影贴图首次构建（`layered_shadow`）**：大卡片 996×792 × DPI 1.5 = 1494×1188 物理像素，
+两层（blur 22 与 6）各先 rasterize_mask 再 `blur_mask`（3 遍 × 2 方向盒式模糊）。
+实测（一次性量尺，已删；1920×1080 / scale 1.5）：
+
+| | 改前 | 改后 |
+|---|---:|---:|
+| 大卡片 996×792 首次 | **168.3 ms** | **89.9 ms** |
+| 小卡片 996×85 首次 | 20.6 ms | 12.1 ms |
+| 命中缓存 | 0.36 ms | 0.36 ms |
+
+（命中后两轮 0.36 ms，所以它只花钱在第一帧；但用户第一次切到该页就是那一刻。）
+优化：`box_blur_pass` 三处改写（均逐位相同）：内层 `sum / divisor` → `(sum * magic) >> 32`
+（magic = ceil(2^32/d)，已穷举 r=1..400 × 全范围 sum 验证 0 偏差）、
+去掉内层 `std::clamp`、行方向用行首指针。→ **−47%**。
+回归：`tests/paint_optimization_test.cpp` 的 `blur_mask_matches_reference_sliding_window`
+（5 档含边界与超短边，逐字节 = 0；逆向：把出窗/入窗写反 → 5 档全红）。
+
+**② 字形首次栅格化（~118~160 ms）**：预热本身没错，但**只预热到了元素 text 属性**
+（`GlyphWarmup` 收集 `get_property("text")`）——表格行、stat 值、计数等都是**绘制时现场拼的**，
+拿不到。本轮的修正：预热时把元素的 **真实字重与文字色** 一并读出来（见
+`apps/gallery/main.cpp` 的 `GlyphWarmup::collect`）——此前写死了 `0x000000U` 与 `bold=false`，
+而暗色主题的正文是 `#FFFFFF`（缓存键里的 `luminance_bucket` / `sharpness_bucket` 都不匹配）
+和 SemiBold 字体面。修后 audit 页首切未命中从 724 → **493**（未命中仍来自运行时拼的文本）。
+
+**未做的方向**：页面自报「我会画哪些文本」的接口（BACKLOG 的 P2 已记：改 8 个页面文件，
+且新增内容忘了报会悄悄退化）；`scene-cube` 三维首帧 524 ms（`SceneView`，另一个量级的课题）。
+
+### 5.9 「每次点击都稳定多等一帧」：tick 的源顺序（2026-12-20）
+
+**现象**（用户原话：「是稳定的慢」）：点 Tabs 标签页（或任意点击）每次都卡一下。
+**量化**（gallery / headless GPU / 2355×1281 → 物理 3533×1922；长连接，排除建连开销）：
+
+| 口径 | 点击→画面更新 | 该帧本身 |
+|---|---:|---:|
+| 修前（事件派发在 render 之后） | **15~31 ms** | 2.6~3.6 ms |
+| 修后（事件与命令先于 render） | **4.5~5.1 ms** | 3.1~3.6 ms |
+
+**根因**：`Application::tick()` 的顺序是 `render_frame() → server->poll() → poll_event() → pace_loop()`。
+输入事件/控制通道命令在**本拍渲染完之后**才被处理 → 置 `repaint = true` → `pace_loop`
+看到“有活干”就**睡满一帧预算（16.7ms）** → 下一拍才真正画。
+所以多出的 ~16ms 是**每一拍都白睡一次**，与具体组件无关。
+
+**修**：`src/app/app.cpp` 把 `poll_event()`（含合并器 flush）与 `server->poll()` 都挪到
+`render_frame()` **之前**——同一份文件里 `tasks.pump()` 的注释早已写明这个原则
+（“放 render 之后则永远慢一帧”），只是事件与控制通道当时没一并搬过来。
+WebView 事件仍留在渲染之后（成批消费、不要求同帧落屏）。
+
+**逆向验证**：把顺序改回去 → 点击→帧回到 4~16ms 不稳（且首击 15.8ms）；
+恢复 → 稳定 4.5~5.1ms。相关回归：`app_*` 20 / `ui_tabs_*` 14 / `frame_budget_*` 4 /
+`input_*` 106 / `hover_*` 42 / `focus_*` 28 全绿。
+
+### 5.10 图标热路径：`Icon::path` 每帧重解析 3 遍（2026-12-20）
+
+**量**（`tools/icon_probe.cpp`，已删）：全表 115 图标一轮：
+`Icon::path` **3.65 ms**、`Icon::view_bounds` **1.19 ms**、`Icon::has` 0.006 ms。
+根因：`Icon::path` 内部调 `view_bounds()` → `optical_fit()` → `view_bounds()`，
+每层都调 `svg::parse_path(整段 d)`（圆弧转贝塞尔很贵）——**一个图标每帧 3 次全文解析**。
+
+**修**：`src/ui/graphics/icon.cpp` 加进程级 `parsed_icon()` 缓存（按 glyph 下标，惰性一次性）：
+存预解析的命令 + `view_bounds` + `optical_fit`。
+结果：`Icon::path` 3.65 → **0.056 ms**（−65×），`view_bounds` 1.19 → **0.006 ms**。
+gallery `components` 页：`IconCell` 0.068 → 0.028 ms、`SvgIconCell` 0.32 → 0.13 ms。
+
+### 5.11 GPU `draw_canvas` 每次新建纹理且从不释放（2026-12-20）
+
+`GpuCanvas::bitmap_texture`（`draw_canvas` 的源）原本**每次调用都 `CreateTexture2D` + 视图、
+而且从不 `Release`**（泄漏）。SvgIconCell 走 `draw_canvas_at(缓存位图)`，18 格 × 3 档 = 每帧 54 次。
+**修**：加内容哈希（宽高 + FNV-1a，192 条 LRU）的 `image_cache_`；命中时零上传零建对象。
+结果：`SvgIconCell` 0.13 → **0.031 ms**，同帧 image 原语 2.7 → ~0。
+
+### 5.12 启动后的字形预热在主线程跑了 40 秒（“一开始悬浮都很慢”，2026-12-20）
+
+**现象**（用户原话）：「一开始鼠标在标签页上悬浮反应都很慢」、「全部点过一遍才快起来」
+→ 「可能是阻塞了主线程」。**量化**（gallery / headless GPU / 2355×1281）：
+
+| | 预热期间（前 20 s） | 预热完 |
+|---|---:|---:|
+| 每次点击的延迟 | **17~36 ms** | 5.5~7.9 ms |
+| 该帧本身 | 5~6 ms | 5~6 ms |
+| `glyph_raster_ms` | **500~900 ms/秒** | 0 |
+| `frames` | 停在 4 | 正常 |
+
+**根因**：`apps/gallery/main.cpp` 的 `GlyphWarmup` 在**主线程**每帧切片预热，
+但总量很大：495 段文本 ≈ 上万个码点 × 16 相位 = **59551 张位图**（预热实测 24 s，
+每秒 500~1000ms）。切片只能压短单次抢占（`warm_codepoint` 一个汉字 ×16 相位要
+**1.9~6.2 ms**，实测 `warm_slice_probe`），总量不变→主线程被连续抢 40 s。
+
+**修**：把预热交给 `app.tasks().run_async`（后台线程）。框架对 `warm_*` 的线程契约
+（`include/st/text/text.hpp`）：缓存全走 `cache_->mutex`，与绘制并发安全。
+→ 预热期间点击 **17~36 → 5.6~6.4 ms**（不再被抢）。
+
+**随之补的并发修正**（后台预热 + 主线程切 DPI/主题）：`glyph_bitmap` 原本在**锁外**
+逐个读 `supersample_` / `coverage_contrast_` / … 这些普通 float，而 `set_*` 也写它们
+——后台线程读、主线程写就是数据竞争（且键与内容可能取自不同配置，拼出一张错的位图）。
+现在 `glyph_bitmap` 在锁内**一次抄下 8 个配置字段**（`ConfigSnap`，`src/text/text.cpp:1483`），
+`set_supersample` / `set_subpixel` / `set_coverage_*` / `set_stem_darkening` /
+`set_subpixel_sharpness` 全部改成**锁内写**。
+
+**预热是有效的**（对照实测，首切字形未命中）：
+
+| 页 | 不预热 | 预热完（后台） |
+|---|---:|---:|
+| components | 667 | 444 |
+| properties | 498 | 244 |
+| audit | 857 | **0** |
+| control | 448 | 302 |
+| about | 537 | 218 |
+
+**剩下的（未做）**：预热总量 **59551 > 缓存上限 32768 条目**——后半段的预热
+会把自己前半段的位图淘汰掉（预热完成的时侯 `cache_entries` 满在上限）。
+方向：按页/按屏预热，或提高条目上限。
+
+**另一条未做**（未量化）：后台预热写入时仍会把前台刚用到的字形挤掉（预热期重复点
+同一页，每帧仍有 **16~51** 个未命中、帧 7~8ms）。方向上要给“前台刚用过”的位图
+保护（如双 LRU 或先预留前台份额）。
+
+### 5.13 “主线程不得阻塞”从约定变成**机制**（2026-12-20）
+
+字形预热那一条的教训是：**光写文档没人执行**。同一个毛病在本仓反复出现：
+gallery 预热占主线程 40+ 秒、gbcode 帧首泵里同步 `git status`（513ms/次）与
+`git log`（3300ms）。所以把它做成两道闸：
+
+**① 运行期告警（`st/core/thread_role.hpp`）**
+
+- `Application` 构造时 `mark_ui_thread()`；`tick()` 入口括上 `FrameScope`（`in_frame()`）。
+- 阻塞原语（`process::run` / `platform::sleep_ms` / `fs::read_text` / `fs::list_dir`）
+  结束时调 `report_blocking(what, target, ms)`：**只有“UI 线程 + 帧内 + ≥ 12ms”**
+  才打一条 `[blocking]` WARN（带目标名，如 `process::run git 513ms`）+ 累计计数。
+  热路径上只是两次 `thread_local` 读 + 一次比较。
+- 可观测：`metrics.blocking_count` / `blocking_max_ms`。
+
+**② 静态检查（`st lint` L23）**
+
+- 只看 `apps/` 与 `src/ui/` 的 `.cpp`；只看帧路径函数名（`pump*` / `ensure_*` /
+  `refresh_*` / `tick` / `paint*` / `layout*` / `show_*` / `update_*` / `build_*`）；
+  只看阻塞原语（`sleep_for`、`process::run`、`fs::read_text/list_dir/walk`、
+  `st::git::read_*`、`read_log_page` / `read_blame` / `read_snapshot` /
+  `read_file_history` / `read_commit_summaries` / `read_content_at`）。
+- **后台 lambda 体不算**（`run_async`/`submit` 回调本来就在工作线程上）——否则会把
+  `refresh_git` 里正确的 `tasks->run_async([...]{ read_snapshot(...) })` 误报。
+- 首次跑就拓出 5 处真缺陷，全部在 gbcode 帧首泵：
+  `ensure_git_log_page`（`read_log_page` 350ms/页）、`ensure_file_history`、
+  `ensure_blame`、`ensure_diff`（`read_content_at` 起 `git show`）。已改成
+  `run_async` + `post_ui`；反推验证：把接入的告警拆了，`thread_role` 用例变红。
+
+---
+
 ## 6. 与既有探针/文档的关系
 
 | 想知道 | 用什么 |

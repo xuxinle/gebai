@@ -388,6 +388,18 @@ struct Error { ErrorCode code; std::string message; };
   （实测：cgroup 内存上限探测永远拿到 0，使"按内存推导编译并发"失效）。
 - `st::EventLoop`：定时器 + 投递任务 + `std::jthread` worker；`st::Signal`（简易信号槽，`std::function` + RAII 连接）。
 - `st::hash`：SHA-256 / FNV-1a / CRC32 / Adler32。
+- **`st::thread_role`（线程角色与主线程阻塞告警，2026-12-20）**：
+  - `mark_ui_thread()`（`Application` 构造时调）・`is_ui_thread()`・`in_frame()` /
+    `FrameScope`（`Application::tick()` 入口括上，离开自动复位）——全是 `thread_local`。
+  - `report_blocking(what, target, ms)`：**只有同时 UI 线程 + 帧内 + 耗时 ≥ `kBlockingWarnMs`（12ms）**
+    才打一条 `[blocking]` WARN（带具体目标名）+ 累计计数。热路径上只是两次
+    thread_local 读 + 一次比较。
+  - 已接入的阻塞原语：`process::run`、`platform::sleep_ms`、`fs::read_text`、`fs::list_dir`。
+  - 可观测：控制通道 `metrics` 报 `blocking_count` / `blocking_max_ms`（累计）。
+  - **为何需要**：帧内耗时（`frame_ms`）只能告诉你“这一帧慢”，说不清是排版重还是源码在等子进程。
+    实测：gallery 字形预热在主线程跑 40+ 秒（点击 17~36ms 而帧本身只 5~6ms）；
+    gbcode 帧首泵同步 `git status` **513ms/次**。光有文档不够——机制把它变成日志一条确定的事实，
+    静态侧由 `st lint` L23 拦。
 
 ### 4.2 raster
 ```cpp

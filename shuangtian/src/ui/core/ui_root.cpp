@@ -264,7 +264,9 @@ void UiRoot::layout(bool force) {
   // 若按内容自然高度排布，`grow` 在根层就退化成无效属性（页面永远"上半截"）。
   const float width = std::max(measured.width, viewport_.width);
   const float height = std::max(measured.height, viewport_.height);
-  layout_subtree(*content_, math::Rect{0.0f, 0.0f, width, height});
+  // 注意：这里**不要**先 arrange 一次再去比几何签名（见下方签名段的说明）——
+  // 树只排一次（签名取 before → arrange → after）。重复 arrange 既白跑一整棵树，
+  // 又会让签名比较恒等（before 已经是 arrange 后的几何）而恒判「没变」。
 
   float overlay_offset = 0.0f;
   for (std::size_t index = 0; index < overlays_.size(); ++index) {

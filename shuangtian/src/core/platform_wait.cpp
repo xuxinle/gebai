@@ -6,6 +6,8 @@
 #include <thread>
 #include <vector>
 
+#include "st/core/thread_role.hpp"
+
 #if defined(_WIN32)
 // winsock2.h 必须在 windows.h **之前**（否则 winsock2.h 自己发 `#warning`，
 // 而本仓库把警告当错误 —— 交叉编译当场失败）。反过来 windows.h 会拽进旧的
@@ -39,6 +41,9 @@ namespace {
 
 void sleep_ms(double milliseconds) {
   if (milliseconds <= 0.0) return;
+  // 睡眠发生在**帧内**（`in_frame()`）就是阻塞主线程：合法睡眠在 `pace_loop`
+  // （帧外）与工作线程（非 UI 线程）——两者都不满足 `is_ui_thread && in_frame`。
+  thread_role::report_blocking("platform::sleep_ms", "", milliseconds);
 #if defined(_WIN32)
   if (const HANDLE timer = high_resolution_timer(); timer != nullptr) {
     // 相对时间：负值，100ns 单位（最小 1 个单位避免 0 变成"不等待"）

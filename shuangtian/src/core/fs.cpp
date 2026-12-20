@@ -16,6 +16,8 @@
 
 #include "st/core/string.hpp"
 #include "st/core/fs_map.hpp"
+#include "st/core/thread_role.hpp"
+#include "st/core/time.hpp"
 
 namespace st::fs {
 namespace {
@@ -212,6 +214,7 @@ class FileHandle {
 }  // namespace
 
 auto read_text(std::string_view path) -> Result<std::string> {
+  const std::int64_t started_ns = time::now_ns();
   auto handle = FileHandle::open(path, "rb");
   if (!handle) {
     return unexpected(ErrorCode::NotFound,
@@ -272,6 +275,10 @@ auto read_text(std::string_view path) -> Result<std::string> {
     }
     content = std::move(normalized);
   }
+  // 大文件在主线程帧内读取 = 冻结界面（实测 gallery 读 12MB 的日志会卡十几毫秒）。
+  thread_role::report_blocking(
+      "fs::read_text", path.data(),
+      static_cast<double>(time::now_ns() - started_ns) / 1'000'000.0);
   return content;
 }
 
@@ -478,6 +485,7 @@ auto touch_now(std::string_view path) -> Status {
 }
 
 auto list_dir(std::string_view path) -> Result<std::vector<DirEntry>> {
+  const std::int64_t started_ns = time::now_ns();
   std::error_code ec;
   sys::directory_iterator iterator(to_std_path(path), ec);
   if (ec) return unexpected(ErrorCode::NotFound, io_error("list", path, ec).message);
@@ -515,6 +523,9 @@ auto list_dir(std::string_view path) -> Result<std::vector<DirEntry>> {
     entries.push_back(std::move(entry));
   }
   std::ranges::sort(entries, {}, &DirEntry::name);
+  thread_role::report_blocking(
+      "fs::list_dir", path.data(),
+      static_cast<double>(time::now_ns() - started_ns) / 1'000'000.0);
   return entries;
 }
 
