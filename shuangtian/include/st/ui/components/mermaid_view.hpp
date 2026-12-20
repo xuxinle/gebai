@@ -70,8 +70,8 @@
 
 #include "st/math/geometry.hpp"
 #include "st/md/mermaid.hpp"
-#include "st/ui/component_registry.hpp"
-#include "st/ui/element.hpp"
+#include "st/ui/core/component_registry.hpp"
+#include "st/ui/core/element.hpp"
 
 namespace st::ui {
 

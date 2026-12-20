@@ -23,7 +23,7 @@
 
 #include "st/app/cli.hpp"
 #include "st/test/test.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 
 namespace {
 

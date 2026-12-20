@@ -13,8 +13,8 @@
 #include <utility>
 #include <vector>
 #include <optional>
-#include "st/ui/component_registry.hpp"
-#include "st/ui/element.hpp"
+#include "st/ui/core/component_registry.hpp"
+#include "st/ui/core/element.hpp"
 
 namespace st::ui {
 

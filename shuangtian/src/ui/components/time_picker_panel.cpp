@@ -4,7 +4,7 @@
 #include <string>
 
 #include "st/raster/paint.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 #include "components_internal.hpp"
 
 namespace st::ui {

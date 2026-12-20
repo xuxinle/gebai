@@ -44,7 +44,7 @@
 #include "st/test/test.hpp"
 
 #include "st/ui/components/markdown_view.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 
 #include "tests/support/text_port_fixtures.hpp"
 

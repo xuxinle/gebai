@@ -12,7 +12,7 @@
 #include <memory>
 #include <string>
 
-#include "st/ui/element.hpp"
+#include "st/ui/core/element.hpp"
 
 namespace gallery {
 

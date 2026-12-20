@@ -74,11 +74,11 @@ ST_TEST(fs_join_and_names_keep_utf8_bytes) {
 // 而 AI 迭代一轮要调用很多次构建。修后**空构建 5.6s → 0.24s**。
 //
 // 修法：只遍历模式**字面前缀**对应的子树（`src/core/*.cpp` → 只看 `src/core`）；
-// 全字面模式（无通配符，如 `src/ui/script_api.js`）根本不需要遍历，直接判存在性。
+// 全字面模式（无通配符，如 `src/ui/dsl/script_api.js`）根本不需要遍历，直接判存在性。
 //
 // 这两条都是**语义等价**的优化（`match_glob` 要求逐段匹配，不以字面前缀开头的
 // 路径不可能命中），但仍需回归护栏——尤其是：
-// ① 「全字面模式必须仍能命中」：改这个函数时踩到的坑（把 `src/ui/script_api.js`
+// ① 「全字面模式必须仍能命中」：改这个函数时踩到的坑（把 `src/ui/dsl/script_api.js`
 //   当成子树去找，清单直接报「嵌入模式未命中」，构建失败）；
 // ② 「不许退回全量遍历」：**结果类断言对旧实现全绿**（旧实现结果正确、只是慢），
 //   所以必须另有一条成本断言（见本文件最后一条用例的说明）。
@@ -91,13 +91,13 @@ ST_TEST(fs_glob_literal_prefix_splits_at_first_wildcard) {
   // 首个段就含通配符 → 没有字面前缀（必须退回全树遍历）
   ST_CHECK_EQ(st::fs::glob_literal_prefix("*.cpp"), std::string(""));
   // 全字面模式：整条路径都是前缀
-  ST_CHECK_EQ(st::fs::glob_literal_prefix("src/ui/script_api.js"), std::string("src/ui/script_api.js"));
+  ST_CHECK_EQ(st::fs::glob_literal_prefix("src/ui/dsl/script_api.js"), std::string("src/ui/dsl/script_api.js"));
   // `.` 段不影响语义（不进入前缀）
   ST_CHECK_EQ(st::fs::glob_literal_prefix("./src/core/*.cpp"), std::string("src/core"));
 }
 
 ST_TEST(fs_expand_glob_handles_literal_patterns) {
-  // 全字面模式（清单里的 `embed: ["src/ui/script_api.js"]` 就是这种）：
+  // 全字面模式（清单里的 `embed: ["src/ui/dsl/script_api.js"]` 就是这种）：
   // 必须能命中真实文件，**且不依赖 walk**（这正是前缀下钻改造的坑点）。
   const auto embed = st::fs::expand_glob(".", "st.pkg");
   ST_CHECK(embed.has_value());

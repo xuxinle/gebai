@@ -57,8 +57,8 @@
 #include "st/ui/components/text.hpp"
 #include "st/ui/components/webview.hpp"
 #include "st/ui/components/window_frame.hpp"
-#include "st/ui/theme.hpp"
-#include "st/ui/svg.hpp"
+#include "st/ui/style/theme.hpp"
+#include "st/ui/graphics/svg.hpp"
 
 namespace {
 

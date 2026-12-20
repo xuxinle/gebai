@@ -20,9 +20,9 @@
 #include "st/core/time.hpp"
 #include "st/text/text.hpp"
 #include "st/codec/png.hpp"
-#include "st/ui/actions.hpp"
-#include "st/ui/dsl.hpp"
-#include "st/ui/selector.hpp"
+#include "st/ui/core/actions.hpp"
+#include "st/ui/dsl/dsl.hpp"
+#include "st/ui/core/selector.hpp"
 
 #include "st/core/json.hpp"
 

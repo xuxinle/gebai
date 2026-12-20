@@ -219,7 +219,7 @@ class Painter {
   ///
   /// 合成加粗是“把同一份轮廓水平平移后重复填充”，与真粗体面相比：
   /// 中文过渡带 0.246 vs **0.155**、英文字间离散 14.1% vs **0.0%**
-  /// （实测见 `st/ui/text_port.hpp` 的 `prefers_real_bold`）。
+  /// （实测见 `st/ui/text/text_port.hpp` 的 `prefers_real_bold`）。
   /// 对动效片尤其致命：大字号下“糊而脏”的过渡带会被放大到整屏可见。
   ///
   /// 所以这里**恒传 `embolden = 0`**，粗体完全由 `bold=true` 交给字体栈

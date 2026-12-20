@@ -3,7 +3,7 @@
 /// 它是"纯 XML + JS 开发应用"里 JS 那一半的地基：脚本写界面逻辑，
 /// 真实能力（读文件、跑命令、查库）留在 C++。
 
-#include "st/ui/script_bridge.hpp"
+#include "st/ui/dsl/script_bridge.hpp"
 
 #include <filesystem>
 #include <format>
@@ -15,8 +15,8 @@
 #include "st/core/json.hpp"
 #include "st/core/log.hpp"
 #include "st/ui/components/basic.hpp"
-#include "st/ui/script_host.hpp"
-#include "st/ui/ui_root.hpp"
+#include "st/ui/dsl/script_host.hpp"
+#include "st/ui/core/ui_root.hpp"
 #include "st/test/test.hpp"
 
 namespace {

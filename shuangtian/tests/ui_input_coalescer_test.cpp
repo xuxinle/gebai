@@ -8,7 +8,7 @@
 #include <memory>
 
 #include "st/test/test.hpp"
-#include "st/ui/input_coalescer.hpp"
+#include "st/ui/core/input_coalescer.hpp"
 
 namespace {
 

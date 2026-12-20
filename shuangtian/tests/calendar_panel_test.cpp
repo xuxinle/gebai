@@ -8,9 +8,9 @@
 #include <string>
 
 #include "st/math/geometry.hpp"
-#include "st/ui/calendar.hpp"
+#include "st/ui/graphics/calendar.hpp"
 #include "st/ui/components/calendar_panel.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 
 #include "tests/support/text_port_fixtures.hpp"
 

@@ -37,7 +37,7 @@
 #include "st/text/text.hpp"
 #include "st/ui/components/code_editor.hpp"
 #include "st/ui/components/terminal.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 
 namespace {
 

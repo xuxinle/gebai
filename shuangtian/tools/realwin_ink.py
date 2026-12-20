@@ -30,7 +30,7 @@ import sys
 import numpy as np
 from PIL import Image
 
-# 主题 token（`src/ui/theme.cpp`）
+# 主题 token（`src/ui/style/theme.cpp`）
 LIGHT = {"bg": [255.0, 255.0, 255.0], "fg": [0x0F, 0x17, 0x2A]}
 DARK = {"bg": [0x0A, 0x0F, 0x1A], "fg": [0xE8, 0xEE, 0xF9]}
 EDGE = {"r_max": 120, "g_min": 170, "b_min": 190}   # 青边 `#00E5FF`

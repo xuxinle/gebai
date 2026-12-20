@@ -16,7 +16,7 @@
 /// 框里只有几行、`max_scroll == 0`，`scroll_` 被夹回 0，视觉上滚不动，
 /// 而事件已经被吞掉，外层 `ScrollView` 再也收不到。
 ///
-/// 框架在 `st/ui/wheel.hpp` 的用法注释里写得很明确：**自身不可滚时 `return false`**，
+/// 框架在 `st/ui/core/wheel.hpp` 的用法注释里写得很明确：**自身不可滚时 `return false`**，
 /// 「这是嵌套滚动的正解，不要静默消费」。`ScrollView` 自己就是这么写的，`TextArea` 没有。
 ///
 /// ## 判据为什么是 `on_event` 的返回值
@@ -32,7 +32,7 @@
 
 #include "st/ui/components/input.hpp"
 #include "st/ui/components/scroll_view.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 
 #include "tests/support/text_port_fixtures.hpp"
 
@@ -88,7 +88,7 @@ ST_TEST(textarea_wheel_consumes_when_content_overflows) {
   std::string text;
   for (int index = 0; index < 60; ++index) text += std::format("第 {} 行内容\n", index + 1);
   LaidOutArea laid{text};
-  // 方向按 `st/ui/wheel.hpp` 的约定：`wheel_delta` **向上为正**、偏移向下增大，
+  // 方向按 `st/ui/core/wheel.hpp` 的约定：`wheel_delta` **向上为正**、偏移向下增大，
   // 所以要看到更靠下的内容（offset 增大）得传**负**值。
   auto event = LaidOutArea::wheel(-1.0f);
   const bool consumed = laid.area.on_event(laid.context, event);

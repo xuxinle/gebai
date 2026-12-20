@@ -7,7 +7,7 @@
 /// > 语义与 CSS `position:absolute` 一致：不参与父元素的 flex 分配（**不占位、不影向
 /// > 兄弟元素的位置与父的 `measure`**）
 ///
-/// 而 `Element::layout_children` 确实跳过了它们（`src/ui/element.cpp:986`），
+/// 而 `Element::layout_children` 确实跳过了它们（`src/ui/core/element.cpp:986`），
 /// **`Element::measure` 却没有跳**（同一文件 :880 的循环把所有可见子元素都量进去）。
 /// 两者不一致的后果非常具体：
 ///
@@ -31,8 +31,8 @@
 #include "st/core/log.hpp"
 #include "st/core/print.hpp"
 #include "st/math/geometry.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/core/element.hpp"
+#include "st/ui/style/theme.hpp"
 
 namespace {
 

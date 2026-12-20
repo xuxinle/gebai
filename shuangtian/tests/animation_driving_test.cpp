@@ -2,7 +2,7 @@
 ///
 /// ## 背景
 ///
-/// 框架新增了 `ScalarPhase` / `RectPhase`（`st/ui/scalar_phase.hpp`），把
+/// 框架新增了 `ScalarPhase` / `RectPhase`（`st/ui/core/scalar_phase.hpp`），把
 /// 「一个值/矩形按时间缓动到目标」从每个组件手里收回到框架。迁移的组件：
 /// `Switch`、`Tabs`、`SegmentedControl`、`Accordion`。
 ///
@@ -33,7 +33,7 @@
 #include "st/ui/components/basic.hpp"
 #include "st/ui/components/segmented_control.hpp"
 #include "st/ui/components/tabs.hpp"
-#include "st/ui/ui_root.hpp"
+#include "st/ui/core/ui_root.hpp"
 
 #include "support/text_port_fixtures.hpp"
 

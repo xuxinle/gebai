@@ -12,17 +12,17 @@ import shutil
 import subprocess
 import sys
 
-THEME_CPP = "src/ui/theme.cpp"
-THEME_IO_CPP = "src/ui/theme_io.cpp"
-ELEMENT_CPP = "src/ui/element.cpp"
-TEXT_PORT_HPP = "include/st/ui/text_port.hpp"
+THEME_CPP = "src/ui/style/theme.cpp"
+THEME_IO_CPP = "src/ui/style/theme_io.cpp"
+ELEMENT_CPP = "src/ui/core/element.cpp"
+TEXT_PORT_HPP = "include/st/ui/text/text_port.hpp"
 SERVER_CPP = "src/control/server.cpp"
 PATH_CPP = "src/raster/path.cpp"
 CANVAS_CPP = "src/raster/canvas.cpp"
 RASTERIZER_CPP = "src/raster/rasterizer.cpp"
 D3D11_CPP = "src/raster/platform_d3d11.cpp"
 TEXT_CPP = "src/text/text.cpp"
-TEXT_PORT_HPP = "include/st/ui/text_port.hpp"
+TEXT_PORT_HPP = "include/st/ui/text/text_port.hpp"
 BASIC_CPP = "src/ui/components/basic.cpp"
 TIMELINE_VIEW_CPP = "src/ui/components/timeline_view.cpp"
 

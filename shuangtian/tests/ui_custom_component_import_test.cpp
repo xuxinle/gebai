@@ -29,10 +29,10 @@
 #include <memory>
 #include <string>
 
-#include "st/ui/component_registry.hpp"
+#include "st/ui/core/component_registry.hpp"
 #include "st/ui/components/button.hpp"
 #include "st/ui/components/panel.hpp"
-#include "st/ui/element.hpp"
+#include "st/ui/core/element.hpp"
 
 namespace {
 

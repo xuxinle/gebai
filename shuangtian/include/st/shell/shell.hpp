@@ -20,8 +20,8 @@
 #include "st/core/error.hpp"
 #include "st/math/geometry.hpp"
 #include "st/raster/canvas.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/window_control.hpp"  // 窗框契约（WindowEdge / 缩放带）——定义在 ui 层，理由见该头文件
+#include "st/ui/core/element.hpp"
+#include "st/ui/core/window_control.hpp"  // 窗框契约（WindowEdge / 缩放带）——定义在 ui 层，理由见该头文件
 
 namespace st::shell {
 
@@ -191,7 +191,7 @@ enum class BackdropSupport {
   Active,       ///< 已确认生效（读回属性成功）
 };
 
-/// 窗口边缘/角落枚举由 `st/ui/window_control.hpp` 定义并在本命名空间**转发**：
+/// 窗口边缘/角落枚举由 `st/ui/core/window_control.hpp` 定义并在本命名空间**转发**：
 ///
 /// 为什么不在这里另立一个：平台中立的判定规则必须只有一份（Win32 的 `HT*` 命中码、
 /// X11 自算、Wayland 交合成器，API 各不相同——"同一次拖拽在两平台差几像素"是最难查的
@@ -985,7 +985,7 @@ class Backend {
   //
   // 与 UI 层的 `ui::WindowControl` 端口是**两件事**：这一层是平台后端的能力，
   // `ui::WindowControl` 是组件看到的抽象（`ui` 不认识 `shell`，依赖方向见
-  // `st/ui/window_control.hpp`）。`st::app::Application` 把两者接上（转发 + 把
+  // `st/ui/core/window_control.hpp`）。`st::app::Application` 把两者接上（转发 + 把
   // `Status` 折成 `bool`），因此 UI 与后端之间不产生任何直接依赖。
   //
   // 契约：**所有平台语义一致**；不支持时**如实**报 `Unsupported`（不静默无效——

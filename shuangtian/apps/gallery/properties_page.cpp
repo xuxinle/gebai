@@ -42,10 +42,10 @@
 #include "st/ui/components/slider.hpp"
 #include "st/ui/components/switch.hpp"
 #include "st/ui/components/text.hpp"
-#include "st/ui/dsl.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/property_panel.hpp"
-#include "st/ui/property_schema.hpp"
+#include "st/ui/dsl/dsl.hpp"
+#include "st/ui/core/element.hpp"
+#include "st/ui/dsl/property_panel.hpp"
+#include "st/ui/core/property_schema.hpp"
 
 namespace gallery {
 namespace {

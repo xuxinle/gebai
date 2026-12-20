@@ -20,8 +20,8 @@
 #include "st/platform/instance.hpp"
 #include "st/shell/shell.hpp"
 #include "st/text/text.hpp"   // font_stack() 的返回类型（只读字体栈）
-#include "st/ui/ui_root.hpp"
-#include "st/ui/window_control.hpp"
+#include "st/ui/core/ui_root.hpp"
+#include "st/ui/core/window_control.hpp"
 
 namespace st::app {
 
@@ -240,7 +240,7 @@ struct AppOptions {
   std::string font_latin{};           ///< 显式指定拉丁字体文件（空=自动探测）
   std::string font_cjk{};             ///< 显式指定 CJK 字体文件（空=自动探测）
     ui::ThemeMode theme{ui::ThemeMode::Light};
-  /// **内置主题名**（`st/ui/builtin_themes.hpp` 里的那些；空 = 不用）。
+  /// **内置主题名**（`st/ui/style/builtin_themes.hpp` 里的那些；空 = 不用）。
   ///
   /// 与 `theme` 的分工：`theme` 只决定**明暗基准**（影响文本 gamma、卡片描边强度
   /// 这类派生量），而 `theme_name` 指定一套完整的调色板。两者同时给时：
@@ -249,7 +249,7 @@ struct AppOptions {
   /// 为何不用 `theme_file` 传内置主题：内置主题必须**开箱即用**
   /// （用户不该为了用默认观感而先下载一份 JSON）。
   std::string theme_name{};
-  /// **自定义主题文件**（JSON，稀疏覆盖，见 `st/ui/theme_io.hpp`）。
+  /// **自定义主题文件**（JSON，稀疏覆盖，见 `st/ui/style/theme_io.hpp`）。
   ///
   /// 命令行 `--st-theme-file PATH` > 环境变量 `ST_THEME_FILE`。空 = 用内置主题。
   /// 加载失败（文件不在 / 语法错 / 未知 token）**不阻止启动**，也不静默——
@@ -495,7 +495,7 @@ class Application final : public control::Host, public ui::WindowControl {
   ///
   /// 返回 `nullptr` = 本应用没有这个能力（组件据此退化为占位块）。
   /// 为何暴露它而不是把十几条能力平铺到 `Application`：与 `HostFocus` 侧同一个理由
-  ///（见 `st/ui/webview_port.hpp`）——组件只需要一个能力面，不需要知道应用存在。
+  ///（见 `st/ui/core/webview_port.hpp`）——组件只需要一个能力面，不需要知道应用存在。
   [[nodiscard]] auto webview_port() -> ui::WebViewPort*;
   /// 字体栈（只读）：给需要**独立缓存域**的离屏排版用
   /// （见 `st::app::OffscreenTextPort`——后台排版若复用主线程的 `TextRenderer`，

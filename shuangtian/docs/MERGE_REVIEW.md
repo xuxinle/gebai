@@ -17,7 +17,7 @@
 | `src/ui/components/completion_popup.cpp` | 滚轮方向 + `scroll` 读取口 | 低 |
 | `src/ui/components/merge_view.cpp` | `scroll` 读取口 | 低 |
 | `src/ui/components/input.cpp` / `color_picker.cpp` | 属性改名 / 去重声明 | 低 |
-| `src/ui/actions.cpp` | 通用可设集改名 | 低 |
+| `src/ui/core/actions.cpp` | 通用可设集改名 | 低 |
 | `src/shell/backend.cpp` | 无头 renderer 判据 | **中**（曾吞掉显式 auto） |
 | `src/control/server.cpp` | `capture_dirs` 哨兵 → `optional` | **中**（安全语义） |
 | `include/st/app/app.hpp` | `renderer` 缺省 → 空串 | 低（但有契约含义） |

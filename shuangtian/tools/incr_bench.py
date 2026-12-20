@@ -13,7 +13,7 @@
 |---|---|---|
 | `noop` | 无任何改动 `st build gallery --profile dev` | 秒级、PCH 不重建、不重链 |
 | `fw_cpp` | 改 1 个框架 .cpp（`src/geom/primitives.cpp` 追加一行注释） | 只重编该单元 + 链接 |
-| `header` | 改 1 个被广传染的头（`include/st/ui/element.hpp` 追加注释） | 只重编依赖它的单元 |
+| `header` | 改 1 个被广传染的头（`include/st/ui/core/element.hpp` 追加注释） | 只重编依赖它的单元 |
 | `self` | 无改动 `st build st --profile dev`（工具自目标） | 不触发自重建 |
 
 ## 从构建输出里抽什么
@@ -57,7 +57,7 @@ RE_SELF = re.compile(r"检测到构建工具源码有更新")
 CASES = {
     "noop": {"target": "gallery"},
     "fw_cpp": {"target": "gallery", "mutate": "src/geom/primitives.cpp"},
-    "header": {"target": "gallery", "mutate": "include/st/ui/element.hpp"},
+    "header": {"target": "gallery", "mutate": "include/st/ui/core/element.hpp"},
     "self": {"target": "st"},
 }
 

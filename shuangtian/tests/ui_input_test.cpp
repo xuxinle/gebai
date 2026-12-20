@@ -15,9 +15,9 @@
 #include "st/raster/canvas.hpp"
 #include "st/ui/components/input.hpp"
 #include "st/ui/components/select_panel.hpp"
-#include "st/ui/dsl.hpp"
-#include "st/ui/theme.hpp"
-#include "st/ui/ui_root.hpp"
+#include "st/ui/dsl/dsl.hpp"
+#include "st/ui/style/theme.hpp"
+#include "st/ui/core/ui_root.hpp"
 
 namespace {
 
@@ -493,7 +493,7 @@ ST_TEST(ui_text_area_read_only_blocks_editing_but_keeps_navigation) {
   click.position = st::math::Point{20.0F, 10.0F};
   ST_CHECK(area.on_event(context, click));
   // 滚轮：**先让内容真的超出盒子**，否则 `max_offset == 0` 时 `TextArea` 会
-  // 按 `st/ui/wheel.hpp` 的嵌套滚动约定返回 false（把滚轮让给外层容器）——
+  // 按 `st/ui/core/wheel.hpp` 的嵌套滚动约定返回 false（把滚轮让给外层容器）——
   // 那是**正确行为**，用例不能拿“不超高”的内容去验“能滚”。
   //（该用例曾因这一条恒红：正文只有 2 行、盒子高 200px。）
   std::string many_lines;

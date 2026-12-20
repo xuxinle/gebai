@@ -53,7 +53,7 @@
 #include "st/ui/components/split_view.hpp"
 #include "st/ui/components/text.hpp"
 #include "st/ui/components/window_frame.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 
 #include "battery/embed.hpp"
 

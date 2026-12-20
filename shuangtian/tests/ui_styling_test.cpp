@@ -1,12 +1,12 @@
-/// 样式系统单测（`st/ui/styling.hpp`）：Tokens 解析、apply_appearance 落位、
+/// 样式系统单测（`st/ui/style/styling.hpp`）：Tokens 解析、apply_appearance 落位、
 /// 主题切换跟随（换肤一致性是本系统的存在理由）、DSL 直通。
 
 #include <memory>
 
 #include "st/test/test.hpp"
-#include "st/ui/styling.hpp"
-#include "st/ui/theme.hpp"
-#include "st/ui/ui_root.hpp"
+#include "st/ui/style/styling.hpp"
+#include "st/ui/style/theme.hpp"
+#include "st/ui/core/ui_root.hpp"
 
 namespace {
 

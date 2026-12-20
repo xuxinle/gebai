@@ -30,7 +30,7 @@
 #include "st/ui/components/basic.hpp"
 #include "st/ui/components/list.hpp"
 #include "st/ui/components/scroll_view.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 
 namespace {
 

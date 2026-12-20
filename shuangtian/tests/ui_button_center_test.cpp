@@ -36,9 +36,9 @@
 #include "st/core/string.hpp"
 #include "st/core/log.hpp"
 #include "st/ui/components/basic.hpp"
-#include "st/ui/text_port.hpp"
-#include "st/ui/ui_root.hpp"
-#include "st/ui/line_layout.hpp"
+#include "st/ui/text/text_port.hpp"
+#include "st/ui/core/ui_root.hpp"
+#include "st/ui/text/line_layout.hpp"
 
 namespace {
 

@@ -1,5 +1,5 @@
 /// @file ui_graph_layout_test.cpp
-/// @brief 通用关系图计算层（`st/ui/graph_layout.hpp`）：统计 / 布局 / 相机 / 投影 / 拾取。
+/// @brief 通用关系图计算层（`st/ui/graphics/graph_layout.hpp`）：统计 / 布局 / 相机 / 投影 / 拾取。
 ///
 /// ## 这一套用例守的是「换个领域也不会坏」
 ///
@@ -25,7 +25,7 @@
 #include <vector>
 
 #include "st/test/test.hpp"
-#include "st/ui/graph_layout.hpp"
+#include "st/ui/graphics/graph_layout.hpp"
 
 namespace {
 

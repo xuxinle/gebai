@@ -16,7 +16,7 @@
 ## 为什么需要这一步
 
 `ST_UI_COMPONENT(TYPE, NAME)` 只在头里**声明**一个导入函数（见
-`st/ui/component_registry.hpp` 文件头：静态初始化在静态库里不可靠，实测过三条死路）。
+`st/ui/core/component_registry.hpp` 文件头：静态初始化在静态库里不可靠，实测过三条死路）。
 真正的登记写在组件实现的 `.cpp` 里，由 `ST_UI_COMPONENT_IMPL_WITH` 生成。
 
 本脚本把那一行追加到每个已拆组件的 `.cpp` 末尾（幂等：已经有就跳过）。
@@ -106,7 +106,7 @@ def main() -> int:
         # 只保留真正需要改名的（其余用 ST_UI_COMPONENT_IMPL）——这里统一展开，
         # 便于阅读与 grep。
         block = (
-            "\n// ── 组件登记（`st/ui/component_registry.hpp`）────────────────────────\n"
+            "\n// ── 组件登记（`st/ui/core/component_registry.hpp`）────────────────────────\n"
             "//\n"
             "// 为什么登记写在实现文件里：`ST_UI_COMPONENT` 只在头里**声明**一个导入函数，\n"
             "// 真正的登记在这行宏展开出的函数体里。被调用才登记 —— 于是「导入」是一次\n"

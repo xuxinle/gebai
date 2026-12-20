@@ -243,11 +243,11 @@ class CommitLog : public Table {
 
 }  // namespace st::ui
 
-// ── 自注册声明（`st/ui/component_registry.hpp`）───────────────────────
+// ── 自注册声明（`st/ui/core/component_registry.hpp`）───────────────────────
 //
 // 为何要注册：声明式 `custom<CommitLog>` 走的是 `element_type_name<T>()` →
 // 注册表的 token 表。不登记就报「未注册的组件类型」——而那条错误是在
 // **运行期**、界面已经开了之后才出现的（实测白耗一轮构建）。
-#include "st/ui/component_registry.hpp"
+#include "st/ui/core/component_registry.hpp"
 
 ST_UI_COMPONENT(::st::ui::CommitLog, "CommitLog")

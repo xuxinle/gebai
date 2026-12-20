@@ -26,7 +26,7 @@
 #include "st/math/color.hpp"
 #include "st/raster/canvas.hpp"
 #include "st/ui/components/input.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 
 #include "tests/support/text_port_fixtures.hpp"
 

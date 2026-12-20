@@ -36,9 +36,9 @@
 #include "st/shell/webview.hpp"
 #include "st/ui/components/panel.hpp"
 #include "st/ui/components/webview.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/ui_root.hpp"
-#include "st/ui/webview_port.hpp"
+#include "st/ui/core/element.hpp"
+#include "st/ui/core/ui_root.hpp"
+#include "st/ui/core/webview_port.hpp"
 
 #include "tests/support/text_port_fixtures.hpp"
 

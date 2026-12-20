@@ -12,8 +12,8 @@
 #include <string_view>
 #include <vector>
 #include <optional>
-#include "st/ui/component_registry.hpp"
-#include "st/ui/element.hpp"
+#include "st/ui/core/component_registry.hpp"
+#include "st/ui/core/element.hpp"
 // `ListItem` 是 `add_item` 返回类型的前置声明对象（`-> ListItem*`），
 // 必须直接包含它的定义头——**不能靠调用方先 include**：
 // 否则本头不自包含，任何单独包含它的 TU 都报 `'ListItem' does not name a type`

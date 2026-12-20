@@ -16,7 +16,7 @@
 
 #include "st/math/matrix.hpp"
 #include "st/raster/scene3d.hpp"
-#include "st/ui/element.hpp"
+#include "st/ui/core/element.hpp"
 
 namespace st::ui {
 

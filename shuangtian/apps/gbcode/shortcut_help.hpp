@@ -58,7 +58,7 @@
 #include <string_view>
 #include <vector>
 
-#include "st/ui/ui_root.hpp"
+#include "st/ui/core/ui_root.hpp"
 
 namespace gbcode_ui {
 

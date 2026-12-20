@@ -1852,7 +1852,7 @@ auto command_perf(const Arguments& arguments) -> int {
 ///
 /// 旧实现把 `include_dirs` 整棵目录 `walk` 进去（= `include/st/**` 全 300 份），
 /// 于是改 `include/st/core/error.hpp` 就触发 1m36s 全量自重建（实测 123 s）。
-/// 改成按 include 闭包收：改 `st/ui/element.hpp` 这类与 `st` 无包含关系的头不再触发。
+/// 改成按 include 闭包收：改 `st/ui/core/element.hpp` 这类与 `st` 无包含关系的头不再触发。
 ///
 /// ## 口径
 ///
@@ -2049,7 +2049,7 @@ struct SelfStaleness {
     }
   }
   for (const auto& pattern : st_target->sources) {
-    // "精确文件"模式（如 `src/ui/window_control.cpp`）必须用 `expand_glob`：
+    // "精确文件"模式（如 `src/ui/core/window_control.cpp`）必须用 `expand_glob`：
     // 否则 `add_tree(父目录)` 会把 `src/ui/` **整个目录**（32 个源）都收进来——
     // 那不是"st 目标自己的源"，而是名字刚好落在那个目录里的无关单元。
     if (auto matched = st::fs::expand_glob(root, pattern); matched.has_value()) {
@@ -2065,7 +2065,7 @@ struct SelfStaleness {
   //
   // 以前这里写的是 `for (const auto& inc : manifest->include_dirs) add_tree(...)`
   // —— 把 `include/st/**` 的**全部头**（~300 份）都算进「工具出生快照」。
-  // 后果：改任何一份框架头（如 `st/ui/theme.hpp`、`st/text/text.hpp`，与 `st` 的
+  // 后果：改任何一份框架头（如 `st/ui/style/theme.hpp`、`st/text/text.hpp`，与 `st` 的
   // 编译单元**毫无包含关系**）都会让 `st.exe` 判「源码变了」→ 触发 1 分半的
   // 全量自重建（实测 `include/st/core/error.hpp` 一跳 = 123 s，其中自重建 96 s）。
   //

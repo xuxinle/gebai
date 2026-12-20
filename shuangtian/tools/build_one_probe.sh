@@ -12,7 +12,7 @@ objdir="$root/build/$profile/obj"
 outdir="$root/build/probe"
 mkdir -p "$outdir"
 
-# SVG 探针需要 `src/ui/svg.cpp` 的对象；`ui` 里其余组件依赖 shell/app，故只取 svg。
+# SVG 探针需要 `src/ui/graphics/svg.cpp` 的对象；`ui` 里其余组件依赖 shell/app，故只取 svg。
 mapfile -t objs < <(ls "$objdir"/*.o | grep -E '_shuangtian_src_(core|math|codec|raster|text)_' \
   | grep -v -E 'raster_platform_|shell_platform_|platform_gl|_test\.|test_runner|zz_probe')
 case "$name" in

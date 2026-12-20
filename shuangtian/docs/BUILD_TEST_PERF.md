@@ -421,7 +421,7 @@ Visual Studio 上（要它的头、库、CRT），而本框架在 Windows 上的
 | 源文件 | 体积 | gcc | clang | clang/gcc |
 |---|---|---|---|---|
 | `src/pkg/build.cpp` | 108 KB | 7.31 s | **6.39 s** | 0.87 |
-| `src/ui/dsl.cpp` | 90 KB | 8.08 s | **6.62 s** | 0.82 |
+| `src/ui/dsl/dsl.cpp` | 90 KB | 8.08 s | **6.62 s** | 0.82 |
 | `src/ui/components/code_editor.cpp` | 89 KB | **3.56 s** | 3.77 s | 1.06 |
 | `src/control/server.cpp` | 88 KB | 6.37 s | **5.98 s** | 0.94 |
 | `src/text/font.cpp` | 83 KB | **3.98 s** | 4.01 s | 1.01 |
@@ -477,7 +477,7 @@ python tmp/compiler_bench_pch.py    # 带 PCH（日常路径）
 # 文件规模 / 编译成本实测（CONVENTIONS §11）
 py -3 tools/tu_cost.py scan --jobs 14   # 全库 TU 完整 -c -O1（~2 分钟）
 py -3 tools/tu_cost.py headers          # 头文件体重 × 传染面（~20 秒）
-py -3 tools/compile_eff.py --unit src/ui/element.cpp   # 单单元三档分解
+py -3 tools/compile_eff.py --unit src/ui/core/element.cpp   # 单单元三档分解
 ```
 
 > `tmp/compiler_bench*.py` 是一次性对比脚本（不进交付）：它们把编译器的完整命令行
@@ -507,7 +507,7 @@ py -3 tools/compile_eff.py --unit src/ui/element.cpp   # 单单元三档分解
 | 源文件 | 行数 | `-c -O1` | 备注 |
 |---|---|---|---|
 | `src/raster/platform_d3d11.cpp` | **6,610** | 8.2 s | 全库行数第 1，但**不是**最慢 |
-| `src/ui/dsl_component_imports.cpp` | **52** | **6.9 s** | 行数第 1 的 1/127，耗时却是它的 84% |
+| `src/ui/dsl/dsl_component_imports.cpp` | **52** | **6.9 s** | 行数第 1 的 1/127，耗时却是它的 84% |
 | `src/core/platform_wait.cpp` | **99** | 6.7 s | 同上量级 |
 | `src/core/platform_fs_path.cpp` | **67** | 5.7 s | 同上量级 |
 | `src/core/entry.cpp` | **225** | 6.6 s | 同上量级 |
@@ -541,21 +541,21 @@ py -3 tools/compile_eff.py --unit src/ui/element.cpp   # 单单元三档分解
 |---|---|---|---|
 | `st/core/log.hpp` | 2,039 | 61 | **124** |
 | `st/raster/paint.hpp` | 1,616 | 68 | 110 |
-| `st/ui/text_port.hpp` | 2,213 | 49 | 108 |
+| `st/ui/text/text_port.hpp` | 2,213 | 49 | 108 |
 | `st/raster/canvas.hpp` | 2,140 | 49 | 105 |
 | `st/core/string.hpp` | 945 | 89 | 84 |
 | `st/core/fs.hpp` | 1,016 | 80 | 81 |
-| `st/ui/theme.hpp` | 1,712 | 37 | 63 |
+| `st/ui/style/theme.hpp` | 1,712 | 37 | 63 |
 | `st/core/time.hpp` | **1,984** | 29 | 58 |
-| `st/ui/icon.hpp` | 2,012 | 25 | 50 |
-| `st/ui/line_layout.hpp` | 2,000 | 24 | 48 |
-| `st/ui/element.hpp` | 2,178 | 11 | **24** |
+| `st/ui/graphics/icon.hpp` | 2,012 | 25 | 50 |
+| `st/ui/text/line_layout.hpp` | 2,000 | 24 | 48 |
+| `st/ui/core/element.hpp` | 2,178 | 11 | **24** |
 
 两条判据：
 - **足迹大但体重小** ⇒ 无害（`string.hpp` 就是），别动。
 - **足迹大且体重大** ⇒ 优先减体重（前向声明 / 移实现出 headers），**不是**拆 .cpp。
 
-> ⚠ `st/ui/element.hpp`（1,990 行、其中 1,605 行是类声明）只排第 11。
+> ⚠ `st/ui/core/element.hpp`（1,990 行、其中 1,605 行是类声明）只排第 11。
 > 它是**职责设计**问题，不是编译效率问题——两件事分开谈，
 > 别用「能提速」给重构找理由（那个理由不成立，一看数据就破）。
 

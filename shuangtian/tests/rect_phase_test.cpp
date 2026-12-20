@@ -12,7 +12,7 @@
 
 #include <cmath>
 
-#include "st/ui/scalar_phase.hpp"
+#include "st/ui/core/scalar_phase.hpp"
 
 namespace {
 

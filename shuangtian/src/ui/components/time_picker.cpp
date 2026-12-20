@@ -8,8 +8,8 @@
 #include "st/raster/paint.hpp"
 #include "st/ui/components/input.hpp"
 #include "st/ui/components/time_picker_panel.hpp"
-#include "st/ui/icon.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/graphics/icon.hpp"
+#include "st/ui/style/theme.hpp"
 #include "components_internal.hpp"
 
 namespace st::ui {

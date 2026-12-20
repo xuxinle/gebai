@@ -33,8 +33,8 @@
 #include "st/core/log.hpp"
 #include "st/math/geometry.hpp"
 #include "st/ui/components/basic.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/core/element.hpp"
+#include "st/ui/style/theme.hpp"
 
 namespace {
 

@@ -26,8 +26,8 @@
 #include "st/perf/report.hpp"
 #include "st/shell/webview.hpp"
 #include "st/text/skia_glyph.hpp"
-#include "st/ui/builtin_themes.hpp"
-#include "st/ui/theme_io.hpp"
+#include "st/ui/style/builtin_themes.hpp"
+#include "st/ui/style/theme_io.hpp"
 
 namespace st::app {
 namespace {

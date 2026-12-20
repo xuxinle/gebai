@@ -26,8 +26,8 @@
 #include <string>
 
 #include "st/ui/components/all.hpp"
-#include "st/ui/dsl.hpp"
-#include "st/ui/element.hpp"
+#include "st/ui/dsl/dsl.hpp"
+#include "st/ui/core/element.hpp"
 
 namespace {
 

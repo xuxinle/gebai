@@ -39,7 +39,7 @@
 #include "st/ui/components/table.hpp"
 #include "st/ui/components/text.hpp"
 #include "st/ui/components/three_view.hpp"
-#include "st/ui/graph_layout.hpp"
+#include "st/ui/graphics/graph_layout.hpp"
 
 namespace gallery {
 namespace {

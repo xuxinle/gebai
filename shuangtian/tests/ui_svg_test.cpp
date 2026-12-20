@@ -8,8 +8,8 @@
 #include "st/math/geometry.hpp"
 #include "st/raster/canvas.hpp"
 #include "st/test/test.hpp"
-#include "st/ui/icon.hpp"
-#include "st/ui/svg.hpp"
+#include "st/ui/graphics/icon.hpp"
+#include "st/ui/graphics/svg.hpp"
 
 namespace {
 

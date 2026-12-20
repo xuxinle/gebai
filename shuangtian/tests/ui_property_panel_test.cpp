@@ -26,8 +26,8 @@
 #include <vector>
 
 #include "st/test/test.hpp"
-#include "st/ui/property_panel.hpp"
-#include "st/ui/property_schema.hpp"
+#include "st/ui/dsl/property_panel.hpp"
+#include "st/ui/core/property_schema.hpp"
 
 namespace {
 

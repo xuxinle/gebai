@@ -4,11 +4,11 @@
 #include <string>
 #include <utility>
 
-#include "st/ui/line_layout.hpp"
+#include "st/ui/text/line_layout.hpp"
 #include "st/ui/text/layout_engine.hpp"
 #include "st/ui/text/line_store.hpp"
 #include "st/ui/text/text_view.hpp"
-#include "st/ui/text_port.hpp"
+#include "st/ui/text/text_port.hpp"
 
 namespace st::ui {
 

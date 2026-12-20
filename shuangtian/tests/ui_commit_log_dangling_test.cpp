@@ -24,7 +24,7 @@
 
 #include "st/git/commit.hpp"
 #include "st/ui/components/commit_log.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 
 namespace {
 

@@ -313,7 +313,7 @@ if (coverage_gamma_ != 1.0f || use_skia_lut) {          // ← 只看全局 γ
 
 # 附三：彩色字 / 彩色背景 / 深色主题（用户追问）
 
-前面所有标定都在**白底深字**上，不能外推到彩色字与深色主题。这里用 `src/ui/theme.cpp`
+前面所有标定都在**白底深字**上，不能外推到彩色字与深色主题。这里用 `src/ui/style/theme.cpp`
 的真实 token 逐场景实测（`tools/dw_ab_colors_probe.cpp`）。
 
 ## 核心机制：亚像素对 R/G/B 用**不同的 α**

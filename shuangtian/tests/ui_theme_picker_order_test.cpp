@@ -26,9 +26,9 @@
 
 #include "st/core/log.hpp"
 #include "st/test/test.hpp"
-#include "st/ui/builtin_themes.hpp"
+#include "st/ui/style/builtin_themes.hpp"
 #include "st/ui/components/theme_picker.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 
 namespace {
 

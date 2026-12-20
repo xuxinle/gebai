@@ -5,7 +5,7 @@
 // 第一版用 `Path::reverse()` 造环形的内圈——**它把每个段都拆成独立 MoveTo**（见 `Path::reverse`
 // 的遍历方式：反向遍历时把 CubicTo 的终点写成 MoveTo、丢掉两个控制点），于是内圈根本不成形，
 // 量出来"11.6% 像素不同"是**探针自身的缺陷**，不是候选方案的。
-// 本版按 `src/ui/svg.cpp` 里那份**已知正确**的做法造内圈：先扁平化，再按点序倒序重发。
+// 本版按 `src/ui/graphics/svg.cpp` 里那份**已知正确**的做法造内圈：先扁平化，再按点序倒序重发。
 //
 // 对照三组：
 //   ① 描边（现状）：`stroke_path(圆角矩形内缩 w/2, w)`
@@ -28,7 +28,7 @@
 #include "st/raster/canvas.hpp"
 #include "st/raster/paint.hpp"
 #include "st/math/path.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 
 namespace {
 
@@ -68,7 +68,7 @@ auto diff(const st::raster::Canvas& left, const st::raster::Canvas& right) -> Di
 }
 
 /// 把一条路径按「点序倒序」重发（绕向翻转；曲线先扁平化）。
-/// 与 `src/ui/svg.cpp` 的孔洞构造同一手法——`Path::reverse()` 不能用（那会拆散子路径）。
+/// 与 `src/ui/graphics/svg.cpp` 的孔洞构造同一手法——`Path::reverse()` 不能用（那会拆散子路径）。
 [[nodiscard]] auto append_reversed(st::math::Path& out, const st::math::Path& source,
                                    float tolerance = 0.2f) -> void {
   for (const auto& polyline : source.flatten(tolerance)) {

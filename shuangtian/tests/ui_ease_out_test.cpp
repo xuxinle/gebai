@@ -25,7 +25,7 @@
 
 #include "st/core/print.hpp"
 #include "st/core/log.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 
 namespace {
 

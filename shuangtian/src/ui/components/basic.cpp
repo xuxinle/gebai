@@ -14,10 +14,10 @@
 #include "st/raster/paint.hpp"
 #include "st/math/path.hpp"
 #include "components_internal.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/icon.hpp"
-#include "st/ui/line_layout.hpp"
-#include "st/ui/text_port.hpp"
+#include "st/ui/core/element.hpp"
+#include "st/ui/graphics/icon.hpp"
+#include "st/ui/text/line_layout.hpp"
+#include "st/ui/text/text_port.hpp"
 
 namespace st::ui {
 
@@ -91,7 +91,7 @@ void warn_unknown_icon_once(const std::string& name) {
   bool expected = false;
   if (!reported[slot].compare_exchange_strong(expected, true)) return;
   st::log::err("[ui] 未知图标名 `{}`（该按钮的图标不会绘制）——图标需登记在 `Icon` 表"
-             "（src/ui/icon.cpp）里，`apps/*/assets/icons.svg` 那份是另一套",
+             "（src/ui/graphics/icon.cpp）里，`apps/*/assets/icons.svg` 那份是另一套",
              name);
 }
 
@@ -1736,7 +1736,7 @@ void KeyValueRow::paint_content(const RenderContext& context, raster::Surface& c
 
 }  // namespace st::ui
 
-// ── 组件登记（`st/ui/component_registry.hpp`）────────────────────────
+// ── 组件登记（`st/ui/core/component_registry.hpp`）────────────────────────
 //
 // 一行一个组件，展开后包含**静态登记**（本 .o 进产物即在 main 前完成注册）
 // 与**导入锚点**（`import_components<T>()` 取它的地址，把本 .o 拉进产物）。

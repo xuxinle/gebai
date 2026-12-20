@@ -24,7 +24,7 @@
 
 #include "st/ui/components/input_box.hpp"
 #include "st/ui/components/select_panel.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 
 #include "tests/support/text_port_fixtures.hpp"
 

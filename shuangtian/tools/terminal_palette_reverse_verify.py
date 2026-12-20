@@ -26,7 +26,7 @@ try:
 except Exception:
     pass
 
-THEME_CPP = "src/ui/theme.cpp"
+THEME_CPP = "src/ui/style/theme.cpp"
 
 # 亮色主题那组 16 色（修复版）——回退时整块换成深底调色板。
 LIGHT_ANSI_OK = """  theme.terminal_.ansi = {

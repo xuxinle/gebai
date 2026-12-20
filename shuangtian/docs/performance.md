@@ -178,7 +178,7 @@ st perf gallery --st-frames 80      # 复现
 ### 5.1 追加一轮：gbcode 与两个绘制原语缺陷（2026-12-03）
 
 口径：dev 档 / headless / **DPI 1.25** / 1280×720 / `--st-bench` 每帧全量重绘 /
-`ST_PAINT_PROFILE=1` / 打开 `src/ui/element.cpp`（2494 行，带 24 条 LSP 诊断）。
+`ST_PAINT_PROFILE=1` / 打开 `src/ui/core/element.cpp`（2494 行，带 24 条 LSP 诊断）。
 
 | 项 | 修复前 | 修复后 |
 |---|---|---|
@@ -457,10 +457,10 @@ st perf gallery --st-frames 80      # 复现
 
 | 文件 | 行数 | 头里的函数体 |
 |---|---|---|
-| `st/ui/element.hpp` | 2006 | **97** |
-| `st/ui/dsl.hpp` | 1498 | **43** |
+| `st/ui/core/element.hpp` | 2006 | **97** |
+| `st/ui/dsl/dsl.hpp` | 1498 | **43** |
 | `st/shell/shell.hpp` | 1091 | 32 |
-| `st/ui/ui_root.hpp` | 1010 | 36 |
+| `st/ui/core/ui_root.hpp` | 1010 | 36 |
 
 被引用次数最多的是：`theme.hpp`（218）、`canvas.hpp`（204）、`element.hpp`（190）、
 `ui_root.hpp`（110）。

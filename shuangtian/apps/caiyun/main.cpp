@@ -59,10 +59,10 @@
 #include "st/ui/components/basic.hpp"
 #include "st/ui/components/scroll.hpp"
 #include "st/ui/components/slider.hpp"
-#include "st/ui/property_panel.hpp"
+#include "st/ui/dsl/property_panel.hpp"
 #include "st/ui/components/title_bar.hpp"
 #include "st/ui/components/window_frame.hpp"
-#include "st/ui/dsl.hpp"
+#include "st/ui/dsl/dsl.hpp"
 
 namespace {
 

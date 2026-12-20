@@ -12,9 +12,9 @@
 #include "st/math/geometry.hpp"
 #include "st/raster/canvas.hpp"
 #include "st/ui/components/table.hpp"
-#include "st/ui/text_port.hpp"
-#include "st/ui/theme.hpp"
-#include "st/ui/ui_root.hpp"
+#include "st/ui/text/text_port.hpp"
+#include "st/ui/style/theme.hpp"
+#include "st/ui/core/ui_root.hpp"
 #include "tests/support/text_port_fixtures.hpp"
 
 // 测试在匿名命名空间内，`st::test::X` 得写全；用具名别名让用例读起来干净。

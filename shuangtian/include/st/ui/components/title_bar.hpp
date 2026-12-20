@@ -9,7 +9,7 @@
 ///
 /// 依赖纪律：颜色/间距/字号一律取 `context.theme` 的 token（`apply_theme` 落进 `style_`），
 /// 组件内不硬编码颜色；窗口动作经 `ui::WindowControl` 端口（**ui 层不认识 `shell::Backend`**，
-/// 见 `st/ui/window_control.hpp` 的依赖方向说明）。
+/// 见 `st/ui/core/window_control.hpp` 的依赖方向说明）。
 ///
 /// 跨平台无差异的三条硬约束（本组件就是它们的落点）：
 /// 1. **画面**：无窗口（无头）时像素照画——"内置通道截图"与"实机窗口"必须可比；
@@ -27,8 +27,8 @@
 #include <vector>
 
 #include "st/math/geometry.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/window_control.hpp"
+#include "st/ui/core/element.hpp"
+#include "st/ui/core/window_control.hpp"
 #include "st/ui/components/theme_picker.hpp"
 
 namespace st::ui {
@@ -300,12 +300,12 @@ class TitleBar : public Element {
 
 }  // namespace st::ui
 
-// ── 自注册声明（`st/ui/component_registry.hpp`）───────────────────────
+// ── 自注册声明（`st/ui/core/component_registry.hpp`）───────────────────────
 // 只声明导入函数；真正的登记在实现文件里（静态初始化在静态库中不可靠，
 // 见 component_registry.hpp 文件头的实测记录）。
 //
 // ⚠ include 本头 + 调用 `st::ui::import_components<类名>()` 才真正可用；
 //   `st/ui/components/all.hpp` 一次做完全部导入。
-#include "st/ui/component_registry.hpp"
+#include "st/ui/core/component_registry.hpp"
 
 ST_UI_COMPONENT(::st::ui::TitleBar, "TitleBar")

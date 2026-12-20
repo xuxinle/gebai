@@ -16,7 +16,7 @@ Go 能按需编译，靠的是编译器掌握**精确的 import 图** + **禁止
 头文件 `include/st/<a>/<b>[/<c>...]/<name>.hpp` 归属包 `st/<a>/<b>[/<c>]`：
 
   - 取到**目录层**，不含文件名：`st/ui/components/button.hpp` → `st/ui/components`
-  - 但 `st/ui/ui_root.hpp`（只两层）→ `st/ui`，即**浅层头归到它所在的最近目录**
+  - 但 `st/ui/core/ui_root.hpp`（只两层）→ `st/ui`，即**浅层头归到它所在的最近目录**
 
 实现 `src/<a>/<b>[/<c>...]/<name>.cpp` 归属包 `st/<a>/<b>[/<c>]`（把 `src/` 换成 `st/`）。
 

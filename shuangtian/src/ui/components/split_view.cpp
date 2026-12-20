@@ -774,7 +774,7 @@ auto SplitView::invoke_action(std::string_view action, std::string_view argument
 
 }  // namespace st::ui
 
-// ── 组件登记（`st/ui/component_registry.hpp`）────────────────────────
+// ── 组件登记（`st/ui/core/component_registry.hpp`）────────────────────────
 //
 // 一行一个组件，展开后包含**静态登记**（本 .o 进产物即在 main 前完成注册）
 // 与**导入锚点**（`import_components<T>()` 取它的地址，把本 .o 拉进产物）。

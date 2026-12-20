@@ -7,7 +7,7 @@
 （γ<1 让中间调更黑、γ>1 更浅）。白字黑底时，"看起来的粗细"由**反方向**的对比决定，
 所以浅色标出来的 γ 不能直接拿来用——必须单独量。
 
-底色/字色取主题 token 原值（`src/ui/theme.cpp` 的 `Theme::dark()`）：
+底色/字色取主题 token 原值（`src/ui/style/theme.cpp` 的 `Theme::dark()`）：
   bg `#0A0F1A` / text `#E8EEF9`。
 
 用法：python tools/gen_realwin_page.py --dark [字号...]
@@ -20,7 +20,7 @@ import sys
 SIZES_DEFAULT = [10, 11, 12, 14, 16, 20, 24, 32]
 SAMPLE = "组件画廊 Overview 24"
 W, H, TOP, GAP = 640, 96, 8, 12
-# 深色主题 token（src/ui/theme.cpp Theme::dark）
+# 深色主题 token（src/ui/style/theme.cpp Theme::dark）
 BG_DARK = "#0A0F1A"
 FG_DARK = "#E8EEF9"
 FAMILY = "'Segoe UI','Microsoft YaHei'"

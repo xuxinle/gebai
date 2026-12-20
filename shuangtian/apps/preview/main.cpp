@@ -57,8 +57,8 @@
 #include "st/ui/components/basic.hpp"
 #include "st/ui/components/title_bar.hpp"
 #include "st/ui/components/window_frame.hpp"
-#include "st/ui/theme.hpp"
-#include "st/ui/xml_ui.hpp"
+#include "st/ui/style/theme.hpp"
+#include "st/ui/dsl/xml_ui.hpp"
 
 #include "icon.hpp"
 

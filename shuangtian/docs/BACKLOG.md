@@ -937,7 +937,7 @@ capsule 10 个零面积三角形、dodecahedron 面表 33 条边界边）。
 
 ```json
 "st": { "kind": "executable",
-        "sources": ["tools/stpm/*.cpp", "src/ui/window_control.cpp"],
+        "sources": ["tools/stpm/*.cpp", "src/ui/core/window_control.cpp"],
         "exclude_sources": ["src/ui/**", "src/app/**", "src/control/**", "src/edit/**", "src/lsp/**"] }
 ```
 
@@ -1472,7 +1472,7 @@ clawd 同类），都是靠“抽帧发现画面空了”才定位。
 
 ### 文字混合：小字形的短行路径（已量化，未做，2026-12-03）
 
-**现象**：`gbcode` 打开 2494 行的 `src/ui/element.cpp` 后，`text` 原语占 paint 的
+**现象**：`gbcode` 打开 2494 行的 `src/ui/core/element.cpp` 后，`text` 原语占 paint 的
 **60~80%**（138 次调用 / 17~20 ms，即 102~142 µs/次）。这是该应用现在最大的单项。
 
 **已量化、已排除的两条**（不要重试）：
@@ -1720,7 +1720,7 @@ clawd 同类），都是靠“抽帧发现画面空了”才定位。
 - [ ] **`margin` 的语义是“向内缩”而不是 CSS 的外边距（布局契约与外部迁移都对不上）**
 
   **现象**（2026-11-23 做 HTML→XML 生成器时量到）：`Element::arrange` 对子元素的落位是
-  `target.inset(child_style.margin)`（`src/ui/element.cpp`，两处：单行与 `wrap` 分支）——
+  `target.inset(child_style.margin)`（`src/ui/core/element.cpp`，两处：单行与 `wrap` 分支）——
   即从**子元素自己的盒**四边向内缩。后果有三：
   - 子元素的**内容被挤窄**（`margin 8` 让宽度少了 16）；
   - 纵向不够时**内容被压扁**（实测：一行文字被切掉半截）；
@@ -2049,7 +2049,7 @@ overlap 的“双色叠印”是**印刷工艺专用**技法（两半CMYK 网屏
   [run-end] hostKidsNow=1                            ← 只好全新建
   ```
 
-**根因**（`src/ui/dsl.cpp`）：`sub_component` 只**登记作用域**（真正的元素由子作用域
+**根因**（`src/ui/dsl/dsl.cpp`）：`sub_component` 只**登记作用域**（真正的元素由子作用域
 自己 build），**不推进父容器的游标**。而 `pop_parent` 在父容器 lambda 结束时比
 `child_cursor[parent]` 与 `content_child_count()`：
 
@@ -3941,9 +3941,9 @@ std::array` 尺寸 30→34）后只跑 `st build gallery`（指定目标不链�
 
 **两条根因（都是头文件级的，所以 lint 看不见）**：
 
-1. `src/core/platform_crash.cpp`（core）`include "st/ui/state_trace.hpp"`：
+1. `src/core/platform_crash.cpp`（core）`include "st/ui/core/state_trace.hpp"`：
    `state_trace.hpp` 自己干净，但同模块的 `ui_root.hpp` → `raster/canvas.hpp` 把渲染链拖进来；
-2. `src/shell/{backend,platform_win32}.cpp` `include "st/ui/window_control.hpp"`：
+2. `src/shell/{backend,platform_win32}.cpp` `include "st/ui/core/window_control.hpp"`：
    「窗口边缘命中契约」定义在 `ui`（而 shell 必须用它），又把 `ui` 拉回工具链。
 
 **根因①已修（2026-10-15，第 3 轮）**：取证发现它是**死 include**（零符号使用，
@@ -3955,9 +3955,9 @@ std::array` 尺寸 30→34）后只跑 `st build gallery`（指定目标不链�
 `kWindowResizeBorder` + `resize_edge_at` 纯函数 + `WindowControl` 抽象端口）
 上移 `core` 的影响面：
 
-- **方案**：新建 include/st/core/window_control.hpp（与现 `st/ui/window_control.hpp`
-  同内容，头文件注释同步改写「为什么放 core」）；`src/ui/window_control.cpp` →
-  `src/core/`（新建 `window_control.cpp`）；旧 `st/ui/window_control.hpp` 改为转发头
+- **方案**：新建 include/st/core/window_control.hpp（与现 `st/ui/core/window_control.hpp`
+  同内容，头文件注释同步改写「为什么放 core」）；`src/ui/core/window_control.cpp` →
+  `src/core/`（新建 `window_control.cpp`）；旧 `st/ui/core/window_control.hpp` 改为转发头
   （`#include "st/core/window_control.hpp"`，过渡期兼容）或直接改全部 7 处引用点
   （`shell.hpp`、`platform_{win32,x11,wayland}.cpp`、`title_bar.hpp`、`window_frame.hpp`、
   `app.hpp`、`gallery/pages.hpp`）。
@@ -3973,7 +3973,7 @@ std::array` 尺寸 30→34）后只跑 `st build gallery`（指定目标不链�
 
 ### P2：构建期嵌入（`battery/embed.hpp`）与层闭包解耦
 
-`src/ui/script_host.cpp` / `declarative_host.cpp` 直接 `include "battery/embed.hpp"`
+`src/ui/dsl/script_host.cpp` / `declarative_host.cpp` 直接 `include "battery/embed.hpp"`
 （**构建期生成**），所以任何"还没有嵌入头"的阶段（自举、`check_selfcontained` 的 TU 组）
 都不能编它们。当前靠"它们属于被排除的 ui 层"绕开——**耦合是隐性的**：
 将来某个**工具自己**需要的单元一旦用上 `b::embed`，自举会以
@@ -3984,11 +3984,11 @@ std::array` 尺寸 30→34）后只跑 `st build gallery`（指定目标不链�
 **分析（2026-10-15 第 4 轮，只分析未落地）**：
 
 **现状机理**（取证）：`b::embed` 生成机制有三层作用域——工程库级（`st.pkg` 顶层
-`embed`，如 `src/ui/script_api.js`）、框架级（引用框架的独立工程用）、目标级
+`embed`，如 `src/ui/dsl/script_api.js`）、框架级（引用框架的独立工程用）、目标级
 （`targets.X.embed`，如 gallery 的 assets）。包含目录**按单元精确下发**
 （`attach_embeds`，build.cpp:317-343）——同一命令行出现两个 `battery/embed.hpp`
 时先命中的赢，另一方的资源 `static_assert` 失败（ODR 陷阱，DESIGN.md 缺陷表 #29）。
-消费端**只有 2 个框架源**：`src/ui/script_host.cpp:14`、`src/ui/declarative_host.cpp:10`
+消费端**只有 2 个框架源**：`src/ui/dsl/script_host.cpp:14`、`src/ui/dsl/declarative_host.cpp:10`
 （嵌 `script_api.js`/`declarative.js`——为可编辑器高亮 + 免转义，见 script_host.cpp:24-27
 的注释）。
 
@@ -4566,7 +4566,7 @@ RL 的观测距离特征也改成按角色招式算（否则技能型角色被�
 > 原待做条（本文件 4009 行附近的「`UiRoot` 快捷键注册表无可枚举面」）已落地。
 > 处置（框架面）：`UiRoot::shortcuts()` 只读**值快照**（`ShortcutInfo{name, mods}`，
 > 登记名小写归一、注册序、不暴露 handler）——枚举面只读，写入仍只有
-> register/unregister 两口；实现见 `src/ui/ui_root.cpp`（快照而非引用：枚举面
+> register/unregister 两口；实现见 `src/ui/core/ui_root.cpp`（快照而非引用：枚举面
 > 不得交出可变视图，且注册表随时可能变动，引用即悬垂窗口）。
 > 处置（应用面，gbcode）：新增单源表 `apps/gbcode/shortcut_help.hpp`
 >（41 条 spec：键位/修饰键/守卫形态/文案/分组一体登记），main.cpp 注册块改
@@ -4988,7 +4988,7 @@ ANSI 前 16 色在 `terminal.cpp` 里**写死一套深底调色板**（xterm 默
 
 ### 改了什么
 
-1. **新增 `include/st/ui/line_layout.hpp`**（低级组件）：
+1. **新增 `include/st/ui/text/line_layout.hpp`**（低级组件）：
    `LineGeometry{origin_y, ink_top, ink_height, baseline}` + `layout_line()` /
    `layout_text_line()`。几何量**全部相对盒子顶**（多行控件可缓存复用）。
 2. **删掉全部 6 个 helper**（连同 `code_editor` 的私有 `line_block_offset`）——
@@ -6060,11 +6060,11 @@ mixed_bar = &row(c, {.id = "mixed"}, [...]);   // ← 第二个会 set_content()
 1. **前缀下钻**：`src/core/*.cpp` 只遍历 `src/core`。语义上这是纯优化
    ——`match_glob` 要求模式段与路径段**逐段匹配**，不以字面前缀开头的路径
    不可能命中。
-2. **全字面模式不遍历**：`src/ui/script_api.js` 这种（清单的 `embed` 就是）
+2. **全字面模式不遍历**：`src/ui/dsl/script_api.js` 这种（清单的 `embed` 就是）
    只需一次存在性判定。
 
 顺带修的坑：改造时把全字面模式也当子树去 walk，于是清单报
-「嵌入模式未命中任何文件: src/ui/script_api.js」——**构建直接失败**。已加回归护栏。
+「嵌入模式未命中任何文件: src/ui/dsl/script_api.js」——**构建直接失败**。已加回归护栏。
 
 ### 效果（确定性指标）
 
@@ -6948,7 +6948,7 @@ hint 参与拟合，多数只有 1 条。排查确认**不是实现问题**：
 ### 📌 参照链路必须指名道姓：HTML 与 SVG 是不同的链路
 
 **背景**：用户要求"SVG 也对比"。实测**霜天没有 SVG 文本渲染路径**——
-`src/ui/svg.cpp` 是**图标子集**（path/基本形状/`<g>`/`<symbol>`/`<use>`/transform），
+`src/ui/graphics/svg.cpp` 是**图标子集**（path/基本形状/`<g>`/`<symbol>`/`<use>`/transform），
 `<text>`/`<tspan>`/`font-family` **零处理**。所以"霜天渲染 SVG 文本"这条对照不存在。
 
 **能比、且有价值的是**：浏览器自己在这两条链路上差多少（新增 SVG 文本页，与 HTML 页
@@ -7030,7 +7030,7 @@ SVG 图元 17 例 16/17→**17/17**。
 | 输入框写值 | false | 2355×1280 | 15.27 ms |
 | 勾选复选框 | false | 2355×1280 | 14.58 ms |
 
-**连几何完全不变的 hover / 勾选也整帧**。而 `src/ui/ui_root.cpp:162` 自己记着对照数据：
+**连几何完全不变的 hover / 勾选也整帧**。而 `src/ui/core/ui_root.cpp:162` 自己记着对照数据：
 局部帧中位 **0.69 ms** vs 整帧 **15.0 ms**，单次写 **~22×**。
 即“局部没生效”，不是“本来就该整帧”。
 
@@ -7039,7 +7039,7 @@ SVG 图元 17 例 16/17→**17/17**。
 1. `UiRoot::paint_frame` 的 `use_full` 判定为真，且 `full_flag=1`、`damage=0x0`
    —— 不是“脏区太大”，而是**根本没收到脏区**。
 2. `full_flag` 来自 `Element::take_damage().needs_full`。
-3. `Element::record_damage()`（`src/ui/element.cpp:405`）在
+3. `Element::record_damage()`（`src/ui/core/element.cpp:405`）在
    `extras_if_any() == nullptr || extras().paint_margin_hint < 0.0f` 时
    将顶层 `damage_needs_full` 置位。
 4. 打点看到的实际情况（改 hover 触发的那一帧）：
@@ -7103,7 +7103,7 @@ SVG 图元 17 例 16/17→**17/17**。
 - 样本像素：局部后 `(179,179,186)` vs 整帧后 `(192,192,197)`——局部偏深，
   是**旧文字没被清掉盖上了新内容**。
 
-**另一个副作用发现**：`include/st/ui/element.hpp:955` 的 `paint_margin_hint{-1.0f}`
+**另一个副作用发现**：`include/st/ui/core/element.hpp:955` 的 `paint_margin_hint{-1.0f}`
 默认值语义是“尚未绘制过”。而 `subtree_may_paint` 在**绘制前**就跑裁剪剔除，
 被剔除的元素永远不会回填这个值 → 形成一个环：元素被剔除 ⇒ margin 保持 -1 ⇒
 它一标脏就 `needs_full` ⇒ 整帧绘制才回填。这可能是“局部重绘很少能连续生效”的深层原因。
@@ -7233,12 +7233,12 @@ SVG 图元 17 例 16/17→**17/17**。
 |---|---|---|
 | `src/core/string.cpp` | `is_ascii_digit` 是**死函数**（同文件另有活的那个） | GCC 的未用静态函数告警仅在部分场景触发 |
 | `src/text/text.cpp` | lambda `[this, ...]` 捕了 `this` **却从未用** | clang 有 `-Wunused-lambda-capture`，GCC 无对应检查 |
-| `src/ui/ui_root.cpp` | `overlays_.begin() + index`（`size_t` → `difference_type` 隐式变号） | GCC 的 `-Wconversion` 不覆盖 `vector::iterator + n` 这条路径 |
+| `src/ui/core/ui_root.cpp` | `overlays_.begin() + index`（`size_t` → `difference_type` 隐式变号） | GCC 的 `-Wconversion` 不覆盖 `vector::iterator + n` 这条路径 |
 | `src/raster/platform_d3d11.cpp` | `point_sample_` 是**从未使用的私有字段** | clang 有 `-Wunused-private-field`，GCC 无 |
 | `include/st/ui/components/file_dialog.hpp` + `.cpp` | 双击判定三件套（`kDoubleClickMs`/`last_click_ms_`/`last_click_index_`）**从未接线** | 同上 |
 | `src/shell/platform_win32.cpp` | `kResizeBorder`/`kMinClientWidth`/`kMinClientHeight` 是**后来那组同名常量的死副本**（值与用途都重复） | GCC 无 `-Wunused-const-variable` 的等价覆盖 |
 | `src/ui/components/tree.cpp` | 文件作用域 `kNoSelection` 被**类内同名成员遮蔽**、从未被使用 | 同上 |
-| `include/st/ui/dsl.hpp` | `DeclarativeHost::root_` 存了却从不读（composer 自己持有引用） | clang 有 `-Wunused-private-field` |
+| `include/st/ui/dsl/dsl.hpp` | `DeclarativeHost::root_` 存了却从不读（composer 自己持有引用） | clang 有 `-Wunused-private-field` |
 | `src/core/platform_net.cpp` / `src/pkg/platform_http.cpp` | `ioctlsocket(handle, FIONBIO, ...)`：`FIONBIO` 展开为 `_IOW(...)`，后者在**系统头内部**把 `sizeof(t)`（size_t）转成 `long` | 转换发生在系统头里，GCC 不报（已改为先取到局部 `long`，让转换有据可查） |
 
 **已落地的机制**：清单 `toolchains.<名>.suppressions`——目标专属**告警收敛**，
@@ -7255,7 +7255,7 @@ SVG 图元 17 例 16/17→**17/17**。
 
 ### 文本选中：剩余只读组件的逐个接入（2026-10-14）
 
-**机制已就绪，缺的是逐个接**：公共层已立（`include/st/ui/text_selection.hpp` 的
+**机制已就绪，缺的是逐个接**：公共层已立（`include/st/ui/text/text_selection.hpp` 的
 `TextSelectionModel` + 公共纯函数层），`MarkdownView` / `Text` 已迁移；
 `CodeEditor` / `Terminal` / `Input` 自带的实现语义正确、暂不动。
 
@@ -8084,7 +8084,7 @@ clangd 已装环境，对 gbcode 逐功能实测。下面每条都附「现象 �
   再裁到圆角内），组件只需填字段。
 - **弹层抬升三件套** `paint_raised_surface`（阴影 → `surface_raised` 底 → 玻璃边缘），
   菜单/对话框改走它（此前五处各拄一份「画阴影 + 填底」）。
-- **主题自定义**：新 `st/ui/theme_io.hpp`（稀疏覆盖 JSON）+ 令牌名表
+- **主题自定义**：新 `st/ui/style/theme_io.hpp`（稀疏覆盖 JSON）+ 令牌名表
   （`palette_token_names` / `metric_token_names`，成员指针表保证名与取址不漂移）
   + `--st-theme-file` / `ST_THEME_FILE` + 控制通道 `theme` 的 `set` / `tokens` 分支。
 
@@ -8123,7 +8123,7 @@ clangd 已装环境，对 gbcode 逐功能实测。下面每条都附「现象 �
 
 本会话至少撞到四次：改了 `.cpp` 后 `st test` / `st build` 报「重编 0 / 命中缓存 88」，
 实际跑的是**旧二进制**（`build/debug/obj/*.o` 的时间戳比源码新但内容旧）。
-实证：`src/ui/theme.cpp` 在 17:10 改成 `highlight = 0xFFFFFF00`，而
+实证：`src/ui/style/theme.cpp` 在 17:10 改成 `highlight = 0xFFFFFF00`，而
 `build/debug/obj/..._src_ui_theme.cpp.o` 停在 17:11 的旧内容，于是断言
 `light_theme.colors().highlight.a == 0U` 假红；`rm -f` 掉 `.o` 后立刻转绿。
 **危害**：这会制造两类错结论——“改完还是红的”（其实没编）与反过来的假绿，
@@ -8789,7 +8789,7 @@ clangd 已装环境，对 gbcode 逐功能实测。下面每条都附「现象 �
   结构路径（子树形态 insert/remove + 单根 set_content），需逐一确认下游标脏；
   现已逐桥确认闭环。附带核对：其余 `__d_` 桥中 `__d_create`（建而不挂，无树变）、
   `__d_slot_root`（纯读）、`__d_set_direction`（尾部自带 `mark_layout_dirty`）
-  均无整帧锤子；`src/ui/declarative_host.cpp` 全文件 `mark_dirty_all` **零命中**
+  均无整帧锤子；`src/ui/dsl/declarative_host.cpp` 全文件 `mark_dirty_all` **零命中**
   （仅存两条 2026-10-15 历史注释），全仓存活点（set_theme/set_text_port/
   set_viewport/overlay 增删/DPI 切换）均为真全局变更的正当语义。只分析轮，
   无代码改动（免回归），证据链与结论见 `.evolve/ledger.md` 第 13 轮。
@@ -8923,7 +8923,7 @@ token/include 目录——**不含源内容与 mtime**；版本判定全在 `obj
     Windows 分支（`Write-Output …; Start-Sleep`）**保持未改**：两者都是 PowerShell 进程内 cmdlet，
     不发生前台作业交接，只能靠 Windows 实测判定（见用例内注释）。
 - [ ] 多窗口抽象（Window/WindowManager 进 shell，control::Host 带窗口维度）。
-- [x] **统一动画系统**（2026-11-09 已落地：`st/ui/animation.hpp` + `Element::set_animation` /
+- [x] **统一动画系统**（2026-11-09 已落地：`st/ui/graphics/animation.hpp` + `Element::set_animation` /
       `set_transition`；CSS 式缓动/关键帧/过渡，几何变换走 `TranslatedSurface` + 离屏合成。
       设计见 `DESIGN.md` §4.2.9.2）。**剩下的**：
   - [ ] 既有组件的私有状态机**尚未逐个迁移**到新引擎（`Toggle`/`Tabs`/`ProgressRing`/

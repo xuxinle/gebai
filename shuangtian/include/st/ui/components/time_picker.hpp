@@ -27,9 +27,9 @@
 #include <vector>
 
 #include "st/math/geometry.hpp"
-#include "st/ui/calendar.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/host_focus.hpp"
+#include "st/ui/graphics/calendar.hpp"
+#include "st/ui/core/element.hpp"
+#include "st/ui/core/host_focus.hpp"
 
 namespace st::ui {
 
@@ -111,5 +111,5 @@ class TimePicker : public Element {
 
 }  // namespace st::ui
 
-#include "st/ui/component_registry.hpp"
+#include "st/ui/core/component_registry.hpp"
 ST_UI_COMPONENT(::st::ui::TimePicker, "TimePicker")

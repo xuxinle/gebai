@@ -69,10 +69,10 @@
 #include "st/ui/components/graph_view.hpp"
 #include "st/ui/components/title_bar.hpp"
 #include "st/ui/components/window_frame.hpp"
-#include "st/ui/hot_reload.hpp"
-#include "st/ui/script_bridge.hpp"
-#include "st/ui/script_host.hpp"
-#include "st/ui/xml_ui.hpp"
+#include "st/ui/dsl/hot_reload.hpp"
+#include "st/ui/dsl/script_bridge.hpp"
+#include "st/ui/dsl/script_host.hpp"
+#include "st/ui/dsl/xml_ui.hpp"
 
 namespace {
 
@@ -820,7 +820,7 @@ auto run_app(int argc, char** argv) -> int {
   //
   // ## 现在这一段只剩"接线"（能力都在框架里）
   //
-  // 布局/相机/投影/拾取在 `st/ui/graph_layout.hpp`，三维渲染与标签叠层在
+  // 布局/相机/投影/拾取在 `st/ui/graphics/graph_layout.hpp`，三维渲染与标签叠层在
   // `st/ui/components/graph_view.hpp`，词条 → 图的领域映射在 `cefu_graph.*`。
   // 这里只做三件事：挂上去、把点击转成"看这一条"、把桥函数接上。
   //

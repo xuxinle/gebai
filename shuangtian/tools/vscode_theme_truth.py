@@ -4,7 +4,7 @@
 ## 为什么需要它
 
 给霜天的 `SyntaxPalette` 填"对齐 VSCode 某主题"的色值时，**只读主题 JSON 是不够的**，
-实测踩过两次（详见 `src/ui/theme.cpp` 里 `Theme::light()` 的注释与
+实测踩过两次（详见 `src/ui/style/theme.cpp` 里 `Theme::light()` 的注释与
 `tests/ui_syntax_palette_matches_vscode_test.cpp` 的用例头）：
 
 1. **include 链**：`2026-light.json` 只覆盖了一部分，`number`/`operator`/`builtin`
@@ -23,7 +23,7 @@
     python3 tools/vscode_theme_truth.py --c-check       # 额外校验 theme.cpp 是否一致
 
 输出是一张表：token → scope → light/dark 生效色 → 命中的规则（供回溯）。
-`--c-check` 会读 `src/ui/theme.cpp` 里 `Theme::light()/dark()` 的赋值，
+`--c-check` 会读 `src/ui/style/theme.cpp` 里 `Theme::light()/dark()` 的赋值，
 逐项比对并在不一致时打印差值与退出码 1（可直接当 CI 护栏用）。
 
 ## 权威源在哪

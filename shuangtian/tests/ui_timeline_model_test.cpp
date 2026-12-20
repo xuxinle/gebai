@@ -14,7 +14,7 @@
 
 #include "st/math/color.hpp"
 #include "st/test/test.hpp"
-#include "st/ui/timeline.hpp"
+#include "st/ui/graphics/timeline.hpp"
 
 namespace {
 

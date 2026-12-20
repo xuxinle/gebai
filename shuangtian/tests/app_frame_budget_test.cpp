@@ -41,9 +41,9 @@
 #include "st/test/test.hpp"
 #include "st/text/text.hpp"
 #include "st/ui/components/basic.hpp"
-#include "st/ui/script_host.hpp"
-#include "st/ui/theme.hpp"
-#include "st/ui/ui_root.hpp"
+#include "st/ui/dsl/script_host.hpp"
+#include "st/ui/style/theme.hpp"
+#include "st/ui/core/ui_root.hpp"
 
 namespace {
 

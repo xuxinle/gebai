@@ -28,8 +28,8 @@
 
 #include "st/core/fs.hpp"
 #include "st/ui/components/basic.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/core/element.hpp"
+#include "st/ui/style/theme.hpp"
 
 namespace st::ui {
 
@@ -280,12 +280,12 @@ class FileDialog : public Element {
 
 }  // namespace st::ui
 
-// ── 自注册声明（`st/ui/component_registry.hpp`）───────────────────────
+// ── 自注册声明（`st/ui/core/component_registry.hpp`）───────────────────────
 // 只声明导入函数；真正的登记在实现文件里（静态初始化在静态库中不可靠，
 // 见 component_registry.hpp 文件头的实测记录）。
 //
 // ⚠ include 本头 + 调用 `st::ui::import_components<类名>()` 才真正可用；
 //   `st/ui/components/all.hpp` 一次做完全部导入。
-#include "st/ui/component_registry.hpp"
+#include "st/ui/core/component_registry.hpp"
 
 ST_UI_COMPONENT(::st::ui::FileDialog, "FileDialog")

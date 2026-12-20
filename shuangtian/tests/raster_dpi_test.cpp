@@ -5,8 +5,8 @@
 #include "st/math/path.hpp"
 #include "st/test/test.hpp"
 #include "st/text/text.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/ui_root.hpp"
+#include "st/ui/core/element.hpp"
+#include "st/ui/core/ui_root.hpp"
 
 namespace {
 

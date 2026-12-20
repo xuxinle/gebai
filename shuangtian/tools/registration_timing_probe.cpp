@@ -35,7 +35,7 @@
 #include <memory>
 #include <string>
 
-#include "st/ui/component_registry.hpp"
+#include "st/ui/core/component_registry.hpp"
 
 // 由编译命令选择：-DPROBE_AUTO 或 -DPROBE_ON_DEMAND（不定义则报错，避免误用）
 #if !defined(PROBE_AUTO) && !defined(PROBE_ON_DEMAND)

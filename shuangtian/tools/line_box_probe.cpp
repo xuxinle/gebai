@@ -26,8 +26,8 @@
 #include "st/core/log.hpp"
 #include "st/probe/probe.hpp"
 #include "st/text/text.hpp"
-#include "st/ui/text_port.hpp"
-#include "st/ui/line_layout.hpp"
+#include "st/ui/text/text_port.hpp"
+#include "st/ui/text/line_layout.hpp"
 
 namespace {
 

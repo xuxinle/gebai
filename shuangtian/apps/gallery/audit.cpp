@@ -15,12 +15,12 @@
 #include "st/math/color.hpp"
 #include "st/math/geometry.hpp"
 #include "st/ui/components/all.hpp"
-#include "st/ui/dsl.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/icon.hpp"
-#include "st/ui/property_schema.hpp"
-#include "st/ui/theme.hpp"
-#include "st/ui/ui_root.hpp"
+#include "st/ui/dsl/dsl.hpp"
+#include "st/ui/core/element.hpp"
+#include "st/ui/graphics/icon.hpp"
+#include "st/ui/core/property_schema.hpp"
+#include "st/ui/style/theme.hpp"
+#include "st/ui/core/ui_root.hpp"
 
 namespace gallery {
 namespace {

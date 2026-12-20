@@ -24,11 +24,11 @@
 #include "native_host_page.hpp"
 #include "webview_page.hpp"  // `NativeHostSource`（页面的外部窗口来源端口）
 #include "st/math/geometry.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/window_control.hpp"  // 窗框动作出口（`ui::WindowControl` 端口）
+#include "st/ui/core/element.hpp"
+#include "st/ui/core/window_control.hpp"  // 窗框动作出口（`ui::WindowControl` 端口）
 
 namespace st::ui::dsl {
-class Component;   // 声明式组件基类（完整定义在 st/ui/dsl.hpp；头文件只用到指针）
+class Component;   // 声明式组件基类（完整定义在 st/ui/dsl/dsl.hpp；头文件只用到指针）
 }
 
 namespace gallery {

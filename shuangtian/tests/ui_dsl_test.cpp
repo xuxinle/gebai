@@ -2,10 +2,10 @@
 //
 // 场景与 docs/declarative.md §9 对应；全部用 UiRoot 直驱（无后端）。
 
-#include "st/ui/dsl.hpp"
+#include "st/ui/dsl/dsl.hpp"
 
 #include "st/test/test.hpp"
-#include "st/ui/actions.hpp"
+#include "st/ui/core/actions.hpp"
 #include "st/ui/components/basic.hpp"
 #include "st/ui/components/feedback.hpp"
 #include "st/ui/components/input.hpp"

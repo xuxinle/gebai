@@ -23,9 +23,9 @@
 #include "st/text/font.hpp"
 #include "st/text/text.hpp"
 #include "st/ui/components/slider.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/theme.hpp"
-#include "st/ui/ui_root.hpp"
+#include "st/ui/core/element.hpp"
+#include "st/ui/style/theme.hpp"
+#include "st/ui/core/ui_root.hpp"
 #include "tests/support/text_port_fixtures.hpp"
 
 // 测试在匿名命名空间内，`st::test::X` 得写全；用具名别名让用例读起来干净。

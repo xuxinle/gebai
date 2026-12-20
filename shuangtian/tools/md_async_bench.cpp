@@ -14,7 +14,7 @@
 #include "st/text/text.hpp"
 #include "st/ui/components/markdown_view.hpp"
 #include "st/ui/components/slow_content.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 
 namespace {
 using Clock = std::chrono::steady_clock;

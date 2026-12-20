@@ -13,10 +13,10 @@
 #include <vector>
 #include <optional>
 #include "st/math/geometry.hpp"
-#include "st/ui/component_registry.hpp"
+#include "st/ui/core/component_registry.hpp"
 #include "st/ui/components/select_panel.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/blink.hpp"
+#include "st/ui/core/element.hpp"
+#include "st/ui/core/blink.hpp"
 
 namespace st::ui {
 
@@ -281,7 +281,7 @@ auto set_property(std::string_view name, std::string_view value) -> bool overrid
   bool password_visible_{false};
   /// 切换按钮命中区（`arrange` 时算定；绘制与命中都用它，单一真源）。
   math::Rect reveal_rect_{};
-  /// 光标闪烁状态机（协议见 `st/ui/blink.hpp`）。`mutable`：`paint_content` 是 const。
+  /// 光标闪烁状态机（协议见 `st/ui/core/blink.hpp`）。`mutable`：`paint_content` 是 const。
   mutable BlinkCursor caret_blink_{};
 
   // —— 选区（2026-10-14）——

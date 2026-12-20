@@ -31,9 +31,9 @@
 #include <vector>
 
 #include "st/math/geometry.hpp"
-#include "st/ui/calendar.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/host_focus.hpp"   // OverlayLayout（顶层枚举，不是 UiRoot 的嵌套）
+#include "st/ui/graphics/calendar.hpp"
+#include "st/ui/core/element.hpp"
+#include "st/ui/core/host_focus.hpp"   // OverlayLayout（顶层枚举，不是 UiRoot 的嵌套）
 
 namespace st::ui {
 
@@ -136,5 +136,5 @@ class DatePicker : public Element {
 
 }  // namespace st::ui
 
-#include "st/ui/component_registry.hpp"
+#include "st/ui/core/component_registry.hpp"
 ST_UI_COMPONENT(::st::ui::DatePicker, "DatePicker")

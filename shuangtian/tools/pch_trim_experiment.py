@@ -40,8 +40,8 @@ TU = [
     # 名字, 文件, 是否重标准库
     ("core/string.cpp（string 大户）", "src/core/string.cpp"),
     ("raster/canvas.cpp（几何+光栅）", "src/raster/canvas.cpp"),
-    ("ui/element.cpp（2,400 行，UI 基类）", "src/ui/element.cpp"),
-    ("ui/dsl.cpp（1,984 行，模板密集）", "src/ui/dsl.cpp"),
+    ("ui/element.cpp（2,400 行，UI 基类）", "src/ui/core/element.cpp"),
+    ("ui/dsl.cpp（1,984 行，模板密集）", "src/ui/dsl/dsl.cpp"),
     ("pkg/build.cpp（4,668 行，构建驱动）", "src/pkg/build.cpp"),
     ("core/time.cpp（chrono 使用者）", "src/core/time.cpp"),
     ("core/fs.cpp（filesystem 大户）", "src/core/fs.cpp"),

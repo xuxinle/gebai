@@ -1,5 +1,5 @@
 #include "st/ui/components/markdown_view.hpp"
-#include "st/ui/wheel.hpp"
+#include "st/ui/core/wheel.hpp"
 
 #include <algorithm>
 #include <array>
@@ -18,8 +18,8 @@
 #include "st/md/highlight.hpp"
 #include "st/raster/paint.hpp"
 #include "st/math/path.hpp"
-#include "st/ui/line_layout.hpp"
-#include "st/ui/text_port.hpp"
+#include "st/ui/text/line_layout.hpp"
+#include "st/ui/text/text_port.hpp"
 
 #include "components_internal.hpp"
 
@@ -2519,7 +2519,7 @@ auto MarkdownView::on_event(const RenderContext& context, Event& event) -> bool 
     case EventKind::Wheel: {
       if (event.wheel_delta == 0.0f) return false;
       const float max = max_scroll();
-      // 方向/步长约定见 `st/ui/wheel.hpp`；`< 0` 表示“没内容可滚”。
+      // 方向/步长约定见 `st/ui/core/wheel.hpp`；`< 0` 表示“没内容可滚”。
       //
       // **边界的滚轮必须让给外层**（返回 false → 冒泡）：嵌套滚动（卡片列表里的
       // MarkdownView）里，内容没超高或已到边时该滚外层列表，而不是被本视图吞掉
@@ -2664,7 +2664,7 @@ auto MarkdownView::on_event(const RenderContext& context, Event& event) -> bool 
 
 }  // namespace st::ui
 
-// ── 组件登记（`st/ui/component_registry.hpp`）────────────────────────
+// ── 组件登记（`st/ui/core/component_registry.hpp`）────────────────────────
 //
 // 一行一个组件，展开后包含**静态登记**（本 .o 进产物即在 main 前完成注册）
 // 与**导入锚点**（`import_components<T>()` 取它的地址，把本 .o 拉进产物）。

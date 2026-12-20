@@ -62,8 +62,8 @@
 #include "st/ui/components/three_view.hpp"
 #include "st/ui/components/title_bar.hpp"
 #include "st/ui/components/window_frame.hpp"
-#include "st/ui/script_bridge.hpp"
-#include "st/ui/script_host.hpp"
+#include "st/ui/dsl/script_bridge.hpp"
+#include "st/ui/dsl/script_host.hpp"
 
 namespace {
 

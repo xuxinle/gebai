@@ -44,8 +44,8 @@
 #include "st/math/geometry.hpp"
 #include "st/math/matrix.hpp"
 #include "st/raster/surface.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/core/element.hpp"
+#include "st/ui/style/theme.hpp"
 
 #include "discrete.hpp"
 

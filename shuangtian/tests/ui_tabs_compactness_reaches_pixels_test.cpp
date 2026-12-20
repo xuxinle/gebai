@@ -8,7 +8,7 @@
 ///
 /// 而这里的缺陷形态恰恰是"看起来都对"：`set tab_padding=32` → `get` 回读 32 →
 /// 但 `UiRoot` 只在「主题版本变了」或「元素请求了重算」时才跑 `apply_theme`
-///（见 `src/ui/ui_root.cpp` 的 `apply_theme_tree`）。少了 `request_theme_refresh()`
+///（见 `src/ui/core/ui_root.cpp` 的 `apply_theme_tree`）。少了 `request_theme_refresh()`
 /// 就等于**只改了成员、样式没重算、绘制读的还是旧 style_**——用户看到"设了没反应"。
 ///
 /// 所以本用例走**真渲染**：同一 `UiRoot`、同一主题（版本不变、
@@ -31,9 +31,9 @@
 #include "st/raster/canvas.hpp"
 #include "st/test/test.hpp"
 #include "st/ui/components/tabs.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/theme.hpp"
-#include "st/ui/ui_root.hpp"
+#include "st/ui/core/element.hpp"
+#include "st/ui/style/theme.hpp"
+#include "st/ui/core/ui_root.hpp"
 
 namespace {
 

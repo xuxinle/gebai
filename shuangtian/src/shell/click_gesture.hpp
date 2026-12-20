@@ -29,7 +29,7 @@
 #include <cstdint>
 
 #include "st/math/geometry.hpp"
-#include "st/ui/element.hpp"
+#include "st/ui/core/element.hpp"
 
 namespace st::shell::detail {
 

@@ -94,7 +94,7 @@ EXTRA_INCLUDES: dict[str, list[str]] = {
                  '#include <utility>', '#include <vector>'],
     "heading.hpp": ['#include "st/ui/components/text.hpp"'],
     "icon_view.hpp": ['#include <string>', '#include <string_view>',
-                      '#include "st/ui/icon.hpp"'],
+                      '#include "st/ui/graphics/icon.hpp"'],
     "button.hpp": ['#include <functional>', '#include <string>', '#include <string_view>',
                    '#include "st/ui/components/icon_view.hpp"'],
     "card.hpp": [],
@@ -219,8 +219,8 @@ def main() -> int:
             doc_start, end, _ = find_class_block(lines, cls)
             body = "\n".join(lines[doc_start:end + 1]).rstrip()
             brief = brief_of(body)
-            includes = ["#include \"st/ui/component_registry.hpp\"",
-                        "#include \"st/ui/element.hpp\""] + EXTRA_INCLUDES.get(header, [])
+            includes = ["#include \"st/ui/core/component_registry.hpp\"",
+                        "#include \"st/ui/core/element.hpp\""] + EXTRA_INCLUDES.get(header, [])
             # 去重并保持顺序（标准库头在前、项目头在后）
             std = [i for i in includes if i.startswith("#include <")]
             proj = [i for i in includes if i.startswith("#include \"")]

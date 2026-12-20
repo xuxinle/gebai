@@ -20,7 +20,7 @@
 #include "st/core/log.hpp"
 #include "st/raster/canvas.hpp"
 #include "st/ui/components/switch.hpp"
-#include "st/ui/ui_root.hpp"
+#include "st/ui/core/ui_root.hpp"
 
 namespace {
 

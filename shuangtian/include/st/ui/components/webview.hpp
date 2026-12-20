@@ -63,9 +63,9 @@
 #include <optional>
 
 #include "st/math/geometry.hpp"
-#include "st/ui/component_registry.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/webview_port.hpp"
+#include "st/ui/core/component_registry.hpp"
+#include "st/ui/core/element.hpp"
+#include "st/ui/core/webview_port.hpp"
 
 namespace st::ui {
 

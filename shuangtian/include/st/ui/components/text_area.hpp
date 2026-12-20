@@ -11,9 +11,9 @@
 #include <string>
 #include <string_view>
 #include <optional>
-#include "st/ui/component_registry.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/blink.hpp"
+#include "st/ui/core/component_registry.hpp"
+#include "st/ui/core/element.hpp"
+#include "st/ui/core/blink.hpp"
 
 namespace st::ui {
 
@@ -216,7 +216,7 @@ class TextArea : public Element {
   std::string preedit_{};
   /// 上一帧绘制的插入点矩形（`caret_rect()` 用）。
   mutable math::Rect last_caret_rect_{};
-  /// 光标闪烁状态机（协议见 `st/ui/blink.hpp`）。`mutable`：`paint_content` 是 const。
+  /// 光标闪烁状态机（协议见 `st/ui/core/blink.hpp`）。`mutable`：`paint_content` 是 const。
   mutable BlinkCursor caret_blink_{};
   /// 只读（编辑禁入，但可聚焦/定位光标/滚动）。与 `enabled_` **无关**：
   /// 后者是“控件不可用”（变灰、不响应），两者语义不同，不要用一个代替另一个。

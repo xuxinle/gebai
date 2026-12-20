@@ -32,7 +32,7 @@
 #include <string>
 #include <string_view>
 
-#include "st/ui/property_schema.hpp"
+#include "st/ui/core/property_schema.hpp"
 
 namespace caiyun {
 

@@ -8,7 +8,7 @@
 
 #include "st/ui/components/basic.hpp"
 #include "st/ui/components/scroll.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 
 namespace {
 

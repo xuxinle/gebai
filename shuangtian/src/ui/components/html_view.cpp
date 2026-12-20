@@ -1,5 +1,5 @@
 #include "st/ui/components/html_view.hpp"
-#include "st/ui/wheel.hpp"
+#include "st/ui/core/wheel.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -15,9 +15,9 @@
 #include "st/math/path.hpp"
 #include "st/raster/canvas.hpp"
 #include "st/raster/paint.hpp"
-#include "st/ui/line_layout.hpp"
-#include "st/ui/text_port.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/text/line_layout.hpp"
+#include "st/ui/text/text_port.hpp"
+#include "st/ui/style/theme.hpp"
 
 #include "components_internal.hpp"
 
@@ -1013,7 +1013,7 @@ auto HtmlView::on_event(const RenderContext& context, Event& event) -> bool {
       return true;
     }
     case EventKind::Wheel: {
-      // 方向/步长约定见 `st/ui/wheel.hpp`（`< 0` = 没内容可滚，冒泡给外层）。
+      // 方向/步长约定见 `st/ui/core/wheel.hpp`（`< 0` = 没内容可滚，冒泡给外层）。
       const float limit = std::max(content_height_ + padding_ * 2.0f - bounds_.height, 0.0f);
       const float next = wheel_target(scroll_, event, limit, context.theme);
       if (next < 0.0f) return false;
@@ -1167,5 +1167,5 @@ auto HtmlView::invoke_action(std::string_view action, std::string_view argument)
 
 }  // namespace st::ui
 
-// ── 组件登记（`st/ui/component_registry.hpp`）────────────────────────
+// ── 组件登记（`st/ui/core/component_registry.hpp`）────────────────────────
 ST_UI_COMPONENT_IMPL(::st::ui::HtmlView);

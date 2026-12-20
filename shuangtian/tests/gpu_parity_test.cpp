@@ -34,9 +34,9 @@
 #include "st/ui/components/input.hpp"
 #include "st/ui/components/table.hpp"
 #include "st/ui/components/toggle.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/theme.hpp"
-#include "st/ui/ui_root.hpp"
+#include "st/ui/core/element.hpp"
+#include "st/ui/style/theme.hpp"
+#include "st/ui/core/ui_root.hpp"
 
 namespace {
 

@@ -33,7 +33,7 @@
 
 #include "st/test/test.hpp"
 #include "st/core/log.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 
 #include <array>
 #include <string_view>

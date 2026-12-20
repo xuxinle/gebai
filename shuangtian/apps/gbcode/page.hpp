@@ -45,7 +45,7 @@
 #include "st/ui/components/overlay.hpp"
 #include "st/ui/components/scroll.hpp"
 #include "st/ui/components/title_bar.hpp"
-#include "st/ui/dsl.hpp"  // `DeclarativeHost` 不可前向（`unique_ptr` 成员需完整析构体）
+#include "st/ui/dsl/dsl.hpp"  // `DeclarativeHost` 不可前向（`unique_ptr` 成员需完整析构体）
 
 // ── 为何这里没有剩下的组件头（2026-11 实测，见 CONVENTIONS §11.7）──
 //

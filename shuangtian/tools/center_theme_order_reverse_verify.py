@@ -79,7 +79,7 @@ CASES = [
         # 上一份二进制 ⇒ 假绿）。第一版写成 `const std::vector<std::string_view> order{};`
         # 后就因 `popularity_order` 变成未使用的静态函数而编译失败，实测踩到。
         "name": "主题顺序：排序表恒等于字母序（表本身没生效）",
-        "file": "src/ui/builtin_themes.cpp",
+        "file": "src/ui/style/builtin_themes.cpp",
         "old": "  for (const std::string_view name : order) {\n"
                "    if (std::find(names.begin(), names.end(), name) == names.end()) continue;\n"
                "    sorted.push_back(name);\n"
@@ -92,7 +92,7 @@ CASES = [
     },
     {
         "name": "主题顺序：未登记的名字被丢掉（新增主题从选择器里消失）",
-        "file": "src/ui/builtin_themes.cpp",
+        "file": "src/ui/style/builtin_themes.cpp",
         "old": "  for (const std::string_view name : names) {\n"
                "    if (std::find(sorted.begin(), sorted.end(), name) != sorted.end()) continue;\n"
                "    sorted.push_back(name);\n"

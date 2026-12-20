@@ -27,13 +27,13 @@
 #include "st/core/fs.hpp"
 #include "st/core/net.hpp"
 #include "st/core/time.hpp"
-#include "st/ui/actions.hpp"
+#include "st/ui/core/actions.hpp"
 #include "st/ui/components/basic.hpp"
 #include "st/ui/components/code_editor.hpp"
 #include "st/ui/components/file_dialog.hpp"
 #include "st/ui/components/input.hpp"
 #include "st/ui/components/menu.hpp"
-#include "st/ui/ui_root.hpp"
+#include "st/ui/core/ui_root.hpp"
 
 #include "st/core/json.hpp"
 

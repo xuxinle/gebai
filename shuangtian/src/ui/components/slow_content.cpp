@@ -15,7 +15,7 @@
 #include "st/raster/paint.hpp"
 // `canvas.fill_rect(...)` 需要 `raster::Surface` 完整定义（原先靠 `element.hpp` 间接）。
 #include "st/raster/surface.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 
 #if defined(__linux__)
 #include <unistd.h>   // nice(2)：把后台排版线程降到最低优先级
@@ -333,5 +333,5 @@ void SlowContent::paint_content(const RenderContext& context, raster::Surface& c
 }
 
 }  // namespace st::ui
-// ── 组件登记（`st/ui/component_registry.hpp`）────────────────────────
+// ── 组件登记（`st/ui/core/component_registry.hpp`）────────────────────────
 ST_UI_COMPONENT_IMPL(::st::ui::SlowContent);

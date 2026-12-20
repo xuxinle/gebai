@@ -25,11 +25,11 @@
 #include "st/raster/canvas.hpp"
 #include "st/raster/paint.hpp"
 #include "st/math/path.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/line_layout.hpp"
-#include "st/ui/text_port.hpp"
-#include "st/ui/text_selection.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/core/element.hpp"
+#include "st/ui/text/line_layout.hpp"
+#include "st/ui/text/text_port.hpp"
+#include "st/ui/text/text_selection.hpp"
+#include "st/ui/style/theme.hpp"
 
 namespace st::ui::components_internal {
 
@@ -271,7 +271,7 @@ inline void paint_outline(raster::Surface& canvas, math::Rect rect, float radius
 // 这类缺陷极难定位。约定见 `DESIGN.md` §4.2.17g。
 
 /// 车符位 / 选择区间 / 词界 / 最近码点 / 切片——**已提升到公共头**
-/// `st/ui/text_selection.hpp`（应用与子 Agent 也需要它们；此前只在组件私有头里，
+/// `st/ui/text/text_selection.hpp`（应用与子 Agent 也需要它们；此前只在组件私有头里，
 /// 于是每个新组件各抄一份）。本头保留同名别名，既有组件无需改名。
 using st::ui::Caret;
 using st::ui::compare_caret;

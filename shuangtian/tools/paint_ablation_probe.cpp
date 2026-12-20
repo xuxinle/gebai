@@ -26,7 +26,7 @@
 #include "st/raster/paint.hpp"
 #include "st/math/path.hpp"
 #include "st/text/text.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 
 namespace {
 

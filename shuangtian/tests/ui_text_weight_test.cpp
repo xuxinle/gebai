@@ -31,8 +31,8 @@
 #include "st/raster/canvas.hpp"
 #include "st/text/text.hpp"
 #include "st/ui/components/basic.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/core/element.hpp"
+#include "st/ui/style/theme.hpp"
 #include "tests/support/text_port_fixtures.hpp"
 
 // 测试在匿名命名空间内，`st::test::X` 得写全；用具名别名让用例读起来干净。

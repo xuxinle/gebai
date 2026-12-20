@@ -10,7 +10,7 @@
 /// 为什么做成容器而不是让每个应用自己拼：
 /// 1. **一致性**：示例/应用外壳只需要写一次（`WindowFrame(title, content)`），不会出现
 ///    "这个应用有边缘、那个应用没有"；
-/// 2. **判定只有一份**：边缘条与平台后端共用 `ui::resize_edge_at`（`st/ui/window_control.hpp`），
+/// 2. **判定只有一份**：边缘条与平台后端共用 `ui::resize_edge_at`（`st/ui/core/window_control.hpp`），
 ///    Windows 上由 `WM_NCHITTEST` 覆盖（系统级、更跟手），X11/Wayland 走 `begin_resize`；
 /// 3. **跨平台无差异**：边缘条**在所有平台都画/都存在**（会不会被真正消费由 `WindowControl`
 ///    如实回答），因此画面在无头/三平台完全一致——这是本项目对"无差异"的定义。
@@ -40,8 +40,8 @@
 
 #include "st/math/geometry.hpp"
 #include "st/ui/components/title_bar.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/window_control.hpp"
+#include "st/ui/core/element.hpp"
+#include "st/ui/core/window_control.hpp"
 
 namespace st::ui {
 
@@ -152,12 +152,12 @@ class WindowFrame : public Element {
 
 }  // namespace st::ui
 
-// ── 自注册声明（`st/ui/component_registry.hpp`）───────────────────────
+// ── 自注册声明（`st/ui/core/component_registry.hpp`）───────────────────────
 // 只声明导入函数；真正的登记在实现文件里（静态初始化在静态库中不可靠，
 // 见 component_registry.hpp 文件头的实测记录）。
 //
 // ⚠ include 本头 + 调用 `st::ui::import_components<类名>()` 才真正可用；
 //   `st/ui/components/all.hpp` 一次做完全部导入。
-#include "st/ui/component_registry.hpp"
+#include "st/ui/core/component_registry.hpp"
 
 ST_UI_COMPONENT(::st::ui::WindowFrame, "WindowFrame")

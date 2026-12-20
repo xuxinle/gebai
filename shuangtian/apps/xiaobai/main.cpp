@@ -55,8 +55,8 @@
 #include "st/ui/components/text_area.hpp"
 #include "st/ui/components/title_bar.hpp"
 #include "st/ui/components/window_frame.hpp"
-#include "st/ui/dsl.hpp"
-#include "st/ui/icon.hpp"
+#include "st/ui/dsl/dsl.hpp"
+#include "st/ui/graphics/icon.hpp"
 
 namespace {
 

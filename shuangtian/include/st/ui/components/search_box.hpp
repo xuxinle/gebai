@@ -38,9 +38,9 @@
 #include <vector>
 
 #include "st/math/geometry.hpp"
-#include "st/ui/component_registry.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/blink.hpp"
+#include "st/ui/core/component_registry.hpp"
+#include "st/ui/core/element.hpp"
+#include "st/ui/core/blink.hpp"
 
 namespace st::ui {
 
@@ -121,7 +121,7 @@ class SearchBox : public Element {
   mutable math::Rect icon_{};
   mutable math::Rect count_box_{};
   mutable bool hover_clear_{false};
-  /// 光标闪烁状态机（协议见 `st/ui/blink.hpp`）。`mutable`：`paint_content` 是 const。
+  /// 光标闪烁状态机（协议见 `st/ui/core/blink.hpp`）。`mutable`：`paint_content` 是 const。
   mutable BlinkCursor caret_blink_{};
 };
 

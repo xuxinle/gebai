@@ -15,10 +15,10 @@
 #include "st/math/path.hpp"
 #include "st/raster/canvas.hpp"
 #include "st/raster/paint.hpp"
-#include "st/ui/line_layout.hpp"
-#include "st/ui/text_port.hpp"
-#include "st/ui/theme.hpp"
-#include "st/ui/wheel.hpp"
+#include "st/ui/text/line_layout.hpp"
+#include "st/ui/text/text_port.hpp"
+#include "st/ui/style/theme.hpp"
+#include "st/ui/core/wheel.hpp"
 
 #include "components_internal.hpp"
 
@@ -802,5 +802,5 @@ auto MermaidView::invoke_action(std::string_view action, std::string_view /*argu
 
 }  // namespace st::ui
 
-// ── 组件登记（`st/ui/component_registry.hpp`）────────────────────────
+// ── 组件登记（`st/ui/core/component_registry.hpp`）────────────────────────
 ST_UI_COMPONENT_IMPL(::st::ui::MermaidView);

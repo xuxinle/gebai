@@ -30,9 +30,9 @@
 
 #include "st/raster/canvas.hpp"
 #include "st/ui/components/basic.hpp"
-#include "st/ui/text_port.hpp"
-#include "st/ui/theme.hpp"
-#include "st/ui/ui_root.hpp"
+#include "st/ui/text/text_port.hpp"
+#include "st/ui/style/theme.hpp"
+#include "st/ui/core/ui_root.hpp"
 
 namespace {
 

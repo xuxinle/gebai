@@ -7,8 +7,8 @@
 #include <optional>
 
 #include "st/raster/paint.hpp"
-#include "st/ui/text_port.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/text/text_port.hpp"
+#include "st/ui/style/theme.hpp"
 
 #include "components_internal.hpp"
 
@@ -293,7 +293,7 @@ void NativeHost::paint_content(const RenderContext& context, raster::Surface& ca
 
 }  // namespace st::ui
 
-// ── 组件登记（`st/ui/component_registry.hpp`）────────────────────────
+// ── 组件登记（`st/ui/core/component_registry.hpp`）────────────────────────
 // 一行一个组件，展开后包含静态登记（本 .o 进产物即在 main 前完成注册）
 // 与导入锚点（`import_components<T>()` 取它的地址，把本 .o 拉进产物）。
 ST_UI_COMPONENT_IMPL(::st::ui::NativeHost);

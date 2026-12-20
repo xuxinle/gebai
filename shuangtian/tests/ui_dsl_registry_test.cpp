@@ -6,7 +6,7 @@
 /// `make_element` 的 if 链（给协议/脚本/属性填装用）。两张表谁都不认识对方——
 /// 新增组件漏改一边就是**静默失效**。
 ///
-/// 2026-11-08 之后两张表合成一张（`st/ui/component_registry.hpp`），组件在自己头里
+/// 2026-11-08 之后两张表合成一张（`st/ui/core/component_registry.hpp`），组件在自己头里
 /// 用 `ST_UI_COMPONENT(TYPE, "名字")` 一次登记工厂 + 类型名。这组用例守的是：
 ///
 /// ① 注册名不重复（按名寻址不能有歧义）；
@@ -31,8 +31,8 @@
 #include <string>
 #include <vector>
 
-#include "st/ui/dsl.hpp"
-#include "st/ui/element.hpp"
+#include "st/ui/dsl/dsl.hpp"
+#include "st/ui/core/element.hpp"
 
 // 被测的组件（一个组件一个头 —— 想测哪些就 include 哪些）。
 #include "st/ui/components/button.hpp"

@@ -6,7 +6,7 @@
 ///
 /// 根因是**坐标口径不一致**（不是位置算错）：
 ///
-/// * `TextPort::draw` 的 `origin` 契约是**行左上角**（`include/st/ui/text_port.hpp` 写明，
+/// * `TextPort::draw` 的 `origin` 契约是**行左上角**（`include/st/ui/text/text_port.hpp` 写明，
 ///   实现里 `TextRenderer::draw` 自己算 `origin.y + ascent(size)` 作基线）；
 /// * 终端渲染传的是 `y + ascent`——**ascent 被加了两次**，文字每行整体下移约半行
 ///   （实测 8px，`tests` 外部用无头截图 + 像素分析量出：光标块 y=72..94、文字 y=80..101）。
@@ -29,8 +29,8 @@
 
 #include "st/text/ansi_screen.hpp"
 #include "st/ui/components/terminal.hpp"
-#include "st/ui/theme.hpp"
-#include "st/ui/ui_root.hpp"
+#include "st/ui/style/theme.hpp"
+#include "st/ui/core/ui_root.hpp"
 
 namespace {
 

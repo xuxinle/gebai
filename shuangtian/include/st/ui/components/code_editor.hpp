@@ -46,10 +46,10 @@
 #include <vector>
 
 #include "st/text/highlight.hpp"
-#include "st/ui/blink.hpp"
-#include "st/ui/child_pool.hpp"
+#include "st/ui/core/blink.hpp"
+#include "st/ui/core/child_pool.hpp"
 #include "st/ui/components/button.hpp"
-#include "st/ui/element.hpp"
+#include "st/ui/core/element.hpp"
 #include "st/ui/text/caret_model.hpp"
 #include "st/ui/text/coordinate_mapper.hpp"
 #include "st/ui/text/gutter.hpp"
@@ -867,5 +867,5 @@ class CodeEditor : public Element {
 }  // namespace st::ui
 
 // ── 自注册声明 ──────────────────────────────────────────────────────
-#include "st/ui/component_registry.hpp"
+#include "st/ui/core/component_registry.hpp"
 ST_UI_COMPONENT(::st::ui::CodeEditor, "CodeEditor")

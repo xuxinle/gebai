@@ -14,7 +14,7 @@
 #include "st/ui/components/file_dialog.hpp"
 #include "st/ui/components/completion_popup.hpp"
 #include "st/ui/components/terminal.hpp"
-#include "st/ui/icon.hpp"
+#include "st/ui/graphics/icon.hpp"
 #include "st/ui/components/tabs.hpp"
 #include "st/ui/components/split_view.hpp"
 #include "st/ui/components/markdown_view.hpp"

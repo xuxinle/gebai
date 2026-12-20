@@ -93,9 +93,9 @@
 #include "st/ui/components/title_bar.hpp"
 #include "st/ui/components/window_frame.hpp"  // 自绘外壳（与 gallery 同一形态）
 #include "st/ui/components/tree.hpp"
-#include "st/ui/dsl.hpp"
-#include "st/ui/icon.hpp"
-#include "st/ui/svg.hpp"   // 品牌标记：`svg_registry()` 注册（图标表只收录单色描边字形）
+#include "st/ui/dsl/dsl.hpp"
+#include "st/ui/graphics/icon.hpp"
+#include "st/ui/graphics/svg.hpp"   // 品牌标记：`svg_registry()` 注册（图标表只收录单色描边字形）
 
 
 #include "page.hpp"

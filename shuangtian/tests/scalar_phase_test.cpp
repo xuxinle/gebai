@@ -13,7 +13,7 @@
 /// 4. 时长为 0 时**直落**（主题关掉动画/测试静态帧）。
 #include "st/test/test.hpp"
 
-#include "st/ui/scalar_phase.hpp"
+#include "st/ui/core/scalar_phase.hpp"
 
 namespace {
 

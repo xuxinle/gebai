@@ -9,8 +9,8 @@
 #include "st/core/log.hpp"
 #include "st/math/color.hpp"
 #include "st/test/test.hpp"
-#include "st/ui/builtin_themes.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/builtin_themes.hpp"
+#include "st/ui/style/theme.hpp"
 
 namespace {
 

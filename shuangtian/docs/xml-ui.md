@@ -128,7 +128,7 @@ hot.refresh_all();      // 主循环里再加一句 `if (hot.poll() > 0) app.req
 ```
 
 预设名：`fadeIn` `fadeInUp` `fadeOut` `modalIn` `slideInLeft` `slideInRight` `pulse` `shake`
-（时长/循环/缓动都已给好，详见 `include/st/ui/animation.hpp`）。
+（时长/循环/缓动都已给好，详见 `include/st/ui/graphics/animation.hpp`）。
 
 两个必知点：
 

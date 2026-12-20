@@ -13,7 +13,7 @@
 #include "st/test/test.hpp"
 #include "st/text/text.hpp"
 #include "st/ui/components/merge_view.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 
 namespace {
 

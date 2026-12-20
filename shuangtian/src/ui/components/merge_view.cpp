@@ -1,5 +1,5 @@
 #include "st/ui/components/merge_view.hpp"
-#include "st/ui/wheel.hpp"
+#include "st/ui/core/wheel.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -7,7 +7,7 @@
 #include <optional>
 
 #include "st/raster/paint.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 
 #include "components_internal.hpp"
 
@@ -412,7 +412,7 @@ auto MergeView::on_event(const RenderContext& /*context*/, Event& event) -> bool
     }
     case EventKind::Wheel: {
       if (event.wheel_delta == 0.0f) return false;
-      // 方向约定见 `st/ui/wheel.hpp`；本视图一格滚两行（`line_height() * 2`）。
+      // 方向约定见 `st/ui/core/wheel.hpp`；本视图一格滚两行（`line_height() * 2`）。
       const float max = std::max(0.0f, content_height() - bounds_.height);
       if (max <= 0.0f) return false;
       const float step = line_height() * 2.0f;
@@ -542,7 +542,7 @@ auto MergeView::semantics_text() const -> std::string {
 
 }  // namespace st::ui
 
-// ── 组件登记（`st/ui/component_registry.hpp`）────────────────────────
+// ── 组件登记（`st/ui/core/component_registry.hpp`）────────────────────────
 //
 // 一行一个组件，展开后包含**静态登记**（本 .o 进产物即在 main 前完成注册）
 // 与**导入锚点**（`import_components<T>()` 取它的地址，把本 .o 拉进产物）。

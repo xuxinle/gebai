@@ -11,7 +11,7 @@
 #include "st/raster/canvas.hpp"
 #include "st/raster/paint.hpp"
 #include "st/math/path.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 
 #include "components_internal.hpp"
 
@@ -368,5 +368,5 @@ auto Sparkline::readonly_property_names() const -> std::vector<std::string_view>
 
 }  // namespace st::ui
 
-// ── 组件登记（`st/ui/component_registry.hpp`）────────────────────────
+// ── 组件登记（`st/ui/core/component_registry.hpp`）────────────────────────
 ST_UI_COMPONENT_IMPL(::st::ui::Sparkline);

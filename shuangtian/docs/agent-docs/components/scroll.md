@@ -39,4 +39,4 @@ summary: 内容超视口就套 ScrollView；它负责裁剪、滚动条与滚轮
 
 - 视口与增量重绘（损坏区）：`DESIGN.md` §4.2.8.1
 - 二维视口：`components/layout.md`（`Viewport`）
-- 滚轮路由：`include/st/ui/wheel.hpp`
+- 滚轮路由：`include/st/ui/core/wheel.hpp`

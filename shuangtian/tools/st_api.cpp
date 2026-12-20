@@ -30,7 +30,7 @@
 #include "st/raster/scene_schema.hpp"
 #include "st/raster/scene_serialize.hpp"
 #include "st/raster/scene_xml.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 
 int main(int argc, char** argv) {
   bool compact = false;

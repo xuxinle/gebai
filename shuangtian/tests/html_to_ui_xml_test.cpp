@@ -23,9 +23,9 @@
 #include "st/html/to_ui_xml.hpp"
 #include "st/test/test.hpp"
 #include "st/ui/components/basic.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/ui_root.hpp"
-#include "st/ui/xml_ui.hpp"
+#include "st/ui/core/element.hpp"
+#include "st/ui/core/ui_root.hpp"
+#include "st/ui/dsl/xml_ui.hpp"
 
 namespace {
 

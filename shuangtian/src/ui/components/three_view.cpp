@@ -17,7 +17,7 @@
 #include "st/raster/canvas.hpp"
 #include "st/raster/mesh_ops.hpp"
 #include "st/raster/pick.hpp"
-#include "st/ui/text_port.hpp"
+#include "st/ui/text/text_port.hpp"
 
 namespace st::ui {
 

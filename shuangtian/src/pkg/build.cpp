@@ -4441,7 +4441,7 @@ auto build(const Manifest& manifest, const BuildOptions& options) -> Result<Buil
   //
   // `exclude_sources` 是黑名单：漏一条就多编几个无关单元，而构建照常成功，
   // **静默变胖**——只能靠人去把每条间接依赖都推一遍。实测：`st` 目标逐项排了 13 条，
-  // 仍因 `src/ui/window_control.cpp` 间接依赖 `math/geometry.hpp` 把 math 拉了回来。
+  // 仍因 `src/ui/core/window_control.cpp` 间接依赖 `math/geometry.hpp` 把 math 拉了回来。
   //
   // 白名单相反：漏写会链接报错（可发现），不可能静默多编。
   std::vector<std::string> library_sources = *sources;
@@ -5139,7 +5139,7 @@ if (target->kind == "group") {
     }
     // ## `inherit_project_embed = false`：把工程级嵌入从本目标里剔出去
     //
-    // 工程级 `embed`（如本仓的 `src/ui/script_api.js`）原本会**无条件**并入每个目标；
+    // 工程级 `embed`（如本仓的 `src/ui/dsl/script_api.js`）原本会**无条件**并入每个目标；
     // 于是 `st_core`（通用库）里会多出 UI 的 JS 字节数组——声明是“不依赖 UI 的通用层”，
     // 实现里却带着 UI 的产物。
     //
@@ -5217,7 +5217,7 @@ if (target->kind == "group") {
     // ## 路径形态归一：同一文件可能以「相对清单目录」与「绝对路径」两种形态进来
     //
     // `expand_glob` 的返回口径是**相对 root**，但清单里也允许写绝对路径
-    // （`src/ui/window_control.cpp` 这类）；框架源那条路则一律是绝对路径。
+    // （`src/ui/core/window_control.cpp` 这类）；框架源那条路则一律是绝对路径。
     // 两种形态在 `std::unique` 看来是两个不同串，于是**同一文件编两遍**，
     // 对象名也按不同形态生成（`src_ui_x.cpp.o` 与 `C__…_src_ui_x.cpp.o`），
     // 链接期报 `duplicate symbol`。
@@ -5235,7 +5235,7 @@ if (target->kind == "group") {
     // 同一个 `.cpp` 编两遍 → 两份 `.o`（对象名由路径规则生成，两条路径命名不同）
     // → 链接期 `multiple definition`。
     //
-    // 实测：`st` 的 `sources` 含 `src/ui/window_control.cpp`，而顶层 `sources` 的
+    // 实测：`st` 的 `sources` 含 `src/ui/core/window_control.cpp`，而顶层 `sources` 的
     // `src/ui/*.cpp` 也含它，于是报 `window_control.cpp:7` 重复定义。
     //
     // 以 `library_sources` 为准剔除（它们已经代表“顶层口径”）；这样白名单里的文件

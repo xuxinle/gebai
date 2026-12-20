@@ -312,7 +312,7 @@ auto gather_functions() -> std::vector<Function> {
     if (!text.has_value()) continue;
     for (Function& fn : scan_functions(*text)) all.push_back(std::move(fn));
   }
-  const auto base = st::fs::read_text(st::fs::join(root, "src/ui/element.cpp"));
+  const auto base = st::fs::read_text(st::fs::join(root, "src/ui/core/element.cpp"));
   if (base.has_value()) {
     for (Function& fn : scan_functions(*base)) all.push_back(std::move(fn));
   }

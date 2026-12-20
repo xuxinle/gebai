@@ -67,7 +67,7 @@ if (decl != nullptr) {
 组件需要「一个值随状态变化而缓动地走到新目标」时，用框架的两个相位类型：
 
 ```cpp
-#include "st/ui/scalar_phase.hpp"
+#include "st/ui/core/scalar_phase.hpp"
 
 // 单值（开关滑块、进度 0..1、展开度）
 mutable ScalarPhase knob_;

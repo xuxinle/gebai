@@ -30,9 +30,9 @@
 #include "st/core/log.hpp"
 #include "st/probe/probe.hpp"
 #include "st/raster/canvas.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/style.hpp"
-#include "st/ui/ui_root.hpp"
+#include "st/ui/core/element.hpp"
+#include "st/ui/style/style.hpp"
+#include "st/ui/core/ui_root.hpp"
 
 namespace {
 

@@ -20,7 +20,7 @@
 #include "st/text/text.hpp"
 #include "st/ui/components/accordion.hpp"
 #include "st/ui/components/basic.hpp"
-#include "st/ui/ui_root.hpp"
+#include "st/ui/core/ui_root.hpp"
 
 #include "support/text_port_fixtures.hpp"
 

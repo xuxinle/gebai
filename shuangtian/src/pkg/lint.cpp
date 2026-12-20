@@ -113,7 +113,7 @@ constexpr std::array<RuleSpec, 22> kRules{{
     // L16：**层方向**——低层不得 include 高层头（core→ui 这类）。
     //
     // 为什么需要它（BACKLOG P1 实测）：`platform_crash.cpp` 曾 include
-    // `st/ui/state_trace.hpp`——是**死 include**（零符号使用），但正因为是
+    // `st/ui/core/state_trace.hpp`——是**死 include**（零符号使用），但正因为是
     // 头文件级依赖，`st`（工具链）被迫把整条 ui 渲染链拖进链接闭包；
     // 而 lint 看不见它（正则只看单行、看不到依赖方向），于是它活到 2026-10。
     // BACKLOG 的原话：「两条根因都是头文件级的，所以 lint 看不见」——本条就是
@@ -172,7 +172,7 @@ constexpr std::array<RuleSpec, 22> kRules{{
     //
     // 为什么需要它（2026-11 实测，全库 312 个 TU 完整 `-c -O1` 扫描）：
     // 按行数整改是**错的**。实测：`platform_d3d11.cpp` 6,610 行 8.2 s，
-    // 而 `src/ui/dsl_component_imports.cpp` **52 行**要 6.9 s（它 include 了
+    // 而 `src/ui/dsl/dsl_component_imports.cpp` **52 行**要 6.9 s（它 include 了
     // `components/all.hpp`）；`src/core/platform_wait.cpp` **99 行** 6.7 s；
     // `st/core/time.hpp` **66 行**竟要 1,984 ms（纯被 `<chrono>` 拖累，
     // 而空 TU 基线只有 259 ms）。
@@ -472,7 +472,7 @@ using st::pkg::lex::lex_line;
 
 /// Element 保护成员名（L13 用）。
 ///
-/// **与 `include/st/ui/element.hpp` 的成员表保持同步**：基类新增或改名保护成员时
+/// **与 `include/st/ui/core/element.hpp` 的成员表保持同步**：基类新增或改名保护成员时
 /// 往这里补一笔，否则新成员被遮蔽时规则漏报。
 ///
 /// ⚠ 这是一份**手工同步的重复真源**（当前与 `element.hpp` 逐项核对过）。它在 P4 的
@@ -556,7 +556,7 @@ constexpr std::array<std::string_view, 19> kElementStateMembers{
 /// 判据（刻意收窄，只判**确定性方向**）：
 /// - 文件在 `src/core/` 或 `include/st/core/` 下，且 include 了 `st/ui/` 开头的头
 ///   → 违规（core 认识 ui 就是层次污染；实测形态：`platform_crash.cpp` 的死 include
-///   `st/ui/state_trace.hpp` 把渲染链拖进工具链闭包，BACKLOG P1 根因①）；
+///   `st/ui/core/state_trace.hpp` 把渲染链拖进工具链闭包，BACKLOG P1 根因①）；
 /// - 其余方向**不判**：ui→core 合法；shell→ui 有合法前例（窗口命中契约在 ui，
 ///   BACKLOG P1 根因②是待解耦项，不是违规项——本规则不替它报错）。
 [[nodiscard]] auto check_layer_includes(const std::vector<std::string_view>& lines,

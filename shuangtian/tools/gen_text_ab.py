@@ -32,7 +32,7 @@
 import json
 import pathlib
 
-# 前景色（主题 token 原值，src/ui/theme.cpp）
+# 前景色（主题 token 原值，src/ui/style/theme.cpp）
 TEXT = "#0F172A"
 MUTED = "#56647C"
 FAINT = "#66768C"

@@ -15,8 +15,8 @@
 #include "st/raster/gpu.hpp"
 #include "motion.hpp"
 #include "st/math/path.hpp"
-#include "st/ui/text_port.hpp"
-#include "st/ui/timeline.hpp"  // format_timecode 收口（拆解方案步骤 1）
+#include "st/ui/text/text_port.hpp"
+#include "st/ui/graphics/timeline.hpp"  // format_timecode 收口（拆解方案步骤 1）
 
 namespace caiyun {
 
@@ -610,7 +610,7 @@ auto format_timecode(double seconds) -> std::string {
 
 // format_short 保留独立实现（**不**改调框架 compact 形态）——诚实边界：两者
 // 形态不同，caiyun 的标尺要「mm:ss」（无毫秒），而 timeline::format_timecode
-// 的 compact 分支是「mm:ss.mmm」（省小时但保留毫秒，src/ui/timeline.cpp:244-245）。
+// 的 compact 分支是「mm:ss.mmm」（省小时但保留毫秒，src/ui/graphics/timeline.cpp:244-245）。
 // 换过去标尺标签会从 "00:05" 变 "00:05.000"，属于可感知的视觉回归——不收口。
 auto format_short(double seconds) -> std::string {
   if (seconds < 0.0) seconds = 0.0;

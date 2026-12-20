@@ -37,7 +37,7 @@ ST_TEST(color_from_hex_ambiguity_is_documented_behavior) {
   // `from_hex` 按**数值大小**区分 `0xRRGGBB` 与 `0xRRGGBBAA`：
   // `0x0000008C`（140）落在 6 位区间 → 被读成蓝色 `0x00008C` + 不透明。
   // 断言这条行为，是为了让"以后有人想改成按位数判断"时会看到这里的来龙去脉：
-  // 设计令牌请一律用 `from_rgba_hex`（见 `src/ui/theme.cpp` 的 `hex()`）。
+  // 设计令牌请一律用 `from_rgba_hex`（见 `src/ui/style/theme.cpp` 的 `hex()`）。
   const Color trap = Color::from_hex(0x0000008CU);
   ST_CHECK(same(trap, Color{0x00, 0x00, 0x8C, 0xFF}));
   ST_CHECK(!same(trap, Color{0, 0, 0, 0x8C}));

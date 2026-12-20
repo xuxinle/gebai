@@ -132,7 +132,7 @@ auto package_of_unit(std::string_view relative_to_repo, const HeaderLookup& look
   // ① **单元自己 include 了哪个同名头**——最权威的证据，优先于一切路径推断。
   //
   // 为何必须是第一判据（实测反例）：`src/geom/animation.cpp` 实现的是
-  // `st/raster/animation.hpp`，但仓里还有另一个同名头 `st/ui/animation.hpp`，
+  // `st/raster/animation.hpp`，但仓里还有另一个同名头 `st/ui/graphics/animation.hpp`，
   // 于是“唯一同名头”和“同目录同名头”两条规则双双失效 → 回退成 `st/geom`，
   // 而 `st/geom` 被判成“不需要”⇒ 整个 `animation.cpp` 被裁 ⇒
   // 链接报 `undefined symbol: st::raster::sample_clip`（jianmu 实测）。

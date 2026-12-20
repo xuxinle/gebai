@@ -75,7 +75,7 @@ ST_TEST(lint_l13_flags_element_subclass_member_shadowing) {
   // 真实缺陷形态（CodeEditor 曾自带 bool focused_{false}）：
   // Element 子类里声明与基类同名的成员 → 必须命中
   const std::string source = R"(
-#include "st/ui/element.hpp"
+#include "st/ui/core/element.hpp"
 namespace st::ui {
 class ProbeWidget : public Element {
  public:
@@ -97,7 +97,7 @@ ST_TEST(lint_l13_ignores_non_element_classes_and_plain_method_bodies) {
   // 反面二：`class Element` 自己不该被当成「Element 子类」（类名里含 Element 而已）
   // 反面三：成员函数体里的 `return children_;` 不是成员声明
   const std::string source = R"(
-#include "st/ui/element.hpp"
+#include "st/ui/core/element.hpp"
 namespace st::ui {
 class NotAnElement {
  private:
@@ -120,7 +120,7 @@ class Element {
 ST_TEST(lint_l13_accepts_element_subclass_without_shadowing) {
   // 正确写法：子类只声明自己的成员（名字不与基类重合）
   const std::string source = R"(
-#include "st/ui/element.hpp"
+#include "st/ui/core/element.hpp"
 namespace st::ui {
 class FineWidget : public Element {
  public:
@@ -144,7 +144,7 @@ ST_TEST(lint_l13_flags_semantics_flags_rebuild_in_both_definition_forms) {
   // 缺陷形态：覆写体内以 `SemanticsFlags flags{}` 起手 → 丢掉基类的
   // visible/enabled/focused/hovered/pressed。类内 inline 定义与类外定义两种都要认出。
   const std::string inline_form = R"(
-#include "st/ui/element.hpp"
+#include "st/ui/core/element.hpp"
 namespace st::ui {
 class ProbeWidget : public Element {
  public:
@@ -174,7 +174,7 @@ auto ProbeWidget::semantics_flags() const -> SemanticsFlags {
 ST_TEST(lint_l13_accepts_base_result_first_and_unrelated_fresh_flags) {
   // 正确写法：以基类结果起手再覆写特有字段
   const std::string correct = R"(
-#include "st/ui/element.hpp"
+#include "st/ui/core/element.hpp"
 namespace st::ui {
 auto ProbeWidget::semantics_flags() const -> SemanticsFlags {
   SemanticsFlags flags = Element::semantics_flags();
@@ -187,7 +187,7 @@ auto ProbeWidget::semantics_flags() const -> SemanticsFlags {
 
   // 反面：覆写体**之外**构造一份全新标志是合法的（如根节点的默认标志）
   const std::string unrelated = R"(
-#include "st/ui/element.hpp"
+#include "st/ui/core/element.hpp"
 namespace st::ui {
 auto make_root_flags() -> SemanticsFlags {
   SemanticsFlags flags{};
@@ -222,7 +222,7 @@ ST_TEST(lint_rule_catalogue_exposes_every_rule_with_help) {
 ST_TEST(lint_allow_comment_suppresses_violation) {
   // 行内 `// lint-allow: <规则> 原因` 可豁免（规则表约定）：豁免必须逐条写明原因
   const std::string source = R"(
-#include "st/ui/element.hpp"
+#include "st/ui/core/element.hpp"
 namespace st::ui {
 class ProbeWidget : public Element {
  private:
@@ -338,7 +338,7 @@ ST_TEST(lint_manifest_tolerates_malformed_exempt_section) {
 //
 // 本组用例锁的是一个**真实失效过的判据**：旧实现只判“花括号深度 0”，而本工程
 // （以及任何标准做法）把辅助全局放在匿名命名空间里 —— 深度恒 ≥1，于是全部漏网。
-// 于是 `src/ui/dsl.cpp` 的 `active_composers`（后被发现无锁遍历）长期“合规”。
+// 于是 `src/ui/dsl/dsl.cpp` 的 `active_composers`（后被发现无锁遍历）长期“合规”。
 // 用例必须同时锁住“匿名命名空间里能抓到”与“不误报”，否则收紧后的规则会天天假失败。
 // ————————————————————————————————————————————————————————————————————————————
 
@@ -475,7 +475,7 @@ ST_TEST(lint_l14_exempts_platform_and_backend_files) {
 //
 // 本规则补的是 BACKLOG P1 的「lint 看不见」：core→ui 是**头文件级**依赖，
 // 编译不报错、链接恰能过（ ui 层在链接闭包里时），却把渲染链拖进工具链。
-// 实测形态：`platform_crash.cpp` 的死 include `st/ui/state_trace.hpp`。
+// 实测形态：`platform_crash.cpp` 的死 include `st/ui/core/state_trace.hpp`。
 // ————————————————————————————————————————————————————————————————————————————
 
 /// 命中真实缺陷形态：core 层文件 include ui 头 → 必须命中（两个合法 core 路径寄都验）。
@@ -501,7 +501,7 @@ ST_TEST(lint_l16_flags_core_including_ui_headers) {
     return *result;
   };
   const std::string source = R"CPP(#include "st/core/fs.hpp"
-#include "st/ui/state_trace.hpp"
+#include "st/ui/core/state_trace.hpp"
 )CPP";
   const auto from_src = make("layer_l16/src/core/probe_crash.cpp", source);
   ST_CHECK_EQ(count_rule(from_src, "L16"), 1U);
@@ -515,11 +515,11 @@ ST_TEST(lint_l16_flags_core_including_ui_headers) {
 ST_TEST(lint_l16_does_not_flag_reverse_or_same_layer) {
   const auto ui_source = R"CPP(
 #include "st/core/fs.hpp"
-#include "st/ui/element.hpp"
+#include "st/ui/core/element.hpp"
 )CPP";
   ST_CHECK_EQ(count_rule(lint_source("src/ui/probe.cpp", ui_source), "L16"), 0U);
 
-  const auto shell_source = "#include \"st/ui/window_control.hpp\"\n";
+  const auto shell_source = "#include \"st/ui/core/window_control.hpp\"\n";
   ST_CHECK_EQ(count_rule(lint_source("src/shell/probe.cpp", shell_source), "L16"), 0U);
 
   const auto core_only = "#include \"st/core/fs.hpp\"\n";
@@ -529,10 +529,10 @@ ST_TEST(lint_l16_does_not_flag_reverse_or_same_layer) {
 /// 行内豁免与注释净化：`// lint-allow: L16 原因` 豁免单点；注释掉的 include 不算。
 ST_TEST(lint_l16_respects_allow_comment_and_comments) {
   const auto allowed =
-      "#include \"st/ui/state_trace.hpp\"  // lint-allow: L16 桥接层待迁移（BACKLOG P1②）\n";
+      "#include \"st/ui/core/state_trace.hpp\"  // lint-allow: L16 桥接层待迁移（BACKLOG P1②）\n";
   ST_CHECK_EQ(count_rule(lint_source("src/core/probe.cpp", allowed), "L16"), 0U);
 
-  const auto commented = "// #include \"st/ui/state_trace.hpp\"\n";
+  const auto commented = "// #include \"st/ui/core/state_trace.hpp\"\n";
   ST_CHECK_EQ(count_rule(lint_source("src/core/probe.cpp", commented), "L16"), 0U);
 }
 

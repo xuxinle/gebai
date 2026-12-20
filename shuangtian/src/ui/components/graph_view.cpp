@@ -14,7 +14,7 @@
 #include <optional>
 
 #include "st/core/log.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 
 namespace st::ui {
 namespace {

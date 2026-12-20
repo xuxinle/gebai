@@ -13,8 +13,8 @@
 #include "st/raster/canvas.hpp"
 #include "st/raster/paint.hpp"
 #include "st/math/path.hpp"
-#include "st/ui/icon.hpp"
-#include "st/ui/text_port.hpp"
+#include "st/ui/graphics/icon.hpp"
+#include "st/ui/text/text_port.hpp"
 
 #include "components_internal.hpp"
 
@@ -58,7 +58,7 @@ constexpr float k_trailing_zone = 30.0f;    // 尾部动作钮命中区宽
 // ② 两者命中区不同（24 vs 30）。摆在一起就是“大大小小不统一”（用户实测报的）。
 // 现在尺寸/笔画完全一致，命中区差异保留（「+」靠右侧，与标签区相邻，稍窄更自然）。
 
-// 指示条动画已改用框架的 `RectPhase`（见 `st/ui/scalar_phase.hpp`）：
+// 指示条动画已改用框架的 `RectPhase`（见 `st/ui/core/scalar_phase.hpp`）：
 // 续帧、脏区、收敛由 `Element::drive_phase` 接管，组件不再维护哨兵值。
 
 // 缓出曲线已上提到 `st::ui::ease_out(theme, t)`（主题令牌驱动）。
@@ -267,7 +267,7 @@ void Tabs::set_tab_padding(float padding) {
   mark_dirty();
   // 主题重算的**显式声明**：`apply_theme` 会读 `tab_padding_`（缺省时用它），
   // 而 `UiRoot` 只在「主题换过」或「本元素请求了重算」时才跑 `apply_theme`
-  // （见 `src/ui/ui_root.cpp` 的 `apply_theme_tree`）。少了这一行，本 setter
+  // （见 `src/ui/core/ui_root.cpp` 的 `apply_theme_tree`）。少了这一行，本 setter
   // 就是「设了参数、`get` 回读对、画面不动」——契约扫描
   // `theme_style_input_setters_declare_refresh` 抓到的正是它。
   request_theme_refresh();
@@ -1243,7 +1243,7 @@ auto Tabs::invoke_action(std::string_view action, std::string_view argument) -> 
 
 }  // namespace st::ui
 
-// ── 组件登记（`st/ui/component_registry.hpp`）────────────────────────
+// ── 组件登记（`st/ui/core/component_registry.hpp`）────────────────────────
 //
 // 一行一个组件，展开后包含**静态登记**（本 .o 进产物即在 main 前完成注册）
 // 与**导入锚点**（`import_components<T>()` 取它的地址，把本 .o 拉进产物）。

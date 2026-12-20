@@ -33,8 +33,8 @@
 
 #include "st/text/text.hpp"
 #include "st/app/text_port.hpp"
-#include "st/ui/line_layout.hpp"
-#include "st/ui/text_port.hpp"
+#include "st/ui/text/line_layout.hpp"
+#include "st/ui/text/text_port.hpp"
 
 namespace {
 

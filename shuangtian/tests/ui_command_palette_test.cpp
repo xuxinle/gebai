@@ -9,8 +9,8 @@
 #include "st/test/test.hpp"
 #include "st/ui/components/command_palette.hpp"
 #include "st/ui/components/input.hpp"
-#include "st/ui/theme.hpp"
-#include "st/ui/ui_root.hpp"
+#include "st/ui/style/theme.hpp"
+#include "st/ui/core/ui_root.hpp"
 
 namespace {
 

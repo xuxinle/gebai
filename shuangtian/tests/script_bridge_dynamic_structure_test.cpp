@@ -28,9 +28,9 @@
 
 #include "st/core/json.hpp"
 #include "st/ui/components/basic.hpp"
-#include "st/ui/script_bridge.hpp"
-#include "st/ui/script_host.hpp"
-#include "st/ui/ui_root.hpp"
+#include "st/ui/dsl/script_bridge.hpp"
+#include "st/ui/dsl/script_host.hpp"
+#include "st/ui/core/ui_root.hpp"
 
 #include "tests/support/text_port_fixtures.hpp"
 

@@ -16,7 +16,7 @@
 
 #include "st/math/color.hpp"
 #include "st/ui/components/basic.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 
 namespace {
 

@@ -10,7 +10,7 @@
 /// ⚠ 反例的价值：这几条如果只在 e2e 里验，改动一处“顺手清空再装”不会有人发现；
 /// 而真出问题时的现象是“保存后界面瘦了一半”或“点一下加两条”——都是**看起来像业务 bug** 的错。
 
-#include "st/ui/hot_reload.hpp"
+#include "st/ui/dsl/hot_reload.hpp"
 
 #include <filesystem>
 #include <chrono>
@@ -25,9 +25,9 @@
 #include "st/core/fs.hpp"
 #include "st/core/json.hpp"
 #include "st/ui/components/basic.hpp"
-#include "st/ui/script_bridge.hpp"
-#include "st/ui/script_host.hpp"
-#include "st/ui/ui_root.hpp"
+#include "st/ui/dsl/script_bridge.hpp"
+#include "st/ui/dsl/script_host.hpp"
+#include "st/ui/core/ui_root.hpp"
 #include "st/test/test.hpp"
 
 namespace {

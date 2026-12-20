@@ -7,8 +7,8 @@
 #include <optional>
 
 #include "st/raster/paint.hpp"
-#include "st/ui/text_port.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/text/text_port.hpp"
+#include "st/ui/style/theme.hpp"
 
 #include "components_internal.hpp"
 

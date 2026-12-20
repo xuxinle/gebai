@@ -60,8 +60,8 @@
 #include "st/ui/components/basic.hpp"
 #include "st/ui/components/button.hpp"
 #include "st/ui/components/text.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/core/element.hpp"
+#include "st/ui/style/theme.hpp"
 #include "wallpaper.hpp"
 
 namespace {

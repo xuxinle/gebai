@@ -637,7 +637,7 @@ CJK 多轮廓字形不糊块、Latin/CJK 带孔字形墨迹占比上限）。
 
 #### 内置主题库（移植自歌白）
 
-`include/st/ui/builtin_themes.hpp` + `src/ui/themes/*.json`（编译期嵌入）。
+`include/st/ui/style/builtin_themes.hpp` + `src/ui/style/themes/*.json`（编译期嵌入）。
 8 套主题随二进制分发，`--st-theme <名字>` 即可切换；`light`/`dark` 也能走同一入口。
 
 > **默认两档（`light`/`dark`）本身就是亚克力质感**：色相取歌白
@@ -1019,7 +1019,7 @@ ANSI 色是**协议固定语义**（`31` 永远是红、`93` 永远是亮黄，�
 
 ### 4.2.9.2 组件动画（CSS 式）：引擎 / 落点 / 几何变换三层分开
 
-接口与预设见 `include/st/ui/animation.hpp`（文件头带**能力对照表**，逐项写清
+接口与预设见 `include/st/ui/graphics/animation.hpp`（文件头带**能力对照表**，逐项写清
 支持到什么程度）。这里只记**为什么是这样分层的**。
 
 #### 三层与它们各自的职责
@@ -1846,7 +1846,7 @@ MSVC 的 LNK1168/1104 与 POSIX 的 Text file busy）——裸报一句「链接
 
 | 层 | 位置 | 内容 | 为何分开 |
 |---|---|---|---|
-| 纯函数层 `st::ui::{Caret, word_range_at, nearest_codepoint, slice_line, normalize_selection}` | `include/st/ui/text_selection.hpp` | 端点比较 / 词界 / 最近码点 / 切片 | 与界面无关，可在无端口环境下钉死边界（UTF-8、反向拖选、空区间）；**放公共头**（原先在 `components_internal.hpp` 里，应用/子 Agent 拿不到，只能各抄一份） |
+| 纯函数层 `st::ui::{Caret, word_range_at, nearest_codepoint, slice_line, normalize_selection}` | `include/st/ui/text/text_selection.hpp` | 端点比较 / 词界 / 最近码点 / 切片 | 与界面无关，可在无端口环境下钉死边界（UTF-8、反向拖选、空区间）；**放公共头**（原先在 `components_internal.hpp` 里，应用/子 Agent 拿不到，只能各抄一份） |
 | 行为层 `st::ui::TextSelectionModel` | 同上 | 拖选状态机 / 双击选词 / `Ctrl+A` / `Esc` / **高亮带几何** | 与组件形态无关；只有“坐标 ↔ 端点”因组件而异（三个回调） |
 
 **坐标系**：端点是 `{row, offset}`（`offset` = **行内字节偏移**），三种形态都能映射进来：
@@ -2239,7 +2239,7 @@ URL（Linux `xdg-open` / Windows `ShellExecuteW` / macOS `open`，均经 fork+ex
 ### 4.2.19 `st::xml`：通用 XML 树解析（2026-10-11）
 
 **为何要它**：界面描述的入口（“标签 → 组件、属性 → 样式、子节点递归”）需要一个
-把文本变成**不歧义的树**的层。仓里已有的是 `src/ui/svg.cpp` 里那份光标式解析器，
+把文本变成**不歧义的树**的层。仓里已有的是 `src/ui/graphics/svg.cpp` 里那份光标式解析器，
 两者**形态不同**、各有理由（svg 需要标签原文做 `symbol` 片段与样式上下文递推），
 但**尖括号扫描的知识是同一份**——而这份知识有真实重复代价：本模块第一版就在
 “引号里的 `>` 不是标签结束”上踩了一次，而 svg 那份早就处理过。
@@ -3455,7 +3455,7 @@ Chrome 边缘：  背景(24,24,29) → 蓝(24,24,133) → 亮(172,205,211)   ←
 
 ### 4.3.4 字重（`FontWeight`）——从「只是个属性」到「落到像素」
 
-**缺陷**：`Element::paint_text`（`src/ui/element.cpp`）**完全不读** `style_.font_weight`。
+**缺陷**：`Element::paint_text`（`src/ui/core/element.cpp`）**完全不读** `style_.font_weight`。
 后果：界面里所有 `SemiBold`/`Bold`/`Medium`（`Heading`、卡片标题、按钮、统计卡大数字、
 标签栏）与 `Regular` **逐像素相同**——标题不显眼、层次全靠字号与颜色撑（实测确认）。
 
@@ -4018,7 +4018,7 @@ Pareto 改进点；而“全关”并不是最锐的那个（滤波同时也在�
 
 用户要求「默认字体再大一号」，选择「整条阶梯统一放大 + 做成可调档」。
 
-**基准值调整**（`include/st/ui/theme.hpp` 的 `Metrics`）：
+**基准值调整**（`include/st/ui/style/theme.hpp` 的 `Metrics`）：
 
 | 档位 | 原 | 新 |
 |---|---|---|
@@ -4226,7 +4226,7 @@ python tools/calibrate_text_gamma.py measure --st-theme light --ref <截图.png>
 
 **量尺已统一为一条路径**（`tools/realwin_ink.py`，浅/深共用；`--dark` 切主题 token）：
 对照页边框**一律青色 `#00E5FF`**（两主题都靠边框色定位内容起点），
-底色/字色由 `--dark` 取 `src/ui/theme.cpp` 的 token 原值。
+底色/字色由 `--dark` 取 `src/ui/style/theme.cpp` 的 token 原值。
 
 **自校验**：本入口在落地后立刻复跑了一遍两主题，复现出标定值——
 深底理想 γ 0.604~0.802（中位 0.611，与常量 0.60 一致）、
@@ -4831,7 +4831,7 @@ Input 属性面不通知）。共同点：**写入发生了但没人知道要重
 而又造出六个散落的 helper（`line_block_offset` / `line_leading_split` /
 `line_ink_top` / `line_ink_metrics` / `line_ink_height` / `centered_line_top`）。
 
-**分层**（`include/st/ui/line_layout.hpp`）：
+**分层**（`include/st/ui/text/line_layout.hpp`）：
 
 ```cpp
 struct LineGeometry {   // 全部相对盒子/行带的顶（与绝对位置无关 → 多行控件可缓存复用）
@@ -5248,7 +5248,7 @@ class UiRoot {                                   // 树根：布局 → 绘制 �
 - **控制通道**：`capture` 落盘白名单默认含**控制文件所在目录**（智能体会话目录直落
   截图，免二次搬运）。
 
-### 4.5.0 属性描述契约（`st/ui/property_schema.hpp`）：一份元数据驱动三件事
+### 4.5.0 属性描述契约（`st/ui/core/property_schema.hpp`）：一份元数据驱动三件事
 
 `Element::property_names()` 只回答「**名字**是什么」。它足以支撑控制通道的
 `get`/`set`，但回答不了生成界面的三个问题：**类型**（数字还是布尔）、
@@ -5281,7 +5281,7 @@ class UiRoot {                                   // 树根：布局 → 绘制 �
 > Nuke knob）都是“一份元数据同时驱动读写、面板生成、脚本自省”——
 > 本契约把这层自省能力作为框架的**公共设施**提供，而不是让每个应用自建一套。
 
-#### 4.5.0.1 从表生成面板（`st/ui/property_panel.hpp`）
+#### 4.5.0.1 从表生成面板（`st/ui/dsl/property_panel.hpp`）
 
 `PropertyDesc` 只描述数据；`build_property_panel()` 把它变成控件。
 **这是契约真正落地的那一步**：不做它，“一份元数据三用”就只是口号。
@@ -5643,7 +5643,7 @@ if (palette_open_.value()) {          // 条件声明
 `build()` 只管自己那块，锚点之外的树与它无关。
 
 **JS 宿主机制**：
-- VDOM/重组器纯 JS（`src/ui/declarative.js`，编译期嵌入，与 `script_api.js` 同机制）；
+- VDOM/重组器纯 JS（`src/ui/dsl/declarative.js`，编译期嵌入，与 `script_api.js` 同机制）；
 - 树操作走**窄桥**（`__d_create/__d_set_root/__d_mount/__d_unmount/__d_move/__d_slot_root/__d_clear_slot`）；
   **桥名纪律**：宿主桥与本运行时入口（`__d_reconcile/__d_stats/__d_dispose*/__d_run_effects`）
   处于同一全局命名空间——本文件的同名赋值会**盖掉宿主桥**，调用点随即指向本层（最容易的表现
@@ -5719,7 +5719,7 @@ if (palette_open_.value()) {          // 条件声明
 
 | 层 | 单元 | 职责 | 不含 |
 |---|---|---|---|
-| 纯算法 | `st/ui/calendar.hpp` | 日期算术（`add_months` / `clamp_day` / `weekday_of` / `fill_month_grid`）、文本编解码 | 任何绘制、任何 `Element` |
+| 纯算法 | `st/ui/graphics/calendar.hpp` | 日期算术（`add_months` / `clamp_day` / `weekday_of` / `fill_month_grid`）、文本编解码 | 任何绘制、任何 `Element` |
 | 面板 | `CalendarPanel` / `TimePickerPanel` | 一个月网格 / 两列候选；`on_change` 回传选中的值 | 不知道"输入框长什么样"、不读系统时钟 |
 | 控件 | `DatePicker` / `TimePicker` / `DateTimeField` | 输入框 + 弹层入口 + 文本↔值双向同步 + 属性面 | 不知道宿主怎么用 |
 
@@ -5903,7 +5903,7 @@ pending 分支里——于是最后一帧画完就再没帧，`pump_delivery` �
   同时修了两处同根：`ScrollView::content_extent` 不能拿 `child.style().height`
   当内容高（有些组件的显式 height 不是自己的总高）；`sync_items` 的**新建分支**
   漏搬 `icon`（首次数据到达时图标全丢，要等下一次 sync 才补上）。
-- *图标*：`src/ui/icon.cpp` 新增 14 个 `sym-*` 图标（class/struct/interface/function/
+- *图标*：`src/ui/graphics/icon.cpp` 新增 14 个 `sym-*` 图标（class/struct/interface/function/
   method/constructor/variable/field/constant/enum/module/namespace/array/boolean），
   `ListItem` 新增 `icon()`/`set_icon()`（图标槽固定 20px，含图标与不含图标的行
   文本起点一致），DSL `ListItemData`/`List::Entry` 同步带上 `icon`。
@@ -7255,7 +7255,7 @@ HoverIn。三个约束：
 ### 5.0.3 单行文本的垂直居中（一份口径）
 
 把一行字放进一个盒子时，**对齐的是墨迹，不是行盒**。全仓唯一公式：
-`st::ui::centered_line_top`（`include/st/ui/text_port.hpp`）。
+`st::ui::centered_line_top`（`include/st/ui/text/text_port.hpp`）。
 
 两条必须守的约定（各对应一个实测缺陷）：
 
@@ -7286,7 +7286,7 @@ ascender**（汉字回退到 CJK 面时明显大于主面），而 `ascent(size)
 ### 5.0.4 内置图标的观感契约（圆头描边 + 光学归一化）
 
 图标是一套**成套**的图形，因此判据不是“每个图标单独对不对”，而是
-“放同一排里看着是否一致”。`src/ui/icon.cpp` 两处实现据此而定：
+“放同一排里看着是否一致”。`src/ui/graphics/icon.cpp` 两处实现据此而定：
 
 **① 描边一律圆头 + 圆角连接**（`Icon::draw` 显式传 `StrokeStyle`）。
 
@@ -7357,7 +7357,7 @@ raster 层的缺省是 `butt/miter`（与 SVG/CSS 默认一致），但图标不
 > 该用例第一版是自己造两个矩形直接调 ring 函数，结果**回退实现后仍然全绿**
 > （它量的是“手写的对齐 vs 手写的不对齐”，根本没经过被测代码）。
 
-### 5.1 主题自定义（`st/ui/theme_io.hpp`）
+### 5.1 主题自定义（`st/ui/style/theme_io.hpp`）
 
 `Theme` 是运行期对象，不能直接当配置格式（字段改名会破坏所有既有主题文件，
 也无法表达「只改两项、其余继承基准」）。自定义主题因此是**稀疏覆盖**：
@@ -7688,10 +7688,10 @@ nlohmann/json（25,526 行单头）已删除（`third_party/nlohmann/` 不再存
 ### 三条路径一套语义
 
 读取走 `ui::element_snapshot`、写入走 `ui::apply_properties`、动作走 `ui::invoke_element`——
-与 C++ 应用代码、协议 `get`/`set`/`invoke` **完全同一份实现**（提到 `st/ui/actions.hpp`）。
+与 C++ 应用代码、协议 `get`/`set`/`invoke` **完全同一份实现**（提到 `st/ui/core/actions.hpp`）。
 这不是洁癖：实践里因“三份实现”踩过两次（脚本看不到属性面、`set` 白名单不一致）。
 
-### JS API（`src/ui/script_api.js`，编译期嵌入）
+### JS API（`src/ui/dsl/script_api.js`，编译期嵌入）
 
 ```js
 $('#save').text                         // 读属性（支持 #id / Type / Type[prop=v] / [prop^=v]…）
@@ -7726,7 +7726,7 @@ state.count = (state.count ?? 0) + 1     // 脚本侧状态（跨执行保留，
 
 ### 嵌入的 JS 资源
 
-`src/ui/script_api.js`（运行时前置）是**编译期嵌入的真实文件**
+`src/ui/dsl/script_api.js`（运行时前置）是**编译期嵌入的真实文件**
 （battery::embed，见 §7.8）：编辑器里能高亮、无需 C++ 原始字符串转义，改完重新构建即生效。
 
 > 2026-10-18：示例侧那份 `assets/logic.js` 已删除。它是“证明脚本能跑”的演示脚本
@@ -8530,7 +8530,7 @@ const guideVisibleColumn =
 
 **这三件事已经写成了一个脚本**：`tools/vscode_theme_truth.py`。它自动找安装目录、
 展开 include 链、按 TextMate 语义求值，输出“token → scope → 生效色 → 命中的规则”
-四列表（带来源文件，可回溯）。`--c-check` 直接读 `src/ui/theme.cpp` 的赋值逐项比对，
+四列表（带来源文件，可回溯）。`--c-check` 直接读 `src/ui/style/theme.cpp` 的赋值逐项比对，
 不一致就打印差值与退出码 1——可当 CI 护栏。
 
 **两边无法一一对应的地方要显式记下来**（比硬凑更值钱）。后来已补齐的两处（2026-12-11）：

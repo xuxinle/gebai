@@ -43,9 +43,9 @@
 #include <vector>
 
 #include "st/math/geometry.hpp"
-#include "st/ui/component_registry.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/blink.hpp"
+#include "st/ui/core/component_registry.hpp"
+#include "st/ui/core/element.hpp"
+#include "st/ui/core/blink.hpp"
 
 namespace st::ui {
 
@@ -153,7 +153,7 @@ class NumberInput : public Element {
   mutable math::Rect down_{};
   mutable bool hover_up_{false};
   mutable bool hover_down_{false};
-  /// 光标闪烁状态机（协议见 `st/ui/blink.hpp`）。`mutable`：`paint_content` 是 const。
+  /// 光标闪烁状态机（协议见 `st/ui/core/blink.hpp`）。`mutable`：`paint_content` 是 const。
   mutable BlinkCursor caret_blink_{};
 };
 

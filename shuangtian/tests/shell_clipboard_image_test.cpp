@@ -24,7 +24,7 @@
 #include "st/codec/image.hpp"
 #include "st/codec/png.hpp"
 #include "st/shell/shell.hpp"
-#include "st/ui/ui_root.hpp"
+#include "st/ui/core/ui_root.hpp"
 
 namespace {
 

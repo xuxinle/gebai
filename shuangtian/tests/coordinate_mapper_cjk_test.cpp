@@ -17,7 +17,7 @@
 #include "st/ui/text/coordinate_mapper.hpp"
 #include "st/ui/text/layout_engine.hpp"
 #include "st/ui/text/text_view.hpp"
-#include "st/ui/text_port.hpp"
+#include "st/ui/text/text_port.hpp"
 
 using st::ui::CoordinateMapper;
 using st::ui::LayoutEngine;

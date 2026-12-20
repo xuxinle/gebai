@@ -7,7 +7,7 @@
 /// 「挑一个日期」是**任何带截止时间/排期的东西**都要的能力：待办、日程、报表区间、
 /// 文件筛选。它又恰好是**很容易画错且难自查**的一类——少一天、错一格、闰年 2 月
 /// 只 28 天，界面上看着都像"这个月就是这样"。所以日历算法拆进了
-/// `st/ui/calendar.hpp`（纯函数、可穷举断言），本组件只负责把它画出来并派发点击。
+/// `st/ui/graphics/calendar.hpp`（纯函数、可穷举断言），本组件只负责把它画出来并派发点击。
 ///
 /// ## 固定 6 行，不随月份变高
 ///
@@ -34,8 +34,8 @@
 #include <vector>
 
 #include "st/math/geometry.hpp"
-#include "st/ui/calendar.hpp"
-#include "st/ui/element.hpp"
+#include "st/ui/graphics/calendar.hpp"
+#include "st/ui/core/element.hpp"
 
 namespace st::ui {
 
@@ -135,5 +135,5 @@ class CalendarPanel : public Element {
 
 }  // namespace st::ui
 
-#include "st/ui/component_registry.hpp"
+#include "st/ui/core/component_registry.hpp"
 ST_UI_COMPONENT(::st::ui::CalendarPanel, "CalendarPanel")

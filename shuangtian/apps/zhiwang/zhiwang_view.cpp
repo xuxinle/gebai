@@ -12,8 +12,8 @@
 
 #include "st/raster/paint.hpp"
 #include "st/raster/surface.hpp"
-#include "st/ui/line_layout.hpp"
-#include "st/ui/text_port.hpp"
+#include "st/ui/text/line_layout.hpp"
+#include "st/ui/text/text_port.hpp"
 
 namespace zhiwang {
 namespace {

@@ -7,7 +7,7 @@
 ///
 /// | 组成 | 职责 |
 /// |---|---|
-/// | `graph_layout`（`st/ui/graph_layout.hpp`） | 布局、投影、拾取——纯计算 |
+/// | `graph_layout`（`st/ui/graphics/graph_layout.hpp`） | 布局、投影、拾取——纯计算 |
 /// | `ThreeView` | 三维连线（深度缓冲、光照、真透视） |
 /// | `LabelOverlay` | 屏幕文字标签 + 避让（三维里没有文字，见下） |
 /// | **本组件** | 把三者接起来：图 → 三维脚本、按包围球取景、每帧相机同步、属性/动作面 |
@@ -60,8 +60,8 @@
 #include "st/math/matrix.hpp"
 #include "st/ui/components/label_overlay.hpp"
 #include "st/ui/components/three_view.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/graph_layout.hpp"
+#include "st/ui/core/element.hpp"
+#include "st/ui/graphics/graph_layout.hpp"
 
 namespace st::ui {
 

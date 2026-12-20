@@ -40,7 +40,7 @@ namespace {
 
 /// ① 注释里的大括号/圆括号**不得**影响函数边界（这是最容易错、也最伤结论的一条）。
 ///
-/// 反例原型来自真实代码：`src/ui/dsl.cpp` 里那个 `static Element* none = nullptr;
+/// 反例原型来自真实代码：`src/ui/dsl/dsl.cpp` 里那个 `static Element* none = nullptr;
 /// return *none;` 注释——按原文匹配会把函数算成上千行，去掉注释才是真实行数。
 ST_TEST(stats_ignores_braces_inside_comments) {
   const auto stats = stats_of("stats_comment", R"CPP(

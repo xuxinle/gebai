@@ -26,7 +26,7 @@
 #include "st/md/mermaid.hpp"
 #include "st/raster/canvas.hpp"
 #include "st/ui/components/all.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 
 #include "tests/support/text_port_fixtures.hpp"
 

@@ -13,14 +13,14 @@
 #include <optional>
 #include <string>
 
-#include "st/ui/calendar.hpp"
+#include "st/ui/graphics/calendar.hpp"
 #include "st/ui/components/calendar_panel.hpp"
 #include "st/ui/components/date_picker.hpp"
 #include "st/ui/components/input.hpp"
 #include "st/ui/components/date_time_field.hpp"
 #include "st/ui/components/time_picker.hpp"
-#include "st/ui/theme.hpp"
-#include "st/ui/ui_root.hpp"
+#include "st/ui/style/theme.hpp"
+#include "st/ui/core/ui_root.hpp"
 
 #include "tests/support/text_port_fixtures.hpp"
 

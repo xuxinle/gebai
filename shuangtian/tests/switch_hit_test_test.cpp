@@ -22,7 +22,7 @@
 
 #include "st/math/geometry.hpp"
 #include "st/ui/components/switch.hpp"
-#include "st/ui/ui_root.hpp"
+#include "st/ui/core/ui_root.hpp"
 
 namespace {
 

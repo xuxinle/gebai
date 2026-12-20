@@ -8,8 +8,8 @@
 #include <format>
 
 #include "st/core/string.hpp"
-#include "st/ui/line_layout.hpp"
-#include "st/ui/text_port.hpp"
+#include "st/ui/text/line_layout.hpp"
+#include "st/ui/text/text_port.hpp"
 
 namespace st::ui {
 

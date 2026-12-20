@@ -4,7 +4,7 @@
 ///
 /// ## 为什么有这个文件
 ///
-/// `ui` 层刻意不依赖 `text` 层（依赖倒置，见 `include/st/ui/text_port.hpp`），
+/// `ui` 层刻意不依赖 `text` 层（依赖倒置，见 `include/st/ui/text/text_port.hpp`），
 /// 于是每个 UI 测试都要**自己当宿主**，把某种文本度量注入 `UiRoot`。
 /// 结果是 10 个测试文件各自复制了一份桩，命名五花八门
 /// （`FontPort`×3 / `TableTestTextPort` / `FeedbackTestTextPort` / `DeclarativeTestTextPort` /
@@ -43,7 +43,7 @@
 #include "st/raster/canvas.hpp"
 #include "st/raster/paint.hpp"
 #include "st/text/text.hpp"
-#include "st/ui/text_port.hpp"
+#include "st/ui/text/text_port.hpp"
 
 namespace st::test {
 

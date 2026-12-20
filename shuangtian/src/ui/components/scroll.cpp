@@ -9,7 +9,7 @@
 // `canvas.fill_rect(...)` 需要 `raster::Surface` 的完整定义（原先靠 `element.hpp` 间接）。
 #include "st/raster/surface.hpp"
 #include "st/math/path.hpp"
-#include "st/ui/wheel.hpp"
+#include "st/ui/core/wheel.hpp"
 
 namespace st::ui {
 namespace {
@@ -376,7 +376,7 @@ void ScrollView::paint_impl(const RenderContext& context, raster::Surface& canva
 
 auto ScrollView::on_event(const RenderContext& context, Event& event) -> bool {
   if (event.kind == EventKind::Wheel) {
-    // 方向/步长/不可滚时让给外层的约定见 `st/ui/wheel.hpp`（收拢前这些符号
+    // 方向/步长/不可滚时让给外层的约定见 `st/ui/core/wheel.hpp`（收拢前这些符号
     // 在各组件里各写一遍，`table.cpp`/`file_dialog.cpp` 都因写反而静默失效过）。
     const float target = wheel_target(offset_, event, max_scroll(), context.theme);
     if (target < 0.0f) return false;  // 没内容可滚：冒泡给外层
@@ -524,7 +524,7 @@ auto ScrollView::property_schema() const -> std::span<const PropertyDesc> {
 
 }  // namespace st::ui
 
-// ── 组件登记（`st/ui/component_registry.hpp`）────────────────────────
+// ── 组件登记（`st/ui/core/component_registry.hpp`）────────────────────────
 //
 // 一行一个组件，展开后包含**静态登记**（本 .o 进产物即在 main 前完成注册）
 // 与**导入锚点**（`import_components<T>()` 取它的地址，把本 .o 拉进产物）。

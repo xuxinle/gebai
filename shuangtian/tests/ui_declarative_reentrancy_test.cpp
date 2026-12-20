@@ -15,8 +15,8 @@
 #include <format>
 
 #include "st/test/test.hpp"
-#include "st/ui/dsl.hpp"
-#include "st/ui/ui_root.hpp"
+#include "st/ui/dsl/dsl.hpp"
+#include "st/ui/core/ui_root.hpp"
 
 namespace {
 

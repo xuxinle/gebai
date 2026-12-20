@@ -42,8 +42,8 @@
 #include "st/ui/components/slider.hpp"   // Slider：DPI 弹窗里的连续拖动
 #include "st/ui/components/scroll.hpp"
 #include "st/ui/components/window_frame.hpp"   // 自绘外壳（标题栏 + 内容槽 + 缩放边缘）
-#include "st/ui/dsl.hpp"   // 声明式页的宿主（`dsl::mount_into`）
-#include "st/ui/icon.hpp"
+#include "st/ui/dsl/dsl.hpp"   // 声明式页的宿主（`dsl::mount_into`）
+#include "st/ui/graphics/icon.hpp"
 
 // 展示集登记真源（tests 与 gallery 共用；树自检的对账基准，不手抄）。
 #include "../../tests/support/gallery_exhibits.hpp"

@@ -71,7 +71,7 @@
 #include "st/raster/canvas.hpp"
 #include "st/raster/simd.hpp"  // 像素重排下沉点（与 X11 后端共用同一语义）
 #include "st/shell/shell.hpp"
-#include "st/ui/window_control.hpp"
+#include "st/ui/core/window_control.hpp"
 #include "backend_util.hpp"
 #include "click_gesture.hpp"
 #include "desktop_entry.hpp"

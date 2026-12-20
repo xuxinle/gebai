@@ -9,8 +9,8 @@
 
 #include "st/core/entry.hpp"
 #include "st/core/print.hpp"
-#include "st/ui/dsl.hpp"
-#include "st/ui/state_trace.hpp"
+#include "st/ui/dsl/dsl.hpp"
+#include "st/ui/core/state_trace.hpp"
 #include "st/core/string.hpp"
 #include "st/core/log.hpp"
 

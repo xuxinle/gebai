@@ -21,7 +21,7 @@
 #include "st/raster/canvas.hpp"
 #include "st/test/test.hpp"
 #include "st/ui/components/scene_view.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 
 namespace {
 

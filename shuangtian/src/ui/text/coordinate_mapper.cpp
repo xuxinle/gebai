@@ -5,7 +5,7 @@
 #include "st/core/string.hpp"
 #include "st/ui/text/layout_engine.hpp"
 #include "st/ui/text/text_view.hpp"
-#include "st/ui/text_port.hpp"   // `measure_width`（X 坐标的量尺，见 `column_to_x`）
+#include "st/ui/text/text_port.hpp"   // `measure_width`（X 坐标的量尺，见 `column_to_x`）
 
 namespace st::ui {
 

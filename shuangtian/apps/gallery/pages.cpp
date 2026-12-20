@@ -45,7 +45,7 @@
 #include "st/ui/components/link.hpp"
 #include "st/ui/components/image_view.hpp"
 #include "st/ui/components/connector.hpp"
-#include "st/ui/builtin_themes.hpp"   // builtin_theme_display_name（主题卡回显）
+#include "st/ui/style/builtin_themes.hpp"   // builtin_theme_display_name（主题卡回显）
 #include "st/ui/components/markdown_view.hpp"
 #include "st/ui/components/html_view.hpp"
 #include "st/ui/components/menu.hpp"
@@ -71,9 +71,9 @@
 #include "st/ui/components/tree.hpp"
 #include "st/ui/components/viewport.hpp"
 #include "st/ui/components/scene_view.hpp"
-#include "st/ui/dsl.hpp"          // 声明式页（声明式 UI 的演示）
-#include "st/ui/icon.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/dsl/dsl.hpp"          // 声明式页（声明式 UI 的演示）
+#include "st/ui/graphics/icon.hpp"
+#include "st/ui/style/theme.hpp"
 
 namespace gallery {
 namespace {

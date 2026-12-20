@@ -100,7 +100,7 @@ struct TargetSpec {
   ///
   /// `exclude_sources` 是黑名单：漏掉一条，就多编几个无关单元，而构建照常成功、
   /// 看不出任何异常——只能靠人去把每条间接依赖都推一遍。实测代价：`st` 目标
-  /// 逐项排了 13 条，仍因 `src/ui/window_control.cpp` 间接依赖 `math/geometry.hpp`
+  /// 逐项排了 13 条，仍因 `src/ui/core/window_control.cpp` 间接依赖 `math/geometry.hpp`
   /// 把 math 拉了回来。
   ///
   /// 白名单相反：**漏写会链接报错**（可发现），不会静默变胖。
@@ -221,7 +221,7 @@ struct TargetSpec {
   ///
   /// ## 为何需要它（实测踩到的事）
   ///
-  /// 工程级 `embed`（如本仓的 `src/ui/script_api.js`）原本会**无条件**并入每个目标。
+  /// 工程级 `embed`（如本仓的 `src/ui/dsl/script_api.js`）原本会**无条件**并入每个目标。
   /// 于是 `st_core`（通用库）里会多出两个 UI 的 JS 字节数组成员——它们既不属于
   /// “通用层”，又让库被动依赖了 UI 的构建产物。
   ///
@@ -333,7 +333,7 @@ struct Manifest {
   /// 工程级编译期嵌入（随**库**编译，对所有目标可见）。
   ///
   /// 与目标级 `TargetSpec::embed` 的分工：库级用于"框架自身要用的资源"
-  /// （如脚本运行时前置 `src/ui/script_api.js`——它属于框架实现，不该让每个应用重复嵌入）；
+  /// （如脚本运行时前置 `src/ui/dsl/script_api.js`——它属于框架实现，不该让每个应用重复嵌入）；
   /// 目标级用于"应用自己的资源"。标识符前缀分别取工程名与目标名。
   std::vector<std::string> embed{};
   /// C 源（`.c`）专用标志（默认 `-std=gnu11`）；C 源不得用 `-std=c++XX` 编。

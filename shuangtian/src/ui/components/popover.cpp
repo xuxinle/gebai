@@ -18,7 +18,7 @@
 #include <optional>
 
 #include "st/raster/canvas.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 
 #include "components_internal.hpp"
 

@@ -47,7 +47,7 @@
 #include "st/raster/mesh_ops.hpp"
 #include "st/raster/scene3d.hpp"
 #include "st/raster/three_runtime.hpp"
-#include "st/ui/element.hpp"
+#include "st/ui/core/element.hpp"
 
 namespace st::ui {
 

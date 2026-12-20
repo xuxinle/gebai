@@ -30,11 +30,11 @@
 #include <vector>
 #include <optional>
 
-#include "st/ui/child_pool.hpp"
+#include "st/ui/core/child_pool.hpp"
 #include "st/ui/components/button.hpp"
 #include "st/ui/components/code_editor.hpp"
 #include "st/ui/components/split_view.hpp"
-#include "st/ui/element.hpp"
+#include "st/ui/core/element.hpp"
 #include "st/ui/text/diff_model.hpp"
 
 namespace st::ui {
@@ -365,5 +365,5 @@ class DiffView : public Element {
 
 }  // namespace st::ui
 
-#include "st/ui/component_registry.hpp"
+#include "st/ui/core/component_registry.hpp"
 ST_UI_COMPONENT(::st::ui::DiffView, "DiffView")

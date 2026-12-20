@@ -88,7 +88,7 @@ New-Item -ItemType Directory -Force -Path $binDir, $objDir, $pchDir | Out-Null
 #   units = 展开(顶层 sources) − 匹配(targets.st.exclude_sources) + 展开(targets.st.sources)
 #
 # **排除先于并入目标源**：所以"落在被排除目录里、但工具确实需要"的单元
-# （如 `src/ui/window_control.cpp`——shell 后端的窗口边缘命中契约）写在 `targets.st.sources` 即可。
+# （如 `src/ui/core/window_control.cpp`——shell 后端的窗口边缘命中契约）写在 `targets.st.sources` 即可。
 #
 # 为什么必须推导：曾经按目录写死（`src\core`、`src\ext`、`src\pkg`、`tools\stpm`），
 # 与清单脱节后的症状是**链接期一串 `undefined reference to st::...`**——报错指向源码，

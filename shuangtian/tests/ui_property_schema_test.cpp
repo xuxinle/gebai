@@ -1,4 +1,4 @@
-/// 霜天「属性描述契约」的单测（`include/st/ui/property_schema.hpp`）。
+/// 霜天「属性描述契约」的单测（`include/st/ui/core/property_schema.hpp`）。
 ///
 /// ## 这组用例钉的是什么
 ///
@@ -12,7 +12,7 @@
 /// 2. `clamp_property_value` 是唯一的夹取入口，行为对整数/步进/NaN 都确定；
 /// 3. 导出的 JSON 形状稳定（面板生成与外部工具都按它解析）。
 
-#include "st/ui/property_schema.hpp"
+#include "st/ui/core/property_schema.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -24,7 +24,7 @@
 #include "st/core/json.hpp"
 #include "st/core/log.hpp"
 #include "st/test/test.hpp"
-#include "st/ui/component_registry.hpp"
+#include "st/ui/core/component_registry.hpp"
 #include "st/ui/components/all.hpp"
 
 namespace {

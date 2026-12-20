@@ -16,7 +16,7 @@
 #include "st/ui/components/code_editor.hpp"
 #include "st/ui/components/input.hpp"
 #include "st/ui/components/markdown_view.hpp"
-#include "st/ui/ui_root.hpp"
+#include "st/ui/core/ui_root.hpp"
 
 namespace {
 

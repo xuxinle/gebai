@@ -21,7 +21,7 @@
 #include "st/raster/paint.hpp"
 // 影像质感（光晕/颗粒/暗角）来自框架层，与视频等其他应用共用同一套原语。
 #include "st/raster/texture.hpp"
-#include "st/ui/text_port.hpp"
+#include "st/ui/text/text_port.hpp"
 
 namespace louyue {
 

@@ -3,7 +3,7 @@
 #include <iostream>
 
 #include "st/test/test.hpp"
-#include "st/ui/wheel.hpp"
+#include "st/ui/core/wheel.hpp"
 
 namespace {
 

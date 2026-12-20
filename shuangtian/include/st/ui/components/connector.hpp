@@ -86,9 +86,9 @@
 
 #include "st/math/geometry.hpp"
 #include "st/math/path.hpp"
-#include "st/ui/component_registry.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/core/component_registry.hpp"
+#include "st/ui/core/element.hpp"
+#include "st/ui/style/theme.hpp"
 
 namespace st::ui {
 

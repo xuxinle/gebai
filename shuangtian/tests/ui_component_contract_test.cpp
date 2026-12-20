@@ -44,8 +44,8 @@
 #include <vector>
 
 #include "st/ui/components/all.hpp"  // 本用例要枚举**全部**组件（导入锚点见下）
-#include "st/ui/dsl.hpp"
-#include "st/ui/element.hpp"
+#include "st/ui/dsl/dsl.hpp"
+#include "st/ui/core/element.hpp"
 
 namespace {
 

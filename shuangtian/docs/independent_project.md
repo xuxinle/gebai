@@ -54,7 +54,7 @@ cd myapp && ./build.sh                 # 等价于 <框架>/build/bin/st build m
 | 包含目录 | 框架的 `include` 与 `third_party` |
 | 编译标志与宏 | 框架的严格告警集、`-fno-strict-aliasing`、`ST_VERSION` 等（可用 `inherit_flags: false` 关掉） |
 | 第三方 C 源 | QuickJS 等（按第三方对待：放宽告警、不进 PCH、不做 sanitizer 插桩） |
-| 编译期嵌入 | 框架的 `src/ui/script_api.js`（脚本能力需要），生成物落在**框架目录**下 |
+| 编译期嵌入 | 框架的 `src/ui/dsl/script_api.js`（脚本能力需要），生成物落在**框架目录**下 |
 | 系统库 | `pthread/dl/m`（Linux）、`ws2_32`/`gdi32`/`user32`（Windows 目标） |
 | 交叉编译工具链 | 框架的 `toolchains` 段（工程同名可覆盖） |
 

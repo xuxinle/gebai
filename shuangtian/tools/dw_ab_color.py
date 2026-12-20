@@ -23,7 +23,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 D = ROOT / "build" / "dwab"
 PROBE = ROOT / "build" / "probe" / "dw_ab_probe.exe"
 
-# 主题 token 原值（src/ui/theme.cpp）
+# 主题 token 原值（src/ui/style/theme.cpp）
 LIGHT = dict(bg="E8E8EE", surface="FAFAFC", text="141418", primary="4655D8",
              accent="0E849C", success="1B8B55", warning="8F6614", danger="D13B40",
              primary_soft="EDEEF9", text_muted="4E4E5A")

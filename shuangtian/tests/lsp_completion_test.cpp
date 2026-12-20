@@ -12,7 +12,7 @@
 #include "st/text/font.hpp"
 #include "st/text/text.hpp"
 #include "st/ui/components/completion_popup.hpp"
-#include "st/ui/ui_root.hpp"
+#include "st/ui/core/ui_root.hpp"
 #include "tests/support/text_port_fixtures.hpp"
 
 namespace {

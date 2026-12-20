@@ -21,7 +21,7 @@
 #include <string>
 
 #include "st/text/ansi_screen.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 
 namespace {
 

@@ -21,7 +21,7 @@
 #include "st/test/test.hpp"
 #include "st/ui/components/basic.hpp"
 #include "st/ui/components/feedback.hpp"
-#include "st/ui/element.hpp"
+#include "st/ui/core/element.hpp"
 
 ST_TEST(ui_font_size_is_the_only_text_size_name) {
   // 字号：`font_size` 生效，`size` 被拒

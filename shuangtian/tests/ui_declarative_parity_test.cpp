@@ -7,13 +7,13 @@
 #include <format>
 
 #include "st/test/test.hpp"
-#include "st/ui/actions.hpp"
+#include "st/ui/core/actions.hpp"
 #include "st/ui/components/basic.hpp"
-#include "st/ui/declarative_host.hpp"
-#include "st/ui/dsl.hpp"
-#include "st/ui/script_host.hpp"
-#include "st/ui/text_port.hpp"
-#include "st/ui/ui_root.hpp"
+#include "st/ui/dsl/declarative_host.hpp"
+#include "st/ui/dsl/dsl.hpp"
+#include "st/ui/dsl/script_host.hpp"
+#include "st/ui/text/text_port.hpp"
+#include "st/ui/core/ui_root.hpp"
 
 #include "st/core/json.hpp"
 #include "tests/support/text_port_fixtures.hpp"

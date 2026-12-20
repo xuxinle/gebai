@@ -58,8 +58,8 @@
 
 #include "st/math/geometry.hpp"
 #include "st/raster/canvas.hpp"
-#include "st/ui/component_registry.hpp"
-#include "st/ui/element.hpp"
+#include "st/ui/core/component_registry.hpp"
+#include "st/ui/core/element.hpp"
 
 namespace st::ui {
 

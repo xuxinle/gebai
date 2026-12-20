@@ -82,7 +82,7 @@
 #include "st/ui/components/tabs.hpp"
 #include "st/ui/components/terminal.hpp"
 #include "st/ui/components/tree.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 
 namespace {
 

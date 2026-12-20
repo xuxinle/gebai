@@ -18,7 +18,7 @@
 #include <string_view>
 
 #include "st/shell/shell.hpp"
-#include "st/ui/window_control.hpp"
+#include "st/ui/core/window_control.hpp"
 
 namespace {
 

@@ -17,8 +17,8 @@
 #include "st/math/path.hpp"
 #include "st/core/json.hpp"
 #include "st/raster/paint.hpp"
-#include "st/ui/line_layout.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/text/line_layout.hpp"
+#include "st/ui/style/theme.hpp"
 
 namespace gedou {
 

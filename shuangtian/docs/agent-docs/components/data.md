@@ -86,7 +86,7 @@ summary: 五者都是"外部数据 + 组件负责画与交互"；多半不持有
 ## 更细
 
 - 时间轴的四块落地记录（播放头/头部栏/编辑委托/投影刷新）：`DESIGN.md` §4.2.25–§4.2.27
-- 图布局算法：`include/st/ui/graph_layout.hpp`
+- 图布局算法：`include/st/ui/graphics/graph_layout.hpp`
 - Mermaid 的解析/布局层：`include/st/md/mermaid.hpp`（`DESIGN.md` §4.4.1）
 - 思维导图的树模型/序列化/布局层：`include/st/md/mindmap.hpp`（`DESIGN.md` §4.4.4）
 - 裁云（时间轴的重度使用者）：`docs/caiyun_ONBOARDING.md`

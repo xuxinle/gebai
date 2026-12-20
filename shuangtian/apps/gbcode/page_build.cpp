@@ -17,7 +17,7 @@
 #include "st/ui/components/tabs.hpp"
 #include "st/ui/components/split_view.hpp"
 #include "st/ui/components/markdown_view.hpp"
-#include "st/ui/icon.hpp"
+#include "st/ui/graphics/icon.hpp"
 #include "st/ui/components/list.hpp"
 #include "st/ui/components/tree.hpp"
 #include "st/app/text_port.hpp"   // OffscreenTextPort（后台排版的独立缓存域）
@@ -27,7 +27,7 @@
 #include "st/core/log.hpp"
 #include "st/text/diff.hpp"
 #include "st/ui/components/menu.hpp"
-#include "st/ui/svg.hpp"
+#include "st/ui/graphics/svg.hpp"
 
 namespace gbcode_ui {
 

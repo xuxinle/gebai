@@ -20,7 +20,7 @@
 | 测试行数 | 23,445（74 文件） | 同上 `tests/` |
 | `sizeof(Element)` | **432 B** | 探针编译 `sizeof()` |
 | `sizeof(Text/Button/Input/Table/CodeEditor)` | 496 / 544 / 608 / 584 / **888** | 同上 |
-| `Element` 成员数 / 虚函数数 | 50 / 24 | `include/st/ui/element.hpp` |
+| `Element` 成员数 / 虚函数数 | 50 / 24 | `include/st/ui/core/element.hpp` |
 | 直接继承 `Element` 的组件数 | **42**（仅 `Heading : Text` 例外） | `grep 'class X : public Element'` |
 | `raster::Surface` 纯虚函数数 | **34** | `grep '= 0;' include/st/raster/surface.hpp` |
 | `dsl.cpp` 中组件类型身份的位置 | **4 套**（`type()` / `ST_DSL_TYPE` 40 条 / `make_element` 40+ if / `c.xxx()` 入口 dynamic_cast） | 见评审 A1 |
@@ -45,7 +45,7 @@
 
 | # | 位置 | 问题 |
 |---|---|---|
-| ① | `src/ui/dsl.cpp:42` | `active_composers` 命名空间级 `unordered_set`，`on_state_write` 里**无锁遍历**；而同处其他并发路径（`inbox_mutex`、`post_to_main`）都有锁 → 潜在数据竞争/迭代器失效 UB |
+| ① | `src/ui/dsl/dsl.cpp:42` | `active_composers` 命名空间级 `unordered_set`，`on_state_write` 里**无锁遍历**；而同处其他并发路径（`inbox_mutex`、`post_to_main`）都有锁 → 潜在数据竞争/迭代器失效 UB |
 | ② | `src/text/highlight.cpp:730` | `static LanguageRegistry registry`（进程级、函数内静态）静态析构顺序未定义 |
 | ③ | `CONVENTIONS.md:315` vs `src/pkg/lint.cpp` | 文档宣称 lint 检查「禁用 include」（`<windows.h>` 仅限 `platform_*`），**实现里没有该规则**；`src/core/entry.cpp:12` 实际 include 了 `windows.h` |
 | ④ | `src/pkg/lint.cpp:158` | L8 只在 `line_depth == 0` 判定 → **任何 namespace（匿名/具名）内的可变全局 + 函数内 static 全部漏网** |

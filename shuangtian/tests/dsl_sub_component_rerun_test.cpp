@@ -19,7 +19,7 @@
 #include "st/test/test.hpp"
 #include "st/ui/components/basic.hpp"
 #include "st/ui/components/input_box.hpp"
-#include "st/ui/dsl.hpp"
+#include "st/ui/dsl/dsl.hpp"
 
 namespace {
 

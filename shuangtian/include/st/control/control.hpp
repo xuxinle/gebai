@@ -21,11 +21,11 @@
 #include "st/control/agent_only_notice.hpp"
 #include "st/ext/script.hpp"
 #include "st/raster/canvas.hpp"
-#include "st/ui/script_host.hpp"
-#include "st/ui/ui_root.hpp"
+#include "st/ui/dsl/script_host.hpp"
+#include "st/ui/core/ui_root.hpp"
 // `window_control()` 的返回类型：`ui::WindowControl` 是**可选**能力端口，
 // 与 `ui::UiRoot` / `ui::ScriptHost` 同一层（不进 `app` 层，否则控制通道要反向依赖）。
-#include "st/ui/window_control.hpp"
+#include "st/ui/core/window_control.hpp"
 
 namespace st::control {
 

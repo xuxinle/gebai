@@ -15,7 +15,7 @@
 ## 用法
 
     python tools/compile_eff.py --scan            # 扫全库，按"浪费"排序
-    python tools/compile_eff.py --unit src/ui/dsl.cpp   # 单单元分解
+    python tools/compile_eff.py --unit src/ui/dsl/dsl.cpp   # 单单元分解
     python tools/compile_eff.py --scan --limit 40 --jobs 8
 
 ## 判据（来自实测，别凭直觉改）

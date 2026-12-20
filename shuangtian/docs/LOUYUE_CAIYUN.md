@@ -205,7 +205,7 @@ Generator{ render(canvas, local_time, size) —— 纯函数式画一帧 }
 
 - [ ] `st.pkg`：`targets` 加 `louyue` / `caiyun`（照抄 gallery 的
       `exclude_sources: ["src/pkg/*"]` + `embed: ["apps/<名>/assets/*"]` 形态）
-- [ ] 图标补充：`src/ui/icon.cpp` 图标表初判缺 `brush` / `eraser` / `bucket`(油漆桶) /
+- [ ] 图标补充：`src/ui/graphics/icon.cpp` 图标表初判缺 `brush` / `eraser` / `bucket`(油漆桶) /
       `eyedropper` / `crop` / `undo` / `redo`（以实现轮 grep 图标表为准）；**加图标必须同步
       gallery 的图标全集页与 README/DESIGN 里的图标计数**（现口径 72 个）
 - [ ] `tools/louyue_e2e.py` / `tools/caiyun_e2e.py`（承 `gbcode_e2e.py` 形态）

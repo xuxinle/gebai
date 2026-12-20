@@ -1,4 +1,4 @@
-/// 日历与时钟纯算法（`st/ui/calendar.hpp`）。
+/// 日历与时钟纯算法（`st/ui/graphics/calendar.hpp`）。
 ///
 /// ## 为什么这批断言值得写
 ///
@@ -15,7 +15,7 @@
 #include <cstdint>
 #include <string>
 
-#include "st/ui/calendar.hpp"
+#include "st/ui/graphics/calendar.hpp"
 
 namespace {
 

@@ -29,10 +29,10 @@
 #include "st/ui/components/basic.hpp"
 #include "st/ui/components/menu.hpp"
 #include "st/ui/components/title_bar.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/theme.hpp"
-#include "st/ui/ui_root.hpp"
-#include "st/ui/window_control.hpp"
+#include "st/ui/core/element.hpp"
+#include "st/ui/style/theme.hpp"
+#include "st/ui/core/ui_root.hpp"
+#include "st/ui/core/window_control.hpp"
 
 namespace {
 

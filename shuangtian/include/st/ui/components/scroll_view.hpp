@@ -10,9 +10,9 @@
 #include <functional>
 #include <string>
 #include <optional>
-#include "st/ui/component_registry.hpp"
+#include "st/ui/core/component_registry.hpp"
 #include "st/ui/components/scroll_bar.hpp"
-#include "st/ui/element.hpp"
+#include "st/ui/core/element.hpp"
 
 namespace st::ui {
 

@@ -224,7 +224,7 @@ if (st::json_has_value(root, "detail")) { /* 写了且给了非 null 的值 */ }
 
 1. **不得逐属性跨语言边界**。JS 侧读写走快照 + 变更集（`$('#x').set()` 只入队，阶段末一次提交）；
    新增宿主桥函数时先问"这是一次记账还是 N 次往返"。
-2. **组件操作必须走 `st/ui/actions.hpp`**（`element_snapshot`/`apply_properties`/`invoke_element`）——
+2. **组件操作必须走 `st/ui/core/actions.hpp`**（`element_snapshot`/`apply_properties`/`invoke_element`）——
    禁止在脚本层或协议层另写一份。三条路径语义必须一致（已因"三份实现"踩过两次）。
 3. **新增组件必须实现属性面**（`get_property`/`set_property`/`property_names`）：
    `apply_properties` 声称支持的名字（`text`/`value`/`checked`/…）若组件没实现，表现是**静默无效**。
@@ -736,9 +736,9 @@ PowerShell 的 PSReadLine 会画一段**只有显示、不是输入**的内联�
 | L8 | `src/core/console_log.cpp` 的 `state` | 控制台镜像的文件句柄与计数：`st::print` 是**全局输出出口**，调用方是整个进程的每一处 print，同样无 Context 可注 | 行内（前置） |
 | L8 | `tools/stpm/cli_log.cpp` 的 `g_path` / `g_start_ns` | CLI 运行日志的路径与起点：要被**分发层**（`run_app` 的收尾）与**写入方**（`begin`）共享，而它们属于整个 CLI 进程而非某个业务对象（与上面 `st::log` 的 sink 同一类） | 行内（前置） |
 | L8 | `src/raster/platform_d3d11.cpp` 的 `g_live_canvases` | 进程级诊断计数器（跨设备/跨线程的 GPU 画布存活数），已用 `atomic` | 行内 |
-| L8 | `src/ui/dsl.cpp` 的 `active_composers` | State 写在重组之外时靠它定位订阅者，**必须跨 Composer 实例可见**；已加锁并快照遍历（见 A2 修复） | 行内 |
+| L8 | `src/ui/dsl/dsl.cpp` 的 `active_composers` | State 写在重组之外时靠它定位订阅者，**必须跨 Composer 实例可见**；已加锁并快照遍历（见 A2 修复） | 行内 |
 | L8 | `src/ui/components/code_editor.cpp` 的 `editor_clipboard` | 进程级剪贴板是**刻意的跨实例共享语义**（同一应用内复制到另一处粘贴）；访问点已收敛到单一函数 | 行内 |
-| L8 | `src/ui/icon.cpp` 的 `svg_registry` | 图标 sprite 表按设计全局唯一（启动时装载一次，所有 `IconView` 共享），只持有不可变源文本与位图缓存 | 行内 |
+| L8 | `src/ui/graphics/icon.cpp` 的 `svg_registry` | 图标 sprite 表按设计全局唯一（启动时装载一次，所有 `IconView` 共享），只持有不可变源文本与位图缓存 | 行内 |
 | L8 | `tests/ui_dsl_test.cpp` 的用例级计数器 | 需被 lambda 捕获并跨重组共享；作用域限于单个用例（不跨用例泄漏） | 行内（前置） |
 | L14 | `src/core/entry.cpp` | `ST_MAIN` 需在调用点正规化 Windows 的 ANSI `argv`（`<windows.h>`/`<shellapi.h>`）+ POSIX 侧 `<unistd.h>`。这是**进程入口**的职责，不属于任何 `platform_*` 横切层 | **清单**（`st.pkg` 的 `lint.exempt.L14`） |
 | L3 | `src/net/platform_tls_openssl.cpp`（`ST_SYM`） | dlopen 符号还原样板：11 个 `ST_SYM` 展开是同一形参表，函数化反而藏错。行内豁免在此**结构上放不下**：`#define` 首行必须以 `\` 结尾（尾随注释在 Linux g++ 判 stray `'\'` 拒编），而 `has_allow_comment` 只认同一行 | **清单**（`st.pkg` 的 `lint.exempt.L3`） |
@@ -769,7 +769,7 @@ PowerShell 的 PSReadLine 会画一段**只有显示、不是输入**的内联�
 这条自 2026-10 起由规则实现（此前仅是本节的纸面断言，见 `docs/BACKLOG.md`）。
 
 > L8 的判据在 2026-10 收紧过一次（旧实现只判花括号深度 0，而本工程几乎每个文件的辅助全局都在
-> **匿名命名空间**里，于是全部漏网——包括 `src/ui/dsl.cpp` 那个无锁遍历的 `active_composers`）。
+> **匿名命名空间**里，于是全部漏网——包括 `src/ui/dsl/dsl.cpp` 那个无锁遍历的 `active_composers`）。
 > 收紧后同一次扫描从“0 违反”变成 6 条真问题，均已登记豁免或修复；这印证了“写着已检查、实际没检查”
 > 比“不检查”更危险。
 
@@ -1147,7 +1147,7 @@ clang 必须保留为**可选门禁**：它拓出过多处 GCC 看不到的自�
 | `src/text/text.cpp` | 3,010 ms | 1,987 ms | **+34.0%** |
 | `src/control/server.cpp` | 3,712 ms | 2,752 ms | **+25.9%** |
 | `src/app/app.cpp` | 4,046 ms | 3,148 ms | **+22.2%** |
-| `src/ui/dsl.cpp` | 3,982 ms | 3,378 ms | +15.2% |
+| `src/ui/dsl/dsl.cpp` | 3,982 ms | 3,378 ms | +15.2% |
 | 空 TU（纯固定成本） | 254 ms | 846 ms | **−592 ms**（唯一为负的一项） |
 
 **为何曾经默认关**（理由已换，不是“它更慢”）：
@@ -1228,7 +1228,7 @@ clang 必须保留为**可选门禁**：它拓出过多处 GCC 看不到的自�
 
 #### ③ 减少 include 是**真收益**（与②互补）
 
-`src/ui/dsl.cpp` 原先 include `st/ui/components/all.hpp`（**79 个组件头**），
+`src/ui/dsl/dsl.cpp` 原先 include `st/ui/components/all.hpp`（**79 个组件头**），
 而它实际只用到 3 处具体类型。换成 5 个精确头后：
 
 | | all.hpp | 5 个精确头 |
@@ -1267,7 +1267,7 @@ PCH 把一批头传递进每个单元，于是 `#include <filesystem>` 写不写
 
 | 规则 | 为何（实测反例） |
 |---|---|
-| 单元→包的归属**同名头优先**，且**以单元自己 include 的同名头为最强判据** | `src/geom/animation.cpp` 实现的是 `st/raster/animation.hpp`，而仓里**同时有** `st/ui/animation.hpp`——只按路径推断会归到 `st/geom`，于是该单元被当“不需要”裁掉，链接报 `undefined symbol: st::raster::sample_clip`（jianmu 实测） |
+| 单元→包的归属**同名头优先**，且**以单元自己 include 的同名头为最强判据** | `src/geom/animation.cpp` 实现的是 `st/raster/animation.hpp`，而仓里**同时有** `st/ui/graphics/animation.hpp`——只按路径推断会归到 `st/geom`，于是该单元被当“不需要”裁掉，链接报 `undefined symbol: st::raster::sample_clip`（jianmu 实测） |
 | 包图**头文件与实现两侧的 include 都算**（严口径） | 只看头会漏“实现依赖但头不暴露”的边（`platform_*` 那类），后果同样是误裁 |
 | 循环依赖**按强连通分量收缩**，不要求零环 | 实测存在 `st/ui` ↔ `st/ui/components`（`ui_root.cpp` 要用组件，组件要用 `theme`/`icon`）。要求零环等于重排数十个文件；收缩成一点同样得到 DAG |
 | 目标的**自己的 `.hpp` 也算 include 起点** | 应用常把框架头收敛在自己的头里（`apps/gbcode/page.hpp` include 了 `st/search/search.hpp`），`.cpp` 只 include 自己的 `page.hpp`。只扫 `.cpp` 会漏 ⇒ `st/search` 被裁 ⇒ `undefined symbol: st::search::enumerate`（gbcode 实测） |
@@ -1296,8 +1296,8 @@ PCH 把一批头传递进每个单元，于是 `#include <filesystem>` 写不写
 
 | 单元 | 耗时 | include 占比 | 可优化？ |
 |---|---:|---:|---|
-| `src/ui/dsl_convenience.cpp` | 5,148 ms | **95.8%** | ✓ 已做（−30%）|
-| `src/ui/dsl_component_imports.cpp` | 4,555 ms | 99.4% | ✗ 设计上就需全量组件 |
+| `src/ui/dsl/dsl_convenience.cpp` | 5,148 ms | **95.8%** | ✓ 已做（−30%）|
+| `src/ui/dsl/dsl_component_imports.cpp` | 4,555 ms | 99.4% | ✗ 设计上就需全量组件 |
 | `src/shell/platform_win32.cpp` | 5,164 ms | — | ✗ 874 个头**全是系统头** |
 | `src/raster/platform_d3d11.cpp` | 5,134 ms | — | ✗ 同上 |
 
@@ -1409,7 +1409,7 @@ for f in $(ls src/*/*.cpp src/*/*/*.cpp); do g++ $FLAGS "$f" >/dev/null || echo 
 | 源文件 | 行数 | 耗时 | 原因 |
 |---|---|---|---|
 | `platform_d3d11.cpp` | **6,610** | 8.2 s | — |
-| `src/ui/dsl_component_imports.cpp` | **52** | **6.9 s** | include 了 `components/all.hpp` |
+| `src/ui/dsl/dsl_component_imports.cpp` | **52** | **6.9 s** | include 了 `components/all.hpp` |
 | `src/core/platform_wait.cpp` | **99** | 6.7 s | 系统头 |
 | `src/core/platform_fs_path.cpp` | **67** | 5.7 s | 系统头 |
 | `st/core/time.hpp`（单头体重） | **66** | **1.98 s** | 只因为拖了 `<chrono>` |
@@ -1452,15 +1452,15 @@ for f in $(ls src/*/*.cpp src/*/*/*.cpp); do g++ $FLAGS "$f" >/dev/null || echo 
 |---|---|---|---|
 | `st/core/log.hpp` | 2,039 ms | 61 | **124 s** |
 | `st/raster/paint.hpp` | 1,616 ms | 68 | 110 s |
-| `st/ui/text_port.hpp` | 2,213 ms | 49 | 108 s |
+| `st/ui/text/text_port.hpp` | 2,213 ms | 49 | 108 s |
 | `st/raster/canvas.hpp` | 2,140 ms | 49 | 105 s |
 | `st/core/string.hpp` | 945 ms | 89 | 84 s |
 | `st/core/fs.hpp` | 1,016 ms | 80 | 81 s |
-| `st/ui/theme.hpp` | 1,712 ms | 37 | 63 s |
+| `st/ui/style/theme.hpp` | 1,712 ms | 37 | 63 s |
 | `st/core/time.hpp` | 1,984 ms | 29 | 58 s |
-| `st/ui/icon.hpp` | 2,012 ms | 25 | 50 s |
-| `st/ui/line_layout.hpp` | 2,000 ms | 24 | 48 s |
-| `st/ui/element.hpp` | 2,178 ms | 11 | **24 s** |
+| `st/ui/graphics/icon.hpp` | 2,012 ms | 25 | 50 s |
+| `st/ui/text/line_layout.hpp` | 2,000 ms | 24 | 48 s |
+| `st/ui/core/element.hpp` | 2,178 ms | 11 | **24 s** |
 
 **两条判据**：
 - 足迹大**且**体重小 → 无害（如 `string.hpp`），别动它。
@@ -1471,7 +1471,7 @@ for f in $(ls src/*/*.cpp src/*/*/*.cpp); do g++ $FLAGS "$f" >/dev/null || echo 
 > 别用「能提速」给重构找理由（那个理由不成立，一看数据就破）。
 >
 > 2026-11 已做的职责拆分（**理由是内聚性，不是提速**）：
-> `HostFocus`（115 行嵌套类，11 个虚函数）与 `ChildViewProbe` 抽到 `st/ui/host_focus.hpp`。
+> `HostFocus`（115 行嵌套类，11 个虚函数）与 `ChildViewProbe` 抽到 `st/ui/core/host_focus.hpp`。
 > 真正的好处是合约层面：① 它**唯一实现方是 `UiRoot`**，却住在被 **78 个 TU** 包含的基类头里；
 > ② 嵌套类**无法前向声明**（必须先有完整宿主类），所以不抽出去就永远只能钉在那里；
 > ③ 改宿主能力不再触碰 UI 基类头。

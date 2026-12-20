@@ -40,7 +40,7 @@
 
 ```cpp
 // 形态示意（完整实例见 apps/gbcode —— 整个 IDE 就是一份 Component）
-#include "st/ui/dsl.hpp"
+#include "st/ui/dsl/dsl.hpp"
 
 struct CounterPage : st::ui::dsl::Component {
   st::ui::dsl::State<int> count{0};              // ≈ @State count = 0

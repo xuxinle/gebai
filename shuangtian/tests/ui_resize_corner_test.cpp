@@ -11,7 +11,7 @@
 
 #include "st/core/log.hpp"
 #include "st/test/test.hpp"
-#include "st/ui/window_control.hpp"
+#include "st/ui/core/window_control.hpp"
 
 namespace {
 using st::math::Point;

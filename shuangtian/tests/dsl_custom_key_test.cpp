@@ -18,13 +18,13 @@
 /// 判据（本文件）：插入一个条件兄弟后，按 key 声明的元素必须**还是原来那个实例**。
 
 #include "st/test/test.hpp"
-#include "st/ui/dsl.hpp"
+#include "st/ui/dsl/dsl.hpp"
 
 #include <memory>
 #include <string>
 
 #include "st/ui/components/basic.hpp"
-#include "st/ui/ui_root.hpp"
+#include "st/ui/core/ui_root.hpp"
 
 namespace {
 

@@ -25,7 +25,7 @@
 #include "st/math/geometry.hpp"
 #include "st/ui/components/basic.hpp"
 #include "st/ui/components/feedback.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 
 namespace {
 

@@ -2,7 +2,7 @@
 #include <string>
 
 #include "st/test/test.hpp"
-#include "st/ui/blink.hpp"
+#include "st/ui/core/blink.hpp"
 
 namespace {
 

@@ -115,13 +115,13 @@ def main() -> int:
             print(f"[skip] {header} 已有登记")
             continue
         block = (
-            "\n// ── 自注册声明（`st/ui/component_registry.hpp`）───────────────────────\n"
+            "\n// ── 自注册声明（`st/ui/core/component_registry.hpp`）───────────────────────\n"
             "// 只声明导入函数；真正的登记在实现文件里（静态初始化在静态库中不可靠，\n"
             "// 见 component_registry.hpp 文件头的实测记录）。\n"
             "//\n"
             "// ⚠ include 本头 + 调用 `st::ui::import_components<类名>()` 才真正可用；\n"
             "//   `st/ui/components/all.hpp` 一次做完全部导入。\n"
-            "#include \"st/ui/component_registry.hpp\"\n\n"
+            "#include \"st/ui/core/component_registry.hpp\"\n\n"
             + "\n".join(lines)
             + "\n"
         )
@@ -141,7 +141,7 @@ def main() -> int:
             print(f"[skip] {impl_file} 已有登记")
             continue
         block = (
-            "\n// ── 组件登记（`st/ui/component_registry.hpp`）────────────────────────\n"
+            "\n// ── 组件登记（`st/ui/core/component_registry.hpp`）────────────────────────\n"
             + "\n".join(lines)
             + "\n"
         )

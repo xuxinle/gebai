@@ -21,7 +21,7 @@
 #include "st/core/log.hpp"
 #include "st/core/print.hpp"
 #include "st/raster/scene3d_script.hpp"
-#include "st/ui/svg.hpp"
+#include "st/ui/graphics/svg.hpp"
 
 namespace caiyun {
 

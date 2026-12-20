@@ -35,6 +35,6 @@ summary: Panel（行/列布局）与 Spacer（弹性/固定占位）。定义在
 
 ## 更细
 
-- 布局与样式字段（`Style`）：`include/st/ui/style.hpp`
+- 布局与样式字段（`Style`）：`include/st/ui/style/style.hpp`
 - 行排版分层（"一行文字坐哪儿"的唯一实现）：`DESIGN.md` §4.5.0
 - 元素身份与交互元素：`DESIGN.md` §4.5.1

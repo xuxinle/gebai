@@ -100,7 +100,7 @@ set style="ring 2, blur 24"        # 控制通道，运行时即改
 
 四条约定：
 
-1. **一份键表**：`ui::sheet_key_names()`（`include/st/ui/stylesheet.hpp`）是唯一权威。
+1. **一份键表**：`ui::sheet_key_names()`（`include/st/ui/style/stylesheet.hpp`）是唯一权威。
    四套入口、文档生成、控制通道白名单都读它。
 2. **一个落点**：每个键只写 `Style` 的**一个**字段；需要“声明标记”的
    （`tint` / `highlight_color`）在解析层一处打，不让调用方各自记得。
@@ -121,4 +121,4 @@ set style="ring 2, blur 24"        # 控制通道，运行时即改
 
 - 每个组件认哪些名字：`components/<族>/<组件>.md`（从源码生成，事实即代码）
 - 属性描述契约（一份元数据驱动面板/校验/文档）：`DESIGN.md` §4.5.0
-- 基类与通用名的实现：`include/st/ui/element.hpp`（`with_universal` / `kUniversalReadonlyNames`）
+- 基类与通用名的实现：`include/st/ui/core/element.hpp`（`with_universal` / `kUniversalReadonlyNames`）

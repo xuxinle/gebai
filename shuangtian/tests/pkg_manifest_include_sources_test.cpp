@@ -5,7 +5,7 @@
 // `include_sources` 是**白名单**语义：非空时目标只编这些 glob，`src/**` 其余一概不进。
 // 它的价值在于「漏写会链接报错（可发现）」，而不是像 `exclude_sources` 那样
 // 漏一条就静默多编几个单元——实测 `st` 目标逐项排了 13 条，仍因
-// `src/ui/window_control.cpp` 间接依赖 `math/geometry.hpp` 把 math 拉了回来。
+// `src/ui/core/window_control.cpp` 间接依赖 `math/geometry.hpp` 把 math 拉了回来。
 //
 // 因此这条用例钉住两件事：
 // ① 清单里写了 `include_sources` → 解析后有值（否则白名单静默失效，退化成全编）；

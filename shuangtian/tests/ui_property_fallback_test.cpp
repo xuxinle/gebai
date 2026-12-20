@@ -13,14 +13,14 @@
 
 #include "st/core/json.hpp"
 #include "st/core/log.hpp"
-#include "st/ui/actions.hpp"
+#include "st/ui/core/actions.hpp"
 #include "st/test/test.hpp"
-#include "st/ui/component_registry.hpp"
+#include "st/ui/core/component_registry.hpp"
 #include "st/ui/components/all.hpp"
-#include "st/ui/element.hpp"
-#include "st/ui/theme.hpp"
-#include "st/ui/ui_root.hpp"
-#include "st/ui/xml_ui.hpp"
+#include "st/ui/core/element.hpp"
+#include "st/ui/style/theme.hpp"
+#include "st/ui/core/ui_root.hpp"
+#include "st/ui/dsl/xml_ui.hpp"
 
 #include <string>
 #include <vector>

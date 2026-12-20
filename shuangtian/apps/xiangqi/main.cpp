@@ -89,16 +89,16 @@
 #include "st/core/json.hpp"
 #include "st/core/log.hpp"
 #include "st/net/ws.hpp"
-#include "st/ui/builtin_themes.hpp"   // --st-theme 支持内置主题库的名字
+#include "st/ui/style/builtin_themes.hpp"   // --st-theme 支持内置主题库的名字
 #include "st/ui/components/basic.hpp"
 #include "st/ui/components/scroll.hpp"
 #include "st/ui/components/title_bar.hpp"
 #include "st/ui/components/theme_picker.hpp"   // 标题栏主题切换
 #include "st/ui/components/window_frame.hpp"
-#include "st/ui/hot_reload.hpp"
-#include "st/ui/script_bridge.hpp"
-#include "st/ui/script_host.hpp"
-#include "st/ui/xml_ui.hpp"
+#include "st/ui/dsl/hot_reload.hpp"
+#include "st/ui/dsl/script_bridge.hpp"
+#include "st/ui/dsl/script_host.hpp"
+#include "st/ui/dsl/xml_ui.hpp"
 
 namespace {
 

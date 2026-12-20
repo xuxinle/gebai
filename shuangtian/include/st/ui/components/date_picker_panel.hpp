@@ -25,8 +25,8 @@
 #include <optional>
 
 #include "st/math/geometry.hpp"
-#include "st/ui/calendar.hpp"
-#include "st/ui/element.hpp"
+#include "st/ui/graphics/calendar.hpp"
+#include "st/ui/core/element.hpp"
 
 namespace st::ui {
 

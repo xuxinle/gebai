@@ -15,7 +15,7 @@ py -3 tools/incr_bench.py --cases noop,self --json tmp/incr_base.json
 |---|---|
 | `noop` | 无改动 `st build gallery --profile dev --verbose` |
 | `fw_cpp` | 改 1 个框架 .cpp（`src/geom/primitives.cpp` 追加一行注释） |
-| `header` | 改 1 个广传染头（`include/st/ui/element.hpp` 追加注释） |
+| `header` | 改 1 个广传染头（`include/st/ui/core/element.hpp` 追加注释） |
 | `self` | 无改动 `st build st --profile dev --verbose` |
 
 ## 1. 基线（HEAD 55558afc，工作区干净）
@@ -111,7 +111,7 @@ optional include 注入）口径是复制的 —— 2.1 的漂移正是复制出
 | `fw_cpp` 墙钟 | 16.05 s | **8.89 s** | ×1.8 |
 | `fw_cpp` PCH 构建次数 | 2 | **0** | ✓ |
 | 改 `include/st/core/error.hpp` | 155 s（含自重建 1m47s） | 不再触发自重建（仍是真依赖 → 重编那些单元，属应得） | — |
-| 改 `include/st/ui/element.hpp` | 66.1 s（重编 102） | 66.1 s（同上；只做依赖修正，不改重编面） | — |
+| 改 `include/st/ui/core/element.hpp` | 66.1 s（重编 102） | 66.1 s（同上；只做依赖修正，不改重编面） | — |
 | 改 `src/pkg/build.cpp` 一行 → st | 69 s（自重建 1m04s） | **14.0 s**（自重建 12.7s） | ×4.9 |
 | 改 `src/pkg/capability.cpp` 一行 → st | （新文件） | **5.1 s** | — |
 | 单 TU `build.cpp` 体重（-fsyntax-only） | 3.3 s | 3.26 s（拆出 340 行；`capability.cpp` 1.52 s） | — |
@@ -135,16 +135,16 @@ optional include 注入）口径是复制的 —— 2.1 的漂移正是复制出
 - `tools/stpm/main.cpp` 的 `self_source_candidates()`：从「把 `include/` 整棵目录 `walk` 进去」
   改为「`st` 目标源集的 `#include "…"` 传递闭包」（用 `st::pkg::lex::lex_line` 的双视图：`code` 判
   这行真是 `#include`，`uncommented` 取路径 —— 不净化的话 `main_template` 裸串里的 `#include` 会把整条 UI 链拖进来）。
-  实测出生快照 **612 → 133 条**（`include/st/ui/element.hpp` 等 170 多个无关头不再触发自重建）。
+  实测出生快照 **612 → 133 条**（`include/st/ui/core/element.hpp` 等 170 多个无关头不再触发自重建）。
 - 顺手修了两处真实的依赖错误：
   · `tools/stpm/perf_command.cpp` 只要一个常量 `kAgentOnlyNotice` 却 include `st/control/control.hpp`
     （拖着整条 UI 链 48 个文件）→ 把常量抽到小头 `include/st/control/agent_only_notice.hpp`；
-  · `st_target->sources` 里的精确文件（`src/ui/window_control.cpp`）原先用 `add_tree(父目录)` 把 `src/ui/`
+  · `st_target->sources` 里的精确文件（`src/ui/core/window_control.cpp`）原先用 `add_tree(父目录)` 把 `src/ui/`
     整个目录的 32 个源都收进候选 → 改用 `expand_glob`。
 
 **第 3 步 — 头部变异面（只做两件有实测收益的）**
 
-- `element.hpp` 的 `#include "st/ui/text_port.hpp"` 与 `#include "st/raster/surface.hpp"`：
+- `element.hpp` 的 `#include "st/ui/text/text_port.hpp"` 与 `#include "st/raster/surface.hpp"`：
   本头只用 `TextPort*`（注释里早已写明“前向声明就够”）与 `raster::Surface&`（只出现在签名里）
   → 改成前向声明；单 TU 体重 **1384 → 1142 ms（−17%）**。
 - 三个 TU（`scene_view.cpp` / `scroll.cpp` / `slow_content.cpp`）调用 `canvas.fill_rect(...)`、原先靠
@@ -170,4 +170,4 @@ optional include 注入）口径是复制的 —— 2.1 的漂移正是复制出
 ### 4.3 逆向验证（做过的）
 
 - 第 1 步：把「不把 optional_include_dirs 注进 `effective`」那一段改回去，`ST_PCH_DEBUG=1` 立即回到两份 stamp 互切。
-- 第 2 步：改 `include/st/pkg/cpp_lex.hpp`（在闭包内）**仍触发**自重建（63 s）；改 `include/st/ui/element.hpp`（不在闭包内）**不再触发**（66 s，只是那 102 个单元该重编）。
+- 第 2 步：改 `include/st/pkg/cpp_lex.hpp`（在闭包内）**仍触发**自重建（63 s）；改 `include/st/ui/core/element.hpp`（不在闭包内）**不再触发**（66 s，只是那 102 个单元该重编）。

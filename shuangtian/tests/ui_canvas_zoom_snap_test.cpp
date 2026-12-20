@@ -15,7 +15,7 @@
 #include <memory>
 
 #include "st/test/test.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/style/theme.hpp"
 
 #include "../../apps/louyue/canvas_view.hpp"
 

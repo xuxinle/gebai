@@ -139,7 +139,7 @@ class PackageGraph {
 /// `src/a/b/x.cpp` → `st/a/b`（常规情况）。**同名头优先**，四个判据按强弱递减：
 ///
 /// 1. **单元自己 include 了哪个同名头**（最权威）——`src/geom/animation.cpp`
-///    第一行就是 `#include "st/raster/animation.hpp"`，哪怕 `st/ui/animation.hpp`
+///    第一行就是 `#include "st/raster/animation.hpp"`，哪怕 `st/ui/graphics/animation.hpp`
 ///    这个同名头同时存在，也能确定它归 `st/raster`；
 /// 2. 同目录同名头存在 → 就是这个包（`src/ui/button.cpp` → `st/ui`）；
 /// 3. 全局唯一同名头 → 用它的目录（`src/geom/gltf.cpp` → `st/raster`）；

@@ -1,4 +1,4 @@
-/// 主题自定义（`st/ui/theme_io.hpp`）的契约：稀疏覆盖、失败安全、令牌名表往返。
+/// 主题自定义（`st/ui/style/theme_io.hpp`）的契约：稀疏覆盖、失败安全、令牌名表往返。
 ///
 /// 为什么这些值得写成断言：主题是**外部输入**（用户手写 JSON、控制通道改色），
 /// 而外部输入的错误方式几乎是无穷的——写错 token 名、颜色值打成半句、给数字塞字符串。
@@ -18,8 +18,8 @@
 #include "st/core/print.hpp"
 #include "st/core/log.hpp"
 #include "st/math/color.hpp"
-#include "st/ui/theme.hpp"
-#include "st/ui/theme_io.hpp"
+#include "st/ui/style/theme.hpp"
+#include "st/ui/style/theme_io.hpp"
 
 namespace {
 

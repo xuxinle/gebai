@@ -52,7 +52,7 @@
 #include "st/raster/simd.hpp"
 #include "st/shell/icon_scale.hpp"
 #include "st/shell/shell.hpp"
-#include "st/ui/window_control.hpp"
+#include "st/ui/core/window_control.hpp"
 
 #include "child_view_geometry.hpp"
 
@@ -165,7 +165,7 @@ struct ShadowOptions {
   return math::Point{static_cast<float>(raw_x), static_cast<float>(raw_y)};
 }
 
-/// 窗口边缘/角落（自绘窗框的缩放命中区）——**定义在 `st/ui/window_control.hpp`**。
+/// 窗口边缘/角落（自绘窗框的缩放命中区）——**定义在 `st/ui/core/window_control.hpp`**。
 ///
 /// 为什么不在这里另立一个：判定规则必须只有一份，而**两端都要用它**——后端拿它决定
 /// `HT*` 命中码，UI 层（`ui::TitleBar`）拿它决定"这次按下是拖动还是缩放"。依赖方向

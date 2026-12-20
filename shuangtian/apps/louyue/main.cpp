@@ -46,7 +46,7 @@
 #include "st/ui/components/split_view.hpp"
 #include "st/ui/components/title_bar.hpp"
 #include "st/ui/components/window_frame.hpp"
-#include "st/ui/dsl.hpp"
+#include "st/ui/dsl/dsl.hpp"
 
 namespace {
 

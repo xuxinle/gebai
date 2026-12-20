@@ -907,7 +907,7 @@ void CodeEditorPage::load_active_text() {
     return nodes;
   }
 
-  /// 文件名 → 行首图标名（图标几何在 `src/ui/icon.cpp` 的 `kIcons` 表）。
+  /// 文件名 → 行首图标名（图标几何在 `src/ui/graphics/icon.cpp` 的 `kIcons` 表）。
   ///
   /// ## 粒度口径
   ///

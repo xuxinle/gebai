@@ -9,7 +9,7 @@
 // 它让「只在事件层面透明」这个常见的叠加需求不必再写一个子类。
 
 #include "st/test/test.hpp"
-#include "st/ui/element.hpp"
+#include "st/ui/core/element.hpp"
 
 #include <memory>
 

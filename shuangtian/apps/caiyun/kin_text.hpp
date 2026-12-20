@@ -8,7 +8,7 @@
 /// 这里只声明入口：把一行字按"每字独立驱动"的方式画出去。
 
 #include "layer.hpp"
-#include "st/ui/text_port.hpp"
+#include "st/ui/text/text_port.hpp"
 
 namespace caiyun {
 

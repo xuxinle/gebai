@@ -36,7 +36,7 @@
 #include <utility>
 #include <vector>
 
-#include "st/ui/dsl.hpp"
+#include "st/ui/dsl/dsl.hpp"
 // ⚠ 全量组件头（含**导入**）：本文件测的是"注册表与展呈清单是否一致"，
 // 所以必须真的把全部组件登记进来。`all.hpp` + `import_all_components()`
 // 是这件事的标准写法（按需场景则是逐个 `import_components<T>()`）。
@@ -98,7 +98,7 @@ ST_TEST(gallery_parity_exhibits_and_exemptions_are_disjoint) {
 /// ⓪ **准备**：导入全部组件。
 ///
 /// 为何要显式做：注册发生在 **`.cpp` 的一次导入调用**里，而不是 include 头时
-/// （理由见 `st/ui/component_registry.hpp` 文件头）。这个文件要对比
+/// （理由见 `st/ui/core/component_registry.hpp` 文件头）。这个文件要对比
 /// "注册表 vs 展呈清单"，所以每个用例开头先把全部组件真的登记进来。
 ///
 /// 为何不用静态对象做一次：静态初始化的执行时机相对"其他 TU 的静态对象"不可靠

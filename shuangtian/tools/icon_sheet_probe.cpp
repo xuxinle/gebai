@@ -23,8 +23,8 @@
 #include "st/core/log.hpp"
 #include "st/probe/probe.hpp"
 #include "st/raster/canvas.hpp"
-#include "st/ui/icon.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/graphics/icon.hpp"
+#include "st/ui/style/theme.hpp"
 
 namespace {
 

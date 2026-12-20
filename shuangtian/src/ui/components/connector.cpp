@@ -9,9 +9,9 @@
 #include "st/core/string.hpp"
 #include "st/raster/canvas.hpp"
 #include "st/raster/paint.hpp"
-#include "st/ui/svg.hpp"   // parse_color：属性面的 `stroke_color` 与图标/主题同一套解析
-#include "st/ui/text_port.hpp"
-#include "st/ui/theme.hpp"
+#include "st/ui/graphics/svg.hpp"   // parse_color：属性面的 `stroke_color` 与图标/主题同一套解析
+#include "st/ui/text/text_port.hpp"
+#include "st/ui/style/theme.hpp"
 
 #include "components_internal.hpp"
 
@@ -938,5 +938,5 @@ auto Connector::readonly_property_names() const -> std::vector<std::string_view>
 
 }  // namespace st::ui
 
-// ── 组件登记（`st/ui/component_registry.hpp`）────────────────────────
+// ── 组件登记（`st/ui/core/component_registry.hpp`）────────────────────────
 ST_UI_COMPONENT_IMPL(::st::ui::Connector);
