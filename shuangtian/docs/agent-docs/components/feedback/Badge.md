@@ -10,7 +10,7 @@ summary: 徽标：`tone_soft_color` 胶囊底 + `tone_color` 文本（高 20、�
 ## 头与实现
 
 - 头：`include/st/ui/components/feedback/badge.hpp`
-- 实现：`src/ui/components/feedback.cpp`
+- 实现：`src/ui/components/feedback/badge.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Badge`
 
 ```cpp

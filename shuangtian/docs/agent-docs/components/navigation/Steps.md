@@ -10,7 +10,7 @@ summary: 步骤条。
 ## 头与实现
 
 - 头：`include/st/ui/components/navigation/steps.hpp`
-- 实现：`src/ui/components/steps.cpp`
+- 实现：`src/ui/components/navigation/steps.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Steps`
 
 ```cpp

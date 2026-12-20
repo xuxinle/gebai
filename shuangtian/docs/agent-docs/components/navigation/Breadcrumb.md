@@ -10,7 +10,7 @@ summary: 面包屑导航：分段路径 + 分隔符 + 「末段即当前位置�
 ## 头与实现
 
 - 头：`include/st/ui/components/navigation/breadcrumb.hpp`
-- 实现：`src/ui/components/breadcrumb.cpp`
+- 实现：`src/ui/components/navigation/breadcrumb.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Breadcrumb`
 
 ```cpp

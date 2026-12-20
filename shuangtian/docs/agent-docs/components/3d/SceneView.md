@@ -8,7 +8,7 @@ summary: SceneView 的构造、属性面、动作面与源码位置。
 ## 头与实现
 
 - 头：`include/st/ui/components/3d/scene_view.hpp`
-- 实现：`src/ui/components/scene_view.cpp`
+- 实现：`src/ui/components/3d/scene_view.cpp`
 - **不进注册表**：XML / `ui.create` / 声明式按名建**不会生效**，由 C++ 直接 `new` 挂树（理由见头文件末尾）
 
 ```cpp

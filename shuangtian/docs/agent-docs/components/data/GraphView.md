@@ -10,7 +10,7 @@ summary: 关系图视图。
 ## 头与实现
 
 - 头：`include/st/ui/components/data/graph_view.hpp`
-- 实现：`src/ui/components/graph_view.cpp`
+- 实现：`src/ui/components/data/graph_view.cpp`
 - **不进注册表**：XML / `ui.create` / 声明式按名建**不会生效**，由 C++ 直接 `new` 挂树（理由见头文件末尾）
 
 ```cpp

@@ -10,7 +10,7 @@ summary: 工具条。
 ## 头与实现
 
 - 头：`include/st/ui/components/navigation/toolbar.hpp`
-- 实现：`src/ui/components/toolbar.cpp`
+- 实现：`src/ui/components/navigation/toolbar.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Toolbar`
 
 ```cpp

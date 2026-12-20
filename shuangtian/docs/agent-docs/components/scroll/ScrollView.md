@@ -10,7 +10,7 @@ summary: 垂直滚动容器：子节点按列堆叠，超出视口部分被裁�
 ## 头与实现
 
 - 头：`include/st/ui/components/scroll/scroll_view.hpp`
-- 实现：`src/ui/components/markdown_view.cpp`
+- 实现：`src/ui/components/scroll/scroll_view.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`ScrollView`
 
 ```cpp
@@ -21,17 +21,15 @@ auto w = std::make_unique<st::ui::ScrollView>();
 
 ## 属性面（控制通道 `get` / `set`）
 
-本组件**没有自己的属性面**——只能读写通用属性（`id`/`visible`/几何/样式）与它自己的 C++ 接口。要断言内容，用 `tree` 的 `text`/`value` 字段或截图。
+**可读写**：`scroll` · `offset` · `max_scroll` · `viewport_height` · `content_height`
+
+> 只列组件自己声明的属性；`id` / `visible` / `x` / `width` / `background` 这类**通用属性**由 `Element` 统一提供，任何组件都能读写（见 `overview/properties.md`）。
 
 ## 动作面（控制通道 `invoke`）
 
-本组件没有自定义动作。通用动作（`focus` 等）由 `Element` 提供。
+`scroll_to` · `scroll_by` · `scroll_to_end` · `scroll_to_top`
 
-## 设计章节
-
-`DESIGN.md` §5
-
-> 章节号是稳定接口（源码注释按号寻址），按号 grep 不要按内容找。
+> `invoke` 是**绕过鼠标**的可靠触发路径：它直接调组件的动作入口，与真实点击走同一段业务代码但不过命中测试。要验证点击路径本身再用 `click`。
 
 ## 更细
 

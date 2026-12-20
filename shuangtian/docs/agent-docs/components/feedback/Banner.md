@@ -10,7 +10,7 @@ summary: 通知条。
 ## 头与实现
 
 - 头：`include/st/ui/components/feedback/banner.hpp`
-- 实现：`src/ui/components/banner.cpp`
+- 实现：`src/ui/components/feedback/banner.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Banner`
 
 ```cpp

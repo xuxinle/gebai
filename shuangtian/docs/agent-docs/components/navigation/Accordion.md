@@ -10,7 +10,7 @@ summary: 折叠面板组。
 ## 头与实现
 
 - 头：`include/st/ui/components/navigation/accordion.hpp`
-- 实现：`src/ui/components/accordion.cpp`
+- 实现：`src/ui/components/navigation/accordion.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Accordion`
 
 ```cpp

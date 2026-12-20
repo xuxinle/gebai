@@ -10,7 +10,7 @@ summary: 空态占位。
 ## 头与实现
 
 - 头：`include/st/ui/components/feedback/empty_state.hpp`
-- 实现：`src/ui/components/empty_state.cpp`
+- 实现：`src/ui/components/feedback/empty_state.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`EmptyState`
 
 ```cpp

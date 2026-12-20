@@ -10,7 +10,7 @@ summary: 带文字的分隔线。
 ## 头与实现
 
 - 头：`include/st/ui/components/basic/divider_label.hpp`
-- 实现：`src/ui/components/divider_label.cpp`
+- 实现：`src/ui/components/basic/divider_label.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`DividerLabel`
 
 ```cpp

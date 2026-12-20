@@ -10,7 +10,7 @@ summary: 键帽（单键或组合键）。
 ## 头与实现
 
 - 头：`include/st/ui/components/basic/kbd.hpp`
-- 实现：`src/ui/components/kbd.cpp`
+- 实现：`src/ui/components/basic/kbd.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Kbd`
 
 ```cpp

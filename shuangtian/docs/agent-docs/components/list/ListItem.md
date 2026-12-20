@@ -10,7 +10,7 @@ summary: 列表项：单行标签 + 可选次行说明（仍固定 40px 高，�
 ## 头与实现
 
 - 头：`include/st/ui/components/list/list_item.hpp`
-- 实现：`src/ui/components/command_palette.cpp`
+- 实现：`src/ui/components/list/list_item.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`ListItem`
 
 ```cpp

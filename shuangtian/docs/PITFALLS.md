@@ -278,7 +278,7 @@
 | **测试桩必须复现被测段的真实行为** | 桩 `FixedAdvanceTextPort::wrap` 只按宽度硬切、**不识别 `\n`**，而真实 `TextRenderer::wrap` 把 `\n` 当硬换行——于是 `Text::set_multiline` 的多行用例里“显示行”只有 1 行，**跟行选择永远为空也判不出错**（实测踩到，白查了一轮） | `CONVENTIONS.md` §7.2；`tests/support/text_port_fixtures.hpp` |
 | **同级分支声明子元素会按位置回收** | 切分支时，新分支里没显式设的属性（icon/width）会**沿用旧分支的值**（实测：远程页的按钮带着日志页刷新钮的 `icon=refresh`）。给每个分支包一层**带 key 的容器** | `DESIGN.md` §4.2.13 |
 | **`Input` 在列里 `grow` 会吃掉剩余高度** | 提交框被拉成三行高的大框、旁边的计数被压成“已…”。输入框要包在**行**里再 `grow` | `DESIGN.md` §4.2.13 |
-| **列表行用 `Button` 要显式左对齐** | 默认居中会让几十行左缘参差不齐（看着像一堆独立按钮），而列表是拿来“扫”左缘的 → `Button::Align::Start` | `include/st/ui/components/basic.hpp` 的 `Align` 注释 |
+| **列表行用 `Button` 要显式左对齐** | 默认居中会让几十行左缘参差不齐（看着像一堆独立按钮），而列表是拿来“扫”左缘的 → `Button::Align::Start` | `include/st/ui/components/basic/button.hpp` 的 `Align` 注释 |
 | **焦点环只在键盘导航时出现** | 鼠标按下也会给焦点，若只看 `focused_` 就画环，点一下按钮就留一圈边框。判据是**全局**状态（“上一次输入是键盘还是鼠标”）→ 放在宿主（`HostFocus::focus_ring_visible`），组件画环前问它；默认真（程序化聚焦仍画，同 CSS `:focus-visible`） | `DESIGN.md` §4.2.17 |
 | **`MouseDown` 命中不到时不要清 `pressed_`** | 清了会让后续 `MouseMove` 失去拖拽归属（滑块/滚动条拖不动）。同一支里也不要漏 `target->set_pressed(true)`——组件的“按住拖动中”靠它判 | `src/ui/core/ui_root.cpp` 的 `MouseDown` 分支注释 |
 | **计时类行为别在事件回调里拿时间戳** | 事件分发期读到的是**上一帧帧首**的 `time_seconds`；拿它当基准会算出“从上一个帧首到现在”这个巨大 delta，延时被整帧跳过（实测 816ms，气泡 2ms 就弹）。修法：在**帧**里立基准 | `DESIGN.md` §4.2.18 的两个计时陷阱 |

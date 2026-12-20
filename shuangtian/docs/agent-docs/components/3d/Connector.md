@@ -10,7 +10,7 @@ summary: 连一条线（端点、路由、箭头、虚线、命中）。
 ## 头与实现
 
 - 头：`include/st/ui/components/3d/connector.hpp`
-- 实现：`src/ui/components/connector.cpp`
+- 实现：`src/ui/components/3d/connector.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Connector`
 
 ```cpp

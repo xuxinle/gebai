@@ -10,7 +10,7 @@ summary: 数据表格：列定义 + 行数据，表头/斑马纹/hover/横向滚
 ## 头与实现
 
 - 头：`include/st/ui/components/data/table.hpp`
-- 实现：`src/ui/components/table.cpp`
+- 实现：`src/ui/components/data/table.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Table`
 
 ```cpp

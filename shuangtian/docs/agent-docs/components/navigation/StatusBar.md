@@ -10,7 +10,7 @@ summary: 状态栏。
 ## 头与实现
 
 - 头：`include/st/ui/components/navigation/status_bar.hpp`
-- 实现：`src/ui/components/status_bar.cpp`
+- 实现：`src/ui/components/navigation/status_bar.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`StatusBar`
 
 ```cpp

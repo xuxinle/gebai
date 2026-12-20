@@ -10,7 +10,7 @@ summary: 状态点。
 ## 头与实现
 
 - 头：`include/st/ui/components/feedback/status_dot.hpp`
-- 实现：`src/ui/components/status_dot.cpp`
+- 实现：`src/ui/components/feedback/status_dot.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`StatusDot`
 
 ```cpp

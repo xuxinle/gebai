@@ -10,7 +10,7 @@ summary: 评分。
 ## 头与实现
 
 - 头：`include/st/ui/components/input/rating.hpp`
-- 实现：`src/ui/components/rating.cpp`
+- 实现：`src/ui/components/input/rating.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Rating`
 
 ```cpp

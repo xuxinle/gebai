@@ -10,7 +10,7 @@ summary: 迷你趋势线。
 ## 头与实现
 
 - 头：`include/st/ui/components/feedback/sparkline.hpp`
-- 实现：`src/ui/components/sparkline.cpp`
+- 实现：`src/ui/components/feedback/sparkline.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Sparkline`
 
 ```cpp

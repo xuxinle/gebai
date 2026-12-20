@@ -10,7 +10,7 @@ summary: 头像：圆形底色 `primary_soft` + `primary` 首码点（28 / 36 / 
 ## 头与实现
 
 - 头：`include/st/ui/components/feedback/avatar.hpp`
-- 实现：`src/ui/components/feedback.cpp`
+- 实现：`src/ui/components/feedback/avatar.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Avatar`
 
 ```cpp

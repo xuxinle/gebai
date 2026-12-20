@@ -10,7 +10,7 @@ Markdown 渲染视图：`set_markdown` 全量替换 / `append_chunk` 流式追�
 ## 头与实现
 
 - 头：`include/st/ui/components/editor/markdown_view.hpp`
-- 实现：`src/ui/components/markdown_view.cpp`
+- 实现：`src/ui/components/editor/markdown_view.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`MarkdownView`
 
 ```cpp

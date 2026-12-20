@@ -11,13 +11,18 @@
 | 层 | 模块 |
 |---|---|
 | 0 | `core` |
-| 1 | `math` `codec` `xml` `net` `edit` `md` `lsp` `pkg` |
+| 1 | `math` `codec` `xml` `net` `edit` `md` `lsp` `pkg` `git` `html` `search` `perf` |
 | 2 | `text` |
-| 3 | `raster` `ext` |
+| 3 | `raster` `ext` `geom` `python` |
 | 4 | `control` |
 | 5 | `ui` |
 | 6 | `app` `shell` |
 | 8 | `probe` `test`（工具性质，不受层序约束）|
+
+> **2026-12-20 补登 6 个层**（`git` `perf` `python` `search` `html` `geom`）——它们一直在
+> `src/` 里、`tools/layer_check.py` 的 `LAYER` 表也早已含它们，只有这张表没跟上。
+> 实测依赖：`git`→core、`perf`→core、`python`→core、`search`→core、`html`→math、
+> `geom`→core/math/raster/codec（**同层 3**：raster/codec 均属层 3，合法）。
 
 **`st_core` 库 = 层 0–1 里不（传递地）触及 `ui`/`raster` 的模块**：core / codec / math / net /
 xml / test / edit / lsp / pkg，共 9 个（详见 `AS_LIBRARY.md`）。
@@ -133,7 +138,12 @@ py -3 tools/layer_check.py --count  # 只看汇总
 
 ## 6. 未登记在分层表里的 6 个层（2026-12-20）
 
-§1 的分层表只列了 18 个模块，而 `src/` 下有 23 个、`include/st/` 下有 24 个。
+> **已补登（2026-12-20 同日晚些时候）**：§1 表已补上 `git` `perf` `python` `search` `html` `geom`。
+> 下面保留当时的实测结论（依赖方向）作为依据；`geom` 那一行的「不改成独立头目录」
+> 结论已被推翻——**已建 `include/st/geom/`（13 个头从 `st/raster`、`st/math` 迁入，
+> 全仓 73 文件 include 同步）**，见 §8.1。
+
+§1 的分层表曾只列 18 个模块，而 `src/` 下有 23 个、`include/st/` 下有 24 个。
 缺的 6 个不是新层，是**没登表**：
 
 | 层 | 实际依赖（实测） | 应处层 |
@@ -143,17 +153,10 @@ py -3 tools/layer_check.py --count  # 只看汇总
 | `python` | core | 1 |
 | `search` | core | 1 |
 | `html` | math | 2 |
-| `geom` | core / math / raster（**`include/st/` 下没有 geom 目录——头全在 `st/raster/` 与 `st/math/`**） | 3 |
+| `geom` | core / math / raster / codec | 3 |
 
-`geom` 这一行是唯一有实质含义的：`src/geom/` 有 13 个 `.cpp`但**没有对应头目录**
-（** 头都在 `st/raster/` 与 `st/math/` 下，132 处 include 分布在 69 个文件里**）。
-它是 2026-12 新增的「几何层」：`DESIGN.md` §「三维建模」明写「新增独立的几何层 `src/geom/`
-（不碰任何图形 API，纯数据与纯数学）」。
-
-**为何不改成独立头目录 `st/geom/`**：包图靠「单元自己 include 了哪个同名头」定归属
-（`package_of_unit` 判据 ①），现状**已经算对**（11 个单元 → `st/raster`、2 个 → `st/math`）；
-而改头路径要同步 **69 个文件的 132 处 include** + `tests/pkg_graph_test.cpp` 里用它当反例的断言。
-纯归属调整、零行为/性能变化（同 §3.2 的结论）。**不做、只登记。**
+（`html` 实测只引 math，但按「下游需要它」归层 1 或 2 均可；`layer_check.py` 现取 **1**，
+两者对违规判定无差：`html` 自己不引 `text`、也没被 `text` 引。）
 
 ## 7. 大文件：为什么不拆（2026-12-20 全量实测）
 
@@ -190,11 +193,20 @@ py -3 tools/layer_check.py --count  # 只看汇总
 |---|---:|---|---|
 | `tools/` | **579**（py 287 + cpp 285 + ps1/sh 7） | `stpm/` `dwab/` `parity/` `zhiwang_legacy/` 四个 | 242 个 `tools/*` 文件登记在 `st.pkg`（硬点名） |
 | `tests/` | **470** | 无（`__pycache__` 不算） | `st.pkg` 用 `tests/*_test.cpp` 整目录 |
-| `include/st/ui/components/` | **99** 头 | 无 | — |
-| `src/ui/` | 30 cpp | `components/` `text/` `themes/` 已有 | — |
+| `include/st/ui/components/` | **1**（`all.hpp`） | **14 族子目录**（3d/basic/data/editor/feedback/input/layout/list/navigation/overlay/panel/scroll/select/toggle） | `st.pkg` 用 13 条族 glob（`src/ui/components/<族>/*.cpp`） |
+| `src/ui/` | 0 cpp（顶层已空） | `core/` `style/` `dsl/` `graphics/` `text/` + `components/<族>/` | `st.pkg` 6 条 glob（5 子包 + components 族） |
 | `docs/` | 70 md | `agent-docs/`（117 文件）`images/` | — |
 
-**为何不动**（三条已量过的理由，任一条成立就够）：
+**2026-12-20 已整改**：`src/ui` 顶层 40 模块拆进 5 子包；components 按 14 族分目录
+（90 个头 × 族，1 组件 1 头 1 cpp）；9 个聚合 cpp 拆成 28 个单组件 cpp；
+8 个聚合头删除（只用组件头）。下表是当时（未改）的记录，保留以对照：
+
+**为什么当时不动**（三条已量过的理由，任一条成立就够）——
+
+> ⚠ **2026-12-20 已按用户要求「按最佳实现整改、不用考虑成本」推翻前两项对
+> `ui/` 与 `ui/components/` 的适用**（见上方「已整改」）。下面三条仍然成立的部分：
+> `tools/` 579 个文件与 `tests/` 470 个文件保持平铺不动（它们的族是按前缀自然聚的，
+> 没有第二个维度可切，且 235 条 `st.pkg` + 239 个自定位脚本的代价仍在）。
 
 1. **没有编译收益**。`st.pkg` 按 glob 收源（`src/<层>/*.cpp`、`src/ui/components/*.cpp`），
    子目录只是壳——拆目录不会减少任何一个 TU 的 include 面，也不会让任何文件变快。
@@ -213,8 +225,23 @@ py -3 tools/layer_check.py --count  # 只看汇总
 `maintenance/`（探针与量尺）/ `e2e/`（`*_e2e.py`）/ `misc/`——但这同样得同步
 235 条 `st.pkg` 项 + 239 个自定位脚本，而它不省一丝编译时间。**登记、不做，等有实测收益再说。**
 
-### 8.1 平铺里唯一真正的「归类错位」（已登记、不做）
+### 8.1 平铺里唯一真正的「归类错位」（2026-12-20 **已改**）
 
-`src/geom/` 13 个 cpp 没有对应的头目录（头在 `st/raster/` 与 `st/math/`）——见 §6。
-改它要改 69 个文件 132 处 include，而包图**已经算对**（靠“单元自己 include 了哪个同名头”）。
-分类归属 ≠ 正确性，这里两边都通。
+`src/geom/` 13 个 cpp 没有对应的头目录（头在 `st/raster/` 与 `st/math/`）——曾被登记为
+「改它要改 69 个文件 132 处 include，而包图**已经算对**，不做」。
+**2026-12-20 按「按最佳实现整改」推翻该结论、已执行**：
+
+- 新建 `include/st/geom/`（13 个头：api_manifest collision gltf mesh_ops pick primitives
+  quaternion scene_animation scene_describe scene_graph scene_schema scene_serialize skin）——
+  **同名对**：`src/geom/<x>.cpp` ↔ `include/st/geom/<x>.hpp`，13 对一一对应；
+- 从 `st/raster` 迁入 11 个（api_manifest gltf mesh_ops pick primitives scene_animation
+  scene_describe scene_graph scene_schema scene_serialize skin），从 `st/math` 迁入 2 个
+  （collision quaternion）；
+- 全仓 include 同步（**73 文件**，含 docs/tests/tools/apps）；
+- 副作用（有意，且是改正）：`pkg_graph` 的 `package_of_unit` 不再靠「自 include 猜」，
+  直接同目录命中 `st/geom`；tests/pkg_graph_test 的两个旧反例（用 gltf/scene_animation）
+  换成现存真实反例（`st/ui/text/text_port.hpp` 与 `text` 双候选）。
+
+> 历史注：§8 开头那段「归个类要改 6000+ include → 不做」的口径 **不适用于这一类**：
+> geom 的头只是错位（文件本来就在，只是住在别人的目录里），改的是 13 个头名前面的
+> 包名，且包图/尺寸都不变。现在改完了。

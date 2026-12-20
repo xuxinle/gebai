@@ -10,7 +10,7 @@ summary: 按钮（含变体与尺寸；支持前导图标与点击回调）。
 ## 头与实现
 
 - 头：`include/st/ui/components/basic/button.hpp`
-- 实现：`src/ui/components/basic.cpp`
+- 实现：`src/ui/components/basic/button.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Button`
 
 ```cpp

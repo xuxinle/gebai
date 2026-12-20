@@ -10,7 +10,7 @@ summary: 单选框：圆形外圈 + 选中内圆点。同组互斥由调用方�
 ## 头与实现
 
 - 头：`include/st/ui/components/toggle/radio.hpp`
-- 实现：`src/ui/components/toggle.cpp`
+- 实现：`src/ui/components/toggle/radio.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Radio`
 
 ```cpp

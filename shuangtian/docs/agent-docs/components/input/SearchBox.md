@@ -10,7 +10,7 @@ summary: 搜索框。
 ## 头与实现
 
 - 头：`include/st/ui/components/input/search_box.hpp`
-- 实现：`src/ui/components/search_box.cpp`
+- 实现：`src/ui/components/input/search_box.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`SearchBox`
 
 ```cpp

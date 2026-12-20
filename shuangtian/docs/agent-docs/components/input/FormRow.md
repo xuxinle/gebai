@@ -10,7 +10,7 @@ summary: 表单行。
 ## 头与实现
 
 - 头：`include/st/ui/components/input/form_row.hpp`
-- 实现：`src/ui/components/form_row.cpp`
+- 实现：`src/ui/components/input/form_row.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`FormRow`
 
 ```cpp

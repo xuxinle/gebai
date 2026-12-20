@@ -10,7 +10,7 @@ summary: 可拖拽分栏：两个面板 + 中间手柄，拖拽改变两者比�
 ## 头与实现
 
 - 头：`include/st/ui/components/layout/split_view.hpp`
-- 实现：`src/ui/components/split_view.cpp`
+- 实现：`src/ui/components/layout/split_view.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`SplitView`
 
 ```cpp

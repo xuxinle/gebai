@@ -10,7 +10,7 @@ summary: 提交日志表：一页一页喂提交，泳道图跨页连续。
 ## 头与实现
 
 - 头：`include/st/ui/components/data/commit_log.hpp`
-- 实现：`src/ui/components/commit_log.cpp`
+- 实现：`src/ui/components/data/commit_log.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`CommitLog`
 
 ```cpp

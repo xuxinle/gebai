@@ -10,7 +10,7 @@ summary: 自绘标题栏：图标 + 标题 + 右侧最小化/最大化/关闭。
 ## 头与实现
 
 - 头：`include/st/ui/components/layout/title_bar.hpp`
-- 实现：`src/ui/components/title_bar.cpp`
+- 实现：`src/ui/components/layout/title_bar.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`TitleBar`
 
 ```cpp

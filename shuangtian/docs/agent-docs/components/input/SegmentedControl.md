@@ -10,7 +10,7 @@ summary: 分段控件。
 ## 头与实现
 
 - 头：`include/st/ui/components/input/segmented_control.hpp`
-- 实现：`src/ui/components/segmented_control.cpp`
+- 实现：`src/ui/components/input/segmented_control.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`SegmentedControl`
 
 ```cpp

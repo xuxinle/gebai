@@ -8,7 +8,7 @@ summary: TimelineView 的构造、属性面、动作面与源码位置。
 ## 头与实现
 
 - 头：`include/st/ui/components/data/timeline_view.hpp`
-- 实现：`src/ui/components/timeline_view.cpp`
+- 实现：`src/ui/components/data/timeline_view.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`TimelineView`
 
 ```cpp

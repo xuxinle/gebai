@@ -10,7 +10,7 @@ summary: 垂直列表容器：`add_item` 追加列表项，选中态与键盘导
 ## 头与实现
 
 - 头：`include/st/ui/components/list/list_view.hpp`
-- 实现：`src/ui/components/command_palette.cpp`
+- 实现：`src/ui/components/list/list_view.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`List`
 
 ```cpp
@@ -21,7 +21,9 @@ auto w = std::make_unique<st::ui::List>();
 
 ## 属性面（控制通道 `get` / `set`）
 
-本组件**没有自己的属性面**——只能读写通用属性（`id`/`visible`/几何/样式）与它自己的 C++ 接口。要断言内容，用 `tree` 的 `text`/`value` 字段或截图。
+**可读写**：`items` · `count` · `rows` · `first_visible` · `visible_items` · `visible_rows` · `scroll` · `selected` · `selected_key`
+
+> 只列组件自己声明的属性；`id` / `visible` / `x` / `width` / `background` 这类**通用属性**由 `Element` 统一提供，任何组件都能读写（见 `overview/properties.md`）。
 
 ## 动作面（控制通道 `invoke`）
 

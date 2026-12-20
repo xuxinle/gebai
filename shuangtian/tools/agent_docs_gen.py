@@ -225,12 +225,27 @@ def actions_of(cpp: str, cls: str) -> list[str]:
     return list(dict.fromkeys(re.findall(r'action\s*==\s*"([a-z][a-z0-9_.]*)"', body)))
 
 
+def _hpp_files() -> list[Path]:
+    """组件头文件：**递归族子目录**（`components/<族>/<组件>.hpp`）。
+
+    2026-12-20：组件头按 14 族分了子目录（头与源同构）。聚合头 `all.hpp` 在顶层，也是 .hpp
+    ——但它里面没有注册宏，被下面的 regex 的自然筛掉。
+    """
+    out = sorted(HPP_DIR.glob("*.hpp")) + sorted(HPP_DIR.glob("*/*.hpp"))
+    return out
+
+
+def _cpp_files() -> list[Path]:
+    """组件实现文件（同样递归族子目录）。"""
+    return sorted(CPP_DIR.glob("*.cpp")) + sorted(CPP_DIR.glob("*/*.cpp"))
+
+
 def impl_file(cls: str, hpp: Path) -> Path | None:
-    """定位类的实现文件：先看同名 `.cpp`，再全目录搜 `Cls::` 定义。"""
-    direct = CPP_DIR / f"{hpp.stem}.cpp"
+    """定位类的实现文件：先看**同族同名** `.cpp`（头与源同构），再全目录搜 `Cls::` 定义。"""
+    direct = CPP_DIR / hpp.parent.name / f"{hpp.stem}.cpp"
     if direct.exists() and f"{cls}::" in read(direct):
         return direct
-    for cpp in sorted(CPP_DIR.glob("*.cpp")):
+    for cpp in _cpp_files():
         if f"{cls}::" in read(cpp):
             return cpp
     return direct if direct.exists() else None
@@ -242,9 +257,9 @@ def design_refs(text: str) -> list[str]:
 
 
 def registry_items() -> list[dict]:
-    """扫全部组件头，取 `ST_UI_COMPONENT*(类型, "注册名")` 与类名 → 文件。"""
+    """扫全部组件头（递归族子目录），取 `ST_UI_COMPONENT*(类型, "注册名")` 与类名 → 文件。"""
     items: list[dict] = []
-    for hpp in sorted(HPP_DIR.glob("*.hpp")):
+    for hpp in _hpp_files():
         text = read(hpp)
         for m in re.finditer(r'ST_UI_COMPONENT(?:_WITH)?\(\s*::st::ui::(\w+)\s*,\s*"([^"]+)"', text):
             items.append({"cls": m.group(1), "name": m.group(2), "hpp": hpp, "text": text, "registered": True})
@@ -262,9 +277,10 @@ UNREGISTERED = {
 
 def unregistered_items() -> list[dict]:
     items: list[dict] = []
+    by_name = {p.name: p for p in _hpp_files()}
     for cls, filename in UNREGISTERED.items():
-        hpp = HPP_DIR / filename
-        if not hpp.exists():
+        hpp = by_name.get(filename)
+        if hpp is None or not hpp.exists():
             continue
         items.append({"cls": cls, "name": cls, "hpp": hpp, "text": read(hpp), "registered": False})
     return items
@@ -303,7 +319,10 @@ def render(item: dict) -> str:
                else "- **不进注册表**：XML / `ui.create` / 声明式按名建**不会生效**，由 C++ 直接 `new` 挂树（理由见头文件末尾）")
     out.append("")
     out.append("```cpp")
-    out.append(f'#include "st/ui/components/{hpp.name}"')
+    # 组件头现按 14 族分目录（`components/<族>/<组件>.hpp`）——include 路径要带族名。
+    include_path = f"st/ui/components/{hpp.parent.name}/{hpp.name}" if hpp.parent.name != "components" \
+                   else f"st/ui/components/{hpp.name}"
+    out.append(f'#include "{include_path}"')
     if ctor:
         out.append(f"// 构造：{ctor}")
         out.append(f"auto w = std::make_unique<st::ui::{cls}>();")

@@ -10,7 +10,7 @@ summary: 可编程嵌入浏览器组件。见文件头注释。
 ## 头与实现
 
 - 头：`include/st/ui/components/layout/webview.hpp`
-- 实现：`src/ui/components/webview.cpp`
+- 实现：`src/ui/components/layout/webview.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`WebView`
 
 ```cpp

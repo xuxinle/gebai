@@ -10,7 +10,7 @@ summary: 复选框：18×18 圆角方框（圆角取 `min(metrics.radius_sm, 5)`
 ## 头与实现
 
 - 头：`include/st/ui/components/toggle/checkbox.hpp`
-- 实现：`src/ui/components/toggle.cpp`
+- 实现：`src/ui/components/toggle/checkbox.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Checkbox`
 
 ```cpp

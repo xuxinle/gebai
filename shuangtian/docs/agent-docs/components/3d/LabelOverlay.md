@@ -10,7 +10,7 @@ summary: 节点的“锚点”是怎么画的（写在这里是因为它决定�
 ## 头与实现
 
 - 头：`include/st/ui/components/3d/label_overlay.hpp`
-- 实现：`src/ui/components/label_overlay.cpp`
+- 实现：`src/ui/components/3d/label_overlay.cpp`
 - **不进注册表**：XML / `ui.create` / 声明式按名建**不会生效**，由 C++ 直接 `new` 挂树（理由见头文件末尾）
 
 ```cpp

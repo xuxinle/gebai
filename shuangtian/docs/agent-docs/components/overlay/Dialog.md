@@ -10,7 +10,7 @@ summary: 模态对话框：遮罩 + 居中卡片 + 标题/正文 + 底部按钮�
 ## 头与实现
 
 - 头：`include/st/ui/components/overlay/dialog.hpp`
-- 实现：`src/ui/components/completion_popup.cpp`
+- 实现：`src/ui/components/overlay/dialog.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Dialog`
 
 ```cpp
@@ -21,11 +21,15 @@ auto w = std::make_unique<st::ui::Dialog>();
 
 ## 属性面（控制通道 `get` / `set`）
 
-本组件**没有自己的属性面**——只能读写通用属性（`id`/`visible`/几何/样式）与它自己的 C++ 接口。要断言内容，用 `tree` 的 `text`/`value` 字段或截图。
+**可读写**：`title` · `body` · `actions` · `viewport` · `card` · `value`
+
+> 只列组件自己声明的属性；`id` / `visible` / `x` / `width` / `background` 这类**通用属性**由 `Element` 统一提供，任何组件都能读写（见 `overview/properties.md`）。
 
 ## 动作面（控制通道 `invoke`）
 
-本组件没有自定义动作。通用动作（`focus` 等）由 `Element` 提供。
+`dismiss` · `close` · `action` · `invoke`
+
+> `invoke` 是**绕过鼠标**的可靠触发路径：它直接调组件的动作入口，与真实点击走同一段业务代码但不过命中测试。要验证点击路径本身再用 `click`。
 
 ## 更细
 

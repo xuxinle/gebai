@@ -10,7 +10,7 @@ summary: 把外部程序的窗口嵌进界面的一个矩形里。
 ## 头与实现
 
 - 头：`include/st/ui/components/layout/native_host.hpp`
-- 实现：`src/ui/components/native_host.cpp`
+- 实现：`src/ui/components/layout/native_host.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`NativeHost`
 
 ```cpp

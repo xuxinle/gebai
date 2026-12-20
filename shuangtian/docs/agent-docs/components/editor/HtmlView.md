@@ -10,7 +10,7 @@ HTML 预览组件。
 ## 头与实现
 
 - 头：`include/st/ui/components/editor/html_view.hpp`
-- 实现：`src/ui/components/html_view.cpp`
+- 实现：`src/ui/components/editor/html_view.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`HtmlView`
 
 ```cpp

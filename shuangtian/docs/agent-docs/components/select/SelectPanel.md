@@ -10,7 +10,7 @@ summary: 下拉面板：`surface` + `shadow_md` + `radius_md`，选项行高 32�
 ## 头与实现
 
 - 头：`include/st/ui/components/select/select_panel.hpp`
-- 实现：`src/ui/components/select.cpp`
+- 实现：`src/ui/components/select/select_panel.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`SelectPanel`
 
 ```cpp

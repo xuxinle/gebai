@@ -10,7 +10,7 @@ summary: 单值滑杆：6px 圆角轨道 + 已选段 `primary` + 16px 圆滑块�
 ## 头与实现
 
 - 头：`include/st/ui/components/input/slider.hpp`
-- 实现：`src/ui/components/slider.cpp`
+- 实现：`src/ui/components/input/slider.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Slider`
 
 ```cpp

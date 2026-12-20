@@ -10,7 +10,7 @@ summary: 位图展示组件。
 ## 头与实现
 
 - 头：`include/st/ui/components/basic/image_view.hpp`
-- 实现：`src/ui/components/image_view.cpp`
+- 实现：`src/ui/components/basic/image_view.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`ImageView`
 
 ```cpp

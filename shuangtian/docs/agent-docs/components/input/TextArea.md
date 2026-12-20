@@ -10,7 +10,7 @@ summary: 多行文本域：自动换行（经 `TextPort::wrap`）+ 内部竖向�
 ## 头与实现
 
 - 头：`include/st/ui/components/input/text_area.hpp`
-- 实现：`src/ui/components/input.cpp`
+- 实现：`src/ui/components/input/text_area.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`TextArea`
 
 ```cpp

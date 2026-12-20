@@ -56,10 +56,11 @@ ST_TEST(pkg_graph_package_of_header_uses_directory_layer) {
 }
 
 ST_TEST(pkg_graph_unit_owner_prefers_same_name_header) {
-  // ① 实测反例：`src/geom/gltf.cpp` 实现的是 `st/geom/gltf.hpp`，
-  // 按目录判会归 `st/geom`，而那会把 gallery 必需的单元判成"可裁"。
+  // ① 实测反例：单元实现的头不在 src 同目录层的包里 —— 按「同名头在哪」定归属。
+  //    `src/app/text_port.cpp` 实现 `st/ui/text/text_port.hpp`；靠目录同名会判成 st/app。
+  //    （2026-12-20 前这里用 `src/geom/gltf.cpp`，它现已按 `st/geom/gltf.hpp` 同目录命中。）
   const auto lookup = [](std::string_view stem) -> std::optional<std::vector<std::string>> {
-    if (stem == "gltf") return std::vector<std::string>{"st/geom/gltf.hpp"};
+    if (stem == "text_port") return std::vector<std::string>{"st/ui/text/text_port.hpp"};
     // `panel` 有**两个**分居不同目录的同名头，且都不在 `st/app`：无法樱定，应回退。
     if (stem == "panel") {
       return std::vector<std::string>{"st/core/panel.hpp", "st/ui/panel.hpp"};
@@ -69,7 +70,8 @@ ST_TEST(pkg_graph_unit_owner_prefers_same_name_header) {
     }
     return std::nullopt;
   };
-  ST_CHECK_EQ(st::pkg::package_of_unit("src/geom/gltf.cpp", lookup), std::string("st/raster"));
+  ST_CHECK_EQ(st::pkg::package_of_unit("src/app/text_port.cpp", lookup),
+              std::string("st/ui/text"));
   // ② 没有同名头 → 回退到目录同名（`platform_*` 那类不公开头的单元）。
   const auto nothing = [](std::string_view) -> std::optional<std::vector<std::string>> {
     return std::nullopt;
@@ -193,34 +195,33 @@ ST_TEST(pkg_graph_units_for_filters_by_package) {
 
 ST_TEST(pkg_graph_unit_owner_uses_self_include_when_ambiguous) {
   // 实测反例（jianmu 链接失败的真实原因）：
-  // `src/geom/scene_animation.cpp` 实现 `st/geom/scene_animation.hpp`，但仓里**同时存在**
-  // `st/ui/graphics/animation.hpp` —— “唯一同名头”与“同目录同名头”两条规则双双失效。
-  // 决定性的证据在那个 cpp 自己的 `#include`：它引的是 `st/geom/scene_animation.hpp`。
+  // 一个单元的同名头在**两个包**里都有（现在真实存在的是 `text`：
+  // `st/text/text.hpp` 与 `st/ui/components/basic/text.hpp`），且两个都不在单元自己的目录下
+  // —— “唯一同名头”与“同目录同名头”两条规则双双失效。
+  // 决定性的证据在那个 cpp 自己的 `#include`：它引的是哪一个。
   const auto lookup = [](std::string_view stem) -> std::optional<std::vector<std::string>> {
-    // 2026-12-20：实现文件改名为 `scene_animation.cpp`（同名头也跟着改），stem 不再叫 `animation`。
-    // 保留双候选形状验证“自 include 优先”这条规则本身。
-    if (stem == "scene_animation") {
-      return std::vector<std::string>{"st/geom/scene_animation.hpp",
-                                      "st/ui/graphics/animation.hpp"};
+    if (stem == "text") {
+      return std::vector<std::string>{"st/text/text.hpp",
+                                      "st/ui/components/basic/text.hpp"};
     }
     return std::nullopt;
   };
   const auto self_includes = [](const std::string& file) -> std::set<std::string> {
-    if (file == "src/geom/scene_animation.cpp") return {"st/geom/scene_animation.hpp"};
+    if (file == "src/pkg/text.cpp") return {"st/text/text.hpp"};
     return {};
   };
   const st::pkg::IncludeReader reader = self_includes;
-  // ① 有 self_include 时按它定（而不是回退到 `st/geom`）
-  ST_CHECK_EQ(st::pkg::package_of_unit("src/geom/scene_animation.cpp", lookup, &reader),
-              std::string("st/raster"));
+  // ① 有 self_include 时按它定（而不是回退到目录同名 `st/pkg`）
+  ST_CHECK_EQ(st::pkg::package_of_unit("src/pkg/text.cpp", lookup, &reader),
+              std::string("st/text"));
   // ② 不传 self_includes 时仍回退目录同名（旧行为保留，便于对比）
-  ST_CHECK_EQ(st::pkg::package_of_unit("src/geom/scene_animation.cpp", lookup), std::string("st/geom"));
+  ST_CHECK_EQ(st::pkg::package_of_unit("src/pkg/text.cpp", lookup), std::string("st/pkg"));
   // ③ self_include 指向的头不在同名候选里 → 不采信（防拼错路径）
   const st::pkg::IncludeReader lying = [](const std::string&) -> std::set<std::string> {
     return {"st/nope/x.hpp"};
   };
-  ST_CHECK_EQ(st::pkg::package_of_unit("src/geom/scene_animation.cpp", lookup, &lying),
-              std::string("st/geom"));
+  ST_CHECK_EQ(st::pkg::package_of_unit("src/pkg/text.cpp", lookup, &lying),
+              std::string("st/pkg"));
 }
 
 ST_TEST(pkg_graph_unknown_root_is_ignored) {

@@ -10,7 +10,7 @@ summary: 垂直滚动条：轨道 + 圆角 pill 滑块（宽 8px，hover/拖拽�
 ## 头与实现
 
 - 头：`include/st/ui/components/scroll/scroll_bar.hpp`
-- 实现：`src/ui/components/scroll.cpp`
+- 实现：`src/ui/components/scroll/scroll_bar.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`ScrollBar`
 
 ```cpp

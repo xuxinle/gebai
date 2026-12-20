@@ -10,7 +10,7 @@ summary: 骨架屏占位。
 ## 头与实现
 
 - 头：`include/st/ui/components/feedback/skeleton.hpp`
-- 实现：`src/ui/components/skeleton.cpp`
+- 实现：`src/ui/components/feedback/skeleton.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Skeleton`
 
 ```cpp

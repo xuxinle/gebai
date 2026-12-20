@@ -10,7 +10,7 @@ summary: 文本标签（单行省略，或 `set_multiline` 折行显示）。
 ## 头与实现
 
 - 头：`include/st/ui/components/basic/text.hpp`
-- 实现：`src/ui/components/basic.cpp`
+- 实现：`src/ui/components/basic/text.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Text`
 
 ```cpp
@@ -32,12 +32,6 @@ auto w = std::make_unique<st::ui::Text>();
 `copy` · `select_all` · `clear_selection`
 
 > `invoke` 是**绕过鼠标**的可靠触发路径：它直接调组件的动作入口，与真实点击走同一段业务代码但不过命中测试。要验证点击路径本身再用 `click`。
-
-## 设计章节
-
-`DESIGN.md` §4.2.6
-
-> 章节号是稳定接口（源码注释按号寻址），按号 grep 不要按内容找。
 
 ## 更细
 

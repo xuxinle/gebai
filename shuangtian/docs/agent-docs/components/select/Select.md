@@ -10,7 +10,7 @@ summary: 下拉单选控件：与 `Input` 同高（`metrics.control_height`）�
 ## 头与实现
 
 - 头：`include/st/ui/components/select/select_box.hpp`
-- 实现：`src/ui/components/overlay.cpp`
+- 实现：`src/ui/components/feedback/toast.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Select`
 
 ```cpp

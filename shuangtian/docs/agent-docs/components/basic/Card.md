@@ -10,7 +10,7 @@ summary: 卡片容器：`surface` 底 + 描边 + 圆角 + 阴影 + 内边距。
 ## 头与实现
 
 - 头：`include/st/ui/components/basic/card.hpp`
-- 实现：`src/ui/components/basic.cpp`
+- 实现：`src/ui/components/basic/card.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Card`
 
 ```cpp
@@ -26,12 +26,6 @@ auto w = std::make_unique<st::ui::Card>();
 ## 动作面（控制通道 `invoke`）
 
 本组件没有自定义动作。通用动作（`focus` 等）由 `Element` 提供。
-
-## 设计章节
-
-`DESIGN.md` §4.2.6
-
-> 章节号是稳定接口（源码注释按号寻址），按号 grep 不要按内容找。
 
 ## 更细
 

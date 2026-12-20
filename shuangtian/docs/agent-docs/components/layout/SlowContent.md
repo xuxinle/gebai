@@ -10,7 +10,7 @@ summary: 慢内容壳：把「排版慢」的内容组件包起来，排版移�
 ## 头与实现
 
 - 头：`include/st/ui/components/layout/slow_content.hpp`
-- 实现：`src/ui/components/slow_content.cpp`
+- 实现：`src/ui/components/layout/slow_content.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`SlowContent`
 
 ```cpp

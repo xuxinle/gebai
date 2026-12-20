@@ -10,7 +10,7 @@ summary: 数值输入框。
 ## 头与实现
 
 - 头：`include/st/ui/components/input/number_input.hpp`
-- 实现：`src/ui/components/number_input.cpp`
+- 实现：`src/ui/components/input/number_input.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`NumberInput`
 
 ```cpp

@@ -10,7 +10,7 @@ summary: 键值行（左标签右值，用于详情面板）。
 ## 头与实现
 
 - 头：`include/st/ui/components/basic/key_value_row.hpp`
-- 实现：`src/ui/components/basic.cpp`
+- 实现：`src/ui/components/basic/key_value_row.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`KeyValueRow`
 
 ```cpp
@@ -26,12 +26,6 @@ auto w = std::make_unique<st::ui::KeyValueRow>();
 ## 动作面（控制通道 `invoke`）
 
 本组件没有自定义动作。通用动作（`focus` 等）由 `Element` 提供。
-
-## 设计章节
-
-`DESIGN.md` §4.2.6
-
-> 章节号是稳定接口（源码注释按号寻址），按号 grep 不要按内容找。
 
 ## 更细
 

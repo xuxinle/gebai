@@ -10,7 +10,7 @@ summary: 头像组。
 ## 头与实现
 
 - 头：`include/st/ui/components/feedback/avatar_group.hpp`
-- 实现：`src/ui/components/avatar_group.cpp`
+- 实现：`src/ui/components/feedback/avatar_group.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`AvatarGroup`
 
 ```cpp

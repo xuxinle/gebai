@@ -10,7 +10,7 @@ summary: 右键上下文菜单：`FillViewport` overlay 形态，面板锚定到
 ## 头与实现
 
 - 头：`include/st/ui/components/navigation/menu.hpp`
-- 实现：`src/ui/components/menu.cpp`
+- 实现：`src/ui/components/navigation/menu.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`ContextMenu`
 
 ```cpp
