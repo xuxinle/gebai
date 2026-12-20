@@ -14,14 +14,17 @@
 #include <vector>
 
 #include "st/math/geometry.hpp"
-#include "st/raster/surface.hpp"  // 只用 `raster::Surface&`（具名引用）；原先拖整个 canvas.hpp
+// `raster::Surface` 只以引用出现（`paint(... raster::Surface& canvas)`）→ 前向声明就够；
+// 因此这里不再 include `st/raster/surface.hpp`（实测单 TU 体重 1384 → 1142 ms）。
+namespace st::raster {
+class Surface;
+}
 #include "st/ui/animation.hpp"
 #include "st/ui/scalar_phase.hpp"
 #include "st/ui/host_focus.hpp"  // HostFocus / OverlayLayout / ChildViewProbe
 #include "st/ui/property_schema.hpp"  // PropertyDesc（property_schema() 的返回类型）
 #include "st/ui/style.hpp"
 #include "st/ui/styling.hpp"
-#include "st/ui/text_port.hpp"
 #include "st/ui/theme.hpp"
 // 注：这里**不再**包含 `webview_port.hpp`——本头里 `WebViewPort` 零引用（含注释）。
 // 用到它的是 `ui_root.hpp`（`host_webview_port` / `dispatch_webview_events`），

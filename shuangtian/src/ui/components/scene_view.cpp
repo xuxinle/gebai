@@ -6,6 +6,9 @@
 #include <optional>
 
 #include "st/core/log.hpp"
+// `canvas.fill_rect(...)` 要 `raster::Surface` 的完整定义（原先靠 `element.hpp` 的间接
+// 包含；`element.hpp` 已把 `surface.hpp` 改成前向声明）。
+#include "st/raster/surface.hpp"
 
 namespace st::ui {
 

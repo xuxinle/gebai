@@ -104,6 +104,7 @@
 | 知道某个行为是不是被保证的 | **grep `tests/` 的用例名**——每条 `ST_TEST` 就是一条不变量（173 个 .cpp；文档会漂，测试会红） | —— |
 | 知道改动前后的性能/内存/产物大小 | `BASELINE_METRICS_20261014.md`（可复跑数字 + 内存去向分解） | 详读 |
 | 知道迭代速度基线（构建/测试多久） | `ITERATION_SPEED.md` | 详读 |
+| 知道**增量编译**有多久（改一文件 / 无改动） | `INCR_SPEED_BASE.md` + `tools/incr_bench.py` | 速查 |
 | 知道构建/测试性能的编译器差异 | `BUILD_TEST_PERF.md` | 详读 |
 | 知道软件渲染路径怎么从 14.9ms 优化到 3.95ms | `PERF_2026-10-19.md` | 详读 |
 | 知道整帧 paint 成本归因到哪个原语 | `PAINT_DIAGNOSIS.md`（§2.2/§3.1 被源码引用） | 详读·接口 |
@@ -184,6 +185,7 @@
 | [`BASELINE_METRICS_20261014.md`](BASELINE_METRICS_20261014.md) | 基础指标基线（性能/产物大小/内存）+ 内存去向分解 | 详读 | 实测 |
 | [`BUILD_TEST_PERF.md`](BUILD_TEST_PERF.md) | 构建/测试性能基线（gcc vs clang、并行提速） | 详读 | 实测 |
 | [`ITERATION_SPEED.md`](ITERATION_SPEED.md) | 迭代速度基线（2026-10-26） | 详读 | 实测 |
+| [`INCR_SPEED_BASE.md`](INCR_SPEED_BASE.md) | **增量编译速度**基线（2026-12-19）：无改动/改一 cpp/改一头 三把尺子 + PCH 身份漂移取证 | 速查 | 实测 |
 | [`PERF_2026-10-19.md`](PERF_2026-10-19.md) | 渲染性能专项：软件路径 14.9 → 3.95 ms | 详读 | 实测 |
 | [`perf-benchmark.md`](perf-benchmark.md) | 渲染性能实测与 Blender 对比（2026-10-31，RTX 4080S） | 详读 | 实测 |
 | [`DWRITE_PIXEL_BENCHMARK.md`](DWRITE_PIXEL_BENCHMARK.md) | 字体渲染 × Windows 原生链路像素级对标 | 详读 | 实测 |

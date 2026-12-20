@@ -39,7 +39,10 @@
 #include "st/core/process.hpp"
 #include "st/core/string.hpp"
 #include "st/core/time.hpp"
-#include "st/control/control.hpp"
+// 只要一个常量 `kAgentOnlyNotice` → 用**小头**而不是 `st/control/control.hpp`：
+// 后者拖着整条 UI 链（ui_root→element→text→… 实测 48 个文件），会变成 `st` 的
+// 自重建触发面（改 `theme.hpp` 也要白重建 1 分半）。
+#include "st/control/agent_only_notice.hpp"
 #include "st/perf/report.hpp"
 #include "st/pkg/build.hpp"
 #include "st/pkg/manifest.hpp"

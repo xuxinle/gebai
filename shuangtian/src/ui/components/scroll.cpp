@@ -6,6 +6,8 @@
 #include <optional>
 
 #include "st/raster/paint.hpp"
+// `canvas.fill_rect(...)` 需要 `raster::Surface` 的完整定义（原先靠 `element.hpp` 间接）。
+#include "st/raster/surface.hpp"
 #include "st/math/path.hpp"
 #include "st/ui/wheel.hpp"
 

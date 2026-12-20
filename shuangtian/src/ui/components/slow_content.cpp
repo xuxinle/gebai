@@ -13,6 +13,8 @@
 #include <optional>
 
 #include "st/raster/paint.hpp"
+// `canvas.fill_rect(...)` 需要 `raster::Surface` 完整定义（原先靠 `element.hpp` 间接）。
+#include "st/raster/surface.hpp"
 #include "st/ui/theme.hpp"
 
 #if defined(__linux__)

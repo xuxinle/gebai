@@ -42,6 +42,7 @@
 #include "st/core/log.hpp"
 #include "st/core/net.hpp"
 #include "st/core/process.hpp"
+#include "st/core/string.hpp"
 #include "st/core/time.hpp"
 #include "st/net/http.hpp"
 #include "st/net/tls.hpp"

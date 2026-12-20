@@ -24,6 +24,7 @@
 #include "st/core/thread_pool.hpp"
 #include "st/core/time.hpp"
 #include "st/pkg/build.hpp"
+#include "st/pkg/cpp_lex.hpp"
 #include "st/pkg/fetch.hpp"
 #include "st/pkg/lint.hpp"
 #include "st/pkg/manifest.hpp"
@@ -1839,6 +1840,96 @@ auto command_perf(const Arguments& arguments) -> int {
   return 0;
 }
 
+/// `st` 目标源集的 `#include "…"` **传递闭包**（含它们自己）。
+///
+/// ## 为何要算闭包（而不是把 `include/st/**` 整目录算进去）
+///
+/// 自重建的判据是「`st.exe` 的候选源内容变了吗」。候选集必须恰好是
+/// **“改它就可能让 `st.exe` 变”的文件**：
+///
+/// · 少了 → 改了构建逻辑不重建 → 新逻辑静默不生效（错，绝对不行）；
+/// · 多了 → 改任何一份与 `st` 无关的框架头（`ui/theme.hpp` 等）也触发 1 分半重建（慢）。
+///
+/// 旧实现把 `include_dirs` 整棵目录 `walk` 进去（= `include/st/**` 全 300 份），
+/// 于是改 `include/st/core/error.hpp` 就触发 1m36s 全量自重建（实测 123 s）。
+/// 改成按 include 闭包收：改 `st/ui/element.hpp` 这类与 `st` 无包含关系的头不再触发。
+///
+/// ## 口径
+///
+/// 用 `st::pkg::lex::lex_line` 的**双视图**（与 `build.cpp` 的 `target_matches_source` 同款）：
+/// `code` 视图判定“这一行真是 `#include`”（注释/字符串/裸串里的不算），
+/// `uncommented` 视图取路径（`code` 视图把字符串内容抹成了空白）。
+/// 不净化就意味着 `tools/stpm/main.cpp` 里的 `main_template` 裸串（它内嵌一串
+/// `#include "st/app/app.hpp"` 作为生成的工程模板文本）会把整条 UI 链拖进闭包。
+///
+/// `closure_ok=false` = 读不到任何源/一个 include 都解不出——调用方应保守回退。
+[[nodiscard]] auto st_include_closure(const std::string& root, const st::pkg::Manifest& manifest,
+                                     const std::set<std::string>& seed,
+                                     bool& closure_ok) -> std::set<std::string> {
+  closure_ok = false;
+  std::set<std::string> seen{};
+  std::vector<std::string> queue{};
+  for (const auto& path : seed) {
+    if (seen.insert(st::fs::normalize(path)).second) queue.push_back(st::fs::normalize(path));
+  }
+  if (queue.empty()) return seen;
+
+  // include 搜索根：与构建驱动的 `-I` 同口径（清单 `include_dirs` + 工程根）。
+  std::vector<std::string> roots{};
+  for (const auto& dir : manifest.include_dirs) {
+    roots.push_back(st::fs::is_absolute(dir) ? st::fs::normalize(dir)
+                                             : st::fs::join(root, dir));
+  }
+  roots.push_back(root);
+
+  const auto resolve = [&](const std::string& from, const std::string& include) -> std::string {
+    // ① 同目录（引号 include 的 C++ 规则）
+    const std::string local = st::fs::join(st::fs::parent(from), include);
+    if (st::fs::is_regular_file(local)) return st::fs::normalize(local);
+    // ② 搜索根
+    for (const auto& r : roots) {
+      const std::string candidate = st::fs::join(r, include);
+      if (st::fs::is_regular_file(candidate)) return st::fs::normalize(candidate);
+    }
+    return {};
+  };
+
+  bool read_any = false;
+  for (std::size_t index = 0; index < queue.size(); ++index) {
+    const std::string path = queue[index];
+    const auto text = st::fs::read_text(path);
+    if (!text.has_value()) continue;
+    read_any = true;
+    st::pkg::lex::State lex_state{};
+    std::size_t begin = 0;
+    while (begin <= text->size()) {
+      const std::size_t end = text->find('\n', begin);
+      const std::string_view line = std::string_view{*text}.substr(
+          begin, end == std::string::npos ? std::string_view::npos : end - begin);
+      const auto lexed = st::pkg::lex::lex_line(line, lex_state);
+      const std::string_view code = st::trim(lexed.code);
+      if (code.starts_with("#include")) {
+        // 路径从 uncommented 取（code 视图把字面量内容抹掉了），且只认引号形式
+        // （尖括号是系统/第三方头，本仓自己的头都是 `st/…` 引号包含）。
+        const std::size_t quote = lexed.uncommented.find('"');
+        if (quote != std::string::npos) {
+          const std::size_t close = lexed.uncommented.find('"', quote + 1);
+          if (close != std::string::npos && close > quote + 1) {
+            const std::string include = lexed.uncommented.substr(quote + 1, close - quote - 1);
+            if (const std::string resolved = resolve(path, include); !resolved.empty()) {
+              if (seen.insert(resolved).second) queue.push_back(resolved);
+            }
+          }
+        }
+      }
+      if (end == std::string::npos) break;
+      begin = end + 1;
+    }
+  }
+  closure_ok = read_any;
+  return seen;
+}
+
 /// 自检结果：构建工具自身的源码内容是否与可执行文件出生时一致。
 struct SelfStaleness {
   bool stale{false};
@@ -1958,11 +2049,37 @@ struct SelfStaleness {
     }
   }
   for (const auto& pattern : st_target->sources) {
-    const std::size_t slash = pattern.find_last_of("/\\");
-    if (slash == std::string::npos) continue;
-    add_tree(st::fs::join(root, pattern.substr(0, slash)));
+    // "精确文件"模式（如 `src/ui/window_control.cpp`）必须用 `expand_glob`：
+    // 否则 `add_tree(父目录)` 会把 `src/ui/` **整个目录**（32 个源）都收进来——
+    // 那不是"st 目标自己的源"，而是名字刚好落在那个目录里的无关单元。
+    if (auto matched = st::fs::expand_glob(root, pattern); matched.has_value()) {
+      for (const auto& relative : *matched) {
+        candidates.insert(st::fs::normalize(st::fs::join(root, relative)));
+      }
+    } else {
+      const std::size_t slash = pattern.find_last_of("/\\");
+      if (slash != std::string::npos) add_tree(st::fs::join(root, pattern.substr(0, slash)));
+    }
   }
-  for (const auto& inc : manifest->include_dirs) add_tree(st::fs::join(root, inc));
+  // ## `include/` 不再整目录入候选：按 `st` 自己的 include 闭包收
+  //
+  // 以前这里写的是 `for (const auto& inc : manifest->include_dirs) add_tree(...)`
+  // —— 把 `include/st/**` 的**全部头**（~300 份）都算进「工具出生快照」。
+  // 后果：改任何一份框架头（如 `st/ui/theme.hpp`、`st/text/text.hpp`，与 `st` 的
+  // 编译单元**毫无包含关系**）都会让 `st.exe` 判「源码变了」→ 触发 1 分半的
+  // 全量自重建（实测 `include/st/core/error.hpp` 一跳 = 123 s，其中自重建 96 s）。
+  //
+  // 判据改为：**从 `st` 目标自己的源出发的 `#include "…"` 传递闭包**。
+  // 这是「改它会不会让 st.exe 变」的真值源——与编译器看到的依赖一致。
+  bool closure_ok = false;
+  const std::set<std::string> closure = st_include_closure(root, *manifest, candidates, closure_ok);
+  if (closure_ok) {
+    candidates = closure;
+  } else {
+    // 安全阀：算不出闭包（源码读不出/无 include）→ **保守**地把 include/ 全收。
+    // 方向与"宁少勿多"相反：多收只会多一次重建（慢），少收会让新逻辑静默不生效（错）。
+    for (const auto& inc : manifest->include_dirs) add_tree(st::fs::join(root, inc));
+  }
   return candidates;
 }
 
