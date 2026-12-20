@@ -1,4 +1,4 @@
-#include "st/raster/scene_graph.hpp"
+#include "st/geom/scene_graph.hpp"
 
 #include <cmath>
 #include <format>
@@ -8,7 +8,7 @@
 #include <vector>
 #include <optional>
 
-#include "st/raster/mesh_ops.hpp"
+#include "st/geom/mesh_ops.hpp"
 
 namespace st::raster {
 

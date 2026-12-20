@@ -1,4 +1,4 @@
-#include "st/raster/scene_schema.hpp"
+#include "st/geom/scene_schema.hpp"
 
 #include <algorithm>
 #include <format>

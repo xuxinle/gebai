@@ -8,7 +8,7 @@
 #include "st/core/log.hpp"
 #include "st/math/matrix.hpp"
 #include "st/raster/scene3d.hpp"
-#include "st/raster/skin.hpp"
+#include "st/geom/skin.hpp"
 
 namespace gedou {
 

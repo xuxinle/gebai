@@ -11,11 +11,11 @@
 
 #include "st/core/json.hpp"
 #include "st/core/log.hpp"
-#include "st/raster/api_manifest.hpp"
+#include "st/geom/api_manifest.hpp"
 #include "st/raster/scene3d_script.hpp"
-#include "st/raster/scene_describe.hpp"
-#include "st/raster/scene_schema.hpp"
-#include "st/raster/scene_serialize.hpp"
+#include "st/geom/scene_describe.hpp"
+#include "st/geom/scene_schema.hpp"
+#include "st/geom/scene_serialize.hpp"
 #include "st/test/test.hpp"
 
 namespace {

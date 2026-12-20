@@ -15,9 +15,9 @@
 #include "st/core/fs.hpp"
 #include "st/core/log.hpp"
 #include "st/raster/canvas.hpp"
-#include "st/raster/primitives.hpp"
+#include "st/geom/primitives.hpp"
 #include "st/raster/scene3d_script.hpp"
-#include "st/raster/scene_graph.hpp"
+#include "st/geom/scene_graph.hpp"
 #include "st/test/test.hpp"
 
 namespace {

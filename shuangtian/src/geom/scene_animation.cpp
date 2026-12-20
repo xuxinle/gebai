@@ -1,4 +1,4 @@
-#include "st/raster/scene_animation.hpp"
+#include "st/geom/scene_animation.hpp"
 
 #include <algorithm>
 #include <cmath>

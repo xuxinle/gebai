@@ -1,4 +1,4 @@
-#include "st/raster/gltf.hpp"
+#include "st/geom/gltf.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -17,8 +17,8 @@
 #include <set>
 
 #include "st/core/log.hpp"
-#include "st/math/quaternion.hpp"
-#include "st/raster/mesh_ops.hpp"
+#include "st/geom/quaternion.hpp"
+#include "st/geom/mesh_ops.hpp"
 
 namespace st::raster {
 

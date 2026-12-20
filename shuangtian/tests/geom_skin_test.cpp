@@ -14,13 +14,13 @@
 #include <vector>
 
 #include "st/core/log.hpp"
-#include "st/math/quaternion.hpp"
+#include "st/geom/quaternion.hpp"
 #include "st/raster/canvas.hpp"
-#include "st/raster/gltf.hpp"
-#include "st/raster/primitives.hpp"
+#include "st/geom/gltf.hpp"
+#include "st/geom/primitives.hpp"
 #include "st/raster/scene3d_script.hpp"
-#include "st/raster/scene_graph.hpp"
-#include "st/raster/skin.hpp"
+#include "st/geom/scene_graph.hpp"
+#include "st/geom/skin.hpp"
 #include "st/test/test.hpp"
 
 namespace {

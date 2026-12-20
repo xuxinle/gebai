@@ -3,19 +3,19 @@
 #include "st/raster/three_runtime.hpp"
 #include "st/raster/bpy_runtime.hpp"   // bpy 路径的同一段落（产出同一个 ThreeScene）
 
-#include "st/raster/gltf.hpp"
+#include "st/geom/gltf.hpp"
 #include "st/codec/png.hpp"
 #include "st/core/log.hpp"
-#include "st/raster/scene_animation.hpp"
-#include "st/raster/scene_schema.hpp"
-#include "st/raster/scene_graph.hpp"
+#include "st/geom/scene_animation.hpp"
+#include "st/geom/scene_schema.hpp"
+#include "st/geom/scene_graph.hpp"
 #include "st/raster/scene_constraints.hpp"
-#include "st/raster/mesh_ops.hpp"
+#include "st/geom/mesh_ops.hpp"
 
 #include <set>
 #include <format>
 #include <optional>
-#include "st/raster/primitives.hpp"
+#include "st/geom/primitives.hpp"
 
 #include <cstdlib>
 #include <cmath>

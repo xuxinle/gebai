@@ -50,7 +50,7 @@
 #include "st/core/error.hpp"
 #include "st/math/matrix.hpp"
 #include "st/raster/mesh.hpp"
-#include "st/raster/scene_graph.hpp"
+#include "st/geom/scene_graph.hpp"
 
 namespace st::raster {
 

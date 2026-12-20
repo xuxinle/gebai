@@ -15,7 +15,7 @@
 #include <vector>
 
 #include "st/core/entry.hpp"
-#include "st/raster/gltf.hpp"
+#include "st/geom/gltf.hpp"
 
 namespace {
 

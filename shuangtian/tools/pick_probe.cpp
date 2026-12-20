@@ -37,14 +37,14 @@
 #include "st/codec/png.hpp"
 #include "st/core/fs.hpp"
 #include "st/core/log.hpp"
-#include "st/math/collision.hpp"
+#include "st/geom/collision.hpp"
 #include "st/raster/canvas.hpp"
-#include "st/raster/mesh_ops.hpp"
-#include "st/raster/pick.hpp"
-#include "st/raster/primitives.hpp"
+#include "st/geom/mesh_ops.hpp"
+#include "st/geom/pick.hpp"
+#include "st/geom/primitives.hpp"
 #include "st/raster/scene3d.hpp"
 #include "st/raster/scene3d_script.hpp"
-#include "st/raster/scene_graph.hpp"
+#include "st/geom/scene_graph.hpp"
 
 namespace {
 

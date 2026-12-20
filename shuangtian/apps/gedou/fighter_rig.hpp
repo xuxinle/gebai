@@ -48,7 +48,7 @@
 #include "st/math/color.hpp"
 #include "st/math/geometry.hpp"
 #include "st/math/matrix.hpp"
-#include "st/raster/gltf.hpp"
+#include "st/geom/gltf.hpp"
 #include "st/raster/mesh.hpp"
 
 namespace st::raster {

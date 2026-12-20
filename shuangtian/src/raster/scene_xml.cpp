@@ -11,8 +11,8 @@
 #include <vector>
 
 #include "st/core/json.hpp"
-#include "st/raster/scene_schema.hpp"
-#include "st/raster/scene_serialize.hpp"
+#include "st/geom/scene_schema.hpp"
+#include "st/geom/scene_serialize.hpp"
 
 namespace st::raster {
 namespace {

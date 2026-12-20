@@ -80,7 +80,7 @@
 
 #include "st/core/error.hpp"
 #include "st/math/matrix.hpp"
-#include "st/raster/mesh_ops.hpp"
+#include "st/geom/mesh_ops.hpp"
 
 namespace st::raster {
 

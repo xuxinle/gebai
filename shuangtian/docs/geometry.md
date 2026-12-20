@@ -32,7 +32,7 @@
 | `.glb` / `.gltf` | 与外部工具交换（材质/节点/相机都在里面） |
 | `.obj` | 纯几何、要能被人读和手改、进版本库看 diff |
 
-## 2. 图元库（`include/st/raster/primitives.hpp`）
+## 2. 图元库（`include/st/geom/primitives.hpp`）
 
 22 个参数化形状，参数名与 Blender 对齐（`radius` / `depth` / `segments` /
 `rings` / `subdivisions` / `major_radius` / `minor_radius`）。
@@ -74,7 +74,7 @@
 4. **UV 在 0..1**；
 5. **确定性**：同一参数永远同一字节序列（无随机、无时间依赖）。
 
-## 3. 建模运算（`include/st/raster/mesh_ops.hpp`）
+## 3. 建模运算（`include/st/geom/mesh_ops.hpp`）
 
 | 运算 | 对应 Blender | 关键点 |
 |---|---|---|
@@ -88,7 +88,7 @@
 | `bounds(mesh)` / `describe(mesh)` | — | `describe` 返回 JSON 摘要，给模型自检用 |
 | `to_obj_text` / `write_obj_file` | File ▸ Export ▸ Wavefront | 索引 1 基、Y-up、`v//vn` 写法（往返可读） |
 
-## 4. glTF 读写（`include/st/raster/gltf.hpp`）
+## 4. glTF 读写（`include/st/geom/gltf.hpp`）
 
 ### 4.1 支持范围（诚实声明）
 
@@ -125,7 +125,7 @@
 
 一个"组合模型"是**一棵节点树**：每个节点有自己的局部坐标系，子节点相对父节点定位
 （父动子动）。这与 Blender 的父子关系、游戏引擎的 Scene Graph 是同一套语义，
-数值可以直接互相搬。实现见 `include/st/raster/scene_graph.hpp`。
+数值可以直接互相搬。实现见 `include/st/geom/scene_graph.hpp`。
 
 ### 4.4.1 两种等价写法
 
@@ -217,7 +217,7 @@ local = T(translate) · T(pivot) · R(rotation) · S(scale) · T(-pivot)
 ## 4.5 动画（关键帧 / 缓动 / 四元数插值）
 
 有了空间体系之后，"骨架"已经能摆位；动画让它可以**按时间动**。
-实现见 `include/st/raster/scene_animation.hpp` 与 `st/math/quaternion.hpp`。
+实现见 `include/st/geom/scene_animation.hpp` 与 `st/geom/quaternion.hpp`。
 
 ### 4.5.1 为什么旋转必须用四元数
 
@@ -333,7 +333,7 @@ st::raster::gltf_write_file("out/gear.glb", objects, {.binary = true});
 ## 4.6 蒙皮（骨骼 / 权重 / LBS）
 
 刚性父子（`scene_graph`）对机械臂够用，但**角色不行**：手臂弯曲时肩部皮肤要连续变形，
-不能出现一条裂缝。蒙皮解决这件事，实现见 `include/st/raster/skin.hpp`。
+不能出现一条裂缝。蒙皮解决这件事，实现见 `include/st/geom/skin.hpp`。
 
 ### 4.6.1 原理一句话
 

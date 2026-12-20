@@ -21,7 +21,7 @@
 #include "st/core/json.hpp"
 #include "st/core/log.hpp"
 #include "st/ext/script.hpp"
-#include "st/raster/gltf.hpp"
+#include "st/geom/gltf.hpp"
 #include "st/test/test.hpp"
 
 namespace {

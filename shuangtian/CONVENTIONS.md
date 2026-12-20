@@ -1267,7 +1267,7 @@ PCH 把一批头传递进每个单元，于是 `#include <filesystem>` 写不写
 
 | 规则 | 为何（实测反例） |
 |---|---|
-| 单元→包的归属**同名头优先**，且**以单元自己 include 的同名头为最强判据** | `src/geom/scene_animation.cpp` 实现的是 `st/raster/scene_animation.hpp`，而仓里**同时有** `st/ui/graphics/animation.hpp`——只按路径推断会归到 `st/geom`，于是该单元被当“不需要”裁掉，链接报 `undefined symbol: st::raster::sample_clip`（jianmu 实测） |
+| 单元→包的归属**同名头优先**，且**以单元自己 include 的同名头为最强判据** | `src/geom/scene_animation.cpp` 实现的是 `st/geom/scene_animation.hpp`，而仓里**同时有** `st/ui/graphics/animation.hpp`——只按路径推断会归到 `st/geom`，于是该单元被当“不需要”裁掉，链接报 `undefined symbol: st::raster::sample_clip`（jianmu 实测） |
 | 包图**头文件与实现两侧的 include 都算**（严口径） | 只看头会漏“实现依赖但头不暴露”的边（`platform_*` 那类），后果同样是误裁 |
 | 循环依赖**按强连通分量收缩**，不要求零环 | 实测存在 `st/ui` ↔ `st/ui/components`（`ui_root.cpp` 要用组件，组件要用 `theme`/`icon`）。要求零环等于重排数十个文件；收缩成一点同样得到 DAG |
 | 目标的**自己的 `.hpp` 也算 include 起点** | 应用常把框架头收敛在自己的头里（`apps/gbcode/page.hpp` include 了 `st/search/search.hpp`），`.cpp` 只 include 自己的 `page.hpp`。只扫 `.cpp` 会漏 ⇒ `st/search` 被裁 ⇒ `undefined symbol: st::search::enumerate`（gbcode 实测） |

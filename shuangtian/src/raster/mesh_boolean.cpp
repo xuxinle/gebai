@@ -24,7 +24,7 @@
 // 同一对输入两次调用输出逐字节相同：分割面按输入顺序取（csg.js 同款），
 // 全程无哈希无随机。BSP 树深最坏 O(n)，本库的布尔网格规模可控。
 
-#include "st/raster/mesh_ops.hpp"
+#include "st/geom/mesh_ops.hpp"
 
 #include <algorithm>
 #include <cmath>

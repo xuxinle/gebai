@@ -9370,7 +9370,7 @@ gear 侧壁 32 个反、torus_knot/helix 整体内外翻转、wedge 少两个面
 原先场景脚本只有一层扁平对象列表——没有父子、没有局部坐标系、没有枢轴，
 于是"让机械臂整体绕肩关节抬起"只能手工算角度或临时拼空组。
 
-新增 `src/geom/scene_graph.cpp` + `include/st/raster/scene_graph.hpp`：
+新增 `src/geom/scene_graph.cpp` + `include/st/geom/scene_graph.hpp`：
 
 | 概念 | 语义 | 与 Blender 对应 |
 |---|---|---|

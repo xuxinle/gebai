@@ -45,8 +45,8 @@
 
 #include "st/core/error.hpp"
 #include "st/math/matrix.hpp"
-#include "st/math/quaternion.hpp"
-#include "st/raster/scene_graph.hpp"
+#include "st/geom/quaternion.hpp"
+#include "st/geom/scene_graph.hpp"
 
 namespace st::raster {
 

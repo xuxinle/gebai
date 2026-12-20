@@ -883,7 +883,7 @@ G3 format +15.9 MB（**89/147 个单元直接用，不能移**）· G4 filesyste
 只能手写 OBJ。而"能做 Blender 和游戏引擎"的前提是**能造形状 + 能用通用格式交换**——
 这两件事这次都通了。
 
-**同一轮补齐：组合模型的空间体系**（`src/geom/scene_graph.cpp` + `include/st/raster/scene_graph.hpp`）。
+**同一轮补齐：组合模型的空间体系**（`src/geom/scene_graph.cpp` + `include/st/geom/scene_graph.hpp`）。
 图元库解决"造形状"，"把零件组合成模型"需要节点树：父子层级（父动子动）、每节点局部坐标系、
 以及**枢轴**（`local = T · T(pivot) · R · S · T(-pivot)`，`pivot_at` 支持 origin/center/bottom/top）。
 扁平写法（`parent` 引用，父可后置）与嵌套写法等价（逐位比世界矩阵）。重名/环/父不存在/深度超限
@@ -894,7 +894,7 @@ G3 format +15.9 MB（**89/147 个单元直接用，不能移**）· G4 filesyste
 + 稠密化。场景脚本加 `animation` 字段与 `render_scene_at`；glTF 读写动画（含
 CUBICSPLINE 取控制点、ease-* 导出前稠密化的取舍）。
 
-**同一轮第四块：蒙皮**（`include/st/raster/skin.hpp` + `src/geom/skin.cpp`）。
+**同一轮第四块：蒙皮**（`include/st/geom/skin.hpp` + `src/geom/skin.cpp`）。
 骨架（关节名 + 逆绑定矩阵）、蒙皮矩阵（世界 × 逆绑定）、逐顶点 LBS、权重限 4 并归一化、
 朴素自动权重。`Mesh::skins` 存成**平行边表**（每顶点 8 float）而不是塞进顶点——
 `kVertexFloats = 9` 是生成器与三处后端的契约，改动面远大于收益。glTF 侧读写

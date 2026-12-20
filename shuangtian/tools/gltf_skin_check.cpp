@@ -36,10 +36,10 @@
 #include "st/math/geometry.hpp"
 #include "st/math/matrix.hpp"
 #include "st/raster/canvas.hpp"
-#include "st/raster/gltf.hpp"
+#include "st/geom/gltf.hpp"
 #include "st/raster/mesh.hpp"
 #include "st/raster/scene3d.hpp"
-#include "st/raster/skin.hpp"
+#include "st/geom/skin.hpp"
 
 namespace {
 

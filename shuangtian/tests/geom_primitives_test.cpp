@@ -27,8 +27,8 @@
 
 #include "st/core/log.hpp"
 #include "st/core/print.hpp"
-#include "st/raster/mesh_ops.hpp"
-#include "st/raster/primitives.hpp"
+#include "st/geom/mesh_ops.hpp"
+#include "st/geom/primitives.hpp"
 #include "st/test/test.hpp"
 
 namespace {

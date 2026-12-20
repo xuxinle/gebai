@@ -1,11 +1,11 @@
-#include "st/raster/scene_serialize.hpp"
+#include "st/geom/scene_serialize.hpp"
 
 #include <cmath>
 #include <format>
 #include <string>
 
 #include "st/core/json.hpp"
-#include "st/raster/scene_animation.hpp"
+#include "st/geom/scene_animation.hpp"
 #include "st/raster/scene3d.hpp"
 #include "st/raster/scene3d_script.hpp"
 

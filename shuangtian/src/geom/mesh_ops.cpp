@@ -1,4 +1,4 @@
-#include "st/raster/mesh_ops.hpp"
+#include "st/geom/mesh_ops.hpp"
 
 #include <algorithm>
 #include <cmath>

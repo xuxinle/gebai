@@ -8,7 +8,7 @@
 // 所以这里逐条钉住"图该怎么算"，而不是只测一个端到端路径。
 //
 // 四条是用**实测反例**钉的（都不是假想）：
-//   ① 单元归属必须"同名头优先"——`src/geom/gltf.cpp` 实现的是 `st/raster/gltf.hpp`，
+//   ① 单元归属必须"同名头优先"——`src/geom/gltf.cpp` 实现的是 `st/geom/gltf.hpp`，
 //      按目录判会归到 `st/geom`，于是 gallery 会裁掉它其实必需的单元；
 //   ② 循环依赖必须按强连通分量收缩，而不是要求零环——
 //      `st/ui` ↔ `st/ui/components` 是真实存在的环；
@@ -56,10 +56,10 @@ ST_TEST(pkg_graph_package_of_header_uses_directory_layer) {
 }
 
 ST_TEST(pkg_graph_unit_owner_prefers_same_name_header) {
-  // ① 实测反例：`src/geom/gltf.cpp` 实现的是 `st/raster/gltf.hpp`，
+  // ① 实测反例：`src/geom/gltf.cpp` 实现的是 `st/geom/gltf.hpp`，
   // 按目录判会归 `st/geom`，而那会把 gallery 必需的单元判成"可裁"。
   const auto lookup = [](std::string_view stem) -> std::optional<std::vector<std::string>> {
-    if (stem == "gltf") return std::vector<std::string>{"st/raster/gltf.hpp"};
+    if (stem == "gltf") return std::vector<std::string>{"st/geom/gltf.hpp"};
     // `panel` 有**两个**分居不同目录的同名头，且都不在 `st/app`：无法樱定，应回退。
     if (stem == "panel") {
       return std::vector<std::string>{"st/core/panel.hpp", "st/ui/panel.hpp"};
@@ -193,20 +193,20 @@ ST_TEST(pkg_graph_units_for_filters_by_package) {
 
 ST_TEST(pkg_graph_unit_owner_uses_self_include_when_ambiguous) {
   // 实测反例（jianmu 链接失败的真实原因）：
-  // `src/geom/scene_animation.cpp` 实现 `st/raster/scene_animation.hpp`，但仓里**同时存在**
+  // `src/geom/scene_animation.cpp` 实现 `st/geom/scene_animation.hpp`，但仓里**同时存在**
   // `st/ui/graphics/animation.hpp` —— “唯一同名头”与“同目录同名头”两条规则双双失效。
-  // 决定性的证据在那个 cpp 自己的 `#include`：它引的是 `st/raster/scene_animation.hpp`。
+  // 决定性的证据在那个 cpp 自己的 `#include`：它引的是 `st/geom/scene_animation.hpp`。
   const auto lookup = [](std::string_view stem) -> std::optional<std::vector<std::string>> {
     // 2026-12-20：实现文件改名为 `scene_animation.cpp`（同名头也跟着改），stem 不再叫 `animation`。
     // 保留双候选形状验证“自 include 优先”这条规则本身。
     if (stem == "scene_animation") {
-      return std::vector<std::string>{"st/raster/scene_animation.hpp",
+      return std::vector<std::string>{"st/geom/scene_animation.hpp",
                                       "st/ui/graphics/animation.hpp"};
     }
     return std::nullopt;
   };
   const auto self_includes = [](const std::string& file) -> std::set<std::string> {
-    if (file == "src/geom/scene_animation.cpp") return {"st/raster/scene_animation.hpp"};
+    if (file == "src/geom/scene_animation.cpp") return {"st/geom/scene_animation.hpp"};
     return {};
   };
   const st::pkg::IncludeReader reader = self_includes;

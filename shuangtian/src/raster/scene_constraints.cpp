@@ -1,6 +1,6 @@
 #include "st/raster/scene_constraints.hpp"
 
-#include "st/math/quaternion.hpp"
+#include "st/geom/quaternion.hpp"
 
 #include <algorithm>
 #include <cctype>

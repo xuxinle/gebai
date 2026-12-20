@@ -17,7 +17,7 @@
 
 #include "st/core/entry.hpp"
 #include "st/math/geometry.hpp"
-#include "st/raster/gltf.hpp"
+#include "st/geom/gltf.hpp"
 
 namespace {
 

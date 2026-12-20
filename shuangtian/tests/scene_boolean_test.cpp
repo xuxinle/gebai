@@ -10,7 +10,7 @@
 
 #include "st/math/matrix.hpp"
 #include "st/raster/mesh.hpp"
-#include "st/raster/mesh_ops.hpp"
+#include "st/geom/mesh_ops.hpp"
 #include "st/raster/scene3d_script.hpp"
 #include "st/raster/scene_xml.hpp"
 #include "st/test/test.hpp"

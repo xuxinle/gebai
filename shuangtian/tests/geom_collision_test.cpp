@@ -14,11 +14,11 @@
 #include <vector>
 
 #include "st/core/log.hpp"
-#include "st/math/collision.hpp"
-#include "st/raster/mesh_ops.hpp"
-#include "st/raster/pick.hpp"
-#include "st/raster/primitives.hpp"
-#include "st/raster/scene_graph.hpp"
+#include "st/geom/collision.hpp"
+#include "st/geom/mesh_ops.hpp"
+#include "st/geom/pick.hpp"
+#include "st/geom/primitives.hpp"
+#include "st/geom/scene_graph.hpp"
 #include "st/test/test.hpp"
 
 namespace {

@@ -1,4 +1,4 @@
-#include "st/math/quaternion.hpp"
+#include "st/geom/quaternion.hpp"
 
 #include <algorithm>
 

@@ -7,7 +7,7 @@
 #include <string>
 
 #include "st/core/fs.hpp"
-#include "st/raster/pick.hpp"
+#include "st/geom/pick.hpp"
 #include "st/raster/scene3d.hpp"
 #include "st/raster/three_runtime.hpp"
 

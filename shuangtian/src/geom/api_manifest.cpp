@@ -1,4 +1,4 @@
-#include "st/raster/api_manifest.hpp"
+#include "st/geom/api_manifest.hpp"
 
 #include <algorithm>
 #include <format>
@@ -6,9 +6,9 @@
 #include <vector>
 
 #include "st/core/json.hpp"
-#include "st/raster/scene_animation.hpp"
-#include "st/raster/primitives.hpp"
-#include "st/raster/scene_schema.hpp"
+#include "st/geom/scene_animation.hpp"
+#include "st/geom/primitives.hpp"
+#include "st/geom/scene_schema.hpp"
 
 namespace st::raster {
 

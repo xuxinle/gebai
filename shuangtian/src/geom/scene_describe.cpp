@@ -1,4 +1,4 @@
-#include "st/raster/scene_describe.hpp"
+#include "st/geom/scene_describe.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -7,10 +7,10 @@
 #include <vector>
 
 #include "st/core/json.hpp"
-#include "st/raster/mesh_ops.hpp"
+#include "st/geom/mesh_ops.hpp"
 #include "st/raster/scene3d.hpp"
 #include "st/raster/scene3d_script.hpp"
-#include "st/raster/scene_graph.hpp"
+#include "st/geom/scene_graph.hpp"
 
 namespace st::raster {
 

@@ -24,11 +24,11 @@
 
 #include "st/core/fs.hpp"
 #include "st/core/json.hpp"
-#include "st/raster/api_manifest.hpp"
-#include "st/raster/scene_describe.hpp"
+#include "st/geom/api_manifest.hpp"
+#include "st/geom/scene_describe.hpp"
 #include "st/raster/scene3d_script.hpp"
-#include "st/raster/scene_schema.hpp"
-#include "st/raster/scene_serialize.hpp"
+#include "st/geom/scene_schema.hpp"
+#include "st/geom/scene_serialize.hpp"
 #include "st/raster/scene_xml.hpp"
 #include "st/ui/style/theme.hpp"
 

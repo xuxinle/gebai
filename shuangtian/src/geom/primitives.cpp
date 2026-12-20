@@ -1,6 +1,6 @@
-#include "st/raster/primitives.hpp"
+#include "st/geom/primitives.hpp"
 
-#include "st/raster/mesh_ops.hpp"
+#include "st/geom/mesh_ops.hpp"
 
 #include <algorithm>
 #include <array>

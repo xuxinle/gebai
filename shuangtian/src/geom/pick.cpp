@@ -1,4 +1,4 @@
-#include "st/raster/pick.hpp"
+#include "st/geom/pick.hpp"
 
 #include <algorithm>
 #include <cmath>

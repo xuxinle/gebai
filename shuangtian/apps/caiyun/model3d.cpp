@@ -6,7 +6,7 @@
 
 #include "st/raster/gpu.hpp"
 
-#include "st/raster/primitives.hpp"
+#include "st/geom/primitives.hpp"
 
 #include <algorithm>
 #include <cmath>

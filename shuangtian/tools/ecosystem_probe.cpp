@@ -17,8 +17,8 @@
 #include "st/codec/png.hpp"
 #include "st/core/fs.hpp"
 #include "st/core/log.hpp"
-#include "st/raster/gltf.hpp"
-#include "st/raster/mesh_ops.hpp"
+#include "st/geom/gltf.hpp"
+#include "st/geom/mesh_ops.hpp"
 
 namespace {
 

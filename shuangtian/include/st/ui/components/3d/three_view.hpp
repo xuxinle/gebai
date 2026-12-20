@@ -42,9 +42,9 @@
 #include <string>
 #include <vector>
 
-#include "st/math/collision.hpp"
+#include "st/geom/collision.hpp"
 #include "st/math/matrix.hpp"
-#include "st/raster/mesh_ops.hpp"
+#include "st/geom/mesh_ops.hpp"
 #include "st/raster/scene3d.hpp"
 #include "st/raster/three_runtime.hpp"
 #include "st/ui/core/element.hpp"

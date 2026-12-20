@@ -1,4 +1,4 @@
-#include "st/math/collision.hpp"
+#include "st/geom/collision.hpp"
 
 #include <algorithm>
 #include <cmath>

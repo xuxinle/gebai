@@ -12,7 +12,7 @@
 
 #include "st/raster/scene3d_script.hpp"
 #include "st/raster/scene_constraints.hpp"
-#include "st/raster/scene_serialize.hpp"
+#include "st/geom/scene_serialize.hpp"
 #include "st/raster/scene_xml.hpp"
 #include "st/test/test.hpp"
 

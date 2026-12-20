@@ -21,7 +21,7 @@
 #include <string>
 
 #include "st/raster/bpy_runtime.hpp"
-#include "st/raster/pick.hpp"
+#include "st/geom/pick.hpp"
 #include "st/raster/three_runtime.hpp"
 #include "st/test/test.hpp"
 #include "st/raster/canvas.hpp"

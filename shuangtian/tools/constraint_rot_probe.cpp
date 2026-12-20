@@ -3,7 +3,7 @@
 #include <cstdio>
 #include <cmath>
 
-#include "st/math/quaternion.hpp"
+#include "st/geom/quaternion.hpp"
 #include "st/raster/scene_constraints.hpp"
 
 namespace {

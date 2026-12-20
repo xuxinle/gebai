@@ -3,7 +3,7 @@
 #include <cstdio>
 
 #include "st/raster/scene3d_script.hpp"
-#include "st/raster/scene_serialize.hpp"
+#include "st/geom/scene_serialize.hpp"
 #include "st/raster/scene_xml.hpp"
 
 auto main() -> int {

@@ -1,4 +1,4 @@
-#include "st/raster/skin.hpp"
+#include "st/geom/skin.hpp"
 
 #include <algorithm>
 #include <array>
@@ -7,7 +7,7 @@
 #include <map>
 #include <set>
 
-#include "st/raster/mesh_ops.hpp"
+#include "st/geom/mesh_ops.hpp"
 
 namespace st::raster {
 

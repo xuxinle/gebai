@@ -2,7 +2,7 @@
 #include <cstdio>
 #include "st/codec/png.hpp"
 #include "st/core/entry.hpp"
-#include "st/raster/gltf.hpp"
+#include "st/geom/gltf.hpp"
 namespace {
 auto run(int, char**) -> int {
   auto loaded = st::raster::gltf_read_file("assets/models/gltf/CesiumMan.glb");
