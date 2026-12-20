@@ -1,6 +1,7 @@
 # 模块分层与已知违规
 
-> 这份文档记录**当前分层状态**、**8 处已知违规**，以及每一处**为什么不改**。
+> 这份文档记录**当前分层状态**、**10 处已知违规**，以及每一处**为什么不改**。
+> （2026-12-20 用 `py -3 tools/layer_check.py` 重测：原写 8 处，漏计了 `control.hpp` 新增的 1 行×3 处）
 > 目的：避免下一个人（或下一个会话）把已经论证过的方案重新试一遍。
 
 ## 1. 分层规则
@@ -21,19 +22,21 @@
 **`st_core` 库 = 层 0–1 里不（传递地）触及 `ui`/`raster` 的模块**：core / codec / math / net /
 xml / test / edit / lsp / pkg，共 9 个（详见 `AS_LIBRARY.md`）。
 
-## 2. 当前 8 处违规
+## 2. 当前 10 处违规
 
-2026-10-26 实测。历史：17 → 10（json/async 归位 core）→ 8（Path 下沉 math）。
+**2026-12-20 实测**（`py -3 tools/layer_check.py --count`）——可复现，不再是“相信文档”。
+历史：17 → 10（json/async 归位 core）→ 8（Path 下沉 math，2026-10-26）→ **10**（此后
+`control.hpp` 在 `37533f32` 2026-11-25 新增了 `window_control.hpp` 一行，基线跟到了 10 处而无人发现）。
 
-| 违规 | 处数 | 状态 |
-|---|---|---|
-| `control(4) → ui(5)` | 5 | **不改**，见 §3.1 |
-| `text(2) → raster(3)` | 2 | **不改**，见 §3.2 |
-| `md(1) → text(2)` | 1 | **不改**，见 §3.3 |
+| 违规 | 处数 | 文件 | 状态 |
+|---|---:|---|---|
+| `control(4) → ui(5)` | **6** | `src/control/server.cpp` ×3 + `include/st/control/control.hpp` ×3 | **不改**，见 §3.1 |
+| `text(2) → raster(3)` | **3** | `src/text/text.cpp` ×2 + `include/st/text/text.hpp` ×1 | **不改**，见 §3.2 |
+| `md(1) → text(2)` | **1** | `include/st/md/highlight.hpp` | **不改**，见 §3.3 |
 
 ## 3. 逐条论证
 
-### 3.1 `control → ui`（5 处）：抽接口会削弱能力，不抽
+### 3.1 `control → ui`（6 处）：抽接口会削弱能力，不抽
 
 **用了什么**（按次数）：`EventKind`(23) / `Element`(20) / `ThemeMode`(8) / `Selector`(5) /
 `element_to_json`(4) / `Panel`(3) / `Event`(3) / `SemanticsNode`(2) / `SemanticsFlags`(2) /
@@ -64,7 +67,7 @@ xml / test / edit / lsp / pkg，共 9 个（详见 `AS_LIBRARY.md`）。
 得先给自绘 UI 造一套等价于 DOM 的稳定外部模型——那是一个**产品级项目**，
 不是重构。**不做。**
 
-### 3.2 `text → raster`（2 处）：抽象早就在了，剩下的是归属问题
+### 3.2 `text → raster`（3 处）：抽象早就在了，剩下的是归属问题
 
 **先纠正一个常见误解**：容易以为"文本为了通用性付出了虚调用代价"。**事实相反**：
 
@@ -105,6 +108,113 @@ xml / test / edit / lsp / pkg，共 9 个（详见 `AS_LIBRARY.md`）。
 ## 5. 复现
 
 ```powershell
-# 分层违规扫描（判据：下层 include 上层）
-# 当前基线 8 处。脚本见 tools/（按需现写；扫描 include/ 与 src/ 的跨模块 #include）
+py -3 tools/layer_check.py          # 分层违规清单（判据：下层 include 上层）
+py -3 tools/layer_check.py --count  # 只看汇总
 ```
+
+**当前基线：10 处 / 5 个文件**（2026-12-20 实测，`tools/layer_check.py`）：
+
+| 方向 | 处数 | 文件 |
+|---|---|---|
+| `control→ui` | 6 | `src/control/server.cpp` ×3（actions/dsl/selector）+ `include/st/control/control.hpp` ×3（script_host/ui_root/window_control） |
+| `text→raster` | 3 | `src/text/text.cpp` ×2（analytic_aa_skia_aet/paint）+ `include/st/text/text.hpp` ×1（canvas） |
+| `md→text` | 1 | `include/st/md/highlight.hpp`（`st/text/highlight.hpp`） |
+
+⚠ 本文 §2 上表原写「8 处」（2026-10-26）。此后 `control.hpp` 在 `37533f32`（2026-11-25）
+新增了 `window_control.hpp` —— 基线跟到了 10 处而没人发现，因为这 10 处**没有任何脚本数过**。
+这就是 §5 要一份可跑脚本的原因（原先只写了一句「按需现写」）。
+
+**口径（写死在 `tools/layer_check.py`，别各自定义）**：
+
+- 层号取分层表；`src/<层>/` 取第 2 段，`include/st/<层>/` 取 `st` 之后那段（**必须先剥 `include/`**，
+  否则 `include/st/ui/text/gutter.hpp` 的层会算成 `text` 而误报 4 处）；
+- **先去注释但保留字符串**（include 路径就在引号里）——两样都去过一次，直接得到“0 处违规”的假结论；
+- 只算「下层→上层」；反向（上层→下层）是正常的。
+
+## 6. 未登记在分层表里的 6 个层（2026-12-20）
+
+§1 的分层表只列了 18 个模块，而 `src/` 下有 23 个、`include/st/` 下有 24 个。
+缺的 6 个不是新层，是**没登表**：
+
+| 层 | 实际依赖（实测） | 应处层 |
+|---|---|---|
+| `git` | core | 1 |
+| `perf` | core | 1 |
+| `python` | core | 1 |
+| `search` | core | 1 |
+| `html` | math | 2 |
+| `geom` | core / math / raster（**`include/st/` 下没有 geom 目录——头全在 `st/raster/` 与 `st/math/`**） | 3 |
+
+`geom` 这一行是唯一有实质含义的：`src/geom/` 有 13 个 `.cpp`但**没有对应头目录**
+（** 头都在 `st/raster/` 与 `st/math/` 下，132 处 include 分布在 69 个文件里**）。
+它是 2026-12 新增的「几何层」：`DESIGN.md` §「三维建模」明写「新增独立的几何层 `src/geom/`
+（不碰任何图形 API，纯数据与纯数学）」。
+
+**为何不改成独立头目录 `st/geom/`**：包图靠「单元自己 include 了哪个同名头」定归属
+（`package_of_unit` 判据 ①），现状**已经算对**（11 个单元 → `st/raster`、2 个 → `st/math`）；
+而改头路径要同步 **69 个文件的 132 处 include** + `tests/pkg_graph_test.cpp` 里用它当反例的断言。
+纯归属调整、零行为/性能变化（同 §3.2 的结论）。**不做、只登记。**
+
+## 7. 大文件：为什么不拆（2026-12-20 全量实测）
+
+用 `tools/tu_split_audit.py` / `compile_eff.py` 口径（`-O1 -g1 -fsyntax-only`，
+**计上源同目录的 `-I`**，否则 `#include "xxx_internal.hpp"` 这类相对 include 解析不到，
+得到「only 300 ms」的假数 → 实现体占比虚造成 88%）：
+
+| 文件 | 行数 | 只 include | 完整 | 实现体 | 占比 |
+|---|---:|---:|---:|---:|---:|
+| `src/pkg/build.cpp` | 6315 | 1906 | 3356 | 1450 | **43%** |
+| `src/text/monarch.cpp` | 2040 | 1885 | 3244 | 1359 | **42%** |
+| `src/raster/scene3d_script.cpp` | 2863 | 1928 | 2799 | 871 | 31% |
+| `src/text/font.cpp` | 3226 | 1584 | 2279 | 695 | 30% |
+| `src/geom/gltf.cpp` | 1908 | 1778 | 2465 | 687 | 28% |
+| `src/pkg/lint.cpp` | 1264 | 1768 | 2402 | 634 | 26% |
+| `src/geom/primitives.cpp` | 1792 | 1367 | 1827 | 460 | 25% |
+| 其余 20 个（`app.cpp`/`element.cpp`/`ui_root.cpp`/`terminal.cpp`/`platform_win32.cpp`/`platform_d3d11.cpp` 等） | — | — | — | — | **4~23%** |
+
+**结论**：**全部 27 个 L20 超阈值文件里，实现体占比最高只有 43%**——按 §11.8 判据
+（<25% 不允许拆、>50% 才“可讨论”），**一个都不在“该拆”的区间**。
+唯一两个能拿出来说的（`build.cpp` 43%、`monarch.cpp` 42%）拆 2 份也是净亏：
+`2×1906 + 1450/2 = 4537 ms > 3356 ms`（+35%）。
+
+`build.cpp` 已经在 2026-12-20 拆过一次（`capability.cpp`，340 行，include 面 28→19 头）——
+那是唯一**赚钱**的拆法（新 TU 的 include 面真的收窄，改它一行 → st 5.1 s vs 14 s），
+剩下的 6315 行是 `build()` 单体（1258 行）+ `compile_units/ensure_framework_library`
+（574/528 行），它们是**同一个编译流程的连续阶段**，拆开就付两份 1906 ms 固定开销。
+
+## 8. 平铺还是分目录（2026-12-20）
+
+“平铺”自己不是问题——问题是**能不能靠它赚到东西**（编译时间 / 改动的局部性）。现状：
+
+| 目录 | 顶层文件 | 子目录 | 组编 |
+|---|---:|---|---|
+| `tools/` | **579**（py 287 + cpp 285 + ps1/sh 7） | `stpm/` `dwab/` `parity/` `zhiwang_legacy/` 四个 | 242 个 `tools/*` 文件登记在 `st.pkg`（硬点名） |
+| `tests/` | **470** | 无（`__pycache__` 不算） | `st.pkg` 用 `tests/*_test.cpp` 整目录 |
+| `include/st/ui/components/` | **99** 头 | 无 | — |
+| `src/ui/` | 30 cpp | `components/` `text/` `themes/` 已有 | — |
+| `docs/` | 70 md | `agent-docs/`（117 文件）`images/` | — |
+
+**为何不动**（三条已量过的理由，任一条成立就够）：
+
+1. **没有编译收益**。`st.pkg` 按 glob 收源（`src/<层>/*.cpp`、`src/ui/components/*.cpp`），
+   子目录只是壳——拆目录不会减少任何一个 TU 的 include 面，也不会让任何文件变快。
+   按 §11.1：**行数/布局是症状，不是成本**。
+2. **引流代价太高**。仓库里 `#include "st/…"` 共 **6091 处 / 1403 个文件**；
+   把 `include/st/ui/*.hpp` 归类要改其中 `st/ui` 那 **2004 处**。
+   而 `st.pkg` 里显式点名 `tools/<文件>` 就有 **235 条**（改名就断），
+   293 个 tools 脚本里 **239 个** 带 `__file__` 自定位或硬编码 `tools/` 路径（移目录就断）。
+   换句话说：「归个类」要去改 6000+ 处 include + 235 条清单 + 239 个脚本，**而无一项实测收益**。
+3. **已经分过的地方都是因为“有职责边界”**，不是为了整齐：`src/ui/components/`（76 cpp）、
+   `src/ui/text/`（8）、`apps/<应用>/`、`tools/stpm/`——每一处都对应一条可以一句话说清的职责线。
+   `tools/` 里 579 个文件是 228 个族的探针/脚本（最大族 `text` 53 个），**族是按前缀自然聚的**，
+   没有第二个维度可以把它们分开（按用途分要一个文件多个头衔，反而不如现在能 grep）。
+
+**如果将来真要做**，唯一有道理的切法是 `tools/` 按**阶段**分成三个子目录：
+`maintenance/`（探针与量尺）/ `e2e/`（`*_e2e.py`）/ `misc/`——但这同样得同步
+235 条 `st.pkg` 项 + 239 个自定位脚本，而它不省一丝编译时间。**登记、不做，等有实测收益再说。**
+
+### 8.1 平铺里唯一真正的「归类错位」（已登记、不做）
+
+`src/geom/` 13 个 cpp 没有对应的头目录（头在 `st/raster/` 与 `st/math/`）——见 §6。
+改它要改 69 个文件 132 处 include，而包图**已经算对**（靠“单元自己 include 了哪个同名头”）。
+分类归属 ≠ 正确性，这里两边都通。

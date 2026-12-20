@@ -151,7 +151,7 @@
 | [`PITFALLS.md`](PITFALLS.md) | **坑位速查**：按**发生场景**索引"这类事以前踩过什么" | 档案 | 活·索引 |
 | [`VERIFY-PLAYBOOK.md`](VERIFY-PLAYBOOK.md) | **收单前逐项勾的验收判据总表** | 详读 | 活·索引 |
 | [`APPS_E2E.md`](APPS_E2E.md) | 应用 e2e 驱动入口表 | 速查 | 活 |
-| [`STRUCTURE.md`](STRUCTURE.md) | 模块分层与已知违规 | 速查 | 活 |
+| [`STRUCTURE.md`](STRUCTURE.md) | 模块分层与已知违规（10 处，`tools/layer_check.py` 可复现）+ 大文件/平铺的不改论证 | 速查 | 活 |
 | [`AS_LIBRARY.md`](AS_LIBRARY.md) | 把霜天当通用 C++ 库用 | 详读 | 活 |
 | [`NETWORK.md`](NETWORK.md) | **网络层速查**：TCP/HTTP/WS/TLS 客户端与服务端的选型、示例、六条纪律 | 速查 | 活 |
 | [`independent_project.md`](independent_project.md) | 怎么用本框架建**自己的**应用工程 | 详读 | 活 |

@@ -26,6 +26,8 @@
 | `stpm/` | `st` 工具链本体（构建/测试/lint/清单解析） |
 | `incr_bench.py` | **增量编译速度量尺**（2026-12-19）：四个固定场景（noop / 改一框架 cpp / 改一广传染头 / `st build st`），从 verbose 输出解析 PCH 建了几次 / 框架重编数 / 目标重编数 / 是否触发自重建 |
 | `check_incr_gate.py` | **增量门禁**：断言 `noop` 的 `pch_built == 0` 且墙钟 ≤ 5 s（堵住 PCH 身份漂移这类静默退化） |
+| `layer_check.py` | **分层层级违规扫描**：下层 include 上层 → 清单（`docs/STRUCTURE.md` §5 的复现脚本；当前基线 10 处 / 5 个文件）|
+| `tu_split_audit.py` | **单文件拆分盈亏审计**：只 include 固定开销 / 完整 -O1 / 每个 include 单独成本 / 拆 N 份的净成本（`docs/STRUCTURE.md` §7 用它得出“27 个 L20 文件一个都不该拆”）|
 | `st_probe.py` | 控制通道最小示例客户端 |
 | `st_ctl.py` | 控制通道批量操作脚本 |
 | `ft_compare.py` | 用 FreeType 对照自研 CFF 解释器（仅测试用，不进框架构建） |
