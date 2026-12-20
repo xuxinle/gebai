@@ -52,4 +52,4 @@ summary: 让用户在"哪一层、下一步去哪、有哪些入口"上有明确
 
 - 焦点与键盘导航约定：`DESIGN.md` §4.2.17（含 §4.2.17a–d）
 - 侧栏常驻与隐藏保活：`DESIGN.md` §4.2.14
-- 命令面板形态（VSCode `Ctrl+Shift+P`）：`include/st/ui/components/command_palette.hpp`
+- 命令面板形态（VSCode `Ctrl+Shift+P`）：`include/st/ui/components/navigation/command_palette.hpp`

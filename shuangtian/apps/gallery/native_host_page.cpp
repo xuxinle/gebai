@@ -7,13 +7,13 @@
 #include <string>
 #include <utility>
 
-#include "st/ui/components/button.hpp"
-#include "st/ui/components/card.hpp"
-#include "st/ui/components/heading.hpp"
-#include "st/ui/components/key_value_row.hpp"
-#include "st/ui/components/native_host.hpp"
-#include "st/ui/components/panel.hpp"
-#include "st/ui/components/text.hpp"
+#include "st/ui/components/basic/button.hpp"
+#include "st/ui/components/basic/card.hpp"
+#include "st/ui/components/basic/heading.hpp"
+#include "st/ui/components/basic/key_value_row.hpp"
+#include "st/ui/components/layout/native_host.hpp"
+#include "st/ui/components/panel/panel.hpp"
+#include "st/ui/components/basic/text.hpp"
 
 namespace gallery {
 namespace {

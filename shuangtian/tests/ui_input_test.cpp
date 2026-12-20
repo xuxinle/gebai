@@ -13,8 +13,9 @@
 #include <string>
 
 #include "st/raster/canvas.hpp"
-#include "st/ui/components/input.hpp"
-#include "st/ui/components/select_panel.hpp"
+#include "st/ui/components/input/input_box.hpp"
+#include "st/ui/components/input/text_area.hpp"
+#include "st/ui/components/select/select_panel.hpp"
 #include "st/ui/dsl/dsl.hpp"
 #include "st/ui/style/theme.hpp"
 #include "st/ui/core/ui_root.hpp"

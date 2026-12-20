@@ -22,7 +22,7 @@
 #include "st/test/test.hpp"
 #include "st/text/font.hpp"
 #include "st/text/text.hpp"
-#include "st/ui/components/slider.hpp"
+#include "st/ui/components/input/slider.hpp"
 #include "st/ui/core/element.hpp"
 #include "st/ui/style/theme.hpp"
 #include "st/ui/core/ui_root.hpp"

@@ -63,6 +63,33 @@ std::vector<std::string> registered_names(std::string_view text) {
   return names;
 }
 
+
+/// 扫描组件头（**递归族子目录**：`components/<族>/<组件>.hpp`）里的注册名。
+///
+/// 2026-12-20 起组件头按 14 族分了子目录（`components/basic/button.hpp` …）。
+/// 此前只扫 `components/` 顶层——分族后一个都扫不到，register 集合为空，
+/// 于是「每个注册组件都有页」的判据会以 `registered.size() >= 60` 失败。
+std::vector<std::string> scan_registered() {
+  std::vector<std::string> out;
+  const auto entries = st::fs::list_dir(kComponentsDir);
+  if (!entries.has_value()) return out;
+  for (const auto& entry : *entries) {
+    if (!entry.is_dir) continue;              // 顶层只留 all.hpp（聚合头）
+    const auto dir = std::string(kComponentsDir) + "/" + entry.name;
+    const auto leafs = st::fs::list_dir(dir);
+    if (!leafs.has_value()) continue;
+    for (const auto& leaf : *leafs) {
+      if (leaf.is_dir) continue;
+      if (leaf.name.size() <= 4U) continue;
+      if (leaf.name.compare(leaf.name.size() - 4U, 4U, ".hpp") != 0) continue;
+      const auto text = st::fs::read_text(dir + "/" + leaf.name);
+      if (!text.has_value()) continue;
+      for (auto& name : registered_names(*text)) out.push_back(std::move(name));
+    }
+  }
+  return out;
+}
+
 /// 文档页文件名（不含 `.md`）→ 相对路径。只看 `components/<族>/<组件>.md` 这一层。
 std::vector<std::string> component_pages() {
   std::vector<std::string> pages;
@@ -94,15 +121,7 @@ ST_TEST(agent_docs_cover_every_registered_component) {
     ST_REQUIRE(entries.has_value());
   }
 
-  std::vector<std::string> registered;
-  for (const auto& entry : *entries) {
-    if (entry.is_dir) continue;
-    if (entry.name.size() <= 4U) continue;
-    if (entry.name.compare(entry.name.size() - 4U, 4U, ".hpp") != 0) continue;
-    const auto text = st::fs::read_text(std::string(kComponentsDir) + "/" + entry.name);
-    if (!text.has_value()) continue;
-    for (auto& name : registered_names(*text)) registered.push_back(std::move(name));
-  }
+  std::vector<std::string> registered = scan_registered();
   std::sort(registered.begin(), registered.end());
   registered.erase(std::unique(registered.begin(), registered.end()), registered.end());
 
@@ -127,15 +146,7 @@ ST_TEST(agent_docs_have_no_orphan_pages) {
   // 陈旧页的危害与缺页不同：它不是"查不到"，而是**查到的是已经不存在的能力**。
   const auto entries = st::fs::list_dir(kComponentsDir);
   ST_REQUIRE(entries.has_value());
-  std::vector<std::string> registered;
-  for (const auto& entry : *entries) {
-    if (entry.is_dir) continue;
-    if (entry.name.size() <= 4U) continue;
-    if (entry.name.compare(entry.name.size() - 4U, 4U, ".hpp") != 0) continue;
-    const auto text = st::fs::read_text(std::string(kComponentsDir) + "/" + entry.name);
-    if (!text.has_value()) continue;
-    for (auto& name : registered_names(*text)) registered.push_back(std::move(name));
-  }
+  std::vector<std::string> registered = scan_registered();
   std::sort(registered.begin(), registered.end());
 
   std::vector<std::string> orphans;

@@ -202,7 +202,7 @@ pointer_to_logical(native_extent) == logical_extent
 而“点一下按钮弹个小面板，里面放滑杆/开关/一排按钮”是最常见的浮层形态。没有它时
 每个调用方都要自己写遮罩命中 + 锚点越界翻转 + 点外关闭 + 摘除 overlay，
 **这四件事每一件都能写错**（遮罩不拦点击就点穿；锚点不翻转就弹出屏幕；
-点外不关闭就叠出多层）。所以本轮补了 `include/st/ui/components/popover.hpp`
+点外不关闭就叠出多层）。所以本轮补了 `include/st/ui/components/overlay/popover.hpp`
 （实现 `src/ui/components/popover.cpp`），把那四件事收成一份。
 
 ### 6.3 从它身上抓到的一个**真缺陷**（不是新组件的问题，是 `UiRoot` 的）

@@ -17,7 +17,7 @@
 
 #include "st/test/test.hpp"
 #include "st/ui/core/actions.hpp"
-#include "st/ui/components/basic.hpp"
+#include "st/ui/components/basic/card.hpp"
 #include "st/ui/dsl/dsl.hpp"
 #include "st/ui/style/stylesheet.hpp"
 #include "st/ui/core/ui_root.hpp"

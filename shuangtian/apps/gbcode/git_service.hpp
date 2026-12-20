@@ -162,7 +162,7 @@ using LogEntry = st::git::Commit;
 /// 读日志（`limit` 条；从 `ref` 起，空 = 全部引用）。
 ///
 /// 只返回**提交**（不包含任何“行”概念）；泳道与边由框架的
-/// `st::git::GraphBuilder` 在展示层算（见 `st/ui/components/commit_log.hpp`）。
+/// `st::git::GraphBuilder` 在展示层算（见 `st/ui/components/data/commit_log.hpp`）。
 [[nodiscard]] auto read_log(const std::string& cwd, std::size_t limit,
                            const std::string& ref = {}) -> std::vector<LogEntry>;
 

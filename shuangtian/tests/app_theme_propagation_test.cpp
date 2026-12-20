@@ -24,9 +24,9 @@
 #include "st/core/json.hpp"
 #include "st/core/log.hpp"
 #include "st/test/test.hpp"
-#include "st/ui/components/theme_picker.hpp"
-#include "st/ui/components/title_bar.hpp"
-#include "st/ui/components/window_frame.hpp"
+#include "st/ui/components/layout/theme_picker.hpp"
+#include "st/ui/components/layout/title_bar.hpp"
+#include "st/ui/components/layout/window_frame.hpp"
 
 namespace {
 

@@ -7235,7 +7235,7 @@ SVG 图元 17 例 16/17→**17/17**。
 | `src/text/text.cpp` | lambda `[this, ...]` 捕了 `this` **却从未用** | clang 有 `-Wunused-lambda-capture`，GCC 无对应检查 |
 | `src/ui/core/ui_root.cpp` | `overlays_.begin() + index`（`size_t` → `difference_type` 隐式变号） | GCC 的 `-Wconversion` 不覆盖 `vector::iterator + n` 这条路径 |
 | `src/raster/platform_d3d11.cpp` | `point_sample_` 是**从未使用的私有字段** | clang 有 `-Wunused-private-field`，GCC 无 |
-| `include/st/ui/components/file_dialog.hpp` + `.cpp` | 双击判定三件套（`kDoubleClickMs`/`last_click_ms_`/`last_click_index_`）**从未接线** | 同上 |
+| `include/st/ui/components/editor/file_dialog.hpp` + `.cpp` | 双击判定三件套（`kDoubleClickMs`/`last_click_ms_`/`last_click_index_`）**从未接线** | 同上 |
 | `src/shell/platform_win32.cpp` | `kResizeBorder`/`kMinClientWidth`/`kMinClientHeight` 是**后来那组同名常量的死副本**（值与用途都重复） | GCC 无 `-Wunused-const-variable` 的等价覆盖 |
 | `src/ui/components/tree.cpp` | 文件作用域 `kNoSelection` 被**类内同名成员遮蔽**、从未被使用 | 同上 |
 | `include/st/ui/dsl/dsl.hpp` | `DeclarativeHost::root_` 存了却从不读（composer 自己持有引用） | clang 有 `-Wunused-private-field` |

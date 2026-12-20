@@ -9,12 +9,12 @@ summary: 思维导图视图（查看 + 编辑 + 保存）。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/mind_map_view.hpp`
+- 头：`include/st/ui/components/data/mind_map_view.hpp`
 - 实现：`src/ui/components/mind_map_view.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`MindMapView`
 
 ```cpp
-#include "st/ui/components/mind_map_view.hpp"
+#include "st/ui/components/data/mind_map_view.hpp"
 // 构造：MindMapView()
 auto w = std::make_unique<st::ui::MindMapView>();
 ```

@@ -9,12 +9,12 @@ summary: 通知条。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/banner.hpp`
+- 头：`include/st/ui/components/feedback/banner.hpp`
 - 实现：`src/ui/components/banner.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Banner`
 
 ```cpp
-#include "st/ui/components/banner.hpp"
+#include "st/ui/components/feedback/banner.hpp"
 // 构造：Banner()
 auto w = std::make_unique<st::ui::Banner>();
 ```

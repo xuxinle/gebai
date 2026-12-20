@@ -9,12 +9,12 @@ summary: 轻提示：`surface` 底 + `shadow_md` + 左侧 4px 色条（高 40、
 
 ## 头与实现
 
-- 头：`include/st/ui/components/toast.hpp`
+- 头：`include/st/ui/components/feedback/toast.hpp`
 - 实现：`src/ui/components/overlay.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Toast`
 
 ```cpp
-#include "st/ui/components/toast.hpp"
+#include "st/ui/components/feedback/toast.hpp"
 // 构造：Toast(std::string message = {}, Tone tone = Tone::Default)
 auto w = std::make_unique<st::ui::Toast>();
 ```

@@ -20,7 +20,7 @@
 
 #include "st/raster/canvas.hpp"
 #include "st/test/test.hpp"
-#include "st/ui/components/scene_view.hpp"
+#include "st/ui/components/3d/scene_view.hpp"
 #include "st/ui/style/theme.hpp"
 
 namespace {

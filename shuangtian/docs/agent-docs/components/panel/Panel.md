@@ -7,12 +7,12 @@ summary: Panel 的构造、属性面、动作面与源码位置。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/panel.hpp`
+- 头：`include/st/ui/components/panel/panel.hpp`
 - 实现：`src/ui/components/calendar_panel.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Panel`
 
 ```cpp
-#include "st/ui/components/panel.hpp"
+#include "st/ui/components/panel/panel.hpp"
 auto w = std::make_unique<st::ui::Panel>();  // 构造参数见头文件
 ```
 

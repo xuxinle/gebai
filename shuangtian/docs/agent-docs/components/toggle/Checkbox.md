@@ -9,12 +9,12 @@ summary: 复选框：18×18 圆角方框（圆角取 `min(metrics.radius_sm, 5)`
 
 ## 头与实现
 
-- 头：`include/st/ui/components/checkbox.hpp`
+- 头：`include/st/ui/components/toggle/checkbox.hpp`
 - 实现：`src/ui/components/toggle.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Checkbox`
 
 ```cpp
-#include "st/ui/components/checkbox.hpp"
+#include "st/ui/components/toggle/checkbox.hpp"
 // 构造：Checkbox(std::string label = {})
 auto w = std::make_unique<st::ui::Checkbox>();
 ```

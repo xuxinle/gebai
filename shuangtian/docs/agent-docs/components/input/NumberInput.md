@@ -9,12 +9,12 @@ summary: 数值输入框。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/number_input.hpp`
+- 头：`include/st/ui/components/input/number_input.hpp`
 - 实现：`src/ui/components/number_input.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`NumberInput`
 
 ```cpp
-#include "st/ui/components/number_input.hpp"
+#include "st/ui/components/input/number_input.hpp"
 // 构造：NumberInput()
 auto w = std::make_unique<st::ui::NumberInput>();
 ```

@@ -27,7 +27,9 @@
 #include <vector>
 
 #include "st/core/json.hpp"
-#include "st/ui/components/basic.hpp"
+#include "st/ui/components/basic/button.hpp"
+#include "st/ui/components/basic/text.hpp"
+#include "st/ui/components/navigation/toolbar.hpp"
 #include "st/ui/dsl/script_bridge.hpp"
 #include "st/ui/dsl/script_host.hpp"
 #include "st/ui/core/ui_root.hpp"

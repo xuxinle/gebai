@@ -9,12 +9,12 @@ summary: 键帽（单键或组合键）。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/kbd.hpp`
+- 头：`include/st/ui/components/basic/kbd.hpp`
 - 实现：`src/ui/components/kbd.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Kbd`
 
 ```cpp
-#include "st/ui/components/kbd.hpp"
+#include "st/ui/components/basic/kbd.hpp"
 // 构造：Kbd()
 auto w = std::make_unique<st::ui::Kbd>();
 ```

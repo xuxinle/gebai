@@ -19,7 +19,7 @@
 
 #include "st/core/log.hpp"
 #include "st/math/geometry.hpp"
-#include "st/ui/components/tabs.hpp"
+#include "st/ui/components/navigation/tabs.hpp"
 #include "st/ui/style/theme.hpp"
 
 namespace {

@@ -9,12 +9,12 @@ summary: 模态对话框：遮罩 + 居中卡片 + 标题/正文 + 底部按钮�
 
 ## 头与实现
 
-- 头：`include/st/ui/components/dialog.hpp`
+- 头：`include/st/ui/components/overlay/dialog.hpp`
 - 实现：`src/ui/components/completion_popup.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Dialog`
 
 ```cpp
-#include "st/ui/components/dialog.hpp"
+#include "st/ui/components/overlay/dialog.hpp"
 // 构造：Dialog(std::string title = {}, std::string body = {})
 auto w = std::make_unique<st::ui::Dialog>();
 ```

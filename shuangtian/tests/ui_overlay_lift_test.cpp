@@ -6,7 +6,7 @@
 #include "st/raster/canvas.hpp"
 #include "st/raster/paint.hpp"
 #include "st/test/test.hpp"
-#include "st/ui/components/overlay.hpp"
+#include "st/ui/components/overlay/dialog.hpp"
 #include "st/ui/style/theme.hpp"
 #include "st/ui/core/ui_root.hpp"
 

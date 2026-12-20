@@ -9,12 +9,12 @@ summary: 状态栏。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/status_bar.hpp`
+- 头：`include/st/ui/components/navigation/status_bar.hpp`
 - 实现：`src/ui/components/status_bar.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`StatusBar`
 
 ```cpp
-#include "st/ui/components/status_bar.hpp"
+#include "st/ui/components/navigation/status_bar.hpp"
 // 构造：StatusBar()
 auto w = std::make_unique<st::ui::StatusBar>();
 ```

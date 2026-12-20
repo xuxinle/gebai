@@ -22,7 +22,10 @@
 
 #include "st/html/to_ui_xml.hpp"
 #include "st/test/test.hpp"
-#include "st/ui/components/basic.hpp"
+#include "st/ui/components/basic/button.hpp"
+#include "st/ui/components/basic/text.hpp"
+#include "st/ui/components/basic/heading.hpp"
+#include "st/ui/components/navigation/toolbar.hpp"
 #include "st/ui/core/element.hpp"
 #include "st/ui/core/ui_root.hpp"
 #include "st/ui/dsl/xml_ui.hpp"

@@ -18,7 +18,7 @@
 #include "st/html/dom.hpp"
 #include "st/html/css.hpp"
 #include "st/raster/canvas.hpp"
-#include "st/ui/components/html_view.hpp"
+#include "st/ui/components/editor/html_view.hpp"
 #include "st/ui/text/text_port.hpp"
 #include "st/ui/style/theme.hpp"
 

@@ -68,7 +68,7 @@
 #include "battery/embed.hpp"
 #include "st/app/app.hpp"
 #include "st/core/log.hpp"
-#include "st/ui/components/title_bar.hpp"
+#include "st/ui/components/layout/title_bar.hpp"
 #include "st/ui/graphics/icon.hpp"
 
 namespace st::app::icon {

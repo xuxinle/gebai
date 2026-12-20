@@ -7,12 +7,12 @@ summary: CompletionPopup 的构造、属性面、动作面与源码位置。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/completion_popup.hpp`
+- 头：`include/st/ui/components/editor/completion_popup.hpp`
 - 实现：`src/ui/components/completion_popup.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`CompletionPopup`
 
 ```cpp
-#include "st/ui/components/completion_popup.hpp"
+#include "st/ui/components/editor/completion_popup.hpp"
 // 构造：CompletionPopup()
 auto w = std::make_unique<st::ui::CompletionPopup>();
 ```

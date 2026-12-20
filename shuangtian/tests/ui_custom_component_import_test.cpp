@@ -30,8 +30,8 @@
 #include <string>
 
 #include "st/ui/core/component_registry.hpp"
-#include "st/ui/components/button.hpp"
-#include "st/ui/components/panel.hpp"
+#include "st/ui/components/basic/button.hpp"
+#include "st/ui/components/panel/panel.hpp"
 #include "st/ui/core/element.hpp"
 
 namespace {

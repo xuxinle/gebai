@@ -9,12 +9,12 @@ summary: 单行文本输入框。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/input_box.hpp`
+- 头：`include/st/ui/components/input/input_box.hpp`
 - 实现：`src/ui/components/input.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Input`
 
 ```cpp
-#include "st/ui/components/input_box.hpp"
+#include "st/ui/components/input/input_box.hpp"
 // 构造：Input()
 auto w = std::make_unique<st::ui::Input>();
 ```

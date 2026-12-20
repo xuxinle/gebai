@@ -32,7 +32,7 @@
 #include "st/lsp/refactor.hpp"
 #include "st/lsp/edit.hpp"
 #include "st/lsp/navigation.hpp"
-#include "st/ui/components/code_editor.hpp"
+#include "st/ui/components/editor/code_editor.hpp"
 
 namespace gbcode {
 

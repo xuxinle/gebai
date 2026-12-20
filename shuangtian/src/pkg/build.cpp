@@ -4332,7 +4332,7 @@ auto build(const Manifest& manifest, const BuildOptions& options) -> Result<Buil
   // ## 判据：目标自己的源里出现了那个组件类型名
   //
   // `ui::WebView` 是 `webview_port` 唯一的消费者（`src/ui/components/webview.cpp`）；
-  // 应用要用它必须 `#include "st/ui/components/webview.hpp"` 并 `new WebView`。
+  // 应用要用它必须 `#include "st/ui/components/layout/webview.hpp"` 并 `new WebView`。
   // 所以“目标源里出现 `WebView`”就是“要用嵌入浏览器”的充分征兆。
   //
   // ⚠ 这个判据是**保守**的（宁可多编不可漏编）：误命中只会让产物多 191 KB，

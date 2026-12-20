@@ -9,12 +9,12 @@ HTML 预览组件。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/html_view.hpp`
+- 头：`include/st/ui/components/editor/html_view.hpp`
 - 实现：`src/ui/components/html_view.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`HtmlView`
 
 ```cpp
-#include "st/ui/components/html_view.hpp"
+#include "st/ui/components/editor/html_view.hpp"
 // 构造：HtmlView()
 auto w = std::make_unique<st::ui::HtmlView>();
 ```

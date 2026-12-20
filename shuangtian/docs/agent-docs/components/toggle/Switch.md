@@ -9,12 +9,12 @@ summary: 开关：40×22 胶囊轨道 + 22px 圆形滑块；开=`primary`，关=
 
 ## 头与实现
 
-- 头：`include/st/ui/components/switch.hpp`
+- 头：`include/st/ui/components/toggle/switch.hpp`
 - 实现：`src/ui/components/toggle.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Switch`
 
 ```cpp
-#include "st/ui/components/switch.hpp"
+#include "st/ui/components/toggle/switch.hpp"
 // 构造：Switch(std::string label = {})
 auto w = std::make_unique<st::ui::Switch>();
 ```

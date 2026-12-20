@@ -15,7 +15,7 @@
 #include "st/raster/canvas.hpp"
 #include "st/test/test.hpp"
 #include "st/text/text.hpp"
-#include "st/ui/components/color_picker.hpp"
+#include "st/ui/components/input/color_picker.hpp"
 #include "st/ui/style/theme.hpp"
 
 namespace {

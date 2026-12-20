@@ -11,7 +11,7 @@
 #include <string>
 
 #include "st/test/test.hpp"
-#include "st/ui/components/code_editor.hpp"
+#include "st/ui/components/editor/code_editor.hpp"
 #include "st/ui/text/gutter.hpp"
 #include "st/ui/text/layout_engine.hpp"
 #include "st/ui/text/line_store.hpp"

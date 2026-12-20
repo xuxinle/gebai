@@ -28,7 +28,7 @@
 
 #include <string>
 
-#include "st/ui/components/terminal.hpp"
+#include "st/ui/components/editor/terminal.hpp"
 
 namespace {
 

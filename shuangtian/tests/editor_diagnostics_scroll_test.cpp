@@ -9,7 +9,7 @@
 #include <vector>
 
 #include "st/test/test.hpp"
-#include "st/ui/components/code_editor.hpp"
+#include "st/ui/components/editor/code_editor.hpp"
 
 namespace {
 

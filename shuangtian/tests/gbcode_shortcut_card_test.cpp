@@ -29,7 +29,7 @@
 #include <string>
 #include <vector>
 
-#include "st/ui/components/overlay.hpp"   // Dialog（守卫口径用例的浮层夹具）
+#include "st/ui/components/overlay/dialog.hpp"   // Dialog（守卫口径用例的浮层夹具）
 #include "st/ui/core/ui_root.hpp"
 // gbcode 的应用层源（不在框架 sources 清单里）——与 git_service_test 同一策略：
 // 单头表直接 include（shortcut_help.hpp 全部 inline，无需 .cpp）。

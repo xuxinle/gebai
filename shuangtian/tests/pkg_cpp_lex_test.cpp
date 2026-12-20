@@ -65,7 +65,7 @@ void f() {
 ST_TEST(cpp_lex_real_usage_survives) {
   // 真代码必须留下：漏判的代价是“该用的被裁掉”，比多带 1 MB 严重得多。
   const std::string source = R"(
-#include "st/ui/components/webview.hpp"
+#include "st/ui/components/layout/webview.hpp"
 auto make() { return std::make_unique<st::ui::WebView>(); }
 )";
   ST_CHECK(uses_after_strip(source, "WebView"));

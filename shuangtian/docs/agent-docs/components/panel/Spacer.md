@@ -7,12 +7,12 @@ summary: Spacer 的构造、属性面、动作面与源码位置。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/panel.hpp`
+- 头：`include/st/ui/components/panel/panel.hpp`
 - 实现：无独立 `.cpp`（定义在其他组件文件或 `element.hpp`）
 - 注册名（XML / `ui.create` / 声明式按名建）：`Spacer`
 
 ```cpp
-#include "st/ui/components/panel.hpp"
+#include "st/ui/components/panel/panel.hpp"
 auto w = std::make_unique<st::ui::Spacer>();  // 构造参数见头文件
 ```
 

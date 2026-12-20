@@ -12,7 +12,7 @@
 #include "st/raster/canvas.hpp"
 #include "st/test/test.hpp"
 #include "st/text/text.hpp"
-#include "st/ui/components/merge_view.hpp"
+#include "st/ui/components/editor/merge_view.hpp"
 #include "st/ui/style/theme.hpp"
 
 namespace {

@@ -9,12 +9,12 @@ summary: 图标。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/icon_view.hpp`
+- 头：`include/st/ui/components/basic/icon_view.hpp`
 - 实现：`src/ui/components/basic.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Icon`
 
 ```cpp
-#include "st/ui/components/icon_view.hpp"
+#include "st/ui/components/basic/icon_view.hpp"
 // 构造：IconView(std::string name = {}, float size = 18.0f)
 auto w = std::make_unique<st::ui::IconView>();
 ```

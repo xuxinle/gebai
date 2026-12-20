@@ -43,7 +43,7 @@
 #endif
 
 #if defined(PROBE_AUTO)
-#include "st/ui/components/terminal.hpp"
+#include "st/ui/components/editor/terminal.hpp"
 
 int main() {
   // 真的用到 Terminal：这一步让 terminal.o 进产物，静态登记随之在 main 之前发生。
@@ -58,7 +58,7 @@ int main() {
 }
 
 #else  // PROBE_ON_DEMAND
-#include "st/ui/components/text.hpp"
+#include "st/ui/components/basic/text.hpp"
 
 int main() {
   // 只用到 Text —— Terminal 的 .o 不该被拉进来。

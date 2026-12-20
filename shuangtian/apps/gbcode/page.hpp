@@ -33,18 +33,45 @@
 #include "st/core/time.hpp"   // `now_ms`（性能日志的时间基准）
 #include "st/search/search.hpp"  // 工作区文件枚举/内容搜索基础库
 #include "st/text/diff.hpp"     // FileDiff（差异数据；新 DiffView 不再转发它）
-#include "st/ui/components/basic.hpp"
-#include "st/ui/components/code_editor.hpp"
-#include "st/ui/components/command_palette.hpp"
-#include "st/ui/components/commit_log.hpp"
-#include "st/ui/components/diff_view.hpp"
-#include "st/ui/components/feedback.hpp"
-#include "st/ui/components/input.hpp"
-#include "st/ui/components/menu.hpp"  // `dsl::menu_bar`/`dsl::menu_panel_overlay` 声明在此；`MenuBar*` 成员也由此转出声明
-#include "st/ui/components/merge_view.hpp"
-#include "st/ui/components/overlay.hpp"
-#include "st/ui/components/scroll.hpp"
-#include "st/ui/components/title_bar.hpp"
+#include "st/ui/components/basic/button.hpp"
+#include "st/ui/components/basic/text.hpp"
+#include "st/ui/components/basic/heading.hpp"
+#include "st/ui/components/basic/icon_view.hpp"
+#include "st/ui/components/basic/card.hpp"
+#include "st/ui/components/basic/divider.hpp"
+#include "st/ui/components/basic/key_value_row.hpp"
+#include "st/ui/components/navigation/breadcrumb.hpp"
+#include "st/ui/components/navigation/pagination.hpp"
+#include "st/ui/components/navigation/steps.hpp"
+#include "st/ui/components/input/segmented_control.hpp"
+#include "st/ui/components/basic/divider_label.hpp"
+#include "st/ui/components/navigation/accordion.hpp"
+#include "st/ui/components/navigation/toolbar.hpp"
+#include "st/ui/components/navigation/status_bar.hpp"
+#include "st/ui/components/editor/code_editor.hpp"
+#include "st/ui/components/navigation/command_palette.hpp"
+#include "st/ui/components/data/commit_log.hpp"
+#include "st/ui/components/editor/diff_view.hpp"
+#include "st/ui/components/basic/button.hpp"
+#include "st/ui/components/feedback/progress_bar.hpp"
+#include "st/ui/components/feedback/spinner.hpp"
+#include "st/ui/components/feedback/badge.hpp"
+#include "st/ui/components/feedback/chip.hpp"
+#include "st/ui/components/feedback/avatar.hpp"
+#include "st/ui/components/feedback/avatar_group.hpp"
+#include "st/ui/components/feedback/tooltip.hpp"
+#include "st/ui/components/feedback/status_dot.hpp"
+#include "st/ui/components/feedback/empty_state.hpp"
+#include "st/ui/components/feedback/banner.hpp"
+#include "st/ui/components/feedback/skeleton.hpp"
+#include "st/ui/components/input/input_box.hpp"
+#include "st/ui/components/navigation/menu.hpp"  // `dsl::menu_bar`/`dsl::menu_panel_overlay` 声明在此；`MenuBar*` 成员也由此转出声明
+#include "st/ui/components/editor/merge_view.hpp"
+#include "st/ui/components/overlay/dialog.hpp"
+#include "st/ui/components/basic/button.hpp"
+#include "st/ui/components/scroll/scroll_bar.hpp"
+#include "st/ui/components/scroll/scroll_view.hpp"
+#include "st/ui/components/layout/title_bar.hpp"
 #include "st/ui/dsl/dsl.hpp"  // `DeclarativeHost` 不可前向（`unique_ptr` 成员需完整析构体）
 
 // ── 为何这里没有剩下的组件头（2026-11 实测，见 CONVENTIONS §11.7）──
@@ -1320,7 +1347,7 @@ auto open_recent(const std::string& path) -> void;
   /// “这一行是哪笔提交”。
   ///
   /// ⚠ 行号映射（图行号 ↔ 表行号）**不在应用层做**：过滤会改行号，而泳道图按行号
-  /// 画——那套映射现在是 `CommitLog` 的内部契约（见 `st/ui/components/commit_log.hpp`）。
+  /// 画——那套映射现在是 `CommitLog` 的内部契约（见 `st/ui/components/data/commit_log.hpp`）。
   auto filtered_log_indices() const -> std::vector<std::size_t>;
   /// 单条提交是否通过**字段筛选**（文本/作者/日期；不含分支——那是取数范围）。
   [[nodiscard]] auto log_entry_visible(const gbcode::LogEntry& entry) const -> bool;

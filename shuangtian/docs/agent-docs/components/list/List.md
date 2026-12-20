@@ -9,12 +9,12 @@ summary: 垂直列表容器：`add_item` 追加列表项，选中态与键盘导
 
 ## 头与实现
 
-- 头：`include/st/ui/components/list_view.hpp`
+- 头：`include/st/ui/components/list/list_view.hpp`
 - 实现：`src/ui/components/command_palette.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`List`
 
 ```cpp
-#include "st/ui/components/list_view.hpp"
+#include "st/ui/components/list/list_view.hpp"
 // 构造：List()
 auto w = std::make_unique<st::ui::List>();
 ```

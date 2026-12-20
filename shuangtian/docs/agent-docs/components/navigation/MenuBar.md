@@ -9,12 +9,12 @@ summary: 顶部菜单栏：水平排布顶级标题（高 32、hover `surface_al
 
 ## 头与实现
 
-- 头：`include/st/ui/components/menu.hpp`
+- 头：`include/st/ui/components/navigation/menu.hpp`
 - 实现：`src/ui/components/menu.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`MenuBar`
 
 ```cpp
-#include "st/ui/components/menu.hpp"
+#include "st/ui/components/navigation/menu.hpp"
 // 构造：MenuBar()
 auto w = std::make_unique<st::ui::MenuBar>();
 ```

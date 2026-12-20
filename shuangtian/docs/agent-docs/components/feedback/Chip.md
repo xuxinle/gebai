@@ -9,12 +9,12 @@ summary: 标签片：高 26 胶囊，可选前导圆点与关闭 ×（16px 命�
 
 ## 头与实现
 
-- 头：`include/st/ui/components/chip.hpp`
+- 头：`include/st/ui/components/feedback/chip.hpp`
 - 实现：`src/ui/components/feedback.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Chip`
 
 ```cpp
-#include "st/ui/components/chip.hpp"
+#include "st/ui/components/feedback/chip.hpp"
 // 构造：Chip(std::string text = {}, bool closable = false)
 auto w = std::make_unique<st::ui::Chip>();
 ```

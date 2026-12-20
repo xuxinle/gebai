@@ -30,7 +30,7 @@
 #include "st/core/print.hpp"
 #include "st/raster/canvas.hpp"
 #include "st/text/text.hpp"
-#include "st/ui/components/menu.hpp"
+#include "st/ui/components/navigation/menu.hpp"
 #include "st/ui/style/theme.hpp"
 
 namespace {

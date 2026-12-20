@@ -11,7 +11,9 @@
 #include <string>
 
 #include "st/core/string.hpp"
-#include "st/ui/components/basic.hpp"
+#include "st/ui/components/basic/button.hpp"
+#include "st/ui/components/basic/text.hpp"
+#include "st/ui/components/navigation/toolbar.hpp"
 #include "st/ui/core/actions.hpp"
 #include "st/ui/dsl/declarative_host.hpp"
 #include "st/ui/dsl/script_host.hpp"

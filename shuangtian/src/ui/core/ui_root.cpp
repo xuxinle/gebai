@@ -13,8 +13,9 @@
 #include "st/core/log.hpp"
 #include "st/core/print.hpp"
 #include "st/core/time.hpp"   // `now_ns`（悬停提示计时的单调钟）
-#include "st/ui/components/feedback.hpp"   // Tooltip（共享悬停提示气泡）
-#include "st/ui/components/webview.hpp"    // 事件派发要按类型识别 WebView
+#include "st/ui/components/basic/button.hpp"
+#include "st/ui/components/feedback/tooltip.hpp"   // Tooltip（共享悬停提示气泡）
+#include "st/ui/components/layout/webview.hpp"    // 事件派发要按类型识别 WebView
 
 namespace st::ui {
 

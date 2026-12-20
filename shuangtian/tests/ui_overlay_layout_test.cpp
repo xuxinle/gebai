@@ -9,7 +9,8 @@
 #include <memory>
 #include <string>
 
-#include "st/ui/components/overlay.hpp"
+#include "st/ui/components/overlay/dialog.hpp"
+#include "st/ui/components/feedback/toast.hpp"
 #include "st/ui/core/element.hpp"
 #include "st/ui/style/theme.hpp"
 #include "st/ui/core/ui_root.hpp"

@@ -21,7 +21,7 @@
 #include <string>
 #include <vector>
 
-#include "st/ui/components/menu.hpp"
+#include "st/ui/components/navigation/menu.hpp"
 
 namespace {
 

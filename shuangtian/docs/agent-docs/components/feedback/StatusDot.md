@@ -9,12 +9,12 @@ summary: 状态点。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/status_dot.hpp`
+- 头：`include/st/ui/components/feedback/status_dot.hpp`
 - 实现：`src/ui/components/status_dot.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`StatusDot`
 
 ```cpp
-#include "st/ui/components/status_dot.hpp"
+#include "st/ui/components/feedback/status_dot.hpp"
 // 构造：StatusDot()
 auto w = std::make_unique<st::ui::StatusDot>();
 ```

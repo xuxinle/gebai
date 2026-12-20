@@ -9,12 +9,12 @@ summary: 头像组。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/avatar_group.hpp`
+- 头：`include/st/ui/components/feedback/avatar_group.hpp`
 - 实现：`src/ui/components/avatar_group.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`AvatarGroup`
 
 ```cpp
-#include "st/ui/components/avatar_group.hpp"
+#include "st/ui/components/feedback/avatar_group.hpp"
 // 构造：AvatarGroup()
 auto w = std::make_unique<st::ui::AvatarGroup>();
 ```

@@ -26,7 +26,8 @@
 #include "st/raster/canvas.hpp"
 #include "st/raster/gpu.hpp"
 #include "st/text/text.hpp"
-#include "st/ui/components/basic.hpp"
+#include "st/ui/components/basic/text.hpp"
+#include "st/ui/components/basic/heading.hpp"
 #include "st/ui/core/ui_root.hpp"
 
 namespace {

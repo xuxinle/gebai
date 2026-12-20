@@ -9,12 +9,12 @@ summary: 键值行（左标签右值，用于详情面板）。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/key_value_row.hpp`
+- 头：`include/st/ui/components/basic/key_value_row.hpp`
 - 实现：`src/ui/components/basic.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`KeyValueRow`
 
 ```cpp
-#include "st/ui/components/key_value_row.hpp"
+#include "st/ui/components/basic/key_value_row.hpp"
 // 构造：KeyValueRow(std::string key, std::string value)
 auto w = std::make_unique<st::ui::KeyValueRow>();
 ```

@@ -33,7 +33,7 @@
 #include <format>
 
 #include "st/raster/canvas.hpp"
-#include "st/ui/components/code_editor.hpp"
+#include "st/ui/components/editor/code_editor.hpp"
 #include "st/ui/style/theme.hpp"
 #include "st/ui/core/ui_root.hpp"
 

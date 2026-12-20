@@ -9,12 +9,12 @@ summary: 进度条：圆角轨道 + 渐变填充；`value` 取值 `[0,1]`，语�
 
 ## 头与实现
 
-- 头：`include/st/ui/components/progress_bar.hpp`
+- 头：`include/st/ui/components/feedback/progress_bar.hpp`
 - 实现：`src/ui/components/feedback.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`ProgressBar`
 
 ```cpp
-#include "st/ui/components/progress_bar.hpp"
+#include "st/ui/components/feedback/progress_bar.hpp"
 // 构造：ProgressBar(float value = 0.0f)
 auto w = std::make_unique<st::ui::ProgressBar>();
 ```

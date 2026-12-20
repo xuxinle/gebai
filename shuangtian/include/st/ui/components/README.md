@@ -12,7 +12,7 @@
 **① 直接 `new` 组件（最常见）——一行 import 都不用写**
 
 ```cpp
-#include "st/ui/components/button.hpp"
+#include "st/ui/components/basic/button.hpp"
 
 auto btn = std::make_unique<st::ui::Button>("确定");
 // 到 main 之后，Button 已经自动注册好了：component_registry::contains("Button") == true
@@ -24,7 +24,7 @@ auto btn = std::make_unique<st::ui::Button>("确定");
 **② 要在运行期按名字建（XML / 脚本 / `ui.create`）——需要 import**
 
 ```cpp
-#include "st/ui/components/button.hpp"
+#include "st/ui/components/basic/button.hpp"
 st::ui::import_components<st::ui::Button>();   // 我没 new 它，但运行期要按名建
 ```
 
@@ -51,8 +51,8 @@ XML 的标签是**运行期**才决定的，编译期枚举不出来——所以
 ### 按需效果
 
 ```cpp
-#include "st/ui/components/button.hpp"
-#include "st/ui/components/text.hpp"
+#include "st/ui/components/basic/button.hpp"
+#include "st/ui/components/basic/text.hpp"
 st::ui::import_components<st::ui::Button, st::ui::Text>();
 ```
 
@@ -79,7 +79,7 @@ st::ui::import_components<st::ui::Button, st::ui::Text>();
 ### 情形一：应用真的用到了组件 → **自动注册**
 
 ```cpp
-#include "st/ui/components/terminal.hpp"
+#include "st/ui/components/editor/terminal.hpp"
 auto t = std::make_unique<st::ui::Terminal>();   // 就这一步
 ```
 
@@ -231,7 +231,7 @@ note: forward declaration of 'class st::ui::TitleBar'
 
 ```
 note: forward declaration of 'class st::ui::TitleBar'
- 49 | class TitleBar;  // 前置声明：在 .cpp 里用它请 include "st/ui/components/title_bar.hpp"
+ 49 | class TitleBar;  // 前置声明：在 .cpp 里用它请 include "st/ui/components/layout/title_bar.hpp"
 ```
 
 管用，但要 60 多个头 × 每一处前向声明都写对、永远不许漂。
@@ -323,7 +323,7 @@ note: forward declaration of 'class st::ui::TitleBar'
 它是**自绘单件**，不依赖任何容器：
 
 ```cpp
-#include "st/ui/components/connector.hpp"
+#include "st/ui/components/3d/connector.hpp"
 
 auto line = std::make_unique<st::ui::Connector>();
 line->set_points({20, 60}, {180, 120});                 // 本地坐标（= 自身 bounds 内）

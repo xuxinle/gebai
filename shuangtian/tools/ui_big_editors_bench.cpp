@@ -35,8 +35,8 @@
 #include "st/probe/probe.hpp"
 #include "st/raster/canvas.hpp"
 #include "st/text/text.hpp"
-#include "st/ui/components/code_editor.hpp"
-#include "st/ui/components/terminal.hpp"
+#include "st/ui/components/editor/code_editor.hpp"
+#include "st/ui/components/editor/terminal.hpp"
 #include "st/ui/style/theme.hpp"
 
 namespace {

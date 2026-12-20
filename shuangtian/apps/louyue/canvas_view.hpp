@@ -25,7 +25,7 @@
 #include <optional>
 
 #include "document.hpp"
-#include "st/ui/components/viewport.hpp"
+#include "st/ui/components/layout/viewport.hpp"
 #include "st/ui/core/element.hpp"
 #include "st/ui/style/theme.hpp"
 

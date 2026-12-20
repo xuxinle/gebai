@@ -21,7 +21,9 @@
 
 #include "st/text/font.hpp"
 #include "st/text/text.hpp"
-#include "st/ui/components/toggle.hpp"
+#include "st/ui/components/toggle/checkbox.hpp"
+#include "st/ui/components/toggle/radio.hpp"
+#include "st/ui/components/toggle/switch.hpp"
 #include "st/ui/core/element.hpp"
 #include "st/ui/style/theme.hpp"
 #include "st/ui/core/ui_root.hpp"

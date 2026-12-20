@@ -12,10 +12,12 @@
 
 #include "st/test/test.hpp"
 
-#include "st/ui/components/basic.hpp"
-#include "st/ui/components/code_editor.hpp"
-#include "st/ui/components/input.hpp"
-#include "st/ui/components/markdown_view.hpp"
+#include "st/ui/components/basic/text.hpp"
+#include "st/ui/components/basic/heading.hpp"
+#include "st/ui/components/editor/code_editor.hpp"
+#include "st/ui/components/input/input_box.hpp"
+#include "st/ui/components/input/text_area.hpp"
+#include "st/ui/components/editor/markdown_view.hpp"
 #include "st/ui/core/ui_root.hpp"
 
 namespace {

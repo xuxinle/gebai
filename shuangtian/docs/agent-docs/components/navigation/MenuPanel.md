@@ -9,12 +9,12 @@ summary: 下拉/弹出面板共享的条目绘制与键盘导航（自绘；高 
 
 ## 头与实现
 
-- 头：`include/st/ui/components/menu.hpp`
+- 头：`include/st/ui/components/navigation/menu.hpp`
 - 实现：`src/ui/components/menu.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`MenuPanel`
 
 ```cpp
-#include "st/ui/components/menu.hpp"
+#include "st/ui/components/navigation/menu.hpp"
 // 构造：MenuPanel(std::vector<MenuItem> items)
 auto w = std::make_unique<st::ui::MenuPanel>();
 ```

@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-#include "st/ui/components/menu.hpp"
+#include "st/ui/components/navigation/menu.hpp"
 #include "st/ui/core/element.hpp"
 #include "st/ui/style/theme.hpp"
 #include "st/ui/core/ui_root.hpp"

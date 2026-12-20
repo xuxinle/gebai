@@ -9,12 +9,12 @@ summary: 文字链接。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/link.hpp`
+- 头：`include/st/ui/components/basic/link.hpp`
 - 实现：`src/ui/components/link.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Link`
 
 ```cpp
-#include "st/ui/components/link.hpp"
+#include "st/ui/components/basic/link.hpp"
 // 构造：Link()
 auto w = std::make_unique<st::ui::Link>();
 ```

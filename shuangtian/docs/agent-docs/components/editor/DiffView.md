@@ -9,12 +9,12 @@ summary: 差异视图：把一份 `text::FileDiff` 渲染成可导航的两栏/�
 
 ## 头与实现
 
-- 头：`include/st/ui/components/diff_view.hpp`
+- 头：`include/st/ui/components/editor/diff_view.hpp`
 - 实现：`src/ui/components/diff_view.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`DiffView`
 
 ```cpp
-#include "st/ui/components/diff_view.hpp"
+#include "st/ui/components/editor/diff_view.hpp"
 // 构造：DiffView()
 auto w = std::make_unique<st::ui::DiffView>();
 ```

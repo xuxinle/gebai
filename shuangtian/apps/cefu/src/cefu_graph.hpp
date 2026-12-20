@@ -6,7 +6,7 @@
 /// ## 这一层现在只剩什么（框架化之后）
 ///
 /// 布局、相机、投影、拾取、三维渲染都已经在框架里
-/// （`st/ui/graphics/graph_layout.hpp` 的纯计算 + `st/ui/components/graph_view.hpp` 的组件）。
+/// （`st/ui/graphics/graph_layout.hpp` 的纯计算 + `st/ui/components/data/graph_view.hpp` 的组件）。
 /// 本文件只负责**只有册府知道的三件事**：
 ///
 /// | 领域知识 | 落在哪里 |

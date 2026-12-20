@@ -292,7 +292,7 @@ py tools/jianmu_e2e.py
 | `main.cpp` | 应用装配：窗口 + 视口 + 状态栏 + 文件监听（`.js`/`.py`）+ 脚本桥 + 图标接入 |
 | `scenes/*.js` / `scenes/*.py` | 示例场景（普通 three.js 代码 / 普通 bpy 脚本） |
 | `assets/jianmu-icon.png` / `jianmu.ico` / `jianmu-logo.svg` | 图标三份（同一记号；由 `tools/make_*.py` 生成，勿手改） |
-| `include/st/ui/components/three_view.hpp` | 视口组件（本示例的核心，框架级可复用；含按扩展名分派） |
+| `include/st/ui/components/3d/three_view.hpp` | 视口组件（本示例的核心，框架级可复用；含按扩展名分派） |
 | `src/ui/components/three_view.cpp` | 实现：轨道相机 + 拾取 + 高亮 + HUD |
 | `tests/ui_three_view_test.cpp` | 组件回归 |
 | `tools/jianmu_e2e.py` | 端到端验收 |

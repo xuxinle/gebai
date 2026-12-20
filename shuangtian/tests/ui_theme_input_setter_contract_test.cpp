@@ -305,7 +305,7 @@ auto gather_functions() -> std::vector<Function> {
   const std::string root = locate_root();
   if (root.empty()) return all;
 
-  const auto list = st::fs::expand_glob(root, "src/ui/components/*.cpp");
+  const auto list = st::fs::expand_glob(root, "src/ui/components/*/*.cpp");
   if (!list.has_value()) return all;
   for (const std::string& relative : *list) {
     const auto text = st::fs::read_text(st::fs::join(root, relative));

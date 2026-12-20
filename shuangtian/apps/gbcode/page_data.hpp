@@ -12,7 +12,7 @@
 #include <vector>
 
 #include "st/core/fs.hpp"
-#include "st/ui/components/code_editor.hpp"  // ViewState（切标签恢复视图与撤销栈）
+#include "st/ui/components/editor/code_editor.hpp"  // ViewState（切标签恢复视图与撤销栈）
 
 namespace gbcode_ui {
 

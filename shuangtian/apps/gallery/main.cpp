@@ -37,11 +37,17 @@
 #include "st/core/log.hpp"
 #include "st/perf/report.hpp"
 #include "st/perf/startup.hpp"
-#include "st/ui/components/basic.hpp"
-#include "st/ui/components/popover.hpp"  // Popover：DPI 弹窗的容器（点外 / Esc 关闭，内容为真子元素）
-#include "st/ui/components/slider.hpp"   // Slider：DPI 弹窗里的连续拖动
-#include "st/ui/components/scroll.hpp"
-#include "st/ui/components/window_frame.hpp"   // 自绘外壳（标题栏 + 内容槽 + 缩放边缘）
+#include "st/ui/components/basic/button.hpp"
+#include "st/ui/components/basic/text.hpp"
+#include "st/ui/components/basic/heading.hpp"
+#include "st/ui/components/basic/icon_view.hpp"
+#include "st/ui/components/navigation/toolbar.hpp"
+#include "st/ui/components/overlay/popover.hpp"  // Popover：DPI 弹窗的容器（点外 / Esc 关闭，内容为真子元素）
+#include "st/ui/components/input/slider.hpp"   // Slider：DPI 弹窗里的连续拖动
+#include "st/ui/components/basic/button.hpp"
+#include "st/ui/components/scroll/scroll_bar.hpp"
+#include "st/ui/components/scroll/scroll_view.hpp"
+#include "st/ui/components/layout/window_frame.hpp"   // 自绘外壳（标题栏 + 内容槽 + 缩放边缘）
 #include "st/ui/dsl/dsl.hpp"   // 声明式页的宿主（`dsl::mount_into`）
 #include "st/ui/graphics/icon.hpp"
 

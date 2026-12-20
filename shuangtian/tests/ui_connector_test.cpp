@@ -33,7 +33,7 @@
 #include "st/math/geometry.hpp"
 #include "st/raster/canvas.hpp"
 #include "st/raster/paint.hpp"
-#include "st/ui/components/connector.hpp"
+#include "st/ui/components/3d/connector.hpp"
 #include "st/ui/core/element.hpp"
 #include "st/ui/style/theme.hpp"
 

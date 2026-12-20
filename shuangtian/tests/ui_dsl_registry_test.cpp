@@ -35,10 +35,10 @@
 #include "st/ui/core/element.hpp"
 
 // 被测的组件（一个组件一个头 —— 想测哪些就 include 哪些）。
-#include "st/ui/components/button.hpp"
-#include "st/ui/components/icon_view.hpp"
-#include "st/ui/components/panel.hpp"
-#include "st/ui/components/text.hpp"
+#include "st/ui/components/basic/button.hpp"
+#include "st/ui/components/basic/icon_view.hpp"
+#include "st/ui/components/panel/panel.hpp"
+#include "st/ui/components/basic/text.hpp"
 
 namespace {
 // 触发 `type_name<T>()` 的实例化：编译期类型 → 注册名，必须与运行时表一致。

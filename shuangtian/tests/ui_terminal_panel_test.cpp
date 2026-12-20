@@ -13,10 +13,10 @@
 #include <optional>
 
 #include "st/math/geometry.hpp"
-#include "st/ui/components/scroll.hpp"
-#include "st/ui/components/split_view.hpp"
-#include "st/ui/components/tabs.hpp"
-#include "st/ui/components/terminal.hpp"
+#include "st/ui/components/scroll/scroll_bar.hpp"
+#include "st/ui/components/layout/split_view.hpp"
+#include "st/ui/components/navigation/tabs.hpp"
+#include "st/ui/components/editor/terminal.hpp"
 #include "st/ui/style/theme.hpp"
 #include "st/ui/core/ui_root.hpp"
 #include "st/text/font.hpp"

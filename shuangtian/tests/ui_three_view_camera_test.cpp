@@ -20,7 +20,7 @@
 #include "st/raster/pick.hpp"
 #include "st/raster/three_runtime.hpp"
 #include "st/test/test.hpp"
-#include "st/ui/components/three_view.hpp"
+#include "st/ui/components/3d/three_view.hpp"
 
 using st::ui::OrbitCameraState;
 using st::ui::ThreeView;

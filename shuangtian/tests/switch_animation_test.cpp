@@ -28,7 +28,7 @@
 #include <optional>
 
 #include "st/raster/canvas.hpp"
-#include "st/ui/components/switch.hpp"
+#include "st/ui/components/toggle/switch.hpp"
 #include "st/ui/core/ui_root.hpp"
 
 namespace {

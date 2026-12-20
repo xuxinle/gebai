@@ -36,7 +36,7 @@
 #include "st/ui/core/element.hpp"
 #include "st/ui/text/text_port.hpp"
 #include "st/ui/style/theme.hpp"
-#include "st/ui/components/timeline_view.hpp"  // 内置时间轴（本适配器的全部几何/绘制/命中）
+#include "st/ui/components/data/timeline_view.hpp"  // 内置时间轴（本适配器的全部几何/绘制/命中）
 #include "st/ui/graphics/timeline.hpp"                  // 时间单位与换算（秒 ↔ 毫秒集中一处）
 
 namespace caiyun {

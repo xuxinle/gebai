@@ -9,12 +9,12 @@ summary: 关系图视图。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/graph_view.hpp`
+- 头：`include/st/ui/components/data/graph_view.hpp`
 - 实现：`src/ui/components/graph_view.cpp`
 - **不进注册表**：XML / `ui.create` / 声明式按名建**不会生效**，由 C++ 直接 `new` 挂树（理由见头文件末尾）
 
 ```cpp
-#include "st/ui/components/graph_view.hpp"
+#include "st/ui/components/data/graph_view.hpp"
 // 构造：GraphView()
 auto w = std::make_unique<st::ui::GraphView>();
 ```
@@ -35,7 +35,7 @@ auto w = std::make_unique<st::ui::GraphView>();
 
 ## 头注释里的逐条取舍（读源码前先看这里）
 
-- 「它自己持有相机（而不是让 ThreeView 决定）」— `include/st/ui/components/graph_view.hpp:109`
+- 「它自己持有相机（而不是让 ThreeView 决定）」— `include/st/ui/components/data/graph_view.hpp:109`
 
 > 这些是**为什么这样做**的记录（多半是踩过的坑）。改行为之前逐条读，否则会重新踩一遍。
 

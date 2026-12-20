@@ -23,8 +23,8 @@
 
 #include "st/core/log.hpp"
 #include "st/math/geometry.hpp"
-#include "st/ui/components/button.hpp"
-#include "st/ui/components/menu.hpp"
+#include "st/ui/components/basic/button.hpp"
+#include "st/ui/components/navigation/menu.hpp"
 #include "st/ui/style/theme.hpp"
 #include "tests/support/text_port_fixtures.hpp"
 

@@ -12,8 +12,8 @@
 #include "st/core/fs.hpp"
 #include "st/raster/canvas.hpp"
 #include "st/text/text.hpp"
-#include "st/ui/components/markdown_view.hpp"
-#include "st/ui/components/slow_content.hpp"
+#include "st/ui/components/editor/markdown_view.hpp"
+#include "st/ui/components/layout/slow_content.hpp"
 #include "st/ui/style/theme.hpp"
 
 namespace {

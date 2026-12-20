@@ -14,7 +14,7 @@
 #include <memory>
 #include <string>
 
-#include "st/ui/components/basic.hpp"
+#include "st/ui/components/basic/text.hpp"
 #include "st/ui/style/theme.hpp"
 #include "st/ui/core/ui_root.hpp"
 #include "st/ui/dsl/xml_ui.hpp"

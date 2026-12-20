@@ -40,7 +40,7 @@
 #include "st/math/path.hpp"
 #include "st/raster/surface.hpp"
 #include "st/test/test.hpp"
-#include "st/ui/components/basic.hpp"
+#include "st/ui/components/basic/card.hpp"
 #include "st/ui/core/element.hpp"
 #include "st/ui/style/theme.hpp"
 

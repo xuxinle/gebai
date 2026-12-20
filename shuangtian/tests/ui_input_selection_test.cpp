@@ -22,7 +22,8 @@
 #include "../src/ui/components/components_internal.hpp"
 #include "st/core/string.hpp"
 #include "st/test/test.hpp"
-#include "st/ui/components/input.hpp"
+#include "st/ui/components/input/input_box.hpp"
+#include "st/ui/components/input/text_area.hpp"
 #include "st/ui/style/theme.hpp"
 #include "st/ui/core/ui_root.hpp"
 

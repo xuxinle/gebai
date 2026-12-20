@@ -30,9 +30,9 @@
 #include <string>
 
 #include "st/ui/core/component_registry.hpp"
-#include "st/ui/components/button.hpp"
-#include "st/ui/components/panel.hpp"
-#include "st/ui/components/text.hpp"
+#include "st/ui/components/basic/button.hpp"
+#include "st/ui/components/panel/panel.hpp"
+#include "st/ui/components/basic/text.hpp"
 
 int main() {
   // ★ **这一步就是"我要这三个组件"的全部声明**（见 component_registry.hpp 文件头）。

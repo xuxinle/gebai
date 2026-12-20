@@ -28,7 +28,7 @@
 #include <vector>
 
 #include "st/text/ansi_screen.hpp"
-#include "st/ui/components/terminal.hpp"
+#include "st/ui/components/editor/terminal.hpp"
 #include "st/ui/style/theme.hpp"
 #include "st/ui/core/ui_root.hpp"
 

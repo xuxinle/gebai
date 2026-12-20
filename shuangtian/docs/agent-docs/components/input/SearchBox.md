@@ -9,12 +9,12 @@ summary: 搜索框。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/search_box.hpp`
+- 头：`include/st/ui/components/input/search_box.hpp`
 - 实现：`src/ui/components/search_box.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`SearchBox`
 
 ```cpp
-#include "st/ui/components/search_box.hpp"
+#include "st/ui/components/input/search_box.hpp"
 // 构造：SearchBox()
 auto w = std::make_unique<st::ui::SearchBox>();
 ```

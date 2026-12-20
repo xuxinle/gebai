@@ -9,12 +9,12 @@ summary: 文本标签（单行省略，或 `set_multiline` 折行显示）。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/text.hpp`
+- 头：`include/st/ui/components/basic/text.hpp`
 - 实现：`src/ui/components/basic.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Text`
 
 ```cpp
-#include "st/ui/components/text.hpp"
+#include "st/ui/components/basic/text.hpp"
 // 构造：Text(std::string content = {})
 auto w = std::make_unique<st::ui::Text>();
 ```

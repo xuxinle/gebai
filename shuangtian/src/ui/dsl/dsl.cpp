@@ -33,10 +33,10 @@
 //   编译 5.90s → **4.14s（−30%）**，预处理 131,723 → 111,611 行（−15.3%）。
 // `Button`/`MenuBar`/`MenuPanel` 分别住在 button.hpp 与 menu.hpp（后者含两个类，
 // 所以组件头名与类名并非一一对应，别按类名去猜文件名）。
-#include "st/ui/components/button.hpp"
-#include "st/ui/components/menu.hpp"
-#include "st/ui/components/title_bar.hpp"
-#include "st/ui/components/window_frame.hpp"
+#include "st/ui/components/basic/button.hpp"
+#include "st/ui/components/navigation/menu.hpp"
+#include "st/ui/components/layout/title_bar.hpp"
+#include "st/ui/components/layout/window_frame.hpp"
 #include "st/ui/graphics/svg.hpp"
 
 #include "st/core/json.hpp"

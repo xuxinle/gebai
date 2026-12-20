@@ -159,7 +159,21 @@ class ProbeWidget : public Element {
   ST_CHECK(has_rule(lint_source("l13_flags_inline.hpp", inline_form), "L13"));
 
   const std::string out_of_line = R"(
-#include "st/ui/components/basic.hpp"
+#include "st/ui/components/basic/button.hpp"
+#include "st/ui/components/basic/text.hpp"
+#include "st/ui/components/basic/heading.hpp"
+#include "st/ui/components/basic/icon_view.hpp"
+#include "st/ui/components/basic/card.hpp"
+#include "st/ui/components/basic/divider.hpp"
+#include "st/ui/components/basic/key_value_row.hpp"
+#include "st/ui/components/navigation/breadcrumb.hpp"
+#include "st/ui/components/navigation/pagination.hpp"
+#include "st/ui/components/navigation/steps.hpp"
+#include "st/ui/components/input/segmented_control.hpp"
+#include "st/ui/components/basic/divider_label.hpp"
+#include "st/ui/components/navigation/accordion.hpp"
+#include "st/ui/components/navigation/toolbar.hpp"
+#include "st/ui/components/navigation/status_bar.hpp"
 namespace st::ui {
 auto ProbeWidget::semantics_flags() const -> SemanticsFlags {
   SemanticsFlags flags{};

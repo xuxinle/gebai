@@ -9,12 +9,12 @@ summary: 工具条。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/toolbar.hpp`
+- 头：`include/st/ui/components/navigation/toolbar.hpp`
 - 实现：`src/ui/components/toolbar.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Toolbar`
 
 ```cpp
-#include "st/ui/components/toolbar.hpp"
+#include "st/ui/components/navigation/toolbar.hpp"
 // 构造：Toolbar()
 auto w = std::make_unique<st::ui::Toolbar>();
 ```

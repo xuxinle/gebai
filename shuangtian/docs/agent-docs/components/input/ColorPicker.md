@@ -7,12 +7,12 @@ summary: ColorPicker 的构造、属性面、动作面与源码位置。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/color_picker.hpp`
+- 头：`include/st/ui/components/input/color_picker.hpp`
 - 实现：`src/ui/components/color_picker.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`ColorPicker`
 
 ```cpp
-#include "st/ui/components/color_picker.hpp"
+#include "st/ui/components/input/color_picker.hpp"
 // 构造：ColorPicker()
 auto w = std::make_unique<st::ui::ColorPicker>();
 ```

@@ -22,7 +22,8 @@
 #include "../tests/support/text_port_fixtures.hpp"
 #include "st/core/string.hpp"
 #include "st/test/test.hpp"
-#include "st/ui/components/basic.hpp"
+#include "st/ui/components/basic/text.hpp"
+#include "st/ui/components/basic/heading.hpp"
 #include "st/ui/style/theme.hpp"
 #include "st/ui/core/ui_root.hpp"
 

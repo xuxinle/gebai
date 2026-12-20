@@ -16,7 +16,8 @@
 //   ③ 事件观察者在元素已销毁时被跳过，而不是拿悬垂引用去用
 
 #include "st/test/test.hpp"
-#include "st/ui/components/basic.hpp"
+#include "st/ui/components/basic/button.hpp"
+#include "st/ui/components/navigation/toolbar.hpp"
 #include "st/ui/core/element.hpp"
 #include "st/ui/core/ui_root.hpp"
 

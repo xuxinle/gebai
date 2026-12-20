@@ -841,7 +841,7 @@ auto heading(Composer& c, std::string content, std::uint32_t level = 1,
 /// 窗框容器（自绘窗框的**声明式入口**）：标题栏置顶 + 内容槽 + 八向缩放边缘。
 ///
 /// 它是把"无系统窗框的窗口"写成一行的基础：应用外壳只声明一次，而边缘判定
-/// 与平台后端同源（见 `st/ui/components/window_frame.hpp`）。
+/// 与平台后端同源（见 `st/ui/components/layout/window_frame.hpp`）。
 /// 窗口动作端口经 `configure` 注入（`WindowFrame::set_window_control`），与手搭同一套。
 /// `children()` 声明在**内容槽**里（不是标题栏——标题栏用 `configure` 里的 `add_trailing`）。
 [[nodiscard]] auto window_frame(Composer& c, std::string title,
@@ -1031,7 +1031,7 @@ struct MenuData {
 void menu_panel_overlay(Composer& c, MenuBar& bar, std::size_t index);
 
 /// 右键上下文菜单：`anchor` 为期望的面板左上角（通常鼠标位置），条目直接用
-/// 组件层的 `MenuItem`（`st/ui/components/menu.hpp`；dsl 层不另造镜像结构——
+/// 组件层的 `MenuItem`（`st/ui/components/navigation/menu.hpp`；dsl 层不另造镜像结构——
 /// 上下文菜单的条目没有「菜单栏那套 MenuData/MenuItemData」的转发需求，
 /// 声明处就是消费处）。
 ///

@@ -9,12 +9,12 @@ summary: 水平分隔线（`vertical = true` 时为竖线）。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/divider.hpp`
+- 头：`include/st/ui/components/basic/divider.hpp`
 - 实现：`src/ui/components/basic.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Divider`
 
 ```cpp
-#include "st/ui/components/divider.hpp"
+#include "st/ui/components/basic/divider.hpp"
 // 构造：Divider(bool vertical = false)
 auto w = std::make_unique<st::ui::Divider>();
 ```
@@ -29,7 +29,7 @@ auto w = std::make_unique<st::ui::Divider>();
 
 ## 头注释里的逐条取舍（读源码前先看这里）
 
-- 「量法：铺满“有上界”的那个方向，另一个方向固定线厚」— `include/st/ui/components/divider.hpp:17`
+- 「量法：铺满“有上界”的那个方向，另一个方向固定线厚」— `include/st/ui/components/basic/divider.hpp:17`
 
 > 这些是**为什么这样做**的记录（多半是踩过的坑）。改行为之前逐条读，否则会重新踩一遍。
 

@@ -1501,7 +1501,8 @@ auto command_init(const Arguments& arguments) -> int {
 #include "st/app/app.hpp"
 #include "st/app/cli.hpp"
 #include "st/core/entry.hpp"
-#include "st/ui/components/basic.hpp"
+#include "st/ui/components/basic/text.hpp"
+#include "st/ui/components/basic/heading.hpp"
 
 #include "greeting.hpp"
 

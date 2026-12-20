@@ -8,7 +8,7 @@
 /// **① 应用真的用到了组件 → 自动注册，不用写任何 import。**
 ///
 /// ```cpp
-/// #include "st/ui/components/terminal.hpp"
+/// #include "st/ui/components/editor/terminal.hpp"
 /// auto t = std::make_unique<st::ui::Terminal>();   // 就这一步
 /// ```
 ///

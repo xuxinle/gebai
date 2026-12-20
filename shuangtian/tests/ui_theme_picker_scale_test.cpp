@@ -21,7 +21,7 @@
 #include <string_view>
 
 #include "st/test/test.hpp"
-#include "st/ui/components/theme_picker.hpp"
+#include "st/ui/components/layout/theme_picker.hpp"
 #include "st/ui/core/element.hpp"
 #include "st/ui/core/ui_root.hpp"
 

@@ -9,12 +9,12 @@ summary: 页码条：上一页 / 页码窗口（含省略号）/ 下一页。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/pagination.hpp`
+- 头：`include/st/ui/components/navigation/pagination.hpp`
 - 实现：`src/ui/components/pagination.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Pagination`
 
 ```cpp
-#include "st/ui/components/pagination.hpp"
+#include "st/ui/components/navigation/pagination.hpp"
 // 构造：Pagination()
 auto w = std::make_unique<st::ui::Pagination>();
 ```

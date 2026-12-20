@@ -9,12 +9,12 @@ summary: 折叠面板组。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/accordion.hpp`
+- 头：`include/st/ui/components/navigation/accordion.hpp`
 - 实现：`src/ui/components/accordion.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Accordion`
 
 ```cpp
-#include "st/ui/components/accordion.hpp"
+#include "st/ui/components/navigation/accordion.hpp"
 // 构造：Accordion()
 auto w = std::make_unique<st::ui::Accordion>();
 ```

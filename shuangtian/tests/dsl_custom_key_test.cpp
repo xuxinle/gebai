@@ -23,7 +23,9 @@
 #include <memory>
 #include <string>
 
-#include "st/ui/components/basic.hpp"
+#include "st/ui/components/basic/button.hpp"
+#include "st/ui/components/basic/text.hpp"
+#include "st/ui/components/navigation/toolbar.hpp"
 #include "st/ui/core/ui_root.hpp"
 
 namespace {

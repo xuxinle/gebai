@@ -7,12 +7,12 @@ summary: CodeEditor 的构造、属性面、动作面与源码位置。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/code_editor.hpp`
+- 头：`include/st/ui/components/editor/code_editor.hpp`
 - 实现：`src/ui/components/code_editor.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`CodeEditor`
 
 ```cpp
-#include "st/ui/components/code_editor.hpp"
+#include "st/ui/components/editor/code_editor.hpp"
 // 构造：CodeEditor()
 auto w = std::make_unique<st::ui::CodeEditor>();
 ```

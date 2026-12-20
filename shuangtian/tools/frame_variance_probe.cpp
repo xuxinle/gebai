@@ -41,7 +41,8 @@
 #include "st/core/log.hpp"
 #include "st/probe/probe.hpp"
 #include "st/raster/canvas.hpp"
-#include "st/ui/components/basic.hpp"
+#include "st/ui/components/basic/text.hpp"
+#include "st/ui/components/basic/card.hpp"
 #include "st/ui/core/element.hpp"
 #include "st/ui/core/ui_root.hpp"
 

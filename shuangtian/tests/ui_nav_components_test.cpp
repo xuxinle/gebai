@@ -24,7 +24,10 @@
 #include "st/math/color.hpp"
 #include "st/math/geometry.hpp"
 #include "st/raster/canvas.hpp"
-#include "st/ui/components/basic.hpp"
+#include "st/ui/components/navigation/breadcrumb.hpp"
+#include "st/ui/components/navigation/pagination.hpp"
+#include "st/ui/components/navigation/steps.hpp"
+#include "st/ui/components/input/segmented_control.hpp"
 #include "st/ui/text/text_port.hpp"
 #include "st/ui/style/theme.hpp"
 

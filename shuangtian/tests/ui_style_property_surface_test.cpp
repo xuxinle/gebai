@@ -22,7 +22,7 @@
 
 #include "st/test/test.hpp"
 
-#include "st/ui/components/basic.hpp"
+#include "st/ui/components/basic/card.hpp"
 #include "st/ui/core/element.hpp"
 #include "st/ui/style/style.hpp"
 #include "st/ui/core/ui_root.hpp"

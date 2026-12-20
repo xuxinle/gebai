@@ -9,12 +9,12 @@ summary: 卡片容器：`surface` 底 + 描边 + 圆角 + 阴影 + 内边距。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/card.hpp`
+- 头：`include/st/ui/components/basic/card.hpp`
 - 实现：`src/ui/components/basic.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Card`
 
 ```cpp
-#include "st/ui/components/card.hpp"
+#include "st/ui/components/basic/card.hpp"
 // 构造：Card(float padding = 16.0f)
 auto w = std::make_unique<st::ui::Card>();
 ```

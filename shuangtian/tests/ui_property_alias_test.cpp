@@ -19,8 +19,11 @@
 
 #include "st/core/log.hpp"
 #include "st/test/test.hpp"
-#include "st/ui/components/basic.hpp"
-#include "st/ui/components/feedback.hpp"
+#include "st/ui/components/basic/button.hpp"
+#include "st/ui/components/basic/text.hpp"
+#include "st/ui/components/basic/icon_view.hpp"
+#include "st/ui/components/navigation/toolbar.hpp"
+#include "st/ui/components/basic/button.hpp"
 #include "st/ui/core/element.hpp"
 
 ST_TEST(ui_font_size_is_the_only_text_size_name) {

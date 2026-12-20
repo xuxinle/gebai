@@ -49,7 +49,8 @@
 #include "st/probe/probe.hpp"
 #include "st/raster/canvas.hpp"
 #include "st/text/text.hpp"
-#include "st/ui/components/list.hpp"
+#include "st/ui/components/list/list_item.hpp"
+#include "st/ui/components/list/list_view.hpp"
 #include "st/ui/style/theme.hpp"
 
 namespace {

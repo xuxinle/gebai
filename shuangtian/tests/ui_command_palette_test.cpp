@@ -7,8 +7,8 @@
 
 #include "st/core/log.hpp"
 #include "st/test/test.hpp"
-#include "st/ui/components/command_palette.hpp"
-#include "st/ui/components/input.hpp"
+#include "st/ui/components/navigation/command_palette.hpp"
+#include "st/ui/components/input/input_box.hpp"
 #include "st/ui/style/theme.hpp"
 #include "st/ui/core/ui_root.hpp"
 

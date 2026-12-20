@@ -32,7 +32,7 @@
 #include <vector>
 
 #include "st/raster/canvas.hpp"
-#include "st/ui/components/basic.hpp"
+#include "st/ui/components/basic/text.hpp"
 #include "st/ui/text/text_port.hpp"
 #include "st/ui/style/theme.hpp"
 

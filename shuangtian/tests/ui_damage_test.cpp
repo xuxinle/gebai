@@ -16,7 +16,7 @@
 #include "st/math/color.hpp"
 #include "st/raster/canvas.hpp"
 #include "st/test/test.hpp"
-#include "st/ui/components/basic.hpp"
+#include "st/ui/components/basic/text.hpp"
 #include "st/ui/core/element.hpp"
 #include "st/ui/style/theme.hpp"
 #include "st/ui/core/ui_root.hpp"

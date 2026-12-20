@@ -13,7 +13,7 @@
 #include "st/raster/canvas.hpp"
 #include "st/raster/scene3d.hpp"
 #include "st/raster/gpu.hpp"
-#include "st/ui/components/scene_view.hpp"
+#include "st/ui/components/3d/scene_view.hpp"
 #include "st/ui/core/element.hpp"
 #include "st/ui/style/theme.hpp"
 

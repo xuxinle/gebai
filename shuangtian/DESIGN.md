@@ -4719,7 +4719,7 @@ Input 属性面不通知）。共同点：**写入发生了但没人知道要重
 | 层 | 文件 | 工作 | 能否单测 |
 |---|---|---|---|
 | 解析 + 布局 | `include/st/md/mermaid.hpp` + `src/md/mermaid.cpp` | 文本 → `Document`（节点/边/参与者/扇形）→ 几何（框、折线、行、角度） | ✅ 纯函数 |
-| 绘制 + 交互 | `include/st/ui/components/mermaid_view.hpp` | 几何 → 像素；属性面/动作面/滚轮与拖拽 | 截图 + 像素断言 |
+| 绘制 + 交互 | `include/st/ui/components/data/mermaid_view.hpp` | 几何 → 像素；属性面/动作面/滚轮与拖拽 | 截图 + 像素断言 |
 
 四条设计取向（每条都是“换一种做法会立刻变难”）：
 
@@ -4757,7 +4757,7 @@ Input 属性面不通知）。共同点：**写入发生了但没人知道要重
 | 层 | 文件 | 工作 | 能否单测 |
 |---|---|---|---|
 | 树模型 + 编辑 + 序列化 + 布局 | `include/st/md/mindmap.hpp` + `src/md/mindmap.cpp` | 树 → 编辑操作 → `.mm` ↔ `Document` → 几何（节点框/贝塞尔控制点） | ✅ 纯函数 |
-| 绘制 + 交互 | `include/st/ui/components/mind_map_view.hpp` | 几何 → 像素；命中/拖拽/键盘/内嵌改名/属性面 | 截图 + 属性断言 |
+| 绘制 + 交互 | `include/st/ui/components/data/mind_map_view.hpp` | 几何 → 像素；命中/拖拽/键盘/内嵌改名/属性面 | 截图 + 属性断言 |
 
 四条设计取向（每条都对应一类替换方案会踩到的缺陷）：
 

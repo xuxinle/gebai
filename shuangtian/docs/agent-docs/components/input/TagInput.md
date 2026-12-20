@@ -9,12 +9,12 @@ summary: 标签输入。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/tag_input.hpp`
+- 头：`include/st/ui/components/input/tag_input.hpp`
 - 实现：`src/ui/components/tag_input.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`TagInput`
 
 ```cpp
-#include "st/ui/components/tag_input.hpp"
+#include "st/ui/components/input/tag_input.hpp"
 // 构造：TagInput()
 auto w = std::make_unique<st::ui::TagInput>();
 ```

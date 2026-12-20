@@ -9,12 +9,12 @@ summary: 单选组。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/radio_group.hpp`
+- 头：`include/st/ui/components/toggle/radio_group.hpp`
 - 实现：`src/ui/components/radio_group.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`RadioGroup`
 
 ```cpp
-#include "st/ui/components/radio_group.hpp"
+#include "st/ui/components/toggle/radio_group.hpp"
 // 构造：RadioGroup()
 auto w = std::make_unique<st::ui::RadioGroup>();
 ```

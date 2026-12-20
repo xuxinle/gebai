@@ -7,12 +7,12 @@ summary: TimePicker 的构造、属性面、动作面与源码位置。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/time_picker.hpp`
+- 头：`include/st/ui/components/input/time_picker.hpp`
 - 实现：`src/ui/components/time_picker.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`TimePicker`
 
 ```cpp
-#include "st/ui/components/time_picker.hpp"
+#include "st/ui/components/input/time_picker.hpp"
 // 构造：TimePicker()
 auto w = std::make_unique<st::ui::TimePicker>();
 ```

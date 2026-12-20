@@ -16,7 +16,7 @@
 #include "st/test/test.hpp"
 
 #include "st/git/commit.hpp"
-#include "st/ui/components/commit_log.hpp"
+#include "st/ui/components/data/commit_log.hpp"
 #include "st/ui/style/theme.hpp"
 
 namespace {

@@ -9,12 +9,12 @@ summary: 单值滑杆：6px 圆角轨道 + 已选段 `primary` + 16px 圆滑块�
 
 ## 头与实现
 
-- 头：`include/st/ui/components/slider.hpp`
+- 头：`include/st/ui/components/input/slider.hpp`
 - 实现：`src/ui/components/slider.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Slider`
 
 ```cpp
-#include "st/ui/components/slider.hpp"
+#include "st/ui/components/input/slider.hpp"
 // 构造：Slider(float value = 0.0f)
 auto w = std::make_unique<st::ui::Slider>();
 ```

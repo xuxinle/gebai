@@ -9,12 +9,12 @@ summary: 迷你趋势线。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/sparkline.hpp`
+- 头：`include/st/ui/components/feedback/sparkline.hpp`
 - 实现：`src/ui/components/sparkline.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Sparkline`
 
 ```cpp
-#include "st/ui/components/sparkline.hpp"
+#include "st/ui/components/feedback/sparkline.hpp"
 // 构造：Sparkline()
 auto w = std::make_unique<st::ui::Sparkline>();
 ```

@@ -9,12 +9,12 @@ summary: 步骤条。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/steps.hpp`
+- 头：`include/st/ui/components/navigation/steps.hpp`
 - 实现：`src/ui/components/steps.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Steps`
 
 ```cpp
-#include "st/ui/components/steps.hpp"
+#include "st/ui/components/navigation/steps.hpp"
 // 构造：Steps()
 auto w = std::make_unique<st::ui::Steps>();
 ```

@@ -43,9 +43,12 @@ auto make_reader(const std::map<std::string, std::set<std::string>>& table)
 }  // namespace
 
 ST_TEST(pkg_graph_package_of_header_uses_directory_layer) {
-  // 包 = 目录层，不含文件名。三层与两层都要正确。
-  ST_CHECK_EQ(package_of_header("st/ui/components/button.hpp"), std::string("st/ui/components"));
-  // 2026-12-20：ui 顶层又分了子包（`st/ui/core` 等）——包名取“最后一段斜杠之前”。
+  // 包 = 目录层，不含文件名。
+  // 2026-12-20：组件按 14 族分了子目录 → `st/ui/components/basic/button.hpp` 的包是
+  // `st/ui/components/basic`（以前是 `st/ui/components`）。
+  ST_CHECK_EQ(package_of_header("st/ui/components/basic/button.hpp"),
+              std::string("st/ui/components/basic"));
+  // 同日：ui 顶层又分了子包（`st/ui/core` 等）——包名取“最后一段斜杠之前”。
   ST_CHECK_EQ(package_of_header("st/ui/core/ui_root.hpp"), std::string("st/ui/core"));
   ST_CHECK_EQ(package_of_header("st/core/error.hpp"), std::string("st/core"));
   // 顶层单文件（`st/xxx.hpp`）：没有目录层，返回空（调用方跳过）。
@@ -108,14 +111,15 @@ ST_TEST(pkg_graph_builds_basic_edges) {
 
 ST_TEST(pkg_graph_handles_cycles_via_components) {
   // ② 实测反例的形状：ui ↔ ui/components 双向引用。
+  // 2026-12-20：组件按族分了子目录 → 包名为 `st/ui/components/panel`（示例用 panel 族）。
   const std::vector<std::string> headers{
       "include/st/ui/core/ui_root.hpp",
-      "include/st/ui/components/panel.hpp",
+      "include/st/ui/components/panel/panel.hpp",
   };
   const std::vector<std::string> units{};
   const auto reader = make_reader({
-      {"include/st/ui/core/ui_root.hpp", {"st/ui/components/panel.hpp"}},
-      {"include/st/ui/components/panel.hpp", {"st/ui/core/ui_root.hpp"}},
+      {"include/st/ui/core/ui_root.hpp", {"st/ui/components/panel/panel.hpp"}},
+      {"include/st/ui/components/panel/panel.hpp", {"st/ui/core/ui_root.hpp"}},
   });
   const auto graph = PackageGraph::build(headers, units, reader);
   // 环被识别成一个多包分量（而不是报错/死循环）
@@ -123,12 +127,13 @@ ST_TEST(pkg_graph_handles_cycles_via_components) {
   ST_CHECK_EQ(cycles.size(), std::size_t{1});
   ST_CHECK_EQ(cycles.front().size(), std::size_t{2});
   // 两个包同属一个分量
-  ST_CHECK_EQ(*graph.component_of("st/ui/core"), *graph.component_of("st/ui/components"));
+  ST_CHECK_EQ(*graph.component_of("st/ui/core"),
+              *graph.component_of("st/ui/components/panel"));
   // ④ 分量内同生共死：任取其一，闭包都含两者
   const auto from_ui = graph.closure({"st/ui/core"});
   ST_CHECK(from_ui.contains("st/ui/core"));
-  ST_CHECK(from_ui.contains("st/ui/components"));
-  const auto from_component = graph.closure({"st/ui/components"});
+  ST_CHECK(from_ui.contains("st/ui/components/panel"));
+  const auto from_component = graph.closure({"st/ui/components/panel"});
   ST_CHECK(from_component.contains("st/ui/core"));
 }
 
@@ -192,8 +197,11 @@ ST_TEST(pkg_graph_unit_owner_uses_self_include_when_ambiguous) {
   // `st/ui/graphics/animation.hpp` —— “唯一同名头”与“同目录同名头”两条规则双双失效。
   // 决定性的证据在那个 cpp 自己的 `#include`：它引的是 `st/raster/scene_animation.hpp`。
   const auto lookup = [](std::string_view stem) -> std::optional<std::vector<std::string>> {
-    if (stem == "animation") {
-      return std::vector<std::string>{"st/raster/scene_animation.hpp", "st/ui/graphics/animation.hpp"};
+    // 2026-12-20：实现文件改名为 `scene_animation.cpp`（同名头也跟着改），stem 不再叫 `animation`。
+    // 保留双候选形状验证“自 include 优先”这条规则本身。
+    if (stem == "scene_animation") {
+      return std::vector<std::string>{"st/raster/scene_animation.hpp",
+                                      "st/ui/graphics/animation.hpp"};
     }
     return std::nullopt;
   };

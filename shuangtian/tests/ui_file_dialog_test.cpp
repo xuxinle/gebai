@@ -13,7 +13,7 @@
 #include <format>
 
 #include "st/core/fs.hpp"
-#include "st/ui/components/file_dialog.hpp"
+#include "st/ui/components/editor/file_dialog.hpp"
 #include "st/ui/style/theme.hpp"
 #include "st/ui/core/ui_root.hpp"
 

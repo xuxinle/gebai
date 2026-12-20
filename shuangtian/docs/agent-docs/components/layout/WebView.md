@@ -9,12 +9,12 @@ summary: 可编程嵌入浏览器组件。见文件头注释。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/webview.hpp`
+- 头：`include/st/ui/components/layout/webview.hpp`
 - 实现：`src/ui/components/webview.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`WebView`
 
 ```cpp
-#include "st/ui/components/webview.hpp"
+#include "st/ui/components/layout/webview.hpp"
 // 构造：WebView()
 auto w = std::make_unique<st::ui::WebView>();
 ```

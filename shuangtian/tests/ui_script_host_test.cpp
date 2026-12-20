@@ -17,9 +17,13 @@
 #include <vector>
 
 #include "st/core/string.hpp"
-#include "st/ui/components/basic.hpp"
-#include "st/ui/components/input.hpp"
-#include "st/ui/components/toggle.hpp"
+#include "st/ui/components/basic/button.hpp"
+#include "st/ui/components/basic/text.hpp"
+#include "st/ui/components/navigation/toolbar.hpp"
+#include "st/ui/components/basic/button.hpp"
+#include "st/ui/components/input/input_box.hpp"
+#include "st/ui/components/basic/button.hpp"
+#include "st/ui/components/toggle/checkbox.hpp"
 #include "st/ui/dsl/script_host.hpp"
 #include "st/ui/text/text_port.hpp"
 #include "st/ui/style/theme.hpp"

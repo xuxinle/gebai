@@ -9,12 +9,12 @@ summary: 带文字的分隔线。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/divider_label.hpp`
+- 头：`include/st/ui/components/basic/divider_label.hpp`
 - 实现：`src/ui/components/divider_label.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`DividerLabel`
 
 ```cpp
-#include "st/ui/components/divider_label.hpp"
+#include "st/ui/components/basic/divider_label.hpp"
 // 构造：DividerLabel()
 auto w = std::make_unique<st::ui::DividerLabel>();
 ```

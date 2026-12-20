@@ -9,12 +9,12 @@ summary: 标题（按层级取字号与字重）。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/heading.hpp`
+- 头：`include/st/ui/components/basic/heading.hpp`
 - 实现：`src/ui/components/basic.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Heading`
 
 ```cpp
-#include "st/ui/components/heading.hpp"
+#include "st/ui/components/basic/heading.hpp"
 // 构造：Heading(std::string content = {}, std::uint32_t level = 1)
 auto w = std::make_unique<st::ui::Heading>();
 ```

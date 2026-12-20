@@ -9,12 +9,12 @@ summary: 按钮（含变体与尺寸；支持前导图标与点击回调）。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/button.hpp`
+- 头：`include/st/ui/components/basic/button.hpp`
 - 实现：`src/ui/components/basic.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Button`
 
 ```cpp
-#include "st/ui/components/button.hpp"
+#include "st/ui/components/basic/button.hpp"
 // 构造：Button(std::string label, Variant variant = Variant::Primary, Size size = Size::Medium)
 auto w = std::make_unique<st::ui::Button>();
 ```
@@ -33,7 +33,7 @@ auto w = std::make_unique<st::ui::Button>();
 
 ## 头注释里的逐条取舍（读源码前先看这里）
 
-- 「为何用 `ui::Variant` 而不是自己一套（2026-11-10，词表统一）」— `include/st/ui/components/button.hpp:23`
+- 「为何用 `ui::Variant` 而不是自己一套（2026-11-10，词表统一）」— `include/st/ui/components/basic/button.hpp:23`
 
 > 这些是**为什么这样做**的记录（多半是踩过的坑）。改行为之前逐条读，否则会重新踩一遍。
 

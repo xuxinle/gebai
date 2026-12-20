@@ -9,12 +9,12 @@ summary: 提示气泡：`set_target_rect` 后自动定位到目标上方居中�
 
 ## 头与实现
 
-- 头：`include/st/ui/components/tooltip.hpp`
+- 头：`include/st/ui/components/feedback/tooltip.hpp`
 - 实现：`src/ui/components/feedback.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Tooltip`
 
 ```cpp
-#include "st/ui/components/tooltip.hpp"
+#include "st/ui/components/feedback/tooltip.hpp"
 // 构造：Tooltip(std::string text = {})
 auto w = std::make_unique<st::ui::Tooltip>();
 ```

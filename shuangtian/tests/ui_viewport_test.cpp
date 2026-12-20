@@ -14,7 +14,7 @@
 #include "st/raster/canvas.hpp"
 #include "st/test/test.hpp"
 #include "st/text/text.hpp"
-#include "st/ui/components/viewport.hpp"
+#include "st/ui/components/layout/viewport.hpp"
 #include "st/ui/style/theme.hpp"
 
 namespace {

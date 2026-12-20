@@ -9,12 +9,12 @@ summary: 环形进度。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/progress_ring.hpp`
+- 头：`include/st/ui/components/feedback/progress_ring.hpp`
 - 实现：`src/ui/components/progress_ring.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`ProgressRing`
 
 ```cpp
-#include "st/ui/components/progress_ring.hpp"
+#include "st/ui/components/feedback/progress_ring.hpp"
 // 构造：ProgressRing()
 auto w = std::make_unique<st::ui::ProgressRing>();
 ```

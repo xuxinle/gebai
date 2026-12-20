@@ -66,9 +66,9 @@
 #include "st/core/time.hpp"
 #include "st/core/json.hpp"
 #include "st/core/log.hpp"
-#include "st/ui/components/graph_view.hpp"
-#include "st/ui/components/title_bar.hpp"
-#include "st/ui/components/window_frame.hpp"
+#include "st/ui/components/data/graph_view.hpp"
+#include "st/ui/components/layout/title_bar.hpp"
+#include "st/ui/components/layout/window_frame.hpp"
 #include "st/ui/dsl/hot_reload.hpp"
 #include "st/ui/dsl/script_bridge.hpp"
 #include "st/ui/dsl/script_host.hpp"
@@ -821,7 +821,7 @@ auto run_app(int argc, char** argv) -> int {
   // ## 现在这一段只剩"接线"（能力都在框架里）
   //
   // 布局/相机/投影/拾取在 `st/ui/graphics/graph_layout.hpp`，三维渲染与标签叠层在
-  // `st/ui/components/graph_view.hpp`，词条 → 图的领域映射在 `cefu_graph.*`。
+  // `st/ui/components/data/graph_view.hpp`，词条 → 图的领域映射在 `cefu_graph.*`。
   // 这里只做三件事：挂上去、把点击转成"看这一条"、把桥函数接上。
   //
   // ## 为何不走 XML 占位（踩过的坑，记下来免得重蹈）

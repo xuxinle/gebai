@@ -23,14 +23,14 @@
 
 #include "st/core/json.hpp"
 
-#include "st/ui/components/button.hpp"
-#include "st/ui/components/card.hpp"
-#include "st/ui/components/heading.hpp"
-#include "st/ui/components/input_box.hpp"
-#include "st/ui/components/key_value_row.hpp"
-#include "st/ui/components/panel.hpp"
-#include "st/ui/components/text.hpp"
-#include "st/ui/components/webview.hpp"
+#include "st/ui/components/basic/button.hpp"
+#include "st/ui/components/basic/card.hpp"
+#include "st/ui/components/basic/heading.hpp"
+#include "st/ui/components/input/input_box.hpp"
+#include "st/ui/components/basic/key_value_row.hpp"
+#include "st/ui/components/panel/panel.hpp"
+#include "st/ui/components/basic/text.hpp"
+#include "st/ui/components/layout/webview.hpp"
 
 namespace gallery {
 namespace {

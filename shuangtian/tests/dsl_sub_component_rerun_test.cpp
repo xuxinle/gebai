@@ -17,8 +17,10 @@
 #include <format>
 
 #include "st/test/test.hpp"
-#include "st/ui/components/basic.hpp"
-#include "st/ui/components/input_box.hpp"
+#include "st/ui/components/basic/button.hpp"
+#include "st/ui/components/basic/text.hpp"
+#include "st/ui/components/navigation/toolbar.hpp"
+#include "st/ui/components/input/input_box.hpp"
 #include "st/ui/dsl/dsl.hpp"
 
 namespace {

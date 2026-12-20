@@ -9,12 +9,12 @@ summary: 自绘标题栏：图标 + 标题 + 右侧最小化/最大化/关闭。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/title_bar.hpp`
+- 头：`include/st/ui/components/layout/title_bar.hpp`
 - 实现：`src/ui/components/title_bar.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`TitleBar`
 
 ```cpp
-#include "st/ui/components/title_bar.hpp"
+#include "st/ui/components/layout/title_bar.hpp"
 // 构造：TitleBar(std::string title = {})
 auto w = std::make_unique<st::ui::TitleBar>();
 ```

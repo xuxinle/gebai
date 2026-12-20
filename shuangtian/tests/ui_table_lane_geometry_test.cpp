@@ -43,7 +43,7 @@
 #include "st/math/color.hpp"
 #include "st/math/geometry.hpp"
 #include "st/raster/canvas.hpp"
-#include "st/ui/components/table.hpp"
+#include "st/ui/components/data/table.hpp"
 #include "st/ui/style/theme.hpp"
 
 namespace {

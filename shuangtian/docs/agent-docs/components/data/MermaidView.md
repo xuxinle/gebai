@@ -9,12 +9,12 @@ Mermaid 图视图。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/mermaid_view.hpp`
+- 头：`include/st/ui/components/data/mermaid_view.hpp`
 - 实现：`src/ui/components/mermaid_view.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`MermaidView`
 
 ```cpp
-#include "st/ui/components/mermaid_view.hpp"
+#include "st/ui/components/data/mermaid_view.hpp"
 // 构造：MermaidView()
 auto w = std::make_unique<st::ui::MermaidView>();
 ```

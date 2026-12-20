@@ -129,7 +129,7 @@ class PackageGraph {
   std::map<std::string, std::size_t> component_index_{};
 };
 
-/// 头文件路径 → 所属包名（如 `st/ui/components/button.hpp` → `st/ui/components`）。
+/// 头文件路径 → 所属包名（如 `st/ui/components/basic/button.hpp` → `st/ui/components`）。
 ///
 /// 输入是**相对 `include/`** 的路径（`st/…` 开头）。取到目录层，去掉文件名。
 [[nodiscard]] auto package_of_header(std::string_view relative_to_include) -> std::string;

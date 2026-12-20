@@ -9,7 +9,7 @@
 
 #include "st/math/geometry.hpp"
 #include "st/ui/graphics/calendar.hpp"
-#include "st/ui/components/calendar_panel.hpp"
+#include "st/ui/components/input/calendar_panel.hpp"
 #include "st/ui/style/theme.hpp"
 
 #include "tests/support/text_port_fixtures.hpp"

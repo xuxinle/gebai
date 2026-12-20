@@ -4,7 +4,7 @@
 ///
 /// ## 它解决什么问题
 ///
-/// `NativeHost`（见 `st/ui/components/native_host.hpp`）是"把外部程序的窗口嵌进来"的
+/// `NativeHost`（见 `st/ui/components/layout/native_host.hpp`）是"把外部程序的窗口嵌进来"的
 /// 逃生门，但它只能**看着**网页：外部浏览器进程的导航、脚本执行、页面消息都在别人的
 /// 进程里，宿主拿不到。真正要"用网页做界面的一部分"，需要的是**可编程控制**：
 ///

@@ -92,11 +92,11 @@ GROUPS: dict[str, list[tuple[str, str, str]]] = {
 EXTRA_INCLUDES: dict[str, list[str]] = {
     "text.hpp": ['#include <cstddef>', '#include <string>', '#include <string_view>',
                  '#include <utility>', '#include <vector>'],
-    "heading.hpp": ['#include "st/ui/components/text.hpp"'],
+    "heading.hpp": ['#include "st/ui/components/basic/text.hpp"'],
     "icon_view.hpp": ['#include <string>', '#include <string_view>',
                       '#include "st/ui/graphics/icon.hpp"'],
     "button.hpp": ['#include <functional>', '#include <string>', '#include <string_view>',
-                   '#include "st/ui/components/icon_view.hpp"'],
+                   '#include "st/ui/components/basic/icon_view.hpp"'],
     "card.hpp": [],
     "divider.hpp": [],
     "key_value_row.hpp": ['#include <string>', '#include <string_view>'],
@@ -104,7 +104,7 @@ EXTRA_INCLUDES: dict[str, list[str]] = {
     "spinner.hpp": [],
     "badge.hpp": ['#include <string>', '#include <string_view>'],
     "chip.hpp": ['#include <string>', '#include <string_view>',
-                 '#include "st/ui/components/icon_view.hpp"'],
+                 '#include "st/ui/components/basic/icon_view.hpp"'],
     "avatar.hpp": ['#include <string>', '#include <string_view>'],
     "tooltip.hpp": ['#include <string>', '#include <string_view>'],
     "checkbox.hpp": ['#include <functional>', '#include <string>', '#include <string_view>'],
@@ -121,10 +121,10 @@ EXTRA_INCLUDES: dict[str, list[str]] = {
                          '#include <vector>'],
     "select.hpp": ['#include <functional>', '#include <optional>', '#include <string>',
                    '#include <string_view>', '#include <vector>',
-                   '#include "st/ui/components/select_panel.hpp"'],
+                   '#include "st/ui/components/select/select_panel.hpp"'],
     "scroll_bar.hpp": [],
     "scroll_view.hpp": ['#include <functional>', '#include <string>',
-                        '#include "st/ui/components/scroll_bar.hpp"'],
+                        '#include "st/ui/components/scroll/scroll_bar.hpp"'],
 }
 
 HEADER_TEMPLATE = """#pragma once
@@ -157,7 +157,7 @@ AGGREGATE_TEMPLATE = """#pragma once
 /// include 一个组件就等于 include 全部，依赖关系也藏在这份清单里而不是组件自己身上。
 ///
 /// 现在**一组件一头**（规则见 `st/ui/components/README.md`）。本文件保留为**便利聚合**：
-/// - 想用一个组件：include 它自己的头（如 `st/ui/components/button.hpp`）——
+/// - 想用一个组件：include 它自己的头（如 `st/ui/components/basic/button.hpp`）——
 ///   只有它进产物；
 /// - 想要"全部基础组件"：include 本头（开发期方便，交付前建议改回按需）。
 {includes}

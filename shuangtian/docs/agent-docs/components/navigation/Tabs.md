@@ -7,12 +7,12 @@ summary: Tabs 的构造、属性面、动作面与源码位置。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/tabs.hpp`
+- 头：`include/st/ui/components/navigation/tabs.hpp`
 - 实现：`src/ui/components/tabs.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Tabs`
 
 ```cpp
-#include "st/ui/components/tabs.hpp"
+#include "st/ui/components/navigation/tabs.hpp"
 // 构造：Tabs()
 auto w = std::make_unique<st::ui::Tabs>();
 ```

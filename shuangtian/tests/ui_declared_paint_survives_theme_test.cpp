@@ -28,7 +28,7 @@
 #include <string>
 
 #include "st/test/test.hpp"
-#include "st/ui/components/basic.hpp"
+#include "st/ui/components/basic/card.hpp"
 #include "st/ui/dsl/dsl.hpp"
 #include "st/ui/style/theme.hpp"
 #include "st/ui/core/ui_root.hpp"

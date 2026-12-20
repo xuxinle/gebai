@@ -8,7 +8,7 @@
 #include <string>
 
 #include "st/test/test.hpp"
-#include "st/ui/components/diff_view.hpp"
+#include "st/ui/components/editor/diff_view.hpp"
 #include "st/ui/text/diff_model.hpp"
 
 using st::ui::DiffModel;

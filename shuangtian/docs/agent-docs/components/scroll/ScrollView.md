@@ -9,12 +9,12 @@ summary: 垂直滚动容器：子节点按列堆叠，超出视口部分被裁�
 
 ## 头与实现
 
-- 头：`include/st/ui/components/scroll_view.hpp`
+- 头：`include/st/ui/components/scroll/scroll_view.hpp`
 - 实现：`src/ui/components/markdown_view.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`ScrollView`
 
 ```cpp
-#include "st/ui/components/scroll_view.hpp"
+#include "st/ui/components/scroll/scroll_view.hpp"
 // 构造：ScrollView()
 auto w = std::make_unique<st::ui::ScrollView>();
 ```

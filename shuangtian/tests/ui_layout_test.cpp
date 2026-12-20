@@ -14,7 +14,8 @@
 #include <format>
 
 #include "st/raster/canvas.hpp"
-#include "st/ui/components/basic.hpp"
+#include "st/ui/components/basic/button.hpp"
+#include "st/ui/components/navigation/toolbar.hpp"
 #include "st/ui/core/element.hpp"
 #include "st/ui/style/theme.hpp"
 

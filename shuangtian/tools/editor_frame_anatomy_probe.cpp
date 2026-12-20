@@ -34,7 +34,7 @@
 #include "st/core/print.hpp"
 #include "st/raster/canvas.hpp"
 #include "st/text/text.hpp"
-#include "st/ui/components/code_editor.hpp"
+#include "st/ui/components/editor/code_editor.hpp"
 #include "st/ui/style/theme.hpp"
 
 namespace {

@@ -9,12 +9,12 @@ summary: 列表项：单行标签 + 可选次行说明（仍固定 40px 高，�
 
 ## 头与实现
 
-- 头：`include/st/ui/components/list_item.hpp`
+- 头：`include/st/ui/components/list/list_item.hpp`
 - 实现：`src/ui/components/command_palette.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`ListItem`
 
 ```cpp
-#include "st/ui/components/list_item.hpp"
+#include "st/ui/components/list/list_item.hpp"
 // 构造：ListItem(std::string label, std::string subtitle = {})
 auto w = std::make_unique<st::ui::ListItem>();
 ```

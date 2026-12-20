@@ -34,7 +34,7 @@
 
 #include "st/math/color.hpp"
 #include "st/raster/canvas.hpp"
-#include "st/ui/components/input.hpp"
+#include "st/ui/components/input/text_area.hpp"
 #include "st/ui/dsl/dsl.hpp"
 #include "st/ui/style/theme.hpp"
 

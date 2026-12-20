@@ -7,12 +7,12 @@ summary: FileDialog 的构造、属性面、动作面与源码位置。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/file_dialog.hpp`
+- 头：`include/st/ui/components/editor/file_dialog.hpp`
 - 实现：`src/ui/components/file_dialog.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`FileDialog`
 
 ```cpp
-#include "st/ui/components/file_dialog.hpp"
+#include "st/ui/components/editor/file_dialog.hpp"
 // 构造：FileDialog(Mode mode = Mode::Open, std::string title = {})
 auto w = std::make_unique<st::ui::FileDialog>();
 ```

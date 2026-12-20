@@ -9,12 +9,12 @@ summary: 表单行。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/form_row.hpp`
+- 头：`include/st/ui/components/input/form_row.hpp`
 - 实现：`src/ui/components/form_row.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`FormRow`
 
 ```cpp
-#include "st/ui/components/form_row.hpp"
+#include "st/ui/components/input/form_row.hpp"
 // 构造：FormRow()
 auto w = std::make_unique<st::ui::FormRow>();
 ```

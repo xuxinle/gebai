@@ -29,7 +29,8 @@
 #include <string_view>
 #include <vector>
 
-#include "st/ui/components/list.hpp"
+#include "st/ui/components/list/list_item.hpp"
+#include "st/ui/components/list/list_view.hpp"
 #include "st/ui/style/theme.hpp"
 
 #include "tests/support/text_port_fixtures.hpp"

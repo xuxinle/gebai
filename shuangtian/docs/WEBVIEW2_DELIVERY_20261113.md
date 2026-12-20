@@ -12,7 +12,7 @@
 | Win32 实现 | `src/shell/platform_win32_webview.cpp`（运行时 Loader、COM RAII、虚拟 origin、DPI 重下发） | ✅ |
 | 中立工具 | `src/shell/webview.cpp`（`WebAssets` 的路径归一化/MIME 推断） | ✅ |
 | ui 侧端口 | `include/st/ui/core/webview_port.hpp`（`WebViewPort`/`WebViewState`/`WebViewAsset`/`WebViewEvent`） | ✅ |
-| 组件 | `include/st/ui/components/webview.hpp` + `src/ui/components/webview.cpp` | ✅ |
+| 组件 | `include/st/ui/components/layout/webview.hpp` + `src/ui/components/webview.cpp` | ✅ |
 | 折接层 | `src/app/app.cpp` 的 `WebViewPortAdapter` + `Application::webview_*` | ✅ |
 | 宿主接线 | `HostFocus::host_webview_port` → `UiRoot::set_webview_port` → `UiRoot::dispatch_webview_events` | ✅ |
 | 演示页 | `apps/gallery/webview_page.{hpp,cpp}`（第 8 页，`kPageCount` 8→9） | ✅ |

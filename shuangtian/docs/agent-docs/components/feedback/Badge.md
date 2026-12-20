@@ -9,12 +9,12 @@ summary: 徽标：`tone_soft_color` 胶囊底 + `tone_color` 文本（高 20、�
 
 ## 头与实现
 
-- 头：`include/st/ui/components/badge.hpp`
+- 头：`include/st/ui/components/feedback/badge.hpp`
 - 实现：`src/ui/components/feedback.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Badge`
 
 ```cpp
-#include "st/ui/components/badge.hpp"
+#include "st/ui/components/feedback/badge.hpp"
 // 构造：Badge(std::string text = {}, Tone tone = Tone::Default)
 auto w = std::make_unique<st::ui::Badge>();
 ```

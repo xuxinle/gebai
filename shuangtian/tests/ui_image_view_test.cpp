@@ -21,7 +21,7 @@
 
 #include "st/codec/png.hpp"
 #include "st/raster/canvas.hpp"
-#include "st/ui/components/image_view.hpp"
+#include "st/ui/components/basic/image_view.hpp"
 #include "st/ui/style/theme.hpp"
 #include "st/ui/core/ui_root.hpp"
 

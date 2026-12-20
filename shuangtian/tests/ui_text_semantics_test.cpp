@@ -4,8 +4,8 @@
 #include <string>
 
 #include "st/test/test.hpp"
-#include "st/ui/components/input_box.hpp"
-#include "st/ui/components/text_area.hpp"
+#include "st/ui/components/input/input_box.hpp"
+#include "st/ui/components/input/text_area.hpp"
 #include "st/ui/style/theme.hpp"
 
 // 这一组钉的是 `set_text` / `update_text` 的**语义分家**。

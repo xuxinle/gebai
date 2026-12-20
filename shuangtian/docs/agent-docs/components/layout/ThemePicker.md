@@ -9,12 +9,12 @@ summary: 主题选择按钮：通常由 `TitleBar` 默认创建（标题栏命�
 
 ## 头与实现
 
-- 头：`include/st/ui/components/theme_picker.hpp`
+- 头：`include/st/ui/components/layout/theme_picker.hpp`
 - 实现：`src/ui/components/theme_picker.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`ThemePicker`
 
 ```cpp
-#include "st/ui/components/theme_picker.hpp"
+#include "st/ui/components/layout/theme_picker.hpp"
 // 构造：ThemePicker()
 auto w = std::make_unique<st::ui::ThemePicker>();
 ```

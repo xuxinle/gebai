@@ -7,12 +7,12 @@ summary: MergeView 的构造、属性面、动作面与源码位置。
 
 ## 头与实现
 
-- 头：`include/st/ui/components/merge_view.hpp`
+- 头：`include/st/ui/components/editor/merge_view.hpp`
 - 实现：`src/ui/components/merge_view.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`MergeView`
 
 ```cpp
-#include "st/ui/components/merge_view.hpp"
+#include "st/ui/components/editor/merge_view.hpp"
 // 构造：MergeView()
 auto w = std::make_unique<st::ui::MergeView>();
 ```

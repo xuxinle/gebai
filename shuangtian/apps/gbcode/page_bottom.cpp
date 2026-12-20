@@ -12,15 +12,16 @@
 #include <vector>
 
 #include "page.hpp"
-#include "st/ui/components/markdown_view.hpp"
-#include "st/ui/components/terminal.hpp"
-#include "st/ui/components/tabs.hpp"
-#include "st/ui/components/split_view.hpp"
+#include "st/ui/components/editor/markdown_view.hpp"
+#include "st/ui/components/editor/terminal.hpp"
+#include "st/ui/components/navigation/tabs.hpp"
+#include "st/ui/components/layout/split_view.hpp"
 #include "st/ui/graphics/icon.hpp"
-#include "st/ui/components/list.hpp"
-#include "st/ui/components/tree.hpp"
+#include "st/ui/components/basic/button.hpp"
+#include "st/ui/components/list/list_view.hpp"
+#include "st/ui/components/navigation/tree.hpp"
 #include "st/core/string.hpp"
-#include "st/ui/components/table.hpp"
+#include "st/ui/components/data/table.hpp"
 
 namespace gbcode_ui {
 

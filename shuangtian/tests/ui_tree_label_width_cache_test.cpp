@@ -32,7 +32,7 @@
 #include <string_view>
 #include <vector>
 
-#include "st/ui/components/tree.hpp"
+#include "st/ui/components/navigation/tree.hpp"
 #include "st/ui/style/theme.hpp"
 
 #include "tests/support/text_port_fixtures.hpp"

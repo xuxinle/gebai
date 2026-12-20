@@ -9,12 +9,12 @@ summary: 旋转指示器：3/4 圆弧，相位完全由 `RenderContext::time_sec
 
 ## 头与实现
 
-- 头：`include/st/ui/components/spinner.hpp`
+- 头：`include/st/ui/components/feedback/spinner.hpp`
 - 实现：`src/ui/components/feedback.cpp`
 - 注册名（XML / `ui.create` / 声明式按名建）：`Spinner`
 
 ```cpp
-#include "st/ui/components/spinner.hpp"
+#include "st/ui/components/feedback/spinner.hpp"
 // 构造：Spinner(float diameter = kDiameter)
 auto w = std::make_unique<st::ui::Spinner>();
 ```

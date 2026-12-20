@@ -41,7 +41,7 @@
 #include "st/probe/probe.hpp"
 #include "st/raster/canvas.hpp"
 #include "st/text/text.hpp"
-#include "st/ui/components/tree.hpp"
+#include "st/ui/components/navigation/tree.hpp"
 #include "st/ui/style/theme.hpp"
 
 namespace {

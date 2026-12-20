@@ -21,7 +21,7 @@
 #include <string>
 
 #include "st/math/geometry.hpp"
-#include "st/ui/components/switch.hpp"
+#include "st/ui/components/toggle/switch.hpp"
 #include "st/ui/core/ui_root.hpp"
 
 namespace {
