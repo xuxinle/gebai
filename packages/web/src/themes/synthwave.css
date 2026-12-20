@@ -19,8 +19,8 @@
 
   /* 霓虹白文字 */
   --text: #ffe5f3;
-  --text-muted: #b88cc7;
-  --text-faint: #75568a;
+  --text-muted: #c7a4d2;
+  --text-faint: #a389b5;
 
   /* 浪潮主色（粉紫 + 青蓝） */
   --accent: #ff6ec7;
@@ -731,7 +731,10 @@ background: rgba(26, 10, 46, 0.7) !important;
   color: transparent;
   font-weight: 300;
   letter-spacing: 0.3em;
-  filter: drop-shadow(0 0 20px rgba(255, 110, 199, 0.3));
+  /* 标语正落在霓虹太阳圆盘上（亮底 + 亮字，中位对比 2.2:1）：
+     给字缘加一层暗色晕环把它从太阳上拉出来（亮字仍保留），再叠回原有粉光 */
+  filter: drop-shadow(0 0 2px rgba(14, 4, 30, 1)) drop-shadow(0 0 6px rgba(14, 4, 30, 0.95)) drop-shadow(0 2px 18px rgba(14, 4, 30, 0.9))
+    drop-shadow(0 0 34px rgba(255, 110, 199, 0.28));
 }
 [data-theme="synthwave"] .es-suggestions button {
   background: rgba(26, 10, 46, 0.6);

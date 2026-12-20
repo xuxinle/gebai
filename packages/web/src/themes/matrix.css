@@ -21,7 +21,7 @@
   /* 终端绿文字色（亮绿主、次绿、暗绿三级） */
   --text: #d4ffd4;
   --text-muted: #5fb573;
-  --text-faint: #2f5a3a;
+  --text-faint: #498b5a;
 
   /* 终端荧光主色 */
   --accent: #00ff41;
@@ -813,6 +813,9 @@
 }
 [data-theme="matrix"] .theme-opt .t-label { color: var(--text); font-weight: 600; }
 [data-theme="matrix"] .theme-opt .t-desc { color: var(--text-faint); font-family: var(--font-mono); font-size: 10px; }
+/* 当前选中行底色是 15% 荧光绿游染（比气泡底更亮）：副标题再取 --text-faint 只剩 3.6:1，
+   换回 --text-muted 仍是同族绿（不插新的色） */
+[data-theme="matrix"] .theme-opt.active .t-desc { color: var(--text-muted); }
 
 /* ============================================================
    设置抽屉

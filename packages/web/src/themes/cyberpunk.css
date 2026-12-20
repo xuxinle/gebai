@@ -20,14 +20,15 @@
   /* 冷紫文字 */
   --text: #e8e8ff;
   --text-muted: #9a9ac0;
-  --text-faint: #66668f;
+  --text-faint: #7e7ea3;
 
   /* 霓虹主色（粉 + 青） */
   --accent: #ff2d78;
   --accent-2: #00f0ff;
   --accent-hover: #ff5a95;
   --accent-soft: rgba(255, 45, 120, 0.16);
-  --on-accent: #ffffff;
+  /* accent 色块上的字取深墨色（5.47:1）；白色压在 #ff2d78 上只有 3.56:1 */
+  --on-accent: #0c0c14;
   --success: #00f0a0;
   --danger: #ff3860;
   --warning: #ffb800;

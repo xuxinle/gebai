@@ -2,6 +2,8 @@
    GEBAI 主题：acrylic — 黑色亚克力极简（默认主题）
    深黑半透明面板 + 毛玻璃（backdrop blur），会话元素零边框，
    靠背景层次、圆角与细腻过渡区分，去装饰化
+   色彩语言：近黑底上的冷蓝紫（#8b9aff）极光 + 一处青绿冷光，
+   三段式层次（正文纯浅灰白 / 卡片玻璃层 / 内凹区更暗），行内代码与链接走淡蓝紫语义色
    ============================================================ */
 
 [data-theme="acrylic"] {
@@ -14,25 +16,33 @@
   --bg-inset: rgba(0, 0, 0, 0.4);
 
   /* 弱描边但可辨：浮层/输入态/卡片边界均可见（极简不是不可见） */
-  --border: rgba(255, 255, 255, 0.12);
-  --border-strong: rgba(255, 255, 255, 0.22);
+  --border: rgba(255, 255, 255, 0.13);
+  --border-strong: rgba(255, 255, 255, 0.26);
 
-  /* 文字：提亮层级，保证前景/背景对比 */
-  --text: #f2f2f5;
-  --text-muted: #b4b4be;
-  --text-faint: #80808c;
+  /* 文字：三级层次都守在可读线以上（faint 对最浅底 5.0:1） */
+  --text: #f3f3f7;
+  --text-muted: #b9bac6;
+  --text-faint: #868696;
 
-  /* 低饱和蓝紫强调色（提亮，深底更醒目） */
+  /* 低饱和蓝紫强调色（提亮，深底更醒目）+ 一处青绿冷光作反差 */
   --accent: #8b9aff;
   --accent-hover: #a0adff;
+  --accent-2: #7dd3fc;
   --accent-soft: rgba(139, 154, 255, 0.16);
-  --on-accent: #ffffff;
+  /* accent 色块上的文字：深墨色（7.6:1）。原本用白——白压在 #8b9aff 上只有 2.57:1，
+     hover 发送/新建按钮、勾选框、登录按钮、主按钮都靠它 */
+  --on-accent: #0c0c14;
   --success: #55d396;
   --danger: #ff7a7a;
   --warning: #e6bd6d;
-  --tool: #9a9aa6;
-  --user-grad: linear-gradient(135deg, rgba(66, 70, 104, 0.7), rgba(46, 48, 70, 0.65));
+  --tool: #a6abd2;
+  --user-grad: linear-gradient(135deg, rgba(96, 108, 196, 0.8), rgba(56, 64, 118, 0.66));
   --nav-active: #8b9aff;
+
+  /* 语义色：行内代码走淡蓝紫，与正文区分而不抢眼（亮度 12.8:1，远高于可读线） */
+  --code-inline-fg: #c9ceff;
+  --code-inline-bg: rgba(139, 154, 255, 0.11);
+  --code-inline-border: rgba(139, 154, 255, 0.24);
 
   /* 形状：柔和大圆角 */
   --radius-sm: 8px;
@@ -69,14 +79,16 @@
 }
 
 /* ============================================================
-   背景：近黑 + 极弱光晕（为毛玻璃提供可模糊内容）
+   背景：近黑底 + 三区域冷光晕 + 极弱青绿反差
+   （为毛玻璃提供可模糊的色块；三段式渐变让上下中各有呼吸）
    ============================================================ */
 [data-theme="acrylic"] body {
   background-color: #08080a;
   background-image:
-    radial-gradient(1100px 700px at 15% -10%, rgba(139, 154, 255, 0.1), transparent 60%),
-    radial-gradient(900px 600px at 110% 20%, rgba(85, 211, 150, 0.08), transparent 60%),
-    linear-gradient(180deg, #0b0b0f, #060607);
+    radial-gradient(1200px 820px at 14% -16%, rgba(139, 154, 255, 0.2), transparent 60%),
+    radial-gradient(1000px 700px at 112% 8%, rgba(88, 208, 190, 0.11), transparent 62%),
+    radial-gradient(760px 520px at 52% 118%, rgba(150, 130, 255, 0.08), transparent 66%),
+    linear-gradient(180deg, #0b0b10 0%, #07070a 52%, #060608 100%);
   background-attachment: fixed;
   color: var(--text);
 }
@@ -177,7 +189,23 @@
 [data-theme="acrylic"] #session-list li.active,
 [data-theme="acrylic"] #session-list li.selected {
   border: none;
-  background: var(--accent-soft);
+  /* 选中行：左侧 accent 指示条 + 向右衰减的渐变（纯 16% 淡底在深底上几乎不可辨） */
+  background: linear-gradient(90deg, rgba(139, 154, 255, 0.22), rgba(139, 154, 255, 0.06));
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+[data-theme="acrylic"][data-acrylic-lt="light"] #session-list li.active,
+[data-theme="acrylic"][data-acrylic-lt="light"] #session-list li.selected {
+  background: linear-gradient(90deg, rgba(85, 102, 238, 0.16), rgba(85, 102, 238, 0.04));
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+/* 主题面板激活项：同语汇（其它 9 套主题都有自己的左侧指示条，只有默认主题没有） */
+[data-theme="acrylic"] .theme-opt.active {
+  background: linear-gradient(90deg, rgba(139, 154, 255, 0.2), rgba(139, 154, 255, 0.05) 85%, transparent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+[data-theme="acrylic"][data-acrylic-lt="light"] .theme-opt.active {
+  background: linear-gradient(90deg, rgba(85, 102, 238, 0.15), rgba(85, 102, 238, 0.04) 85%, transparent);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 /* 勾选框保留极弱描边（无边框则不可见） */
 [data-theme="acrylic"] .session-check { border-color: var(--check-border); }
@@ -188,38 +216,68 @@
 /* ============================================================
    输入区与消息：亚克力气泡（零色差消融，清晰度靠整体背景层次） 
    ============================================================ */
+/* ============================================================
+   输入区与消息：三段式层次
+   ① 正文（助手）— 极淡玻璃底 + 微描边（可辨但不形成重卡片）
+   ② 工具卡 — 玻璃层 + 顶高光 + accent 图标
+   ③ 内凹区（代码块 / 参数区）— 更暗的 inset，形成「凸→平→凹」层次
+   ============================================================ */
 [data-theme="acrylic"] .composer-row {
   background: var(--panel-bg);
   backdrop-filter: var(--glass);
   -webkit-backdrop-filter: var(--glass);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 8px 28px rgba(0, 0, 0, 0.3);
 }
 [data-theme="acrylic"] .composer-row:focus-within {
   border-color: transparent;
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  box-shadow: 0 0 0 3px var(--accent-soft), inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 10px 30px rgba(0, 0, 0, 0.34);
 }
-[data-theme="acrylic"] .bubble,
-[data-theme="acrylic"] .msg.tool .bubble {
-  background: transparent; /* 与全局背景完全一致：零色差消融（用户气泡保留其半透明渐变以示区分） */
-  border-color: transparent;
-  padding: 0; /* 背景融合无边框无底色：默认 10px 14px 内边距纯浪费空间 */
-}
-/* 用户气泡保留半透明渐变背景：保留内边距保证文字与气泡边缘留白可读 */
-[data-theme="acrylic"] .msg.user .bubble {
+/* 助手正文：极淡卡片化——与背景只差一层，不打断阅读，但能看出「这一段是一块」 */
+[data-theme="acrylic"] .msg.assistant .bubble {
+  background: rgba(255, 255, 255, 0.022);
+  border: 1px solid rgba(255, 255, 255, 0.05);
   padding: 10px 14px;
 }
-[data-theme="acrylic"] .msg:hover .bubble,
-[data-theme="acrylic"] .msg.assistant:hover .bubble,
-[data-theme="acrylic"] .msg.tool:hover .bubble {
-  background: transparent; /* hover 无背景无边框：保持与全局背景完全一致 */
-  border-color: transparent;
+[data-theme="acrylic"] .msg.assistant:hover .bubble {
+  background: rgba(255, 255, 255, 0.032);
+  border-color: rgba(255, 255, 255, 0.075);
 }
-/* 用户气泡 hover 保持渐变背景：其文字为白色（--on-accent），
-   浅色亚克力下若被置为透明 = 白底白字无法阅读（浅色 hover 变白问题的根因） */
+[data-theme="acrylic"] .msg.tool .bubble {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.038), rgba(255, 255, 255, 0.016));
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  border-radius: 12px;
+  padding: 10px 13px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+}
+[data-theme="acrylic"] .msg.tool .bubble .tool-head { color: #aab0d8; }
+[data-theme="acrylic"] .msg.tool .bubble .tool-head .tool-ico { color: var(--accent); }
+[data-theme="acrylic"] .msg.tool .bubble .tool-out summary,
+[data-theme="acrylic"] .msg.tool .bubble .tool-fold summary {
+  border-color: rgba(163, 168, 207, 0.28);
+  color: #aab0d8;
+  background: rgba(163, 168, 207, 0.06);
+}
+[data-theme="acrylic"] .msg.tool .bubble pre {
+  background: rgba(0, 0, 0, 0.34);
+  border-color: rgba(255, 255, 255, 0.075);
+}
+/* 用户气泡：冷蓝紫渐变 + 顶高光（白字对最浅停靠 6.4:1）
+   注意：文字不取 --on-accent——它是给 accent 色块用的深墨色（acrylic 强调色偏亮），
+   而用户气泡是自定义的深蓝紫渐变，两块不能共用同一个前景色 */
+[data-theme="acrylic"] .msg.user .bubble {
+  padding: 10px 14px;
+  background: var(--user-grad);
+  color: #f5f6ff;
+  border: 1px solid rgba(160, 176, 255, 0.24);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 6px 20px rgba(60, 72, 150, 0.22);
+}
+[data-theme="acrylic"] .msg:hover .bubble,
 [data-theme="acrylic"] .msg.user:hover .bubble {
   background: var(--user-grad);
-  border-color: transparent;
+  border-color: rgba(160, 176, 255, 0.32);
 }
-/* 推理块同样消融：去边框、背景并入、内边距归零 */
+/* 推理块保持消融：不画卡片（它是可折叠的过程区） */
+[data-theme="acrylic"] .msg.assistant .reasoning,
 [data-theme="acrylic"] .reasoning {
   background: transparent;
   border-color: transparent;
@@ -316,6 +374,150 @@
 }
 
 /* ============================================================
+   空状态「歌未竟 东方白」
+   亚克力的底色是「近黑 + 极弱光晕」，标语是这片空白里唯一的文字地标：
+   纵向渐变把强调色的淡蓝紫引进来（上亮下沉的铜锈感），比单一的 --text-faint 更有层次；
+   最浅停靠点 ≥ 12:1、最深停靠点 ≥ 6.9:1（对 #0d0d11 实测），不靠降低不透明度做“淡”
+   ============================================================ */
+[data-theme="acrylic"] .empty-state {
+  position: relative;
+}
+/* 标语背后的一团淡蓝紫辉光：只给屏幕中心一点“光”，不抢文字 */
+[data-theme="acrylic"] .empty-state::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 42%;
+  width: 720px;
+  height: 340px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, rgba(139, 154, 255, 0.16), rgba(139, 154, 255, 0.05) 38%, transparent 68%);
+  filter: blur(12px);
+}
+[data-theme="acrylic"] .empty-state .es-slogan {
+  position: relative;
+  background: linear-gradient(180deg, #e4e8ff 0%, #aab2ef 55%, #8d95e0 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  font-weight: 300;
+  letter-spacing: 0.34em;
+}
+/* 标语下一条渐隐细线，把「字」与「按钮」两块分开 */
+[data-theme="acrylic"] .empty-state .es-slogan::after {
+  content: "";
+  display: block;
+  width: 168px;
+  height: 1px;
+  margin: 22px auto 0;
+  background: linear-gradient(90deg, transparent, rgba(139, 154, 255, 0.55), transparent);
+}
+[data-theme="acrylic"] .es-suggestions {
+  position: relative;
+  margin-top: 30px;
+}
+[data-theme="acrylic"] .es-suggestions button {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: var(--text-muted);
+  padding: 8px 16px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+[data-theme="acrylic"] .es-suggestions button:hover {
+  background: rgba(139, 154, 255, 0.16);
+  border-color: rgba(139, 154, 255, 0.5);
+  color: #d6dcff;
+  box-shadow: 0 0 0 1px rgba(139, 154, 255, 0.25), 0 6px 20px rgba(139, 154, 255, 0.18);
+}
+[data-theme="acrylic"][data-acrylic-lt="light"] .empty-state .es-slogan {
+  background: linear-gradient(180deg, #22263c 0%, #3a4065 55%, #4b5278 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+}
+[data-theme="acrylic"][data-acrylic-lt="light"] .empty-state::before {
+  background: radial-gradient(ellipse at center, rgba(85, 102, 238, 0.09), rgba(85, 102, 238, 0.03) 40%, transparent 68%);
+}
+[data-theme="acrylic"][data-acrylic-lt="light"] .empty-state .es-slogan::after {
+  background: linear-gradient(90deg, transparent, rgba(85, 102, 238, 0.45), transparent);
+}
+[data-theme="acrylic"][data-acrylic-lt="light"] .es-suggestions button {
+  background: #ffffff;
+  border-color: rgba(85, 102, 238, 0.22);
+  color: #3a3f5c;
+  box-shadow: 0 1px 2px rgba(40, 44, 90, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+[data-theme="acrylic"][data-acrylic-lt="light"] .es-suggestions button:hover {
+  background: rgba(85, 102, 238, 0.07);
+  border-color: rgba(85, 102, 238, 0.55);
+  color: #2b3ad0;
+  box-shadow: 0 0 0 1px rgba(85, 102, 238, 0.18), 0 6px 18px rgba(85, 102, 238, 0.16);
+}
+
+/* ============================================================
+   内容排版（markdown）：把正文里的「文本层次」拉开
+   - 行内代码：淡蓝紫（与链接/强调同族），不再用中性灰 --tool
+   - 行内代码与代码块都是「凹进去的」：更暗底 + 细描边 + 顶内阴影
+   - 标题：h2 改用渐变细线（比硬边框更轻）；strong 提亮到纯白
+   - 引用：左侧 accent 渐消条 + 横向淡染；表格：圆角胶囊 + 行悬停
+   ============================================================ */
+[data-theme="acrylic"] .markdown code {
+  background: var(--code-inline-bg);
+  color: var(--code-inline-fg);
+  border-color: var(--code-inline-border);
+  border-radius: 6px;
+  padding: 0.14em 0.42em;
+}
+[data-theme="acrylic"] .markdown pre {
+  background: rgba(0, 0, 0, 0.36);
+  border-color: rgba(255, 255, 255, 0.075);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+}
+[data-theme="acrylic"] .markdown pre code { background: none; border: none; box-shadow: none; }
+[data-theme="acrylic"] .markdown h1 { letter-spacing: -0.01em; }
+[data-theme="acrylic"] .markdown h2 {
+  border-bottom: none;
+  padding-bottom: 0.18em;
+  background: linear-gradient(90deg, rgba(139, 154, 255, 0.5), rgba(139, 154, 255, 0.08) 55%, transparent) left bottom / 100% 1px no-repeat;
+}
+[data-theme="acrylic"] .markdown strong { color: var(--text); }
+[data-theme="acrylic"][data-acrylic-lt="light"] .markdown strong { color: #000000; }
+[data-theme="acrylic"] .markdown a {
+  color: #a5b1ff;
+  text-decoration: underline;
+  text-decoration-color: rgba(139, 154, 255, 0.4);
+  text-underline-offset: 2px;
+}
+[data-theme="acrylic"] .markdown a:hover { text-decoration-color: currentColor; }
+[data-theme="acrylic"] .markdown blockquote {
+  border-left: 0;
+  border-radius: 0 10px 10px 0;
+  background: linear-gradient(90deg, rgba(139, 154, 255, 0.1), rgba(139, 154, 255, 0.02) 70%, transparent);
+  box-shadow: inset 2px 0 0 rgba(139, 154, 255, 0.55);
+  color: var(--text-muted);
+}
+[data-theme="acrylic"] .markdown table {
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  overflow: hidden;
+  display: table;
+  width: 100%;
+}
+[data-theme="acrylic"] .markdown th,
+[data-theme="acrylic"] .markdown td {
+  border: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+[data-theme="acrylic"] .markdown th { background: rgba(139, 154, 255, 0.1); color: #e2e6ff; font-weight: 600; }
+[data-theme="acrylic"] .markdown tr:last-child td { border-bottom: none; }
+[data-theme="acrylic"] .markdown tbody tr:hover td { background: rgba(255, 255, 255, 0.03); }
+
+/* ============================================================
    白色亚克力：data-acrylic-lt="light"（黑白切换的「亮」）
    白色半透明面板 + 毛玻璃，浅色光晕背景，深色文字
    ============================================================ */
@@ -335,19 +537,24 @@
   /* 深色文字 */
   --text: #141418;
   --text-muted: #4e4e5a;
-  --text-faint: #7a7a88;
+  --text-faint: #666672;
 
   /* 强调色加深（浅底可读性） */
   --accent: #5566ee;
   --accent-hover: #4355e8;
   --accent-soft: rgba(85, 102, 238, 0.12);
-  --on-accent: #ffffff;
+  --on-accent: #ffffff; /* 浅底强调色 #5566ee 上白字 4.64:1（已达 AA） */
   --success: #1f9d5f;
   --danger: #e5484d;
   --warning: #b07f1e;
-  --tool: #6f6f7c;
-  --user-grad: linear-gradient(135deg, rgba(88, 96, 140, 0.85), rgba(60, 64, 96, 0.8));
+  --tool: #5a5a6a;
+  --user-grad: linear-gradient(135deg, rgba(74, 88, 180, 0.95), rgba(40, 48, 104, 0.92));
   --nav-active: #5566ee;
+
+  /* 行内代码：淡靛色（浅底上的同族语义色） */
+  --code-inline-fg: #3a46b8;
+  --code-inline-bg: rgba(85, 102, 238, 0.09);
+  --code-inline-border: rgba(85, 102, 238, 0.2);
 
   /* 阴影：浅色下更轻 */
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.08);
@@ -373,11 +580,67 @@
 [data-theme="acrylic"][data-acrylic-lt="light"] body {
   background-color: #e8e8ee;
   background-image:
-    radial-gradient(1100px 700px at 15% -10%, rgba(85, 102, 238, 0.12), transparent 60%),
-    radial-gradient(900px 600px at 110% 20%, rgba(31, 157, 95, 0.08), transparent 60%),
-    linear-gradient(180deg, #f2f2f6, #e0e0e8);
+    radial-gradient(1200px 820px at 14% -16%, rgba(85, 102, 238, 0.16), transparent 60%),
+    radial-gradient(1000px 700px at 112% 8%, rgba(31, 157, 95, 0.09), transparent 62%),
+    radial-gradient(760px 520px at 52% 118%, rgba(120, 110, 240, 0.06), transparent 66%),
+    linear-gradient(180deg, #f4f4f8 0%, #ececf2 55%, #e4e4ec 100%);
   background-attachment: fixed;
 }
+
+/* 浅色档的配套层次：浅底上白色叠加会变灰，所以逐项给「白卡 + 细描边」的凸起语汇 */
+[data-theme="acrylic"][data-acrylic-lt="light"] .msg.assistant .bubble {
+  background: rgba(255, 255, 255, 0.55);
+  border: 1px solid rgba(0, 0, 0, 0.05);
+}
+[data-theme="acrylic"][data-acrylic-lt="light"] .msg.assistant:hover .bubble {
+  background: rgba(255, 255, 255, 0.72);
+  border-color: rgba(0, 0, 0, 0.08);
+}
+[data-theme="acrylic"][data-acrylic-lt="light"] .msg.tool .bubble {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.44));
+  border: 1px solid rgba(0, 0, 0, 0.075);
+  box-shadow: 0 1px 2px rgba(30, 30, 60, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+}
+[data-theme="acrylic"][data-acrylic-lt="light"] .msg.tool .bubble .tool-head { color: #3d4770; }
+[data-theme="acrylic"][data-acrylic-lt="light"] .msg.tool .bubble .tool-head .tool-ico { color: #5566ee; }
+[data-theme="acrylic"][data-acrylic-lt="light"] .msg.tool .bubble .tool-out summary,
+[data-theme="acrylic"][data-acrylic-lt="light"] .msg.tool .bubble .tool-fold summary {
+  border-color: rgba(85, 102, 238, 0.28);
+  color: #3d4770;
+  background: rgba(85, 102, 238, 0.05);
+}
+[data-theme="acrylic"][data-acrylic-lt="light"] .msg.tool .bubble pre {
+  background: rgba(255, 255, 255, 0.72);
+  border-color: rgba(0, 0, 0, 0.07);
+}
+[data-theme="acrylic"][data-acrylic-lt="light"] .msg.user .bubble {
+  border-color: rgba(60, 74, 160, 0.3);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 4px 18px rgba(60, 70, 150, 0.18);
+}
+[data-theme="acrylic"][data-acrylic-lt="light"] .composer-row {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8), 0 8px 24px rgba(40, 44, 90, 0.1);
+}
+[data-theme="acrylic"][data-acrylic-lt="light"] .composer-row:focus-within {
+  box-shadow: 0 0 0 3px var(--accent-soft), inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 10px 28px rgba(40, 44, 90, 0.14);
+}
+[data-theme="acrylic"][data-acrylic-lt="light"] .markdown pre {
+  background: rgba(255, 255, 255, 0.72);
+  border-color: rgba(0, 0, 0, 0.07);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+[data-theme="acrylic"][data-acrylic-lt="light"] .markdown h2 {
+  background: linear-gradient(90deg, rgba(85, 102, 238, 0.42), rgba(85, 102, 238, 0.06) 55%, transparent) left bottom / 100% 1px no-repeat;
+}
+[data-theme="acrylic"][data-acrylic-lt="light"] .markdown blockquote {
+  background: linear-gradient(90deg, rgba(85, 102, 238, 0.08), rgba(85, 102, 238, 0.015) 70%, transparent);
+  box-shadow: inset 2px 0 0 rgba(85, 102, 238, 0.5);
+}
+[data-theme="acrylic"][data-acrylic-lt="light"] .markdown a { color: #3d49c4; text-decoration-color: rgba(85, 102, 238, 0.4); }
+[data-theme="acrylic"][data-acrylic-lt="light"] .markdown table { border-color: rgba(0, 0, 0, 0.09); }
+[data-theme="acrylic"][data-acrylic-lt="light"] .markdown th,
+[data-theme="acrylic"][data-acrylic-lt="light"] .markdown td { border-bottom-color: rgba(0, 0, 0, 0.06); }
+[data-theme="acrylic"][data-acrylic-lt="light"] .markdown th { background: rgba(85, 102, 238, 0.07); color: #2c3563; }
+[data-theme="acrylic"][data-acrylic-lt="light"] .markdown tbody tr:hover td { background: rgba(85, 102, 238, 0.035); }
 
 /* 浅色遮罩：遮罩是浮层毛玻璃的采样底——深色遮罩（暗色档的 0.55 黑）在浅底上会把白色浮层压成灰
    （0.62 白 + 55% 黑 ≈ #c8），浅色档改用浅遮罩，浮层才是白的，且仍是「浮出」而非「贴平」 */

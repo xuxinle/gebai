@@ -62,6 +62,9 @@
   --text: #e6e6e6;
   --text-muted: #8a93a8;
   --text-faint: #5c6478;
+  /* 第四级弱文字（介于 muted 与 faint 之间）：被 notice-card 正文 / 工作台提示 / 群身份码引用，
+     以前无主题定义 → 四处 var() 都回落成 currentColor（随父元素，深浅不可控） */
+  --text-dim: var(--text-muted);
   --accent: #3b82f6;
   --accent-hover: #5a93f8;
   --accent-soft: rgba(59, 130, 246, 0.14);

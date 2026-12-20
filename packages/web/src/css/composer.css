@@ -296,8 +296,8 @@
   font-weight: 400;
   letter-spacing: 0.3em;
   margin: 0;
+  /* 标语是空状态里唯一的文字地标：不叠透明度，直接取主题的弱文字色（--text-faint 已是可读下限） */
   color: var(--text-faint);
-  opacity: 0.55;
   user-select: none;
 }
 @keyframes slogan-flow { to { background-position: 300% 0; } }

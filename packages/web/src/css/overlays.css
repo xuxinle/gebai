@@ -137,7 +137,11 @@
   transition: background var(--transition);
 }
 .theme-opt:hover { background: var(--bg-hover); }
-.theme-opt.active { background: var(--accent-soft); }
+/* 当前激活项：左侧 accent 指示条（与会话列表选中项同一语汇，一眼可辨） */
+.theme-opt.active {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
 .theme-opt .swatch {
   flex: none;
   width: 18px;
@@ -1200,11 +1204,13 @@
   font-size: 9.5px;
   line-height: 13px;
   text-align: center;
-  color: var(--on-accent);
+  /* 角标底色是 --text-faint（偏亮的中性色）：文字取 --bg（深底主题为近黑、亮底主题为米白），
+     两者天然反向，各主题下都在 4.9:1 以上；--on-accent 是给高饱和 accent 底用的，压在这个中间调上会偏淡 */
+  color: var(--bg);
   background: var(--text-faint);
   border-radius: 999px;
 }
-.subsessions-btn.has-running .subsessions-badge { background: var(--accent); }
+.subsessions-btn.has-running .subsessions-badge { background: var(--accent); color: var(--on-accent); }
 @media (max-width: 720px) {
   .subsessions-body { grid-template-columns: minmax(0, 1fr); }
   .subsessions-list { max-height: 30vh; border-right: none; border-bottom: 1px solid var(--border); }

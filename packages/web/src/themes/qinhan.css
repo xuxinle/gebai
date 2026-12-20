@@ -28,13 +28,13 @@
   /* 暖白文字 */
   --text: #ede1cc;
   --text-muted: #bfa98c;
-  --text-faint: #8d7659;
+  --text-faint: #9e8465;
 
   /* 朱红主色（汉漆器朱）+ 鎏金点缀 */
   --accent: #c2452f;
   --accent-hover: #d95f44;
   --accent-soft: rgba(194, 69, 47, 0.14);
-  --on-accent: #f9f0dd;
+  --on-accent: #fdf6e8; /* 对朱红 #c2452f 4.66:1（原 #f9f0dd 只有 4.43） */
   --gold: #d0a13f;
   --gold-hover: #e8c268;
   --success: #5a9e6f;

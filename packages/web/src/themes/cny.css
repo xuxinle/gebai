@@ -27,7 +27,7 @@
   /* 暖白文字 */
   --text: #f2e8e2;
   --text-muted: #bfa9a0;
-  --text-faint: #8f7568;
+  --text-faint: #998073;
 
   /* 中国红主色 + 鎏金点缀 */
   --accent: #d92d3a;
@@ -99,7 +99,7 @@
   --border-strong: #57432e;
   --text: #f0e8dc;
   --text-muted: #c0ab92;
-  --text-faint: #937a5e;
+  --text-faint: #9e8568;
   --accent: #be6e1c;
   --accent-hover: #d78a3e;
   --accent-soft: rgba(190, 110, 28, 0.14);
@@ -121,7 +121,7 @@
   --border-strong: #344560;
   --text: #e6ebf3;
   --text-muted: #a8b4c7;
-  --text-faint: #7c8aa3;
+  --text-faint: #7d8ba4;
   --accent: #2d54af;
   --accent-hover: #5274c8;
   --accent-soft: rgba(45, 84, 175, 0.14);
@@ -143,7 +143,7 @@
   --border-strong: #453866;
   --text: #ece6f5;
   --text-muted: #b5a9cf;
-  --text-faint: #8c7faa;
+  --text-faint: #8d80ab;
   --accent: #7c4ad6;
   --accent-hover: #9a70e2;
   --accent-soft: rgba(124, 74, 214, 0.14);

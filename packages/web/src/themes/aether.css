@@ -20,7 +20,7 @@
   /* 极光文字色（冷调高级白） */
   --text: #e8eaff;
   --text-muted: #9aa0c8;
-  --text-faint: #5e648a;
+  --text-faint: #787ea3;
 
   /* 极光主色（四色系） */
   --accent: #06b6d4;        /* 青蓝（主） */
@@ -35,6 +35,8 @@
   --danger: #ff4d6d;
   --warning: #ffb020;
   --tool: #22d3ee;
+  /* accent 色块（#06b6d4）上的文字：深墨色 8.0:1（未定义时回落 :root 白色，只有 2.43:1） */
+  --on-accent: #061018;
   --user-grad: linear-gradient(135deg, #06b6d4 0%, #8b5cf6 50%, #ec4899 100%);
 
   /* 形状：更大圆角，更柔软 */
