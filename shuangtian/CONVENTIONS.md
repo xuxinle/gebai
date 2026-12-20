@@ -737,7 +737,7 @@ PowerShell 的 PSReadLine 会画一段**只有显示、不是输入**的内联�
 | L8 | `tools/stpm/cli_log.cpp` 的 `g_path` / `g_start_ns` | CLI 运行日志的路径与起点：要被**分发层**（`run_app` 的收尾）与**写入方**（`begin`）共享，而它们属于整个 CLI 进程而非某个业务对象（与上面 `st::log` 的 sink 同一类） | 行内（前置） |
 | L8 | `src/raster/platform_d3d11.cpp` 的 `g_live_canvases` | 进程级诊断计数器（跨设备/跨线程的 GPU 画布存活数），已用 `atomic` | 行内 |
 | L8 | `src/ui/dsl/dsl.cpp` 的 `active_composers` | State 写在重组之外时靠它定位订阅者，**必须跨 Composer 实例可见**；已加锁并快照遍历（见 A2 修复） | 行内 |
-| L8 | `src/ui/components/code_editor.cpp` 的 `editor_clipboard` | 进程级剪贴板是**刻意的跨实例共享语义**（同一应用内复制到另一处粘贴）；访问点已收敛到单一函数 | 行内 |
+| L8 | `src/ui/components/editor/code_editor.cpp` 的 `editor_clipboard` | 进程级剪贴板是**刻意的跨实例共享语义**（同一应用内复制到另一处粘贴）；访问点已收敛到单一函数 | 行内 |
 | L8 | `src/ui/graphics/icon.cpp` 的 `svg_registry` | 图标 sprite 表按设计全局唯一（启动时装载一次，所有 `IconView` 共享），只持有不可变源文本与位图缓存 | 行内 |
 | L8 | `tests/ui_dsl_test.cpp` 的用例级计数器 | 需被 lambda 捕获并跨重组共享；作用域限于单个用例（不跨用例泄漏） | 行内（前置） |
 | L14 | `src/core/entry.cpp` | `ST_MAIN` 需在调用点正规化 Windows 的 ANSI `argv`（`<windows.h>`/`<shellapi.h>`）+ POSIX 侧 `<unistd.h>`。这是**进程入口**的职责，不属于任何 `platform_*` 横切层 | **清单**（`st.pkg` 的 `lint.exempt.L14`） |

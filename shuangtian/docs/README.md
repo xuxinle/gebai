@@ -2,9 +2,9 @@
 
 **哪份文档答哪个问题、它还跟不跟着代码变、读它多少成本。**
 
-> 这份地图是**入口**：除了它自己，`docs/` 下**全部 49 份** `.md` 都在下表里。
+> 这份地图是**入口**：除了它自己，`docs/` 下**全部 59 份** `.md` 都在下表里。
 > 完整性由测试 `docs_map_covers_every_file` 保证——**新增文档忘了登记会立刻红**，
-> 而不是等半年后有人发现地图不准（本文件曾长期只收了 26/49 份）。
+> 而不是等半年后有人发现地图不准（本文件曾长期只收了 26 份）。
 
 ## 怎么用这份地图（三种读法）
 
@@ -42,7 +42,7 @@
 ## 按意图索引（主入口）
 
 > 标注的 `§` 是文档内章节号。**这些编号是稳定接口**——代码注释、测试、其它文档都在引用它们
-> （例如 `src/ui/components/slider.cpp` 写着"同 `DESIGN.md` §8.2 第 26 条"），不要重编号。
+> （例如 `src/ui/components/input/slider.cpp` 写着"同 `DESIGN.md` §8.2 第 26 条"），不要重编号。
 
 ### 我要开始
 
@@ -65,9 +65,8 @@
 | 用三维做视频（裁云） | `caiyun_ONBOARDING.md` → `caiyun_layout_script.md` → `caiyun_motion_acceptance.md` | 详读/详读/详读 |
 | 知道裁云能做什么、边界在哪 | `caiyun_capability_ledger.md`（能力台账） | 速查 |
 | 写剧本（裁云/镂月通用模板） | `script_design.md`（先写剧本再写脚本的六部分模板） | 详读 |
-| 看两个现成的能力展示片子怎么做的 | `剧本-歌白收编.md`（96 行）· `剧本-裁云一镜到底.md`（63 行） | 速查/速查 |
+| 看一部现成片子的逐幕设计 | `剧本-裁云一镜到底.md`（对应 `apps/caiyun/assets/carry-continuity.json`） | 速查 |
 | 对标 onetake 的能力差距 | `onetake_gap_analysis.md`（全链路盘点）· `onetake_13case_benchmark.md`（13 条逐条对标） | 速查/详读 |
-| 知道为什么"一镜到底"要那样设计 | `caiyun_onedot_concept.md` · `caiyun_carry.md`（连贯度验收） | 速查/速查 |
 | 看镂月裁云两示例的设计规约 | `LOUYUE_CAIYUN.md`（权威现状见 `../README.md`「示例」节） | 详读 |
 
 ### 我要写代码
@@ -89,9 +88,8 @@
 | 用跨编译器拓缺陷（GCC 不报的） | `BUILD_CHECK.md`；`st check --toolchain=clang` | 速查 |
 | 知道构建为什么这样隔离（多 worker 互踩） | `BUILD_ISOLATION_PLAN.md`（**方案未落地**，只分析） | 详读 |
 | 知道 SQLite 怎么内置进来的 | `sqlite_integration.md` | 详读 |
-| 用嵌入浏览器（WebView2）做界面 / 把整个前端打进 exe | `../DESIGN.md` §4.6.2；组件页 `agent-docs/components/layout/WebView.md`；坑位 `PITFALLS.md` 场景 28 续；交付状态 `WEBVIEW2_DELIVERY_20261113.md` | 速查 |
+| 用嵌入浏览器（WebView2）做界面 / 把整个前端打进 exe | `../DESIGN.md` §4.6.2；组件页 `agent-docs/components/layout/WebView.md`；坑位 `PITFALLS.md` 场景 28 续 | 速查 |
 | 知道字体渲染的像素级对齐怎么做的 | `DWRITE_PIXEL_BENCHMARK.md`（Windows 原生链路像素对照） | 详读 |
-| 知道字重曲线怎么映射（跨字号连续） | `WEIGHT_CURVE.md` | 速查 |
 | **调文字观感：有哪些旋钮、默认值多少、哪些会互相抵消** | **`TEXT_PARAMETERS.md`**（启动/环境变量/默认值总表 + 三对成对关系 + 低 DPI 优先） | 速查 |
 | **Skia 字体渲染复刻的那条管线 ↔ 原实现的逐项对应** | **`SKIA_TEXT_PORT.md`**（逐环节对照表 + 四类刻意差异 + 三层验证） | 参考 |
 
@@ -110,7 +108,6 @@
 | 知道整帧 paint 成本归因到哪个原语 | `PAINT_DIAGNOSIS.md`（§2.2/§3.1 被源码引用） | 详读·接口 |
 | 知道字体渲染与浏览器的差距 | `TEXT_AB_REPORT.md`（全字符集 + 全字号）· `SKIA_TEXT_RENDERING_STUDY.md`（Skia 覆盖率的调研） | 详读/详读 |
 | 知道"记录过的知识为什么还是没被用上" | `DOC_USABILITY_FINDINGS.md`（**文档可用性实测诊断**） | 速查 |
-| 知道接手文档是否真的够用 | `_ONBOARDING_CHECK.md`（接手检查记录） | 速查 |
 
 ### 我要定方向 / 查历史
 
@@ -118,8 +115,6 @@
 |---|---|---|
 | **还没做什么** | `BACKLOG.md`「待做」段（**唯一权威清单**；「已完成」段是历史考古层） | 档案（29 万字，**只查不读**） |
 | 某次修复为什么这么做、付出了什么代价 | `BACKLOG.md`「已完成」段（按缺陷名 grep） | 档案 |
-| 知道结构优化那轮做了什么 | `OPTIMIZATION_BASELINE.md`（改动前）→ `OPTIMIZATION_PROGRESS.md`（过程）→ `OPTIMIZATION_REPORT.md`（收尾，17 个提交） | 速查×3 |
-| 看一次大分支合并前的复核范式 | `MERGE_REVIEW.md`（16 笔逐笔：改动/验证/风险/回滚点） | 速查 |
 | 知道终端那轮修了什么 | `TERMINAL_FIXES_20261008.md`（光标错位/输入回显/多会话串台的根因表） | 速查 |
 | 知道片指标不达标时怎么救 | `ot_bench_fixes.md`（实测轨迹） | 详读 |
 | 改文档 | 本文件末「写作约定」与「新知识该写哪份」 | —— |
@@ -135,7 +130,6 @@
 | [`../CONVENTIONS.md`](../CONVENTIONS.md) | 写代码必须遵守什么（禁用/强制特性、lint） | 详读 | 活 |
 | [`geometry.md`](geometry.md) | **三维建模能力**（几何层）：图元/组合/动画/蒙皮/glTF/拾取/贴图/过程化/生态素材/大模型可用性 | 档案 | 活 |
 | [`three3d.md`](three3d.md) | **用 three.js 写三维场景**：写法、能力边界、语义翻译表、**闭环验证**（`three_check` 与渲染自检报告）、性能 | 详读 | 活·**接口** |
-| [`bpy-assets.md`](bpy-assets.md) | **bpy 做资产 → three.js 组装**：两步分工、资产 JSON 格式、三步生成、两个踩坑（资产尺寸要量不要猜、`camera.up`） | 详读 | 活 |
 | [`python.md`](python.md) | **内嵌 MicroPython 与 bpy 兼容层**：可用子集、三条硬边界（`@` 运算符 / 内置函数要显式开 / genhdr 重生成）、已知缺口 | 详读 | 活·**接口** |
 | [`render_alignment.md`](render_alignment.md) | **渲染对齐的方法与结论**：三路基准（本框架 / 真 three.js / 真 Blender）、为何用分位数不用均值、已修缺陷链、已知差异 | 详读 | 活 |
 | [`render_parity.md`](render_parity.md) | **与浏览器像素级对标**：真值通道（无头 Chrome + `readPixels`）、逐项归因与消融数据、统一内核 `pbr.hpp` 的口径与已知残余、`env_*`→`ibl_*` 与 bpy 重标 | 详读 | 活 |
@@ -159,7 +153,6 @@
 | [`script_design.md`](script_design.md) | **剧本设计模板**（裁云/镂月通用六部分） | 详读 | 活 |
 | [`visual_craft.md`](visual_craft.md) | 视觉制作手册（裁云 · 三维画面） | 速查 | 活 |
 | [`polish.md`](polish.md) | 精致度：指标测不到的那一点 | 速查 | 活 |
-| [`WEIGHT_CURVE.md`](WEIGHT_CURVE.md) | 字重曲线（跨字号连续映射） | 速查 | 活 |
 | [`COMPONENT_PACKS_20261108.md`](COMPONENT_PACKS_20261108.md) | 组件补全台账：每包交付了什么、缺口全集、交付中修掉的缺陷 | 速查 | 活 |
 | [`README.md`](README.md) | 本文件 | 详读 | 活 |
 
@@ -193,25 +186,17 @@
 | [`SKIA_TEXT_RENDERING_STUDY.md`](SKIA_TEXT_RENDERING_STUDY.md) | Skia/Chromium 覆盖率与网格拟合怎么做的 | 详读 | 实测 |
 | [`ot_bench_fixes.md`](ot_bench_fixes.md) | 把片子从「指标不达标」救回来：实测轨迹 | 详读 | 实测 |
 | [`DOC_USABILITY_FINDINGS.md`](DOC_USABILITY_FINDINGS.md) | 文档可用性实测诊断：记录过的知识为何仍没被用上 | 速查 | 实测 |
-| [`_ONBOARDING_CHECK.md`](_ONBOARDING_CHECK.md) | 接手文档检验记录（只读文件作答案） | 速查 | 实测 |
 
 ## D. 设计与修复记录 —— 读它是为了**别重蹈**
 
 | 文档 | 讲的是什么 | 体量 | 契约 |
 |---|---|---|---|
 | [`sqlite_integration.md`](sqlite_integration.md) | SQLite 源码内置：为什么这么接、边界划在哪 | 详读 | 记录（已落地） |
-| [`WEBVIEW2_DELIVERY_20261113.md`](WEBVIEW2_DELIVERY_20261113.md) | WebView2 可编程嵌入组件的交付状态：真窗口实测数据、门禁结果、遗留项 | 速查 | 记录（已落地） |
 | [`BUILD_CHECK.md`](BUILD_CHECK.md) | `st check` 跨编译器检查：为什么需要它 | 速查 | 记录（已落地） |
 | [`xml-ui.md`](xml-ui.md) | 纯 XML + JS 通路（`apps/xiangqi`） | 详读 | 记录（已落地） |
 | [`TERMINAL_FIXES_20261008.md`](TERMINAL_FIXES_20261008.md) | 终端修复轮：光标错位/输入回显/多会话串台 | 速查 | 记录（已落地） |
-| [`OPTIMIZATION_BASELINE.md`](OPTIMIZATION_BASELINE.md) | 结构优化**改动前**快照 | 速查 | 记录 |
-| [`OPTIMIZATION_PROGRESS.md`](OPTIMIZATION_PROGRESS.md) | 结构优化过程与交接 | 速查 | 记录 |
-| [`OPTIMIZATION_REPORT.md`](OPTIMIZATION_REPORT.md) | 结构优化收尾（17 个提交，每阶段可回滚） | 速查 | 记录 |
-| [`OPTIMIZATION_PERF_2026-11.md`](OPTIMIZATION_PERF_2026-11.md) | 性能优化轮（2026-11）：局部上屏/双绘/重排 SIMD/空转归零 + 后续 R 轮 | 速查 | 记录（进行中） |
  | [`STARTUP_UX_STUDY_20261108.md`](STARTUP_UX_STUDY_20261108.md) | 启动体验调研（2026-11-08）：建窗/首帧前空白/启动动画的实测账本与候选方案 | 速查 | 实测（调研阶段） |
  | [`STARTUP_SPLASH_FINAL_20261108.md`](STARTUP_SPLASH_FINAL_20261108.md) | **启动体验最终档案**（2026-11-08）：悬浮动画的完整账本——为何推翻磨砂、纯分层四条硬约束、自适应口径错三次、量具教训、建窗一次到位 | 详读 | 实测（当前形态） |
- | [`STARTUP_SPLASH_LANDED_20261108.md`](STARTUP_SPLASH_LANDED_20261108.md) | 磨砂启动卡落地记录。⚠ **已被 FINAL 取代**（Acrylic 整窗材质那条路走不通）；仅 §二/§3.3 仍有参考价值 | 速查 | 记录（已废弃） |
-| [`MERGE_REVIEW.md`](MERGE_REVIEW.md) | `optimize/ui-viewport-2026` 合并前复核（16 笔逐笔） | 速查 | 记录（分支已并入） |
 | [`BUILD_ISOLATION_PLAN.md`](BUILD_ISOLATION_PLAN.md) | **构建隔离方案（未落地）**：多 worker 互踩的四层机制 + 改动面与代价 | 详读 | 方案（只分析未落地） |
 
 ## E. 专题：三维 / 裁云 / 镂月
@@ -225,10 +210,8 @@
 | [`caiyun_layout_script.md`](caiyun_layout_script.md) | 裁云 · 脚本编排层（`layout.js`） | 详读 | 活 |
 | [`caiyun_motion_acceptance.md`](caiyun_motion_acceptance.md) | 裁云 · 动效验收手册（三层判据） | 详读 | 活 |
 | [`caiyun_carry.md`](caiyun_carry.md) | 裁云 · 跨场承接（carry）与连贯度验收 | 速查 | 活 |
-| [`caiyun_onedot_concept.md`](caiyun_onedot_concept.md) | 歌白 · 一镜到底（对标 onetake 的 one-dot） | 速查 | 记录 |
 | [`onetake_gap_analysis.md`](onetake_gap_analysis.md) | 对标 onetake：能力差距全链路盘点 | 速查 | 活 |
 | [`onetake_13case_benchmark.md`](onetake_13case_benchmark.md) | 裁云 × onetake：13 条示例逐条对标 | 详读 | 实测 |
-| [`剧本-歌白收编.md`](剧本-歌白收编.md) | 剧本 · 歌白能力片「收编」 | 速查 | 记录 |
 | [`剧本-裁云一镜到底.md`](剧本-裁云一镜到底.md) | 剧本 · 裁云「一镜到底」能力展示（16 秒） | 速查 | 记录 |
 
 ## F. 各目录里的文档

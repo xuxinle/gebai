@@ -422,7 +422,7 @@ Visual Studio 上（要它的头、库、CRT），而本框架在 Windows 上的
 |---|---|---|---|---|
 | `src/pkg/build.cpp` | 108 KB | 7.31 s | **6.39 s** | 0.87 |
 | `src/ui/dsl/dsl.cpp` | 90 KB | 8.08 s | **6.62 s** | 0.82 |
-| `src/ui/components/code_editor.cpp` | 89 KB | **3.56 s** | 3.77 s | 1.06 |
+| `src/ui/components/editor/code_editor.cpp` | 89 KB | **3.56 s** | 3.77 s | 1.06 |
 | `src/control/server.cpp` | 88 KB | 6.37 s | **5.98 s** | 0.94 |
 | `src/text/font.cpp` | 83 KB | **3.98 s** | 4.01 s | 1.01 |
 | `src/text/text.cpp` | 83 KB | **3.58 s** | 3.80 s | 1.06 |

@@ -75,7 +75,7 @@ scene.background = new THREE.Color(0.030, 0.038, 0.055);
 scene.toneMapping = 0;
 
 const camera = new THREE.PerspectiveCamera(30, 1100 / 800, 0.05, 400);
-// ⚠ Z-up：不给这行整个场景会「躺倒」（见 docs/bpy-assets.md 的踩坑记录）
+// ⚠ Z-up：不给这行整个场景会「躺倒」（bpy 资产见 docs/python.md）
 camera.up.set(0.0, 0.0, 1.0);
 camera.position.set(1.05, -11.6, 2.60);
 camera.lookAt(0.15, 0.10, 1.45);

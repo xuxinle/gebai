@@ -1239,7 +1239,7 @@ clawd 同类），都是靠“抽帧发现画面空了”才定位。
   实测（`zhiwang` headless，`set` 后 400ms）：`get.loss=0.740497/accuracy=0.5063`，
   截图面板显示 `0.46597 / 100.0%`。
 
-  **根因**（`src/ui/components/basic.cpp` `Text::set_content`）：多行/宽度 `kAuto` 走
+  **根因**（`src/ui/components/basic/text.cpp` `Text::set_content`）：多行/宽度 `kAuto` 走
   `mark_layout_dirty()`、**刻意不报损坏区**（`element.cpp` 注释：重排会挑动兄弟 ⇒ 整帧）。
   但 `UiRoot::layout()` 的整帧判据是「几何签名变了」（`ui_root.cpp` 的 `geometry_signature`）——
   行数不变时（`wrap_limited(max_lines=8)` 封顶、或同字数控 string）几何签名不变，
@@ -1533,7 +1533,7 @@ clawd 同类），都是靠“抽帧发现画面空了”才定位。
 - [x] **`st check --no-pch` 不生效：编译命令仍带 `-include prefix.hpp`**（2026-11-29 已修）
 
   **现象**：`st check --force --no-pch --verbose` 打印的编译命令里仍有
-  `-include prefix.hpp`，于是 `src/ui/components/theme_picker.cpp` 缺 `<format>`
+  `-include prefix.hpp`，于是 `src/ui/components/layout/theme_picker.cpp` 缺 `<format>`
   这类缺陷**检查不出来**（PCH 把 `<format>` 带进去了）。
 
   **怎么发现的**：为了让"缺 include"能被自动抓到，试了三条路：
@@ -3275,8 +3275,7 @@ gallery 的阶梯外字号从 49 处降到 0。两点值得继续看：
 ⚠ **完整账本看 `docs/STARTUP_SPLASH_FINAL_20261108.md`**（含为何推翻磨砂、四条硬约束、
 自适应口径错三次、量具教训）。这里只留待做项与结论。
 
-其他两份文档：`STARTUP_UX_STUDY_20261108.md`（调研）与
-`STARTUP_SPLASH_LANDED_20261108.md`（磨砂阶段，**已废弃**）。
+调研账本：`STARTUP_UX_STUDY_20261108.md`。（磨砂阶段那份已删——被 FINAL 取代。）
 
 **最终形态一句话**：启动时桌面上只悬浮着一个应用 logo 与三圈脉冲环，
 没有窗口、没有卡片边框；播多久由真实加载耗时决定；窗口与首帧一起显。
@@ -6323,8 +6322,7 @@ gbcode + gallery E2E 全通过 / 截图核验已换体（暗色与亮色两侧�
 
 ## 已完成（2026-10 结构优化轮 · 分支 optimize/structure-2026）
 
-详细的改动清单与实测数据见 `docs/OPTIMIZATION_REPORT.md`；基线与度量探针见
-`docs/OPTIMIZATION_BASELINE.md`。要点：
+（该轮的三份过程文档 OPTIMIZATION_* 已删——一次性记录，要点留在下面；git 历史可查。）要点：
 
 - [x] **修 4 处真实缺陷**：`active_composers` 无锁遍历（并发 UB）、语言注册表的跨 TU
   静态析构顺序、`dsl.cpp` 20 处解引用空指针、`owner_` 的 `void*` 类型擦除。
@@ -7237,7 +7235,7 @@ SVG 图元 17 例 16/17→**17/17**。
 | `src/raster/platform_d3d11.cpp` | `point_sample_` 是**从未使用的私有字段** | clang 有 `-Wunused-private-field`，GCC 无 |
 | `include/st/ui/components/editor/file_dialog.hpp` + `.cpp` | 双击判定三件套（`kDoubleClickMs`/`last_click_ms_`/`last_click_index_`）**从未接线** | 同上 |
 | `src/shell/platform_win32.cpp` | `kResizeBorder`/`kMinClientWidth`/`kMinClientHeight` 是**后来那组同名常量的死副本**（值与用途都重复） | GCC 无 `-Wunused-const-variable` 的等价覆盖 |
-| `src/ui/components/tree.cpp` | 文件作用域 `kNoSelection` 被**类内同名成员遮蔽**、从未被使用 | 同上 |
+| `src/ui/components/navigation/tree.cpp` | 文件作用域 `kNoSelection` 被**类内同名成员遮蔽**、从未被使用 | 同上 |
 | `include/st/ui/dsl/dsl.hpp` | `DeclarativeHost::root_` 存了却从不读（composer 自己持有引用） | clang 有 `-Wunused-private-field` |
 | `src/core/platform_net.cpp` / `src/pkg/platform_http.cpp` | `ioctlsocket(handle, FIONBIO, ...)`：`FIONBIO` 展开为 `_IOW(...)`，后者在**系统头内部**把 `sizeof(t)`（size_t）转成 `long` | 转换发生在系统头里，GCC 不报（已改为先取到局部 `long`，让转换有据可查） |
 
