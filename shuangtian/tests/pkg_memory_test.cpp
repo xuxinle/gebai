@@ -15,7 +15,7 @@
 #include <string>
 
 #include "st/core/fs.hpp"
-#include "st/pkg/memory.hpp"
+#include "st/pkg/memory_budget.hpp"
 
 namespace {
 

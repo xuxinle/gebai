@@ -28,7 +28,7 @@
 #include "st/pkg/fetch.hpp"
 #include "st/pkg/lint.hpp"
 #include "st/pkg/manifest.hpp"
-#include "st/pkg/memory.hpp"
+#include "st/pkg/memory_budget.hpp"
 #include "st/pkg/registry.hpp"
 #include "st/pkg/semver.hpp"
 #include "st/pkg/stats.hpp"

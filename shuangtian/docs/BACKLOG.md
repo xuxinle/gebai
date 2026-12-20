@@ -889,7 +889,7 @@ G3 format +15.9 MB（**89/147 个单元直接用，不能移**）· G4 filesyste
 扁平写法（`parent` 引用，父可后置）与嵌套写法等价（逐位比世界矩阵）。重名/环/父不存在/深度超限
 全部在解析阶段报错并带路径。
 
-**同一轮第三块：动画**（`src/geom/quaternion.cpp` + `src/geom/animation.cpp`）。
+**同一轮第三块：动画**（`src/geom/quaternion.cpp` + `src/geom/scene_animation.cpp`）。
 四元数（slerp / 欧拉互转）+ 关键帧轨道（translate/rotate/scale/visible）+ 四种缓动
 + 稠密化。场景脚本加 `animation` 字段与 `render_scene_at`；glTF 读写动画（含
 CUBICSPLINE 取控制点、ease-* 导出前稠密化的取舍）。

@@ -6,7 +6,7 @@
 #include "st/raster/gltf.hpp"
 #include "st/codec/png.hpp"
 #include "st/core/log.hpp"
-#include "st/raster/animation.hpp"
+#include "st/raster/scene_animation.hpp"
 #include "st/raster/scene_schema.hpp"
 #include "st/raster/scene_graph.hpp"
 #include "st/raster/scene_constraints.hpp"

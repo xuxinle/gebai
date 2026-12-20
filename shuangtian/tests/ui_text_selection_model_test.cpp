@@ -22,7 +22,7 @@
 #include <vector>
 #include <optional>
 
-#include "st/app/text_port.hpp"
+#include "st/app/text_port_adapter.hpp"
 #include "st/text/text.hpp"
 #include "st/ui/text/line_layout.hpp"
 #include "st/ui/text/text_selection.hpp"

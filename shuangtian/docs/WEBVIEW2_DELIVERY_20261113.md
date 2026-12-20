@@ -8,7 +8,7 @@
 | 层 | 文件 | 状态 |
 |---|---|---|
 | 第三方 | `third_party/webview2/{WebView2.h, WebView2Loader.dll, LICENSE.txt, NOTICE.txt}` + `SOURCES.md`/`CHECKSUMS.sha256` 登记 | ✅ |
-| 平台中立接口 | `include/st/shell/webview.hpp`（`WebViewHost` + `WebAssets` + `State` + `Event`） | ✅ |
+| 平台中立接口 | `include/st/shell/webview_host.hpp`（`WebViewHost` + `WebAssets` + `State` + `Event`） | ✅ |
 | Win32 实现 | `src/shell/platform_win32_webview.cpp`（运行时 Loader、COM RAII、虚拟 origin、DPI 重下发） | ✅ |
 | 中立工具 | `src/shell/webview.cpp`（`WebAssets` 的路径归一化/MIME 推断） | ✅ |
 | ui 侧端口 | `include/st/ui/core/webview_port.hpp`（`WebViewPort`/`WebViewState`/`WebViewAsset`/`WebViewEvent`） | ✅ |

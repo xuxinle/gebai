@@ -5,7 +5,7 @@
 #include <string>
 
 #include "st/core/json.hpp"
-#include "st/raster/animation.hpp"
+#include "st/raster/scene_animation.hpp"
 #include "st/raster/scene3d.hpp"
 #include "st/raster/scene3d_script.hpp"
 

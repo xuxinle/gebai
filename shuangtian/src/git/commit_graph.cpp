@@ -1,8 +1,8 @@
 /// git 提交图：泳道分配与边（支持增量喂页）。
 ///
-/// 结构与取舍见 `st/git/graph.hpp` 的头注释；排序与分页口径见 `st/git/commit.hpp`。
+/// 结构与取舍见 `st/git/commit_graph.hpp` 的头注释；排序与分页口径见 `st/git/commit.hpp`。
 
-#include "st/git/graph.hpp"
+#include "st/git/commit_graph.hpp"
 
 #include <algorithm>
 #include <functional>

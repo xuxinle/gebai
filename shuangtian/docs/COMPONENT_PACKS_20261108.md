@@ -242,7 +242,7 @@ gallery：组件页新增「导航与定位」卡（`#card-nav`）。截图核�
 | 层 | 文件 | 职责 |
 |---|---|---|
 | 解析 | `include/st/html/dom.hpp` + `src/html/dom.cpp` | 容错建树（隐式闭合、空元素、实体、`<pre>` 空白、`<style>` 提取） |
-| 样式 | `include/st/html/style.hpp` + `src/html/style.cpp` | 选择器匹配、特异性/顺序/`!important` 层叠、可继承属性、UA 默认样式 |
+| 样式 | `include/st/html/css.hpp` + `src/html/css.cpp` | 选择器匹配、特异性/顺序/`!important` 层叠、可继承属性、UA 默认样式 |
 | 组件 | `html_view.hpp` + `html_view.cpp` | 块级流 + 行内混排折行、表格、列表、滚动、链接点击 |
 
 **为何不复用 `st::xml`**：`st::xml` 把文本拼成单一串（丢了「文本在哪两个子元素之间」），

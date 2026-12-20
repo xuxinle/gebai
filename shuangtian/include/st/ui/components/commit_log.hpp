@@ -54,7 +54,7 @@
 #include <vector>
 
 #include "st/git/commit.hpp"
-#include "st/git/graph.hpp"
+#include "st/git/commit_graph.hpp"
 #include "st/ui/components/table.hpp"
 
 namespace st::ui {

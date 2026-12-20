@@ -29,7 +29,7 @@
 
 #include "st/lsp/client.hpp"
 #include "st/lsp/completion.hpp"
-#include "st/lsp/actions.hpp"
+#include "st/lsp/refactor.hpp"
 #include "st/lsp/edit.hpp"
 #include "st/lsp/navigation.hpp"
 #include "st/ui/components/code_editor.hpp"

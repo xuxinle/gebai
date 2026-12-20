@@ -32,7 +32,7 @@ xml / test / edit / lsp / pkg，共 9 个（详见 `AS_LIBRARY.md`）。
 |---|---:|---|---|
 | `control(4) → ui(5)` | **6** | `src/control/server.cpp` ×3 + `include/st/control/control.hpp` ×3 | **不改**，见 §3.1 |
 | `text(2) → raster(3)` | **3** | `src/text/text.cpp` ×2 + `include/st/text/text.hpp` ×1 | **不改**，见 §3.2 |
-| `md(1) → text(2)` | **1** | `include/st/md/highlight.hpp` | **不改**，见 §3.3 |
+| `md(1) → text(2)` | **1** | `include/st/md/markdown_highlight.hpp` | **不改**，见 §3.3 |
 
 ## 3. 逐条论证
 
@@ -118,7 +118,7 @@ py -3 tools/layer_check.py --count  # 只看汇总
 |---|---|---|
 | `control→ui` | 6 | `src/control/server.cpp` ×3（actions/dsl/selector）+ `include/st/control/control.hpp` ×3（script_host/ui_root/window_control） |
 | `text→raster` | 3 | `src/text/text.cpp` ×2（analytic_aa_skia_aet/paint）+ `include/st/text/text.hpp` ×1（canvas） |
-| `md→text` | 1 | `include/st/md/highlight.hpp`（`st/text/highlight.hpp`） |
+| `md→text` | 1 | `include/st/md/markdown_highlight.hpp`（`st/text/highlight.hpp`） |
 
 ⚠ 本文 §2 上表原写「8 处」（2026-10-26）。此后 `control.hpp` 在 `37533f32`（2026-11-25）
 新增了 `window_control.hpp` —— 基线跟到了 10 处而没人发现，因为这 10 处**没有任何脚本数过**。

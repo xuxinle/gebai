@@ -32,7 +32,7 @@
 #include <vector>
 
 #include "st/app/app.hpp"
-#include "st/app/text_port.hpp"
+#include "st/app/text_port_adapter.hpp"
 #include "st/core/print.hpp"
 #include "st/core/json.hpp"
 #include "st/core/log.hpp"  // ScriptHost::eval 返回 Result<Json>（完整类型，json_fwd 不够）

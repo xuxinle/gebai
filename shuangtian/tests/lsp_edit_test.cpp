@@ -4,7 +4,7 @@
 #include <vector>
 
 #include "st/core/json.hpp"
-#include "st/lsp/actions.hpp"
+#include "st/lsp/refactor.hpp"
 #include "st/lsp/edit.hpp"
 #include "st/test/test.hpp"
 

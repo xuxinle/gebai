@@ -20,7 +20,7 @@
 #include "st/core/fs.hpp"
 #include "st/core/log.hpp"
 #include "st/core/json.hpp"
-#include "st/raster/animation.hpp"
+#include "st/raster/scene_animation.hpp"
 #include "st/raster/gltf.hpp"
 #include "st/math/quaternion.hpp"
 #include "st/raster/mesh_ops.hpp"

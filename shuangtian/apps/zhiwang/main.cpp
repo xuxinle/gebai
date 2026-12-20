@@ -42,7 +42,7 @@
 
 #include "st/app/app.hpp"
 #include "st/app/cli.hpp"
-#include "st/app/icon.hpp"
+#include "st/app/app_icon.hpp"
 #include "st/core/entry.hpp"
 #include "st/core/log.hpp"
 #include "st/core/time.hpp"

@@ -50,7 +50,7 @@
 /// ## 用法（每个应用四行，路径写死便于 grep）
 ///
 /// ```cpp
-/// #include "st/app/icon.hpp"
+/// #include "st/app/app_icon.hpp"
 /// // … AppOptions 配好之后、Application 构造之前 …
 /// st::app::icon::attach_png(app_options.window_icon_png,
 ///                           b::embed<"apps/gedou/assets/gedou-icon.png">());

@@ -20,7 +20,7 @@
 #include "st/ui/graphics/icon.hpp"
 #include "st/ui/components/list.hpp"
 #include "st/ui/components/tree.hpp"
-#include "st/app/text_port.hpp"   // OffscreenTextPort（后台排版的独立缓存域）
+#include "st/app/text_port_adapter.hpp"   // OffscreenTextPort（后台排版的独立缓存域）
 #include "st/core/string.hpp"
 #include "st/core/time.hpp"
 #include "st/core/platform.hpp"

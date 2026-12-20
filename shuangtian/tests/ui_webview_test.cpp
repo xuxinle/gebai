@@ -33,7 +33,7 @@
 
 #include "st/math/geometry.hpp"
 #include "st/raster/canvas.hpp"
-#include "st/shell/webview.hpp"
+#include "st/shell/webview_host.hpp"
 #include "st/ui/components/panel.hpp"
 #include "st/ui/components/webview.hpp"
 #include "st/ui/core/element.hpp"

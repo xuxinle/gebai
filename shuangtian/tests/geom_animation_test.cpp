@@ -15,7 +15,7 @@
 
 #include "st/core/log.hpp"
 #include "st/math/quaternion.hpp"
-#include "st/raster/animation.hpp"
+#include "st/raster/scene_animation.hpp"
 #include "st/raster/canvas.hpp"
 #include "st/raster/scene3d_script.hpp"
 #include "st/raster/scene_graph.hpp"

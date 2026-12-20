@@ -60,7 +60,7 @@
 #include "st/math/color.hpp"
 #include "st/math/matrix.hpp"
 #include "st/raster/mesh.hpp"
-#include "st/raster/animation.hpp"
+#include "st/raster/scene_animation.hpp"
 #include "st/raster/skin.hpp"
 #include "st/raster/scene3d.hpp"
 

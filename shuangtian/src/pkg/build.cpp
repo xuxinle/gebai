@@ -2,7 +2,7 @@
 #include "st/pkg/compiler.hpp"
 #include "st/pkg/cpp_lex.hpp"
 #include "st/pkg/embed.hpp"
-#include "st/pkg/memory.hpp"
+#include "st/pkg/memory_budget.hpp"
 #include "st/pkg/framework.hpp"
 #include "st/pkg/graph.hpp"
 #include "st/pkg/junit.hpp"

@@ -1,6 +1,6 @@
 #include "st/app/app.hpp"
 
-#include "st/app/text_port.hpp"
+#include "st/app/text_port_adapter.hpp"
 
 #include <algorithm>
 #include <array>
@@ -24,7 +24,7 @@
 #include "st/perf/frame.hpp"
 #include "st/perf/startup.hpp"
 #include "st/perf/report.hpp"
-#include "st/shell/webview.hpp"
+#include "st/shell/webview_host.hpp"
 #include "st/text/skia_glyph.hpp"
 #include "st/ui/style/builtin_themes.hpp"
 #include "st/ui/style/theme_io.hpp"

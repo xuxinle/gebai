@@ -20,7 +20,7 @@
 #include "st/test/test.hpp"
 
 #include "st/git/commit.hpp"
-#include "st/git/graph.hpp"
+#include "st/git/commit_graph.hpp"
 
 namespace {
 

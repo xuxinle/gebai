@@ -4,7 +4,7 @@
 // 恰好违背“按内存预算防 OOM”的机制初衷（见 DESIGN.md §7.5.1）。
 #include <cstdint>
 
-#include "st/pkg/memory.hpp"
+#include "st/pkg/memory_budget.hpp"
 
 #if defined(_WIN32)
 #include <windows.h>

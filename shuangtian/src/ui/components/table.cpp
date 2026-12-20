@@ -329,7 +329,7 @@ void Table::paint_node_edge_graph(raster::Surface& canvas, const Palette& colors
   // 线**只存在于边里**——没有“某个字符说这里有线”这回事，因此不可能出现悬空线头。
   //
   // ⚠ **不假定 `from_row < to_row`**：按时间排序时约 1% 的边是「父在子之上」
-  // （见 `st/git/graph.hpp` 的反向边）。几何按**方向对称**实现：把路径当成
+  // （见 `st/git/commit_graph.hpp` 的反向边）。几何按**方向对称**实现：把路径当成
   // 「从 `from_y` 朝 `to_y` 走」，弯曲段永远在起点侧——于是反向边的曲线形状与
   // 正向是同一条曲线的镜像，而不是“倒过来画”产生的手柄错位。
   for (const GraphEdgeSpec& edge : graph_edges_) {
@@ -354,8 +354,8 @@ void Table::paint_node_edge_graph(raster::Surface& canvas, const Palette& colors
     //
     // ## 为何弯段在父侧，而不在子侧
     //
-    // 边的语义是 `from` = **子提交**、`to` = **父提交**（见 `st/git/graph.hpp`
-    // 与 `src/git/graph.cpp`：父提交在下方时 `pending_of_` 挂起、等到它那一行
+    // 边的语义是 `from` = **子提交**、`to` = **父提交**（见 `st/git/commit_graph.hpp`
+    // 与 `src/git/commit_graph.cpp`：父提交在下方时 `pending_of_` 挂起、等到它那一行
     // 才落成 `(child_row → parent_row)`）。几何上就是“线从子出发、走到父”。
     //
     // 旧实现把弯段画在**子侧**（起点紧接弯、长斜线/长直线跑到父），实测症状：

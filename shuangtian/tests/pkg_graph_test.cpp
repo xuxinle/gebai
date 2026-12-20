@@ -188,30 +188,30 @@ ST_TEST(pkg_graph_units_for_filters_by_package) {
 
 ST_TEST(pkg_graph_unit_owner_uses_self_include_when_ambiguous) {
   // 实测反例（jianmu 链接失败的真实原因）：
-  // `src/geom/animation.cpp` 实现 `st/raster/animation.hpp`，但仓里**同时存在**
+  // `src/geom/scene_animation.cpp` 实现 `st/raster/scene_animation.hpp`，但仓里**同时存在**
   // `st/ui/graphics/animation.hpp` —— “唯一同名头”与“同目录同名头”两条规则双双失效。
-  // 决定性的证据在那个 cpp 自己的 `#include`：它引的是 `st/raster/animation.hpp`。
+  // 决定性的证据在那个 cpp 自己的 `#include`：它引的是 `st/raster/scene_animation.hpp`。
   const auto lookup = [](std::string_view stem) -> std::optional<std::vector<std::string>> {
     if (stem == "animation") {
-      return std::vector<std::string>{"st/raster/animation.hpp", "st/ui/graphics/animation.hpp"};
+      return std::vector<std::string>{"st/raster/scene_animation.hpp", "st/ui/graphics/animation.hpp"};
     }
     return std::nullopt;
   };
   const auto self_includes = [](const std::string& file) -> std::set<std::string> {
-    if (file == "src/geom/animation.cpp") return {"st/raster/animation.hpp"};
+    if (file == "src/geom/scene_animation.cpp") return {"st/raster/scene_animation.hpp"};
     return {};
   };
   const st::pkg::IncludeReader reader = self_includes;
   // ① 有 self_include 时按它定（而不是回退到 `st/geom`）
-  ST_CHECK_EQ(st::pkg::package_of_unit("src/geom/animation.cpp", lookup, &reader),
+  ST_CHECK_EQ(st::pkg::package_of_unit("src/geom/scene_animation.cpp", lookup, &reader),
               std::string("st/raster"));
   // ② 不传 self_includes 时仍回退目录同名（旧行为保留，便于对比）
-  ST_CHECK_EQ(st::pkg::package_of_unit("src/geom/animation.cpp", lookup), std::string("st/geom"));
+  ST_CHECK_EQ(st::pkg::package_of_unit("src/geom/scene_animation.cpp", lookup), std::string("st/geom"));
   // ③ self_include 指向的头不在同名候选里 → 不采信（防拼错路径）
   const st::pkg::IncludeReader lying = [](const std::string&) -> std::set<std::string> {
     return {"st/nope/x.hpp"};
   };
-  ST_CHECK_EQ(st::pkg::package_of_unit("src/geom/animation.cpp", lookup, &lying),
+  ST_CHECK_EQ(st::pkg::package_of_unit("src/geom/scene_animation.cpp", lookup, &lying),
               std::string("st/geom"));
 }
 

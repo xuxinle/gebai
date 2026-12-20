@@ -52,7 +52,7 @@
 #include <string>
 #include <vector>
 
-#include "st/raster/animation.hpp"
+#include "st/raster/scene_animation.hpp"
 #include "st/raster/skin.hpp"
 
 #include "st/core/error.hpp"
@@ -303,7 +303,7 @@ struct SceneObjectSpec {
   math::Vec3 pattern_step{0.2f, 0.0f, 0.0f};
 };
 
-/// 一段动画的**脚本层形态**说明（真正的数据结构是 `Clip`，见 `st/raster/animation.hpp`）。
+/// 一段动画的**脚本层形态**说明（真正的数据结构是 `Clip`，见 `st/raster/scene_animation.hpp`）。
 ///
 /// ## JSON 形状（与大模型友好优先：字段名直白、时间就是秒）
 ///

@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-#include "st/app/text_port.hpp"
+#include "st/app/text_port_adapter.hpp"
 #include "st/raster/canvas.hpp"
 #include "st/test/test.hpp"
 #include "st/text/text.hpp"

@@ -6,7 +6,7 @@
 #include <vector>
 
 #include "st/core/json.hpp"
-#include "st/raster/animation.hpp"
+#include "st/raster/scene_animation.hpp"
 #include "st/raster/primitives.hpp"
 #include "st/raster/scene_schema.hpp"
 

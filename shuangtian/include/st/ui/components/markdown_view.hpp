@@ -38,7 +38,7 @@
 #include <vector>
 
 #include "st/math/geometry.hpp"
-#include "st/md/highlight.hpp"
+#include "st/md/markdown_highlight.hpp"
 #include "st/md/markdown.hpp"
 #include "st/md/stream.hpp"
 #include "st/ui/core/element.hpp"

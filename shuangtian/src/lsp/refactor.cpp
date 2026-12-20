@@ -1,4 +1,4 @@
-#include "st/lsp/actions.hpp"
+#include "st/lsp/refactor.hpp"
 
 #include <utility>
 #include <optional>

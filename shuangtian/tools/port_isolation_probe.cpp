@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-#include "st/app/text_port.hpp"
+#include "st/app/text_port_adapter.hpp"
 #include "st/text/text.hpp"
 
 using Clock = std::chrono::steady_clock;

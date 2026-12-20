@@ -3,7 +3,7 @@
 
 /// 文本绘制端口：UI 层对"字体引擎"的唯一依赖面（依赖倒置）。
 /// 目的：`ui` 层不依赖 `text` 层实现（编译解耦、可注入假实现做布局单测）；
-/// 由 `app` 层用 `text::TextRenderer` 适配（见 `include/st/app/text_port.hpp`）。
+/// 由 `app` 层用 `text::TextRenderer` 适配（见 `include/st/app/text_port_adapter.hpp`）。
 
 #include <cstddef>
 #include <optional>

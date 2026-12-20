@@ -852,10 +852,10 @@ py -3 tools/icon_consistency_check.py --project D:/code/dev-tools
 ⚠ **外部工程默认不在扫描范围**（它不在 `apps/` 下），而它恰恰最容易漏——
 交付独立工程时**必须**带上 `--project <工程根>`，否则“全部通过”不包含它。
 
-接入只需三行（公开头 `st/app/icon.hpp`，不要自己抰）：
+接入只需三行（公开头 `st/app/app_icon.hpp`，不要自己抰）：
 
 ```cpp
-#include "st/app/icon.hpp"
+#include "st/app/app_icon.hpp"
 st::app::icon::attach_png(opts.window_icon_png, b::embed<"assets/x-icon.png">());
 st::app::icon::register_svg("x-logo", b::embed<"assets/x-logo.svg">());
 st::app::icon::apply_brand(frame->title_bar(), "x-logo");   // 首帧前
@@ -864,9 +864,9 @@ st::app::icon::apply_brand(frame->title_bar(), "x-logo");   // 首帧前
 | 坑〔场景〕 | 现象 | 真因 / 判据 | 出处 |
 |---|---|---|---|
 | **只改 SVG 不改 PNG ⇒ 一个应用两个图标**〔图标〕 | 标题栏是 A 形，任务栏/资源管理器是 B 形 | `apps/<app>/assets/` 下 `<app>-logo.svg`（标题栏）与 `<app>-icon.png`（窗口）+ `<app>.ico`（PE 资源）**三份必须同一记号**。相期的红/白/蓝三色条曾被改成深灰人像（`c018aee9`）而**只改了 SVG**，于是标题栏人像、任务栏三色条 | `tools/icon_consistency_check.py`（配色同源校验） |
-| **`set_icon("svg:X")` 却没注册 `X` ⇒ 图标静默不画**〔图标〕 | 标题栏那个格子是空的，**控制通道读 `icon` 属性一切正常**（就是那个字符串） | `Icon::draw` 查不到就什么都不画、也不报错。判据：`svg:` 后面的 id **必须**出现在 `register_svg`/`add_single` 的参数字符串里；且注册必须在首帧前 | `include/st/app/icon.hpp` |
+| **`set_icon("svg:X")` 却没注册 `X` ⇒ 图标静默不画**〔图标〕 | 标题栏那个格子是空的，**控制通道读 `icon` 属性一切正常**（就是那个字符串） | `Icon::draw` 查不到就什么都不画、也不报错。判据：`svg:` 后面的 id **必须**出现在 `register_svg`/`add_single` 的参数字符串里；且注册必须在首帧前 | `include/st/app/app_icon.hpp` |
 | **256px 看着很好，缩到 16px 糊成一片**〔图标·量具〕 | 九宫格图标在 256 预览下清晰可辨（九个点分明），任务栏上是九个模糊圆斑 | 图标唯一真正的门槛是 **16px**，不是 256px。量法：把源图按**面积平均**缩到 16/32/48，再最近邻放大 8 倍看（`assets/preview_small.py`）。判据：**16px 下元素边界仍可分**。九个小点过不了（每点不到 1px），四格块能过（每格约 3px） | `tools/make_icons.py` 的风格约定；实测于 dev-tools 首版九宫格 |
-| **`apps/app_icon.hpp` 外部工程 include 不到**〔图标·工效〕 | 独立工程里写 `#include "../app_icon.hpp"` 必然找不到；自己抰一份又把三个隐约定重踩一遍 | 那三行（`attach_png`/`register_svg`/`apply_brand`）依赖三个**只在内仓可见**的约定：`uint8_t` vs `char`（直接 `reinterpret_cast` 违反 L6）、注册必须在首帧前、标题栏必须写 `svg:` 前缀。已提升为公开头 `st/app/icon.hpp`；`apps/app_icon.hpp` 仅作转发 | `include/st/app/icon.hpp` 文件头 |
+| **`apps/app_icon.hpp` 外部工程 include 不到**〔图标·工效〕 | 独立工程里写 `#include "../app_icon.hpp"` 必然找不到；自己抰一份又把三个隐约定重踩一遍 | 那三行（`attach_png`/`register_svg`/`apply_brand`）依赖三个**只在内仓可见**的约定：`uint8_t` vs `char`（直接 `reinterpret_cast` 违反 L6）、注册必须在首帧前、标题栏必须写 `svg:` 前缀。已提升为公开头 `st/app/app_icon.hpp`；`apps/app_icon.hpp` 仅作转发 | `include/st/app/app_icon.hpp` 文件头 |
 | **一致性检查器不扫外部工程**〔图标·验收〕 | 内置九个应用全绿，而外部工程那套四链路**一条都没被查** | 检查器只遍历 `ROOT/apps/<name>`。交付独立工程时必须显式 `--project <工程根>`（已支持，可重复给多个）。另一个易路：`--project` 的**值**会被当成应用名再查一遍（值是绝对路径，按“名字在 args 里”删不掉）——按“紧随 `--project` 之后”删 | `tools/icon_consistency_check.py` 的 `check_app(project=…)` |
 | **宽扁卡片上的对角线渐变 ⇒ 上下反相**〔绘制〕 | 想“上亮下暗”，实测 `top=181 / bottom=225`（下边更亮一倍） | 线性渐变按**画布绝对坐标**投影：卡片宽>高时梯度主要沿 x 走，上下两边的投影值几乎相等甚至反相。要“光从上来”就用**纯纵向**渐变 | `src/ui/core/element.cpp` 的 `paint_box` |
 | **用半透明白画“阴影” ⇒ 反而变亮**〔绘制〕 | 想要侧边暗线，实测侧边是 **+21/+42**（比卡内底色亮） | 任何 alpha 的白叠在灰底上都是“变亮”。阴影必须用**暗色**叠加。属性面看着 alpha 合理，只有量像素才知道方向反了 | 同上（`TopBottomShaded`） |

@@ -29,7 +29,7 @@
 #include <string>
 #include <vector>
 
-#include "st/app/text_port.hpp"
+#include "st/app/text_port_adapter.hpp"
 #include "st/core/print.hpp"
 #include "st/core/log.hpp"
 #include "st/probe/probe.hpp"

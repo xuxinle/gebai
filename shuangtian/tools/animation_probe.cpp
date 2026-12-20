@@ -22,7 +22,7 @@
 #include "st/codec/png.hpp"
 #include "st/core/fs.hpp"
 #include "st/core/log.hpp"
-#include "st/raster/animation.hpp"
+#include "st/raster/scene_animation.hpp"
 #include "st/raster/canvas.hpp"
 #include "st/raster/gltf.hpp"
 #include "st/raster/primitives.hpp"

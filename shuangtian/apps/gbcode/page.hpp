@@ -23,7 +23,7 @@
 #include <format>
 #include <optional>
 
-#include "st/app/text_port.hpp"   // OffscreenTextPort（后台排版独立缓存域）
+#include "st/app/text_port_adapter.hpp"   // OffscreenTextPort（后台排版独立缓存域）
 #include "git_service.hpp"
 #include "lsp_bridge.hpp"
 #include "page_data.hpp"

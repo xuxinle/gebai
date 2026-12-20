@@ -30,7 +30,7 @@
 #include "st/core/print.hpp"
 #include "st/core/process.hpp"
 #include "st/core/time.hpp"
-#include "st/git/graph.hpp"
+#include "st/git/commit_graph.hpp"
 
 namespace {
 

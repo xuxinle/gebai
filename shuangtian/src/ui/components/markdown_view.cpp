@@ -15,7 +15,7 @@
 
 #include "st/core/string.hpp"
 #include "st/core/platform.hpp"   // 链接点击直开（set_open_links）
-#include "st/md/highlight.hpp"
+#include "st/md/markdown_highlight.hpp"
 #include "st/raster/paint.hpp"
 #include "st/math/path.hpp"
 #include "st/ui/text/line_layout.hpp"

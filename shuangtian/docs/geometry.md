@@ -217,7 +217,7 @@ local = T(translate) · T(pivot) · R(rotation) · S(scale) · T(-pivot)
 ## 4.5 动画（关键帧 / 缓动 / 四元数插值）
 
 有了空间体系之后，"骨架"已经能摆位；动画让它可以**按时间动**。
-实现见 `include/st/raster/animation.hpp` 与 `st/math/quaternion.hpp`。
+实现见 `include/st/raster/scene_animation.hpp` 与 `st/math/quaternion.hpp`。
 
 ### 4.5.1 为什么旋转必须用四元数
 

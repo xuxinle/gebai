@@ -5,7 +5,7 @@
 #include <string>
 #include <thread>
 #include <vector>
-#include "st/app/text_port.hpp"
+#include "st/app/text_port_adapter.hpp"
 #include "st/text/text.hpp"
 
 #if defined(__linux__)

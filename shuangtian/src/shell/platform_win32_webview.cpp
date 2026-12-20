@@ -11,7 +11,7 @@
 /// ```
 ///   platform_win32_webview.cpp   ← 本文件：COM/Runtime/窗口（平台细节）
 ///         ↑
-///   include/st/shell/webview.hpp ← 中立接口（无 HWND / 无 COM）
+///   include/st/shell/webview_host.hpp ← 中立接口（无 HWND / 无 COM）
 ///         ↑
 ///   ui::WebView ← 组件（复用 NativeHost 的几何机械）
 /// ```
@@ -34,7 +34,7 @@
 /// 而"执行一段脚本"的耗时由页面决定（通常亚毫秒）。**不泵会死锁**（结果是经消息队列
 /// 回来的），**无限泵会挂住界面**，所以两者都设了上限。
 
-#include "st/shell/webview.hpp"
+#include "st/shell/webview_host.hpp"
 
 // 本文件只在 Windows 目标编译：`src/shell/*.cpp` 的 glob 是所有平台共用的，
 // 若不加守卫，Linux/macOS 构建会去包含 `<windows.h>` 直接失败
