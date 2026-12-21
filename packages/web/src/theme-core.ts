@@ -41,6 +41,31 @@ export interface ThemeEntry {
   swatch: string
   /** 分组标题（同名连续条目归一组）；不填则该主题独立成项、不带分组标题。 */
   group?: string
+  /**
+   * 该主题的**二次选择维度**（如默认主题的黑白、人民币主题的面额）——填 `ThemeOptionSet.id`，
+   * 维度定义经 `registerThemeOptionSet` 注册（面板渲染时按 id 查表）。
+   * 为何不直接嵌对象：维度声明依赖 `CNY_SCHEMES` / `ACRYLIC_LT_MODES` 与各 setter，
+   * 它们都声明在主题表之后（主题表必须最前：THEMES / isTheme 的初始化就要用它），
+   * 直接引用会撞 TDZ。存 id 就不需要指针，注册在模块末尾补上。
+   * 未注册的 id 在面板里直接跳过（不报错）。
+   */
+  options?: readonly string[]
+}
+
+/** 二次选择维度：一组互斥的单选项（点一下即生效，不改主题本身）。 */
+export interface ThemeOptionSet {
+  /** 维度 id（仅用于区分，不参与持久化键——持久化由 `set`/`resolve` 自己决定）。 */
+  id: string
+  /** 维度名（只用在对候选项无障碍名称的补全与测试识别）。 */
+  label: string
+  /** 候选项：`swatch` 为色块背景（渐变串或色值），`label`/`desc` 进悬浮提示。 */
+  items: readonly { id: string; label: string; desc?: string; swatch: string }[]
+  /** 当前选中的项 id（未选择时返回默认项 id）。 */
+  resolve: () => string
+  /** 选中项（null = 重置为默认）。 */
+  set: (id: string | null) => void
+  /** 重置按钮的悬浮提示。 */
+  resetTip: string
 }
 
 /**
@@ -58,7 +83,7 @@ export function isThemeIdShape(v: unknown): v is string {
 
 /** 内置风格表（随二进制分发，不可增删）。二开域主题追加在其后，见 `registerCustomThemes`。 */
 export const BUILTIN_THEMES: readonly ThemeEntry[] = [
-  { id: "acrylic", label: "默认", swatch: "#0c0c0e" }, // 不归属任何分组，独立显示于列表顶部
+  { id: "acrylic", label: "默认", swatch: "#0c0c0e", options: ["acrylic-lt"] }, // 不归属任何分组，独立显示于列表顶部
   { id: "matrix", label: "矩阵", desc: "终端绿", swatch: "#00ff41", group: "科技风" },
   { id: "tokyo-night", label: "东京夜", desc: "紫蓝夜空", swatch: "#7aa2f7", group: "科技风" },
   { id: "cyberpunk", label: "赛博", desc: "霓虹朋克", swatch: "#ff2d78", group: "科技风" },
@@ -66,9 +91,61 @@ export const BUILTIN_THEMES: readonly ThemeEntry[] = [
   { id: "aether", label: "以太", desc: "光之玻璃", swatch: "linear-gradient(135deg, #06b6d4, #8b5cf6, #ec4899)", group: "氛围风" },
   { id: "aurora", label: "极光", desc: "青绿紫", swatch: "#2dd4bf", group: "氛围风" },
   { id: "ink", label: "水墨", desc: "宣纸墨韵", swatch: "linear-gradient(135deg, #f6f1e7, #cfc6b2)", group: "氛围风" },
-  { id: "cny", label: "人民币", desc: "中国红", swatch: "linear-gradient(135deg, #d92d3a, #e8a33d)", group: "特色" },
+  { id: "cny", label: "人民币", desc: "中国红", swatch: "linear-gradient(135deg, #d92d3a, #e8a33d)", group: "特色", options: ["cny-scheme"] },
   { id: "qinhan", label: "秦汉", desc: "玄朱鎏金", swatch: "linear-gradient(135deg, #171009, #b2452f 55%, #d0a13f)", group: "特色" },
 ]
+
+/* 主题的二次选择维度注册表（`ThemeEntry.options` 存 id，这里存定义）。
+ *
+ * 为何是注册表而不是把对象直接塞进主题表：维度声明依赖 `CNY_SCHEMES` / `ACRYLIC_LT_MODES` 与
+ * 各 setter，它们都声明在主题表**之后**（主题表必须最前：`THEMES`/`isTheme` 初始化就要用它）。
+ * 存 id → 消除前向引用，注册在模块末尾补上（见文件末的 registerThemeOptionSet 调用）。
+ * 二开主题在 `registerCustomThemes` 里同样可以引用已注册的维度。 */
+const optionSets = new Map<string, ThemeOptionSet>()
+
+/** 注册一个二次选择维度（按 id 幂等覆盖：后注册的覆盖前一个，便于二开重定义）。 */
+export function registerThemeOptionSet(set: ThemeOptionSet): void {
+  optionSets.set(set.id, set)
+}
+
+/** 按 id 取维度声明（未注册返回 undefined，面板渲染时跳过）。 */
+export function getThemeOptionSet(id: string): ThemeOptionSet | undefined {
+  return optionSets.get(id)
+}
+
+/** 某主题实际可用的二次选择维度（声明了但未注册的 id 会被滤掉）。 */
+export function themeOptionSetsOf(entry: ThemeEntry): ThemeOptionSet[] {
+  const out: ThemeOptionSet[] = []
+  for (const id of entry.options ?? []) {
+    const s = optionSets.get(id)
+    if (s) out.push(s)
+  }
+  return out
+}
+
+/** 默认主题的二次选择：黑白。 */
+export const ACRYLIC_LT_OPTION: ThemeOptionSet = {
+  id: "acrylic-lt",
+  label: "黑白",
+  get items() {
+    return ACRYLIC_LT_MODES.map((m) => ({ id: m.id as string, label: m.label, desc: m.desc, swatch: m.swatch }))
+  },
+  resolve: () => resolveAcrylicLt() ?? "dark",
+  set: (id) => setAcrylicLt(id as AcrylicLtId | null),
+  resetTip: "重置为默认暗色",
+}
+
+/** 人民币主题的二次选择：面额配色。 */
+export const CNY_SCHEME_OPTION: ThemeOptionSet = {
+  id: "cny-scheme",
+  label: "面额",
+  get items() {
+    return CNY_SCHEMES.map((m) => ({ id: m.id as string, label: m.label, desc: m.desc, swatch: m.grad }))
+  },
+  resolve: () => resolveCnyScheme() ?? "100",
+  set: (id) => setCnyScheme(id as CnySchemeId | null),
+  resetTip: "重置为默认 100 元红",
+}
 
 /** 生效主题表（内置 + 已注册的二开主题）。**就地替换数组内容**，让模块级 `THEMES` 引用保持有效。
  *
@@ -110,6 +187,11 @@ export function registerCustomThemes(entries: readonly unknown[] | undefined | n
     const entry: ThemeEntry = { id, label, swatch }
     if (typeof o.desc === "string" && o.desc.trim()) entry.desc = o.desc.trim()
     if (typeof o.group === "string" && o.group.trim()) entry.group = o.group.trim()
+    // 二次选择维度（维度 id 列表）：二开主题同样可用已注册的维度（如复现黑白/面额）
+    if (Array.isArray(o.options)) {
+      const ids = o.options.filter((x): x is string => typeof x === "string" && !!x.trim()).map((x) => x.trim())
+      if (ids.length) entry.options = ids
+    }
     customThemes.set(id, entry)
     const at = THEMES.findIndex((t) => t.id === id)
     if (at >= 0) THEMES[at] = entry
@@ -491,3 +573,29 @@ function bindStorageSync(): void {
     }
   })
 }
+
+/* ---------- 内置主题的二次选择维度（注册在末尾：依赖上面的表与 setter） ---------- */
+
+/** 默认主题的二次选择：黑白。 */
+registerThemeOptionSet({
+  id: "acrylic-lt",
+  label: "黑白",
+  get items() {
+    return ACRYLIC_LT_MODES.map((m) => ({ id: m.id as string, label: m.label, desc: m.desc, swatch: m.swatch }))
+  },
+  resolve: () => resolveAcrylicLt() ?? "dark",
+  set: (id) => setAcrylicLt(id as AcrylicLtId | null),
+  resetTip: "重置为默认暗色",
+})
+
+/** 人民币主题的二次选择：面额配色。 */
+registerThemeOptionSet({
+  id: "cny-scheme",
+  label: "面额",
+  get items() {
+    return CNY_SCHEMES.map((m) => ({ id: m.id as string, label: m.label, desc: m.desc, swatch: m.grad }))
+  },
+  resolve: () => resolveCnyScheme() ?? "100",
+  set: (id) => setCnyScheme(id as CnySchemeId | null),
+  resetTip: "重置为默认 100 元红",
+})

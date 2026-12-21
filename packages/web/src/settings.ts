@@ -6,6 +6,7 @@ import { isTurnTimerEnabled, setTurnTimerSetting } from "./turn-timer"
 import { isTokenRateEnabled, setTokenRateSetting } from "./token-rate"
 import { isFilePopup, setFileDisplaySetting } from "./file-display"
 import { getFxPanelsSetting, setFxPanelsSetting } from "./fx-panels"
+import { isCompactMode, setCompactModeSetting } from "./compact-mode"
 import { loadLocalEnv, saveLocalEnv, filterEnvToCatalog, type EnvCatalogGroup } from "./env-local"
 import { confirmDialog, customSelect, toast } from "./ui"
 import type { IdleWindow } from "@gebai/sdk"
@@ -30,6 +31,9 @@ export function bindSettings() {
   })
   // 性能模式变更（本标签手动切换 / 其他标签 storage 同步）时刷新已打开的外观 tab 描述
   document.addEventListener("gebai:low-power-change", () => refreshAppearanceDesc())
+  // 简略模式变更：消息是结构性的（工具卡/推理块根本不渲染），已渲染内容无法就地变形；
+  // 会话重载与闲置容器回收由 main.ts 统一接（与「文件展示方式」同一口径）
+  document.addEventListener("gebai:compact-mode-change", () => refreshAppearanceDesc())
 }
 
 /** 打开设置面板（默认「环境变量」tab；外部入口可指定 tab）。 */
@@ -38,7 +42,9 @@ export function openSettings(tab = "env") {
   void renderSettingsTab(tab)
 }
 
-/** 外观 tab 当前渲染的刷新函数（事件回调用；未渲染时为 null）。 */
+/** 外观 tab 当前渲染的刷新函数（事件回调用；未渲染时为 null）。
+ *  该 tab 下**每一个**随外部状态变化的行都要在这里串上：低性能模式与简略模式都可从轮盘等
+ *  外部入口切换，只挂一个回调会让另一行停在旧文案。 */
 let appearanceRefresh: (() => void) | null = null
 function refreshAppearanceDesc(): void {
   appearanceRefresh?.()
@@ -153,6 +159,26 @@ function renderSettingsAppearance() {
   row.append(info, btn)
   list.appendChild(row)
 
+  // 简略模式：消息流只留正式助手消息与用户交互内容，折叠工具卡/推理/子会话过程（默认关闭）
+  const cpRow = el("div", "settings-row")
+  const cpInfo = el("div", "settings-row-info")
+  const cpDesc = el("div", "settings-row-desc")
+  const cpBtn = el("button", "mini-btn")
+  const cpRefreshDesc = () => {
+    const on = isCompactMode()
+    cpBtn.textContent = on ? "关闭" : "开启"
+    cpDesc.textContent = on
+      ? "已开启：只显示对话正文与交互内容（工具调用、推理过程、子会话过程已折叠）"
+      : "未开启：完整显示工具调用、推理过程与子会话过程"
+  }
+  cpBtn.onclick = () => {
+    setCompactModeSetting(isCompactMode() ? "off" : "on")
+    cpRefreshDesc()
+  }
+  cpInfo.append(el("div", "settings-row-name", "简略模式"), cpDesc)
+  cpRow.append(cpInfo, cpBtn)
+  list.appendChild(cpRow)
+
   // 单轮计时器：任务运行期间在流式消息上显示本轮耗时，结束定格
   const ttRow = el("div", "settings-row")
   const ttInfo = el("div", "settings-row-info")
@@ -232,8 +258,13 @@ function renderSettingsAppearance() {
   list.appendChild(fxRow)
 
   settingsBody.appendChild(list)
-  appearanceRefresh = refreshDesc
+  // 事件回调整体刷新：低性能模式、简略模式都能从轮盘等外部入口改（两者都是外部可变状态）
+  appearanceRefresh = () => {
+    refreshDesc()
+    cpRefreshDesc()
+  }
   refreshDesc()
+  cpRefreshDesc()
   ttRefreshDesc()
   trRefreshDesc()
   fdRefreshDesc()

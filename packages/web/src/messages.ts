@@ -32,6 +32,7 @@ import { confirmDialog, copyText, tip, toast } from "./ui"
 import { speak } from "./voice"
 import { rememberTaskLabels } from "./task-labels"
 import { makeCardFoldable, readCardFoldState, type CardFoldInit } from "./card-fold"
+import { isCompactHiddenMessage, isCompactMode, stripThinkBlocks } from "./compact-mode"
 
 /**
  * 消息渲染目标（pane）：默认挂到当前活动会话的容器；后台会话的事件渲染期间由
@@ -433,6 +434,12 @@ export function isEngineNoteMsg(m: { role?: string; engineNote?: string; content
 }
 
 export function appendMsg(msg: Message, stream = false, parent?: HTMLElement, pane?: MsgPane | null): HTMLElement {
+  // 简略模式：中间执行过程（工具卡 / 子Agent 装载提示 / 旧版子会话过程消息）不在**消息流**里渲染也不挂载——
+  // 返回游离空壳，调用方对 wrapper/body 的后续写入（追加输出、改头部）落在游离节点上而无害；
+  // 窗口化块表与 spacer 也不受这些不存在的块污染（消息列可见条数已在加载期按同一判据收窄）。
+  // `parent` 非空 = 渲染进**子会话过程区**（观察面板，用户主动打开“查看过程”才看得到）：那是显式
+  // 要看清执行过程的地方，不受简略模式影响——否则面板里只剩对话、没有工具调用了。
+  if (!parent && isCompactMode() && isCompactHiddenMessage(msg)) return el("div", `msg ${msg.role}`)
   // 引擎提示（待办续做/收尾验证/任务结果写回/子会话合入，role=user + engineNote）：与用户自己发的输入  // 同角色落盘，但展示形态区分——弱化通知条（非右对齐用户气泡，不提供撤回）；
   // 存量数据（标记上线前的 assistant 形态提醒）按内容前缀兜底识别
   const noteKind = msg.role === "user" || msg.role === "assistant" ? engineNoteOf(msg) : undefined
@@ -491,9 +498,7 @@ export function appendMsg(msg: Message, stream = false, parent?: HTMLElement, pa
         : noteKind
           ? blockText(msg.content)
           : msg.role === "assistant"
-            ? msg.reasoning
-              ? assistantWithReasoning(msg.reasoning, msg.content)
-              : assistantContent(msg.content)
+            ? assistantBody(msg)
             : blockText(msg.content),
     )
   }
@@ -792,17 +797,21 @@ export function subSessionEntry(opts: { sessionId: string; runId: string; name?:
   btn.onclick = () => {
     document.dispatchEvent(new CustomEvent("gebai:open-subsession", { detail: { sessionId: opts.sessionId, runId: opts.runId } }))
   }
-  if (parent) parent.appendChild(btn)
-  else if (batchFrag) batchFrag.appendChild(btn)
-  else {
-    const target = pane ?? renderPane ?? activePane()
-    target?.virtualizer.appendTail(btn)
+  // 简略模式：入口行是执行过程，不上屏；但下面「登记观察面板」的通知照常发——
+  // 面板状态（运行中/完成/角标）与入口行是否存在无关，不看过程也要能看到标题栏的子会话入口
+  if (!isCompactMode()) {
+    if (parent) parent.appendChild(btn)
+    else if (batchFrag) batchFrag.appendChild(btn)
+    else {
+      const target = pane ?? renderPane ?? activePane()
+      target?.virtualizer.appendTail(btn)
+    }
   }
   // 通知观察面板按记录补一次状态（记录可能先于入口创建，如历史回放）
   document.dispatchEvent(new CustomEvent("gebai:subsession-entry", { detail: { sessionId: opts.sessionId, runId: opts.runId } }))
-  // 滚动跟进只在入口行落进当前视图时才有意义（后台容器没人看）
+  // 滚动跟进只在入口行落进当前视图时才有意义（后台容器没人看；简略模式无入口行）
   const host = pane ?? renderPane ?? activePane()
-  if (!batchFrag && !parent && host === activePane()) scrollIfSticky()
+  if (!isCompactMode() && !batchFrag && !parent && host === activePane()) scrollIfSticky()
   return btn
 }
 
@@ -849,6 +858,19 @@ export function assistantWithReasoning(reasoning: string, content: string): HTML
   wrap.appendChild(think)
   if (content) wrap.appendChild(markdownBlock(content))
   return wrap
+}
+
+/**
+ * 历史助手消息正文的展示形态：
+ *  简略模式（`compact-mode.ts`）：只留正文——独立推理字段整个不渲染，content 内嵌的 `<think>` 片段
+ *  剔除后再按 markdown 渲染；
+ *  完整模式：推理折叠卡 + 正文（见 assistantWithReasoning / assistantContent）。
+ */
+export function assistantBody(msg: Message): HTMLElement {
+  const compact = isCompactMode()
+  const content = compact ? stripThinkBlocks(msg.content ?? "") : msg.content ?? ""
+  if (!compact && msg.reasoning) return assistantWithReasoning(msg.reasoning, content)
+  return assistantContent(content)
 }
 
 /** 渲染 assistant 正文：`<think>…</think>` 片段抽为暗色「推理」卡片（默认收起，内容 markdown 渲染），其余按 markdown 渲染。
@@ -978,6 +1000,8 @@ export function appendPlanCard(args: { title?: unknown; steps?: unknown; content
 /** 待办卡片消息（todo 工具调用占位，结果到达后刷新为清单）。parent 指定容器内渲染目标（子Agent 过程）。 */
 export function appendTodoCard(sessionId: string, parent?: HTMLElement): HTMLElement {
   const wrapper = el("div", "msg tool")
+  // 简略模式：待办卡片是工具过程，消息流里不上屏（清单在标题栏「待办」面板）；子会话过程区不受影响
+  if (!parent && isCompactMode()) return wrapper
   const body = el("div", "msg-body")
   const meta = el("div", "msg-meta")
   meta.append(el("span", "msg-name", "工具"), el("span", "msg-time", formatTime(Date.now())))

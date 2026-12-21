@@ -27,7 +27,9 @@
   position: fixed;
   top: calc(var(--header-h, 44px) + 8px);
   right: 12px;
-  width: 252px;
+  /* 宽一点：名称 + 说明同行需要横向空间（252px 时“比亚迪 AI 平台 · 企业级浅色工作台”
+     这句说明会被直接截成省略号）*/
+  width: 288px;
   max-height: calc(100vh - var(--header-h, 44px) - 24px);
   max-height: calc(100dvh - var(--header-h, 44px) - 24px);
   overflow-y: auto;
@@ -59,15 +61,10 @@
   color: var(--text-faint);
   letter-spacing: 1.2px;
   text-transform: uppercase;
-  padding: 8px 10px 4px;
+  /* 分组标题是纯分隔信息，占高要小：原先上下内边距加起来 28px，四个分组就是 113px */
+  padding: 6px 10px 2px;
+  line-height: 1.2;
   user-select: none;
-}
-.accent-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 0 6px 6px;
-  align-items: center;
 }
 .accent-opt {
   width: 26px;
@@ -125,8 +122,8 @@
 .theme-opt {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
+  gap: 9px;
+  padding: 5px 10px;
   border-radius: var(--radius-sm);
   cursor: pointer;
   border: none;
@@ -149,8 +146,58 @@
   border-radius: 6px;
   border: 1px solid var(--border-strong);
 }
-.theme-opt .t-label { font-weight: 600; }
-.theme-opt .t-desc { display: block; font-size: 11.5px; color: var(--text-faint); font-weight: 400; }
+/* 名称与说明**同一行**：说明单独成行时每项多 16px，十个主题加起来就把面板顶出视口（实测
+   52px/项 → 面板 765px > 720px 视口，必须滚动）。同行后每项 ~36px，整表不滚也装得下。
+   说明过长时省略（主题说明都是短词，实际不会截）。 */
+.theme-opt .t-text {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.theme-opt .t-label { font-weight: 600; flex: none; }
+.theme-opt .t-desc {
+  font-size: 11.5px;
+  color: var(--text-faint);
+  font-weight: 400;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- 主题项的「二次选择」区（黑白 / 面额 …） ----------
+   嵌在**所属主题项内部**、在主按钮**下面单独占一行**——归属明确（它属于这一项）、
+   不再悬在列表上方自成一行，同时也不与主题名挤在同一行（色块一多就会把名称挤没）。
+   结构：.theme-opt-shell（列）+ 主按钮 .theme-opt + .theme-opt-sub（色块行）。 */
+.theme-opt-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-radius: var(--radius-sm);
+}
+/* 壳里的主按钮不再是“行内占满”：它是这一块的第一行 */
+.theme-opt-shell > .theme-opt {
+  width: 100%;
+}
+/* 二次选区块：主按钮下方缩进一行（对齐名称文字，与色块图标右对齐关系一眼可见） */
+.theme-opt-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+  padding: 0 10px 6px 38px;
+}
+.theme-opt-sub .accent-opt,
+.theme-opt-sub .accent-reset {
+  width: 18px;
+  height: 18px;
+}
+.theme-opt-sub .accent-opt.active::after {
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+}
 
 /* ---------- 自研交互组件（Toast / Tooltip / 自绘 Select / 建议浮层） ---------- */
 /* 提示浮层容器（替换 alert 的错误/提示浮层）：底部居中，锚在输入区之上

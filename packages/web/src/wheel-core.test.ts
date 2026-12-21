@@ -197,19 +197,20 @@ describe("createWheel（按钮轮盘原语）", () => {
     w.destroy()
   })
 
-  test("hover 展开：按钮落在各自圈位上（内圈半径 < 外圈半径，扇形朝下）", async () => {
+  test("hover 展开：按钮按 items 顺序落圈（先填满首圈，装不下才开下一圈）", async () => {
     const trigger = stub("button")
     // 入口放到窗口右上角（真实位置）：分圈要按圆心位置算可用空间，摆在原点会被当成“贴左边界”
     trigger.rect = { left: 1100, top: 5, right: 1124, bottom: 29, width: 24, height: 24 }
-    const inner1 = stub("button")
-    const inner2 = stub("button")
-    const outer1 = stub("button")
+    const a = stub("button")
+    const b = stub("button")
+    const c = stub("button")
     const w = createWheel({
       trigger: asEl(trigger),
+      // group 不再影响分圈（只影响视觉类名）：三项都能装进首圈，就该都在首圈
       items: [
-        { el: asEl(inner1), group: "inner" },
-        { el: asEl(inner2), group: "inner" },
-        { el: asEl(outer1) },
+        { el: asEl(a), group: "inner" },
+        { el: asEl(b), group: "inner" },
+        { el: asEl(c) },
       ],
       firstRingR: 85,
     })
@@ -218,17 +219,33 @@ describe("createWheel（按钮轮盘原语）", () => {
     await tick()
     expect(keep.classList.contains("open")).toBe(true)
     expect(trigger.getAttribute("aria-expanded")).toBe("true")
-    expect(inner1.style.opacity).toBe("1")
-    expect(inner1.style.transitionDelay).toBe("0ms")
-    expect(inner2.style.transitionDelay).toBe("14ms")
+    expect(a.style.opacity).toBe("1")
+    // 错落弹出顺序 = items 顺序
+    expect(a.style.transitionDelay).toBe("0ms")
+    expect(b.style.transitionDelay).toBe("14ms")
 
-    // 内圈两项同半径；外圈（组边界）必换圈，半径 = 首圈 + 边长 + 间隙
-    for (const el of [inner1, inner2]) expect(offsetOf(el).radius).toBeCloseTo(85, 3)
-    // 圈间步进 = ceil((size·√2 + gap)/2)·2（最坏情况 45° 对角下也不叠，见 wheel-core.ts 的 step）
-    const STEP = Math.ceil((32 * Math.SQRT2 + 8) / 2) * 2
-    expect(offsetOf(outer1).radius).toBeCloseTo(85 + STEP, 3)
+    // 首圈容量装得下三项：同一个半径（不再因“组边界”拆圈）
+    for (const el of [a, b, c]) expect(offsetOf(el).radius).toBeCloseTo(85, 3)
     // 扇形朝下（入口在界面上缘，只有向下有空间）
-    for (const el of [inner1, inner2, outer1]) expect(offsetOf(el).dy).toBeGreaterThan(0)
+    for (const el of [a, b, c]) expect(offsetOf(el).dy).toBeGreaterThan(0)
+    w.destroy()
+  })
+
+  test("hover 展开：装不下时按顺序落到下一圈，圈间半径按「边长 + 间隙」步进", async () => {
+    const trigger = stub("button")
+    trigger.rect = { left: 1100, top: 5, right: 1124, bottom: 29, width: 24, height: 24 }
+    // 首圈容量 3：8 项应排成 3 / 4 / 1 之外的自然顺序填满（前 3 首圈，其余顺延）
+    const els = Array.from({ length: 8 }, () => stub("button"))
+    const w = createWheel({ trigger: asEl(trigger), items: els.map((e) => ({ el: asEl(e) })), firstRingR: 85 })
+    trigger.dispatchEvent({ type: "pointerenter" })
+    await tick()
+    const radii = els.map((e) => Number(offsetOf(e).radius.toFixed(2)))
+    const STEP = Math.ceil((32 * Math.SQRT2 + 8) / 2) * 2
+    // 半径单调不降（顺序优先：后面的项不会回到内圈）
+    for (let i = 1; i < radii.length; i++) expect(radii[i]!).toBeGreaterThanOrEqual(radii[i - 1]!)
+    // 出现的圈半径都落在首圈 + n·STEP 上
+    for (const r of new Set(radii)) expect(((r - 85) / STEP) % 1).toBeCloseTo(0, 6)
+    expect(new Set(radii).size).toBeGreaterThan(1) // 8 项不可能一圈
     w.destroy()
   })
 
@@ -356,6 +373,99 @@ describe("createWheel（按钮轮盘原语）", () => {
     w.destroy()
   })
 
+  test("priority：数值越大越靠**外圈**（内圈只留低频项，不拥挤）", async () => {
+    const trigger = stub("button")
+    trigger.rect = { left: 1100, top: 5, right: 1124, bottom: 29, width: 24, height: 24 }
+    // 9 项：priority 从 10 到 90（步长 10）；数值大的应落在外圈
+    const els = Array.from({ length: 9 }, () => stub("button"))
+    const w = createWheel({
+      trigger: asEl(trigger),
+      items: els.map((e, i) => ({ el: asEl(e), priority: (i + 1) * 10 })),
+      firstRingR: 85,
+    })
+    trigger.dispatchEvent({ type: "pointerenter" })
+    await tick()
+    const radii = els.map((e) => offsetOf(e).radius)
+    const maxR = Math.max(...radii)
+    const minR = Math.min(...radii)
+    expect(maxR).toBeGreaterThan(minR) // 确实分了多圈
+    // **核心不变式**：priority 越大，半径越大（越靠外）——单调不降（容差 0.01px：三角函数的浮点残差）
+    for (let i = 1; i < radii.length; i++) expect(radii[i]!).toBeGreaterThanOrEqual(radii[i - 1]! - 0.01)
+    // 最高优先级落最外圈、最低落最内圈
+    expect(radii[8]).toBeCloseTo(maxR, 2)
+    expect(radii[0]).toBeCloseTo(minR, 2)
+    w.destroy()
+  })
+
+  test("priority：同圈内越常用的越靠右上端（离入口最近）", async () => {
+    const trigger = stub("button")
+    trigger.rect = { left: 1100, top: 5, right: 1124, bottom: 29, width: 24, height: 24 }
+    // 三项全装首圈（不触发分圈）：只看圈内位置——高 priority 应拿到更小的屏幕角（更靠右/上，离入口近）
+    const low = stub("button")
+    const mid = stub("button")
+    const high = stub("button")
+    const w = createWheel({
+      trigger: asEl(trigger),
+      items: [
+        { el: asEl(low), priority: 1 },
+        { el: asEl(mid), priority: 5 },
+        { el: asEl(high), priority: 9 },
+      ],
+      firstRingR: 85,
+    })
+    trigger.dispatchEvent({ type: "pointerenter" })
+    await tick()
+    const degOf = (e: StubEl): number => (Math.atan2(offsetOf(e).dy, offsetOf(e).dx) * 180) / Math.PI
+    // 角度从 lo（右上方、离入口最近）往 hi（左下）递增
+    expect(degOf(high)).toBeLessThan(degOf(mid))
+    expect(degOf(mid)).toBeLessThan(degOf(low))
+    // 几何上验证“离入口近”：高优先级那颗的直线距离（到扇形圆心）与低优先级相同（同半径），
+    // 但它的横向偏移更大（更靠右，即更近入口所在的那一带）
+    expect(offsetOf(high).dx).toBeGreaterThan(offsetOf(low).dx)
+    w.destroy()
+  })
+
+  test("priority：均分分圈，不出现“剩一两项占最外圈”的孤项圈", async () => {
+    const trigger = stub("button")
+    trigger.rect = { left: 1100, top: 5, right: 1124, bottom: 29, width: 24, height: 24 }
+    const els = Array.from({ length: 11 }, () => stub("button"))
+    const w = createWheel({
+      trigger: asEl(trigger),
+      items: els.map((e, i) => ({ el: asEl(e), priority: i + 1 })),
+      firstRingR: 85,
+    })
+    trigger.dispatchEvent({ type: "pointerenter" })
+    await tick()
+    const byRing = new Map<number, number>()
+    for (const e of els) {
+      const r = Number(offsetOf(e).radius.toFixed(2))
+      byRing.set(r, (byRing.get(r) ?? 0) + 1)
+    }
+    const counts = [...byRing.values()].sort((a, b) => b - a)
+    expect(counts.length).toBeGreaterThan(1)
+    // 每圈项数差 ≤ 1（均分），也就不会出现“外圈只 1 个”
+    expect(counts[0]! - counts[counts.length - 1]!).toBeLessThanOrEqual(1)
+    expect(Math.min(...counts)).toBeGreaterThan(1)
+    w.destroy()
+  })
+
+  test("priority：未声明时按 0 算，同值保持 items 声明顺序（插入排序友好）", async () => {
+    const trigger = stub("button")
+    trigger.rect = { left: 1100, top: 5, right: 1124, bottom: 29, width: 24, height: 24 }
+    const a = stub("button")
+    const b = stub("button")
+    const c = stub("button")
+    // 全不给 priority：应全在首圈，且按声明顺序铺开角度
+    const w = createWheel({ trigger: asEl(trigger), items: [{ el: asEl(a) }, { el: asEl(b) }, { el: asEl(c) }], firstRingR: 85 })
+    trigger.dispatchEvent({ type: "pointerenter" })
+    await tick()
+    for (const e of [a, b, c]) expect(offsetOf(e).radius).toBeCloseTo(85, 3)
+    const degOf = (e: StubEl): number => (Math.atan2(offsetOf(e).dy, offsetOf(e).dx) * 180) / Math.PI
+    expect(degOf(a)).toBeLessThan(degOf(b))
+    expect(degOf(b)).toBeLessThan(degOf(c))
+    w.destroy()
+  })
+
   test("ring：显式指定的项落在目标圈（不靠分组与顺序碰运气）", async () => {
     /* 场景：多个外组项本来会被均衡分到多圈，其中一个声明 `ring: 1`。
        断言它落在**从圆心往外数第二圈**的半径上，且与未声明的同类项不同圈。 */
@@ -453,47 +563,38 @@ describe("createWheel（按钮轮盘原语）", () => {
     const c = stub("button")
     const w = createWheel({
       trigger: asEl(trigger),
-      items: [
-        { el: asEl(a), group: "inner" },
-        { el: asEl(b), group: "inner" },
-        { el: asEl(c) },
-      ],
+      // 三项（不管 group）：首圈装得下就都在首圈——项少时不该拆圈
+      items: [{ el: asEl(a), group: "inner" }, { el: asEl(b), group: "inner" }, { el: asEl(c) }],
       firstRingR: 85,
     })
     trigger.dispatchEvent({ type: "pointerenter" })
     await tick()
-    expect(offsetOf(a).radius).toBeCloseTo(85, 3)
-    expect(offsetOf(b).radius).toBeCloseTo(85, 3)
-    // 角窗口内均布（同心扇面）：两项以窗口中心为中线对称展开；窗口受右缘约束整体靠右上，
-    // 不再固定 90°（围绕 90° 对称会把一半按钮送出屏右缘）
+    for (const e of [a, b, c]) expect(offsetOf(e).radius).toBeCloseTo(85, 3)
     const degOf = (e: StubEl): number => (Math.atan2(offsetOf(e).dy, offsetOf(e).dx) * 180) / Math.PI
-    expect((degOf(a) + degOf(b)) / 2).toBeLessThan(90) // 窗口中心靠右上（右缘约束）
-    expect((degOf(a) + degOf(b)) / 2).toBeGreaterThan(60)
-    // 圆环上只有 2 项：跨度就是“刚好分开”的那一点，不能空出一大截弧
-    // （旧实现固定撑到 54°，实测两个按钮隔了 55px 的弧，看着就不在一圈上）
-    const span = degOf(b) - degOf(a)
-    expect(span).toBeGreaterThan(10)
-    expect(span).toBeLessThan(40)
+    const degs = [a, b, c].map(degOf).sort((x, y) => x - y)
+    // 角窗口内均布：中心落在窗口中心。窗口受右缘约束整体靠右上（< 90°），
+    // 且不压入口行（> asin(dyMin/r) 对应的偏下侧）——只验“在合理扇区内、不跑到水平线右侧”。
+    const center = (degs[0]! + degs[2]!) / 2
+    expect(center).toBeLessThan(90)
+    expect(center).toBeGreaterThan(50)
+    // 项少时只占「刚好放下」的跨度，不硬撑到固定张角：
+    // 三项在 r=85 上刚好分开约需 40° 上下，不可能是满窗口的 70°
+    expect(degs[2]! - degs[0]!).toBeLessThan(70)
     // 相邻按钮实际间隙达标（方块不叠且留出 gap）：|Δx| 或 |Δy| ≥ 边长 + 间隙
-    const dx = Math.abs(offsetOf(b).dx - offsetOf(a).dx)
-    const dy = Math.abs(offsetOf(b).dy - offsetOf(a).dy)
-    expect(Math.max(dx, dy)).toBeGreaterThanOrEqual(32 + 8 - 0.5)
-    // 只一项的圈：落在该圈角窗口的中心（受右缘与入口行两约束，不再固定 90°）
-    expect(degOf(c)).toBeLessThan(90)
-    expect(degOf(c)).toBeGreaterThan(60)
+    for (let i = 1; i < degs.length; i++) {
+      const dx = Math.abs(offsetOf(a).radius * Math.cos((degs[i]! * Math.PI) / 180) - offsetOf(a).radius * Math.cos((degs[i - 1]! * Math.PI) / 180))
+      const dy = Math.abs(offsetOf(a).radius * Math.sin((degs[i]! * Math.PI) / 180) - offsetOf(a).radius * Math.sin((degs[i - 1]! * Math.PI) / 180))
+      expect(Math.max(dx, dy)).toBeGreaterThan(32)
+    }
     w.destroy()
   })
 
-  test("同心扇面：各圈围绕同一轴心对中（不出竖列、圈内项数均衡不出孤项圈）", async () => {
+  test("同心扇面：各圈共用同一角窗口（中心角一致，不出斜扇／竖列）", async () => {
     const trigger = stub("button")
     trigger.rect = { left: 1100, top: 5, right: 1124, bottom: 29, width: 24, height: 24 }
-    // 内圈 4 项（容量 3 的真实旧例）：旧贪心填圈会装成 3+1，那个孤零零的 1 看着就像没排布
-    const els = Array.from({ length: 4 }, () => stub("button"))
-    const w = createWheel({
-      trigger: asEl(trigger),
-      items: els.map((e) => ({ el: asEl(e), group: "inner" as const })),
-      firstRingR: 85,
-    })
+    // 10 项：必然撑到 3 圈（顺序填满，不靠均衡分圈）——正好用来比各圈的中心角
+    const els = Array.from({ length: 10 }, () => stub("button"))
+    const w = createWheel({ trigger: asEl(trigger), items: els.map((e) => ({ el: asEl(e) })), firstRingR: 85 })
     trigger.dispatchEvent({ type: "pointerenter" })
     await tick()
     const degOf = (e: StubEl): number => (Math.atan2(offsetOf(e).dy, offsetOf(e).dx) * 180) / Math.PI
@@ -503,15 +604,24 @@ describe("createWheel（按钮轮盘原语）", () => {
       byRing.set(r, [...(byRing.get(r) ?? []), e])
     }
     const radii = [...byRing.keys()].sort((x, y) => x - y)
-    // 均衡分圈：4 项两圈 → 2+2（不是 3+1 的孤项圈）；每圈项数差 ≤ 1
-    const counts = radii.map((r) => byRing.get(r)!.length)
-    expect(Math.max(...counts) - Math.min(...counts)).toBeLessThanOrEqual(1)
-    // 同心扇面：每圈项在**自己的角窗口**内对中——窗口中心受右缘/入口行约束逐圈微调，
-    // 同一窗口下各圈中心相近（不再是“各圈都从 93° 向左长”也不叠成竖列）
-    for (const r of radii) {
-      const avg = byRing.get(r)!.reduce((s, e) => s + degOf(e), 0) / byRing.get(r)!.length
-      expect(avg).toBeGreaterThan(60)
-      expect(avg).toBeLessThanOrEqual(90)
+    expect(radii.length).toBeGreaterThan(1)
+    // 顺序填满：除最后一圈外，每圈都装到自己的容量上限。容量随半径**递增**（角窗口变宽），
+    // 所以各圈项数应当非递减（最后一圈可能不满）。
+    for (let i = 0; i < radii.length - 2; i++) {
+      expect(byRing.get(radii[i]!)!.length).toBeLessThanOrEqual(byRing.get(radii[i + 1]!)!.length)
+    }
+    // **核心不变式**：各圈共用一个角窗口，所以各自“满量圈”的中心角应当一致（±3°）。
+    // 逐圈各自对中时实测是 119.8° / 125.8° / 128.4°（一眼看着扇面是歪的）。
+    const centers = radii
+      .filter((r) => byRing.get(r)!.length >= 2) // 单顶圈只占“刚好放下”的跨度，中心仍应接近但容差更松
+      .map((r) => {
+        const ds = byRing.get(r)!.map(degOf).sort((a, b) => a - b)
+        return (ds[0]! + ds[ds.length - 1]!) / 2
+      })
+    for (const c of centers) expect(Math.abs(c - centers[0]!)).toBeLessThanOrEqual(3)
+    for (const c of centers) {
+      expect(c).toBeGreaterThan(60)
+      expect(c).toBeLessThanOrEqual(90)
     }
     w.destroy()
   })

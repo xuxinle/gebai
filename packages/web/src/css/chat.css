@@ -715,6 +715,17 @@
   overflow-y: auto;
 }
 
+/* 简略模式兜底（渲染层已不产出这些节点，见 compact-mode.ts）：切换瞬间的残留在重载完成前
+先隐起来，避免一闪而过的工具卡/推理块。规则**限定在 #messages（消息流容器）内**——
+子会话观察面板的过程区（.subsession-process，挂在 #subsessions-stage/#subsessions-detail）
+是用户主动打开的「看过程」，那里的工具卡与推理块要原样保留。 */
+html[data-compact-mode="on"] #messages .msg.tool:not(.interaction-card),
+html[data-compact-mode="on"] #messages .load-notice,
+html[data-compact-mode="on"] #messages .subsession-entry,
+html[data-compact-mode="on"] #messages .msg .reasoning {
+  display: none;
+}
+
 /* ---------- 子会话：消息流单行入口 ---------- */
 /* 过程不进消息流（一次运行是「推理 + 工具卡 + 多轮回复」，展开后数屏长、并发时几条流互相交错），
    流里只占一行：名称 + 状态摘要 + 「查看过程」，点击开右侧观察面板 */

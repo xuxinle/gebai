@@ -245,6 +245,8 @@ export function registerStaticRoutes(rc: RouteCtx): void {
         )
       }
       let injected = `<script>window.__GEBAI_UI_STYLE__=${JSON.stringify(style)}</script>`
+      // 简略模式全局默认（GEBAI_UI_COMPACT）：只在开启时注入，布尔值无注入面（不参与 HTML 拼接）
+      if (d.config.uiCompact) injected += `<script>window.__GEBAI_UI_COMPACT__=true</script>`
       if (title) {
         // ② 运行时标题（前端 updateTitle 读取）：JSON 入 <script>，`<` 转义为 \u003c 防
         //    标题含 </script> 时截断页面（JSON.stringify 不转义 <，需手动补）

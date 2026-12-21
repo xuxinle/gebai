@@ -3,10 +3,13 @@ import {
   BUILTIN_THEMES,
   THEMES,
   THEME_ID_RE,
+  getThemeOptionSet,
   isBuiltinTheme,
   isTheme,
   isThemeIdShape,
   registerCustomThemes,
+  registerThemeOptionSet,
+  themeOptionSetsOf,
 } from "./theme-core"
 
 /** 每个用例收尾都把注册过的主题清掉：THEMES 是模块级共享表，残留会串到其他用例。 */
@@ -107,5 +110,43 @@ describe("registerCustomThemes（二开域主题注册）", () => {
     expect(THEMES.filter((t) => t.id === "matrix").length).toBe(1)
     expect(THEMES.find((t) => t.id === "matrix")!.label).toBe("矩阵（二开）")
     expect(isBuiltinTheme("matrix")).toBe(true)
+  })
+})
+
+describe("主题的二次选择维度（黑白 / 面额 …）", () => {
+  test("内置主题靠 options 声明维度 id，能解析到已注册的维度", () => {
+    // 默认主题声明了黑白、人民币声明了面额
+    expect(THEMES.find((t) => t.id === "acrylic")!.options).toEqual(["acrylic-lt"])
+    expect(THEMES.find((t) => t.id === "cny")!.options).toEqual(["cny-scheme"])
+    const lt = getThemeOptionSet("acrylic-lt")!
+    expect(lt.label).toBe("黑白")
+    expect(lt.items.map((i) => i.id)).toEqual(["dark", "light"])
+    const cny = getThemeOptionSet("cny-scheme")!
+    expect(cny.items.map((i) => i.id)).toEqual(["100", "50", "20", "10", "5", "1"])
+    // 未声明 options 的主题没有二次选择
+    expect(themeOptionSetsOf(THEMES.find((t) => t.id === "matrix")!)).toEqual([])
+  })
+
+  test("声明了未注册的维度 id：渲染时跳过而不是报错（二开可能拼错）", () => {
+    reg([{ id: "withopt", label: "带选项", swatch: "#123", options: ["not-registered"] }])
+    const entry = THEMES.find((t) => t.id === "withopt")!
+    expect(themeOptionSetsOf(entry)).toEqual([])
+  })
+
+  test("二开主题可复用已注册维度；registerThemeOptionSet 同 id 为覆盖语义", () => {
+    const custom = { id: "my-opt", label: "自定义", items: [{ id: "a", label: "A", swatch: "#111" }], resolve: () => "a", set: () => {}, resetTip: "重置" }
+    registerThemeOptionSet(custom)
+    reg([{ id: "c2", label: "C2", swatch: "#222", options: ["my-opt"] }])
+    expect(themeOptionSetsOf(THEMES.find((t) => t.id === "c2")!).map((s) => s.id)).toEqual(["my-opt"])
+    // 同 id 覆盖：后面注册的生效
+    const replaced = { ...custom, label: "改过" }
+    registerThemeOptionSet(replaced)
+    expect(getThemeOptionSet("my-opt")!.label).toBe("改过")
+  })
+
+  test("resolve 返回当前选中值（未选时给默认项 id）", () => {
+    // 黑白的 resolve：未选择 → dark（默认暗色）；面额：未选择 → 100
+    expect(getThemeOptionSet("acrylic-lt")!.resolve()).toBe("dark")
+    expect(getThemeOptionSet("cny-scheme")!.resolve()).toBe("100")
   })
 })

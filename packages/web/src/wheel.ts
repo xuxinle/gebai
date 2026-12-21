@@ -1,35 +1,52 @@
 /**
  * 标题栏最右的「按钮轮盘」入口：hover `#wheel-btn` 展开扇形快捷菜单。
  *
- * 内圈 = 会话操作组（导出 / 导入 / 待办 / 任务 / 多人会话），外圈 = 应用操作组（自动审批 / 主题 / 快捷链 / 设置 / 登出）；
- * 分组边界必换圈，所以两组不会被混在同一圈里。半径与分圈全在 `wheel-core.ts` 里算
- *（首圈 85px，之后每圈 + 按钮边长 + 间隙 步进；每圈容量按该圈半径与可用张角算，放不下的自动落到下一圈）——
- * 几何与交互（hover 展开、离开保持区收起、外点 / Esc / resize 关闭）也都在那里，
- * 文件工作台标签栏的动作轮盘用同一套，这里只负责点名。
+ * **每个按钮只需一个 priority 数值**（越大越常用），排布全自动（见 `wheel-core.ts`）：
+ * 常用项同时拿到两个“好位置”——落**外圈**（弧长拉开、不拥挤）与圈内**靠右上**（离入口最近）。
+ * 插入新按钮就是加一行 [id, priority]，不必管它到底落在第几圈、圈内第几位。
  */
 import { createWheel } from "./wheel-core"
+
+/**
+ * 轮盘按钮及其优先级（**数值越大越常用**：靠**外圈**且靠圈内**靠右上**（离入口近））。
+ *
+ * 改顺序 = 改这个数字（同值按数组顺序）；新增按钮插到数组任意位置并给个数值即可。
+ * 尺度约定留足空位（10 / 20 / 30…），以后插「比 A 常用、比 B 不常用」的新项时
+ * 取中间值就行，不用把现有项重排。
+ *
+ * 两个维度都由这一个数决定（见 wheel-core 的 priority 语义）：
+ * ① 分圈：大的落外圈（弧长拉开，不挤）；
+ * ② 圈内位置：大的靠该圈的**右上端**（离入口最近、鼠标移动最短）。
+ * 所以一个数就把“常用好点”完整表达出来了，不需要再调别的。
+ */
+const WHEEL_ITEMS: ReadonlyArray<readonly [id: string, priority: number]> = [
+  // 最常用（外圈右上）：主题 → 待办 → 任务
+  ["theme-btn", 100],
+  ["todo-btn", 94],
+  ["tasks-btn", 88],
+  // 次常用
+  ["settings-btn", 70],
+  ["compact-toggle", 64],
+  ["approval-skip", 58],
+  // 中低频
+  ["shortcuts-btn", 40],
+  ["groups-btn", 34],
+  ["persona-btn", 28], // 拟人：运行态观察，默认 hidden（未启用部署看不到，hidden 项不占弧位）
+  // 低频（内圈；内圈弧短，只放这几个就不显拥挤）
+  ["export-btn", 16],
+  ["import-session-btn", 12],
+  ["logout-btn", 8],
+]
 
 export function bindWheel() {
   const wheelBtn = document.getElementById("wheel-btn") as HTMLButtonElement | null
   if (!wheelBtn) return
-  const pick = (ids: string[]): HTMLButtonElement[] =>
-    ids.map((id) => document.getElementById(id)).filter((b): b is HTMLButtonElement => !!b)
-  const inner = pick(["export-btn", "import-session-btn", "todo-btn", "tasks-btn", "groups-btn"])
-  // 拟人入口固定在**第二圈**（不塞进设置）：它是一个要**顺手看一眼**的运行态，不是配置项。
-  //
-  // 为何显式指定 ring 而不是靠分组/顺序：分组只决定落在哪几圈，具体第几圈是容量算法
-  // 算出来的——靠调顺序属于碰运气，以后加减一个按钮它就去别的圈了。
-  // `ring: 1` 是「从圆心往外数第二圈」（0 = 首圈）。
-  // 按钮默认 hidden，由 persona-pop 在探到 /state 可用后才显示（未启用的部署看不到它）
-  const outer = pick(["approval-skip", "theme-btn", "shortcuts-btn", "settings-btn", "logout-btn"])
-  const personaBtn = document.getElementById("persona-btn")
-  // 半径与分圈交给 wheel-core（首圈 85px，之后每圈自动步进）：项数或窗口变化都不需要改这里
+  const item = (id: string, priority: number): { el: HTMLElement; priority: number } | null => {
+    const el = document.getElementById(id)
+    return el ? { el, priority } : null
+  }
   createWheel({
     trigger: wheelBtn,
-    items: [
-      ...inner.map((el) => ({ el, group: "inner" as const })),
-      ...(personaBtn ? [{ el: personaBtn, group: "outer" as const, ring: 1 }] : []),
-      ...outer.map((el) => ({ el, group: "outer" as const })),
-    ],
+    items: WHEEL_ITEMS.map(([id, p]) => item(id, p)).filter((x): x is { el: HTMLElement; priority: number } => !!x),
   })
 }

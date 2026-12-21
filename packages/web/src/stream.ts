@@ -8,6 +8,7 @@ import { blockText, markdownBlock } from "./markdown"
 import { toast } from "./ui"
 import { createModelErrorNotice, modelErrorText } from "./model-error"
 import { createStreamRenderer } from "./stream-render"
+import { isCompactMode, stripThinkBlocks } from "./compact-mode"
 import { clearApprovals, hasPendingInteraction } from "./approvals"
 import { clearPendingTools, focusInput } from "./state"
 import { loadMessages, markSessionRunning, maybeAutoTitle } from "./sessions"
@@ -172,6 +173,9 @@ function applyStreamChunkIn(run: RunState, sessionId: string, chunk: ChatChunk):
     }
     scheduleStreamRender(run)
   } else if (chunk.kind === "reasoning") {
+    // 简略模式：推理（思考过程）整体不展示——不累积、不建推理块、不建空气泡；
+    // 正文照常渲染（流结束后历史重载也只留正文，两路径同形态）
+    if (isCompactMode()) return
     const runId = chunk.subSessionId
     if (runId) {
       // 子会话运行过程推理：渲染进观察面板过程区（与主循环同构的折叠推理块）
@@ -218,10 +222,30 @@ function applyStreamChunkIn(run: RunState, sessionId: string, chunk: ChatChunk):
     // 子会话 run 开始：在消息流里留一行入口（点击开观察面板），过程进面板；服务端每轮重推同 runId start
     const runId = chunk.subSessionId ?? ""
     if (!runId || !paneOf(sessionId)) return
+    run.subSessions ??= new Map()
+    // 简略模式：不建入口行也不封父会话文本段（过程不进消息流），但仍需登记在途状态——
+    // 后续该 run 的 text/reasoning/subsession_done 靠它定位；这些分支自己也不上屏
+    const meta = chunk.subSessionMeta
+    if (isCompactMode()) {
+      if (run.subSessions.get(runId)) return
+      const rec = startRun({ sessionId, runId, name: meta?.subsession, model: meta?.model, agents: meta?.agents ?? [], input: meta?.input ?? "" })
+      run.subSessions.set(runId, {
+        runId,
+        agents: meta?.agents ?? [],
+        input: meta?.input ?? "",
+        subsession: meta?.subsession ? { name: meta.subsession, model: meta?.model } : undefined,
+        body: rec.body,
+        acc: "",
+        el: null,
+        messageId: "",
+        reasoningAcc: "",
+        reasoningEl: null,
+      })
+      return
+    }
     sealSegment(sessionId) // 子会话开始：父会话文本段在此分段
     run.subSessions ??= new Map()
     if (run.subSessions.get(runId)) return
-    const meta = chunk.subSessionMeta
     const name = meta?.subsession
     const rec = startRun({ sessionId, runId, name, model: meta?.model, agents: meta?.agents ?? [], input: meta?.input ?? "" })
     subSessionEntry({ sessionId, runId, name, model: meta?.model, agents: meta?.agents ?? [], state: rec.stateText, status: "running" })
@@ -471,7 +495,7 @@ function renderStreamText(run: RunState): void {
     textWrap = el("div", "msg-text")
     bubble.appendChild(textWrap)
   }
-  rendererFor(textWrap).update(textWrap, run.acc)
+  rendererFor(textWrap).update(textWrap, isCompactMode() ? stripThinkBlocks(run.acc) : run.acc)
   if (getCurrentSession()?.id === run.sessionId) {
     scrollIfSticky()
     refreshJumpBottom()

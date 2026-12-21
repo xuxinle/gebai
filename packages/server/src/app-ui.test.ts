@@ -204,4 +204,30 @@ describe("Web UI 服务重启自动刷新（bootId 轮询注入）", () => {
     const again = (await (await app.request("/api/health")).json()) as { boot?: string }
     expect(again.boot).toBe(body.boot)
   })
+
+  describe("简略模式全局默认注入（GEBAI_UI_COMPACT）", () => {
+    test("true 时注入 window.__GEBAI_UI_COMPACT__=true（/ 与 /files 都注入）", async () => {
+      const dist = mkdtempSync(join(tmpdir(), "gebai-dist-compact-on-"))
+      try {
+        writeFileSync(join(dist, "index.html"), "<!doctype html><html><head></head><body>ok</body></html>")
+        writeFileSync(join(dist, "files.html"), "<!doctype html><html><head><title>文件工作台 · 歌白</title></head><body>f</body></html>")
+        const app = createApp(makeDeps({ webDist: dist, uiCompact: true }))
+        expect(await (await app.request("/")).text()).toContain("window.__GEBAI_UI_COMPACT__=true")
+        expect(await (await app.request("/files")).text()).toContain("window.__GEBAI_UI_COMPACT__=true")
+      } finally {
+        rmSync(dist, { recursive: true, force: true })
+      }
+    })
+
+    test("未开启（默认）时不注入（前端内置默认关闭）", async () => {
+      const dist = mkdtempSync(join(tmpdir(), "gebai-dist-compact-off-"))
+      try {
+        writeFileSync(join(dist, "index.html"), "<!doctype html><html><head></head><body>ok</body></html>")
+        const app = createApp(makeDeps({ webDist: dist }))
+        expect(await (await app.request("/")).text()).not.toContain("__GEBAI_UI_COMPACT__")
+      } finally {
+        rmSync(dist, { recursive: true, force: true })
+      }
+    })
+  })
 })

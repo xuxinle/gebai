@@ -9,16 +9,7 @@
 import { input, isCoarsePointer, themeBtn, themePop } from "./state"
 import { tip } from "./ui"
 import { nextScopeId, popKeyScope, pushKeyScope } from "./keymap"
-import {
-  ACRYLIC_LT_MODES,
-  CNY_SCHEMES,
-  THEMES,
-  resolveAcrylicLt,
-  resolveCnyScheme,
-  setAcrylicLt,
-  setCnyScheme,
-  setTheme,
-} from "./theme-core"
+import { THEMES, setTheme, themeOptionSetsOf, type ThemeOptionSet } from "./theme-core"
 
 export * from "./theme-core"
 
@@ -27,106 +18,72 @@ export * from "./theme-core"
 function syncThemePop() {
   const active = document.documentElement.dataset.theme
   for (const opt of themePop.querySelectorAll<HTMLButtonElement>(".theme-opt")) {
-    const id = opt.dataset.themeId
-    opt.classList.toggle("active", id === active)
+    opt.classList.toggle("active", opt.dataset.themeId === active)
   }
-  const scheme = resolveCnyScheme()
-  const activeScheme = scheme ?? "100" // null（含显式重置）视为默认 100 元红，激活其按钮
-  for (const btn of themePop.querySelectorAll<HTMLButtonElement>(".cny-opt")) {
-    btn.classList.toggle("active", btn.dataset.cnySchemeId === activeScheme)
-  }
-  const lt = resolveAcrylicLt() ?? "dark" // null（含显式重置）视为默认暗色
-  for (const btn of themePop.querySelectorAll<HTMLButtonElement>(".acrylic-lt-opt")) {
-    btn.classList.toggle("active", btn.dataset.acrylicLtId === lt)
+  // 二次选择：每个维度各自问自己的 resolve（维度声明里带着选中态的真值源，
+  // 不在面板里硬编码「哪个主题有哪些选项」）
+  for (const btn of themePop.querySelectorAll<HTMLButtonElement>(".theme-opt-sub [data-opt-value]")) {
+    const setId = btn.dataset.optSet
+    const dim = setId ? renderedOptionSets.get(setId) : undefined
+    if (!dim) continue
+    btn.classList.toggle("active", btn.dataset.optValue === dim.resolve())
   }
 }
 
-/** 渲染一组方案色块（分组标题 + accent-row 色块 + 重置），人民币配色/亚克力调节共用。 */
-function renderSchemeGroup<T extends string>(
-  head: string,
-  optCls: string,
-  dataKey: string,
-  opts: readonly { id: T; label: string; desc: string; swatch?: string; grad?: string }[],
-  onPick: (id: T | null) => void,
-  resetTip: string,
-) {
-  const label = document.createElement("div")
-  label.className = "theme-section-label"
-  label.textContent = head
-  themePop.appendChild(label)
+/** 本次渲染的维度声明（setId → 声明），供 syncThemePop 回查选中态。 */
+const renderedOptionSets = new Map<string, ThemeOptionSet>()
 
+/**
+ * 把一个「二次选择维度」渲染成一行小色块（`ThemeOptionSet`，见 theme-core）。
+ *
+ * 通用点：面板不知道哪个主题有哪种二次选择——主题表自己声 `options`（维度 id），这里只按声明渲染；
+ * 新增带二次选择的主题（内置或二开）只需在表里加维度 id 并注册，面板代码不用动。
+ *
+ * **点击 = 选这一项 + 切到该主题**：色块是属于该主题的一项子选择，点它的意图就是「我要这个主题的这个形态」；
+ * 若只改选项不切主题（旧行为），用户在「默认」下的黑白里点一下，界面毫无变化（主题还停在别的主题），
+ * 看起来就像没反应。切主题由调用方传入（`applyTheme`），维度声明本身只管自己的值。
+ */
+function renderOptionSet(dim: ThemeOptionSet, applyTheme: () => Promise<void>): HTMLElement {
+  renderedOptionSets.set(dim.id, dim)
   const row = document.createElement("div")
-  row.className = "accent-row"
-  for (const s of opts) {
-    const btn = document.createElement("button")
-    btn.type = "button"
-    btn.className = `accent-opt ${optCls}`
-    btn.dataset[dataKey] = s.id
-    tip(btn, `${s.label} · ${s.desc}`)
-    btn.style.setProperty("--swatch", s.swatch ?? s.grad ?? "#888")
-    btn.onclick = () => {
-      onPick(s.id)
-      syncThemePop()
+  row.className = "theme-opt-sub"
+  row.dataset.optSet = dim.id
+  // 先选选项、再切主题：选项值同步生效，主题切换异步（拉 CSS、跑切换动画）不阻塞勾选反馈
+  const choose = (value: string | null) => {
+    dim.set(value)
+    void applyTheme().then(syncThemePop)
+  }
+  for (const s of dim.items) {
+    const b = document.createElement("button")
+    b.type = "button"
+    b.className = "accent-opt"
+    b.dataset.optSet = dim.id
+    b.dataset.optValue = s.id
+    b.setAttribute("aria-label", `${dim.label}：${s.label}`)
+    tip(b, s.desc ? `${s.label} · ${s.desc}` : s.label)
+    b.style.setProperty("--swatch", s.swatch)
+    b.onclick = (e) => {
+      e.stopPropagation() // 不冒泡到列表项（那会走另一套“切主题 + 关面板”路径，重复触发）
+      choose(s.id)
     }
-    row.appendChild(btn)
+    row.appendChild(b)
   }
   const reset = document.createElement("button")
   reset.type = "button"
   reset.className = "accent-reset"
-  tip(reset, resetTip)
+  tip(reset, dim.resetTip)
   reset.textContent = "↺"
-  reset.onclick = () => {
-    onPick(null)
-    syncThemePop()
+  reset.onclick = (e) => {
+    e.stopPropagation()
+    choose(null)
   }
   row.appendChild(reset)
-  themePop.appendChild(row)
+  return row
 }
 
 function renderThemePop() {
   themePop.innerHTML = ""
-
-  // 人民币面额配色分组（仅人民币主题显示）
-  if (document.documentElement.dataset.theme === "cny") {
-    renderSchemeGroup(
-      "人民币配色",
-      "cny-opt",
-      "cnySchemeId",
-      CNY_SCHEMES,
-      (id) => setCnyScheme(id),
-      "重置为默认 100 元红",
-    )
-  }
-
-  // 默认主题黑白切换：独立一行、不归属任何分组（仅默认主题显示）
-  if (document.documentElement.dataset.theme === "acrylic") {
-    const row = document.createElement("div")
-    row.className = "accent-row"
-    for (const s of ACRYLIC_LT_MODES) {
-      const btn = document.createElement("button")
-      btn.type = "button"
-      btn.className = "accent-opt acrylic-lt-opt"
-      btn.dataset.acrylicLtId = s.id
-      tip(btn, `黑白：${s.label} · ${s.desc}`)
-      btn.style.setProperty("--swatch", s.swatch)
-      btn.onclick = () => {
-        setAcrylicLt(s.id)
-        syncThemePop()
-      }
-      row.appendChild(btn)
-    }
-    const reset = document.createElement("button")
-    reset.type = "button"
-    reset.className = "accent-reset"
-    tip(reset, "重置为默认暗色")
-    reset.textContent = "↺"
-    reset.onclick = () => {
-      setAcrylicLt(null)
-      syncThemePop()
-    }
-    row.appendChild(reset)
-    themePop.appendChild(row)
-  }
+  renderedOptionSets.clear()
 
   // 主题分组（无 group 的主题为独立项：不归属任何分组、无分组标题）
   let lastGroup: string | null = null
@@ -141,6 +98,15 @@ function renderThemePop() {
         themePop.appendChild(label)
       }
     }
+    /* 带二次选择的主题包一层壳：外层是列表项壳，内层是选项按钮，二次选择的小色块也在壳里——
+     * 归属明确（它属于这一项）且不额外占行（不再悬在列表上方自成一行）。
+     * 有无二次选择完全由主题表声明的 `options`（维度 id 列表）决定，不在这里枚举主题 id。 */
+    const dims = themeOptionSetsOf(t)
+    const shell = dims.length ? document.createElement("div") : null
+    if (shell) {
+      shell.className = "theme-opt-shell"
+      themePop.appendChild(shell)
+    }
     const opt = document.createElement("button")
     opt.type = "button"
     opt.className = "theme-opt"
@@ -148,18 +114,25 @@ function renderThemePop() {
     const swatch = document.createElement("span")
     swatch.className = "swatch"
     swatch.style.background = t.swatch
+    // 名称与说明同行（.t-text 是一行 flex）：说明单独成行时每项多 16px，整表会顶出视口
     const labels = document.createElement("span")
+    labels.className = "t-text"
     labels.append(Object.assign(document.createElement("span"), { className: "t-label", textContent: t.label }))
     if (t.desc) labels.append(Object.assign(document.createElement("span"), { className: "t-desc", textContent: t.desc }))
     opt.append(swatch, labels)
     opt.onclick = async () => {
       await setTheme(t.id)
-      syncThemePop()
       themePop.hidden = true
       themeBtn.setAttribute("aria-expanded", "false")
       input?.focus()
     }
-    themePop.appendChild(opt)
+    if (shell) {
+      shell.appendChild(opt)
+      // 二次选择的点击顺带切到本主题（用户点色块的意图 = 「要这个主题的这个形态」）
+      for (const dim of dims) shell.appendChild(renderOptionSet(dim, () => setTheme(t.id)))
+    } else {
+      themePop.appendChild(opt)
+    }
   }
   syncThemePop()
 }
@@ -212,21 +185,31 @@ export function bindThemePop() {
   // 面板跟随按钮弹出（按钮可能位于标题栏轮盘等右侧位置）：
   // 面板右缘对齐按钮右缘并钳制在视口内（左对齐会让 252px 面板右侧出界）；
   // 按钮下方空间足够则向下展开，否则向上展开
+  /**
+   * 面板定位。
+   *
+   * **锚点是标题栏底部，不是按钮矩形**：`theme-btn` 被轮盘（`wheel.ts`）收进扇区后，
+   * 收起态它的 `getBoundingClientRect()` 是“缩到圆心外”的坐标（实测 top=730 / bottom=742，
+   * 而视口只有 720）——拿它算就会得到 spaceBelow=−22、面板“向上展开”并卡在 211px 处，
+   * 底部还会越视口 2px（算出的 maxHeight 用的是按钮 top，与面板真正的起点无关）。
+   * 面板属于标题栏下拉，锚定 header 恒稳，与按钮此刻是否被轮盘隐藏无关。
+   * 水平仍按按钮右缘对齐（它在轮盘里也指向标题栏右侧），钳制在视口内。
+   */
   const positionPop = () => {
     const r = themeBtn.getBoundingClientRect()
     const w = themePop.offsetWidth
-    themePop.style.left = `${Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8))}px`
+    const VIEW_PAD = 8
+    // 水平：按钮右缘对齐（不可靠时回落到视口右侧）；垂直：从 header 底部向下展开
+    const anchorRight = Number.isFinite(r.right) && r.right > 0 ? r.right : window.innerWidth - VIEW_PAD
+    themePop.style.left = `${Math.max(VIEW_PAD, Math.min(anchorRight - w, window.innerWidth - w - VIEW_PAD))}px`
     themePop.style.right = "auto"
-    const spaceBelow = window.innerHeight - r.bottom
-    if (spaceBelow >= 300) {
-      themePop.style.top = `${r.bottom + 8}px`
-      themePop.style.bottom = "auto"
-      themePop.style.maxHeight = `${spaceBelow - 16}px`
-    } else {
-      themePop.style.top = "auto"
-      themePop.style.bottom = `${window.innerHeight - r.top + 8}px`
-      themePop.style.maxHeight = `${Math.max(200, r.top - 16)}px`
-    }
+    const header = document.querySelector("header")
+    const headerBottom = header ? header.getBoundingClientRect().bottom : 0
+    const top = Math.max(VIEW_PAD, headerBottom + VIEW_PAD)
+    themePop.style.top = `${top}px`
+    themePop.style.bottom = "auto"
+    // 高度上限同时受**视口底边**约束（不能用按钮矩形算：它可能已被轮盘隐藏、坐标为负值）
+    themePop.style.maxHeight = `${Math.max(200, window.innerHeight - top - VIEW_PAD)}px`
   }
   const scheduleOpen = () => {
     if (isCoarsePointer()) return // 触屏走点按开合，hover 时序只在细指针下生效

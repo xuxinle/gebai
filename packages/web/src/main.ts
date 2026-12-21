@@ -37,9 +37,10 @@ import { initTokenRate, noteTpsFrame } from "./token-rate"
 import { initFileDisplay } from "./file-display"
 import { installMainKeys } from "./keymap-main"
 import { initFxPanels } from "./fx-panels"
+import { initCompactMode } from "./compact-mode"
 import { attachRunningIfNeeded, bindSessionActions, enterDraftView, enterSessionView, exportSessionJson, hideEmptyState, loadMessages, markSessionRunning, maybeAutoTitle, refreshSessions, setRuntimeInfo, updateSessionCtx } from "./sessions"
 import { appendMsg, appendServerUserMessage, bindMessagesSessions, clearInteractionCards, forgetUserMessageEcho, noteUserMessageEcho, releaseMsgAttachments, renderMsgAttachments, sealSegment } from "./messages"
-import { destroyPane } from "./msg-panes"
+import { destroyPane, reapIdlePanes } from "./msg-panes"
 import { createSessionWithDraftModel, initModelPicker } from "./model-picker"
 import { createSubmitQueue } from "./submit-queue"
 import { sendPending } from "./attachments"
@@ -298,6 +299,15 @@ async function init() {
   blockNativeContextMenu() // 全局禁掉浏览器原生右键菜单（自绘菜单不受影响，见 native-menu.ts）
   initLowPower() // 先于主题：data-low-power 就位后再应用主题（避免切换动画）
   initFxPanels() // 特效面板形态（毛玻璃/实底）：根元素标记先于主题与特效挂载
+  initCompactMode() // 简略模式：根元素标记 + 跨标签同步（消息渲染读内存态存储，无缓存）
+  // 简略模式变更：消息是结构性的（工具卡/推理块根本不渲染），已渲染内容无法就地变形——
+  // 重载当前会话，并释放其余闲置容器（reapIdlePanes(0) 只保留活动 pane 与运行中的，
+  // 否则切回去还是旧形态），与「文件展示方式」同一口径
+  document.addEventListener("gebai:compact-mode-change", () => {
+    reapIdlePanes(0)
+    const cur = getCurrentSession()
+    if (cur) void loadMessages(cur.id)
+  })
   initTurnTimer()
   initTokenRate() // 输出速率（tok/s）显示：标题栏常驻，生成中估算、usage 真值到达后实测（外观 tab 可关）
   initFileDisplay() // 文件展示方式（直显/弹窗）跨标签同步；变更时重载当前会话消息

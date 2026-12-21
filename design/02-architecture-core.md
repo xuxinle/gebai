@@ -79,6 +79,7 @@
 | `GEBAI_PROFILE` | **领域专用模式档案**（档案名 → `{GEBAI_HOME}/profiles/{名}.json`；含路径分隔符或以 `.json` 结尾按文件路径）：一个文件同时声明提示词裁剪/补充、工具启停、子Agent 启停与预载（格式与优先级见「启动裁剪与领域专用模式」） | 空（不启用） |
 | `GEBAI_UI_STYLE` | 默认 UI 风格（内置 `acrylic`/`aether`/`matrix`/`tokyo-night`/`cyberpunk`/`synthwave`/`aurora`/`ink`/`cny`/`qinhan`，或**二开域主题 id**）；服务端按「内置名单 ∪ `[a-z0-9][a-z0-9-]{0,31}` 形态」校验（见 `routes/static.ts` 的 `isUiStyle`）——二开主题事先不可枚举，故按 id 形态放行（前端未注册则不认、回落 `acrylic`）；带 `/`、引号、大写等注入形态服务端即回落 `acrylic`；可被 URL/用户级覆盖 | `acrylic` |
 | `GEBAI_TITLE` | 浏览器页面标题（品牌化定制）：设置后服务端渲染入口 HTML（`/` 与 `/files`）时替换 `<title>`（files 页保留「文件工作台 · 」前缀）并注入 `window.__GEBAI_TITLE__`（前端 `updateTitle()` 同源读取）；未设置走内置默认「歌白」。仅影响浏览器 tab 标题，PWA 安装名与站内品牌文字不跟随 | 空（「歌白」） |
+| `GEBAI_UI_COMPACT` | **简略模式全局默认**（`true`/`1`）：消息流只显示正式助手消息与用户交互内容，折叠工具卡/推理块/子会话入口行/装载提示（详见 `design/01-overview.md`「简略模式」，实现 `web/compact-mode.ts`）。开启时入口 HTML 注入 `window.__GEBAI_UI_COMPACT__=true`（布尔值，无注入面）；用户在前端设置面板「外观」或轮盘切换过即以本地选择为准（`on`/`off` 两种都落盘） | `false` |
 | `GEBAI_LOG_LEVEL` | 日志级别：`debug`/`info`/`warn`/`error`——`loadConfig` 后由组合根 `setLogLevel(config.logLevel)` 生效（最小日志器 `@gebai/sdk/node` 的 `log.*`，见「日志系统」）；非法值忽略保持原级别 | `info` |
 | `GEBAI_TOOL_ENABLE` | 工具白名单（逗号分隔，配置后仅启用列表内工具；支持 `{agent}_*` 通配）；**注册时判定**——运行期装载/热加载进来的子Agent 工具同样受约束 | 空（全部启用） |
 | `GEBAI_TOOL_DISABLE` | 工具黑名单（逗号分隔，排除指定工具；支持 `{agent}_*` 通配），与白名单同时配置**先白后黑** | 空 |
