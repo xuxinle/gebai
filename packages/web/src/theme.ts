@@ -9,7 +9,16 @@
 import { input, isCoarsePointer, themeBtn, themePop } from "./state"
 import { tip } from "./ui"
 import { nextScopeId, popKeyScope, pushKeyScope } from "./keymap"
-import { THEMES, setTheme, themeOptionSetsOf, type ThemeOptionSet } from "./theme-core"
+import {
+  THEMES,
+  defaultVariantOf,
+  resolveVariant,
+  setTheme,
+  setVariant,
+  themeOptionSetsOf,
+  type ThemeEntry,
+  type ThemeOptionSet,
+} from "./theme-core"
 
 export * from "./theme-core"
 
@@ -36,22 +45,21 @@ const renderedOptionSets = new Map<string, ThemeOptionSet>()
 /**
  * 把一个「二次选择维度」渲染成一行小色块（`ThemeOptionSet`，见 theme-core）。
  *
- * 通用点：面板不知道哪个主题有哪种二次选择——主题表自己声 `options`（维度 id），这里只按声明渲染；
- * 新增带二次选择的主题（内置或二开）只需在表里加维度 id 并注册，面板代码不用动。
+ * 面板不硬编码「哪个主题有哪些选项」：主题表自己声明（内置维度走 `options`，二开的亮/暗档走
+ * `variants`），这里只按声明渲染。新增带二次选择的主题不动本文件。
  *
- * **点击 = 选这一项 + 切到该主题**：色块是属于该主题的一项子选择，点它的意图就是「我要这个主题的这个形态」；
- * 若只改选项不切主题（旧行为），用户在「默认」下的黑白里点一下，界面毫无变化（主题还停在别的主题），
- * 看起来就像没反应。切主题由调用方传入（`applyTheme`），维度声明本身只管自己的值。
+ * **点击色块 = 选这一档 + 切到这个主题**：色块是该主题的子选择，点它的意图是「要这个主题的这个形态」。
+ * 故 `switchTo` 必须真的把主题切过去——只调 `dim.set()` 是不够的。
  */
-function renderOptionSet(dim: ThemeOptionSet, applyTheme: () => Promise<void>): HTMLElement {
+function renderOptionSet(dim: ThemeOptionSet, switchTo: () => Promise<void>): HTMLElement {
   renderedOptionSets.set(dim.id, dim)
   const row = document.createElement("div")
   row.className = "theme-opt-sub"
   row.dataset.optSet = dim.id
-  // 先选选项、再切主题：选项值同步生效，主题切换异步（拉 CSS、跑切换动画）不阻塞勾选反馈
+  // 先写选项、再切主题：选项值同步生效给勾选反馈，主题切换异步（拉 CSS、跑过渡）不阻塞它。
   const choose = (value: string | null) => {
     dim.set(value)
-    void applyTheme().then(syncThemePop)
+    void switchTo().then(syncThemePop)
   }
   for (const s of dim.items) {
     const b = document.createElement("button")
@@ -81,6 +89,26 @@ function renderOptionSet(dim: ThemeOptionSet, applyTheme: () => Promise<void>): 
   return row
 }
 
+/**
+ * 把主题内联声明的 `variants` 包成与内置维度同形的 `ThemeOptionSet`，复用同一套行渲染与同步逻辑。
+ *
+ * 为何不在 `registerThemeOptionSet` 里解决：二开配置（`gebai.config.js`）是纯浏览器脚本，
+ * 只能写值、无法调注册 API；故变体定义随主题条目内联传到前端，这里当场包一层。
+ * 取值与应用走框架的通用变体通道（`resolveVariant`/`setVariant`，按主题存 key）。
+ */
+function variantDimension(entry: ThemeEntry): ThemeOptionSet | null {
+  const variants = entry.variants
+  if (!variants?.length) return null
+  return {
+    id: `variant:${entry.id}`,
+    label: "变体",
+    items: variants.map((v) => ({ id: v.id, label: v.label, desc: v.desc, swatch: v.swatch })),
+    resolve: () => resolveVariant(entry.id) ?? defaultVariantOf(entry) ?? "",
+    set: (id) => setVariant(entry.id, id),
+    resetTip: "重置为声明的默认档",
+  }
+}
+
 function renderThemePop() {
   themePop.innerHTML = ""
   renderedOptionSets.clear()
@@ -100,8 +128,11 @@ function renderThemePop() {
     }
     /* 带二次选择的主题包一层壳：外层是列表项壳，内层是选项按钮，二次选择的小色块也在壳里——
      * 归属明确（它属于这一项）且不额外占行（不再悬在列表上方自成一行）。
-     * 有无二次选择完全由主题表声明的 `options`（维度 id 列表）决定，不在这里枚举主题 id。 */
-    const dims = themeOptionSetsOf(t)
+     * 有无二次选择完全由主题表声明决定，不在这里枚举主题 id：
+     *   · `variants`（内联档位）→ 二开主题自带的亮/暗等档位（无需注册）；
+     *   · `options`（维度 id 列表）→ 已注册的内置维度（acrylic 黑白 / cny 面额）。
+     * 变体排在前面：它是「这个主题的形态」，内置维度是「它的配色变奏」。 */
+    const dims = [variantDimension(t), ...themeOptionSetsOf(t)].filter((d): d is ThemeOptionSet => d !== null)
     const shell = dims.length ? document.createElement("div") : null
     if (shell) {
       shell.className = "theme-opt-shell"

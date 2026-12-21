@@ -25,16 +25,31 @@ const SERVER_STATIC = join(import.meta.dirname, "..", "..", "server", "src", "ro
  * 文件不存在 = 本仓未启用任何二开主题，返回空——这是**框架基线状态**（custom/ 出厂只有示例模板，
  * 生效文件由部署方复制启用），下面的校验按「无待校验项」处理，不把基线当成缺陷。
  */
-function declaredThemes(): Array<{ id: string }> {
+function declaredThemes(): Array<{ id: string; variants: string[] }> {
   let src: string
   try {
     src = readFileSync(join(CUSTOM_WEB, "gebai.config.js"), "utf8")
   } catch {
     return []
   }
-  const m = /themes\s*:\s*\[([\s\S]*?)\]/.exec(src)
+  const m = /themes\s*:\s*\[([\s\S]*?)\n\s*\]\s*,?\s*\n\}/.exec(src)
   if (!m) return []
-  return [...m[1]!.matchAll(/id\s*:\s*["']([^"']+)["']/g)].map((x) => ({ id: x[1]! }))
+  /* 按主题条目切段，再取各自的 variants：切分点必须限定在**主题层级**的 `id:`（缩进 ≤ 6 空格），
+     否则变体条目的 id（缩进更浅的写法也算）会被当成主题 id，后续就去找 light.css/dark.css。 */
+  const body = m[1]!
+  const out: Array<{ id: string; variants: string[] }> = []
+  const starts: Array<{ id: string; at: number }> = []
+  for (const hit of body.matchAll(/\{\s*\n(\s*)id\s*:\s*["']([^"']+)["']/g)) {
+    if ((hit[1] ?? "").length > 6) continue // 变体条目：更深一层
+    starts.push({ id: hit[2]!, at: hit.index! })
+  }
+  for (let i = 0; i < starts.length; i++) {
+    const chunk = body.slice(starts[i]!.at, starts[i + 1]?.at ?? body.length)
+    const vm = /variants\s*:\s*\[([\s\S]*?)\]/.exec(chunk)
+    const variants = vm ? [...vm[1]!.matchAll(/id\s*:\s*["']([^"']+)["']/g)].map((x) => x[1]!) : []
+    out.push({ id: starts[i]!.id, variants })
+  }
+  return out
 }
 
 describe("二开域主题：样式与声明一致", () => {
@@ -108,6 +123,36 @@ describe("二开域主题：前后端 id 形态同口径", () => {
     ]
     for (const s of samples) {
       expect(serverRe.test(s), `形态判定分叉：${JSON.stringify(s)}`).toBe(THEME_ID_RE.test(s))
+    }
+  })
+})
+
+describe("二开域主题：变档（亮/暗）声明与样式一致", () => {
+  test("声明的每个变体在主题 CSS 里都有对应的 data-variant 选择器", () => {
+    for (const { id, variants } of declaredThemes()) {
+      if (variants.length === 0) continue
+      const css = readFileSync(join(CUSTOM_WEB, "themes", `${id}.css`), "utf8")
+      for (const v of variants) {
+        // 变体值带主题 id 前缀（`<themeId>:<variant>`），CSS 选择器必须同形——
+        // 写成只匹配档位名（[data-variant="dark"]）会命中别的主题，写成裸档位也匹配不上实际属性值。
+        expect(css, `${id}.css 缺 [data-variant="${id}:${v}"] 规则`).toContain(`[data-variant="${id}:${v}"]`)
+      }
+    }
+  })
+
+  test("非默认档必须重定义 --bg（否则两档观感相同，切了像没反应）", () => {
+    for (const { id, variants } of declaredThemes()) {
+      if (variants.length <= 1) continue
+      const css = readFileSync(join(CUSTOM_WEB, "themes", `${id}.css`), "utf8")
+      // 默认档用主题基态令牌块；其余每一档都要自带 --bg，形成独立的明暗底
+      for (const v of variants.slice(1)) {
+        const at = css.indexOf(`[data-theme="${id}"][data-variant="${id}:${v}"] {`)
+        expect(at, `${id} 的 ${v} 档缺令牌块`).toBeGreaterThanOrEqual(0)
+        const block = css.slice(at, css.indexOf("}", at))
+        for (const token of ["--bg", "--bg-elev", "--text", "--border", "--accent"]) {
+          expect(block, `${id} 的 ${v} 档缺令牌 ${token}`).toContain(`${token}:`)
+        }
+      }
     }
   })
 })

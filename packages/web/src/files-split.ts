@@ -749,7 +749,14 @@ function ensureBridge(): void {
 function postTheme(): void {
   const el = document.documentElement
   frame?.contentWindow?.postMessage(
-    { type: "gebai:theme", theme: el.dataset.theme ?? null, cnyScheme: el.dataset.cnyScheme ?? null, acrylicLt: el.dataset.acrylicLt ?? null },
+    {
+      type: "gebai:theme",
+      theme: el.dataset.theme ?? null,
+      cnyScheme: el.dataset.cnyScheme ?? null,
+      acrylicLt: el.dataset.acrylicLt ?? null,
+      // 变体（值形如 `<主题 id>:<档位 id>`）：工作台是独立文档，不带过去就会丢档位
+      variant: el.dataset.variant ?? null,
+    },
     location.origin,
   )
 }

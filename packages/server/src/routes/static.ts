@@ -58,8 +58,18 @@ function noUiHtml(): string {
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>GEBAI · 无 Web UI 构建</title><style>body{font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#f5f5f7;color:#333}.card{max-width:560px;padding:32px;text-align:left;line-height:1.7}.card h1{font-size:20px;margin:0 0 12px}.card p{margin:8px 0;color:#555}.card code{background:#eaeaef;padding:2px 6px;border-radius:4px;font-size:13px}</style></head><body><div class="card"><h1>本构建未内嵌 Web UI</h1><p>镜像在构建期按裁剪参数 <code>GEBAI_BUILD_WEB_UI=0</code> 跳过了前端产物，因此没有浏览器界面。</p><p>服务本体、REST API（<code>/api/*</code>）与 WebSocket（<code>/ws</code>）不受影响，客户端可用 SDK 或 HTTP 直接接入。</p><p>需要界面请用完整构建（不带该裁剪项）重建镜像。</p></div></body></html>`
 }
 
-/** 构建产物资源前缀（其余根文件由 serveStatic 兜底，压缩与缓存策略不覆盖）。 */
-const ASSET_PREFIXES = ["/assets/", "/vendor/", "/fonts/"]
+/** 走统一资源管道（压缩协商 + 缓存头）的前缀。
+ *
+ * `/themes/` 必须在内：二开域主题样式是**固定名且可被覆盖**的产物根文件，
+ * 落到 `serveStatic` 兜底时响应没有任何 `Cache-Control`，浏览器会按启发式规则自行缓存——
+ * 部署方改完主题刷新页面看不到变化（“改了没生效”的又一种变体）。
+ * 纳入管道后才拿得到 `cacheControlFor` 的 `no-cache`（可存但每次重验）。
+ */
+const ASSET_PREFIXES = ["/assets/", "/vendor/", "/fonts/", "/themes/"]
+
+/** 产物根下的二开前端脚本（`custom/web/` 带来的）。固定名、可修改，必须逐次重验；
+ *  纳入资源管道后才能拿到 `cacheControlFor` 的 `no-cache`（而不是 serveStatic 的无头）。*/
+const CUSTOM_ROOT_FILES = new Set(["gebai.config.js", "gebai.custom.js"])
 
 /**
  * 浏览器侧符号提取用的语法 wasm：`/vendor/tree-sitter/lang/<grammar>.wasm`。
@@ -143,11 +153,24 @@ function isUiStyle(value: string, builtin: readonly string[]): boolean {
   return builtin.includes(value) || UI_STYLE_ID_RE.test(value)
 }
 
-/** HTTP 缓存策略：vite 指纹资源（/assets/*）内容与文件名绑定，可长期强缓存；vendor/fonts 为稳定名，短缓存；
- *  dev-reload 下重建会覆盖同名文件，一律 no-cache（新页面内容即时可见）。 */
+/** HTTP 缓存策略。
+ *
+ * - `/assets/*`：vite 指纹资源，内容与文件名绑定 → 可长期强缓存（一年 immutable）；
+ * - `/themes/*`：**二开域主题样式**（`custom/web/themes/` 由 vite 插件带到产物根）——
+ *   固定名、每次构建覆盖，**不能强缓存**：部署方改一个色值后刷新页面必须看得见，
+ *   故用 `no-cache`（可存但每次用时重验，命中 304 时几乎无开销）；
+ * - 其余（`/vendor/*` `/fonts/*`）：稳定名，短缓存；
+ * - dev-reload：重建会覆盖同名文件，一律 no-cache（新页面内容即时可见）。
+ */
 function cacheControlFor(path: string, devReload: boolean): string {
   if (devReload) return "no-cache"
-  return path.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "public, max-age=86400"
+  if (path.startsWith("/assets/")) return "public, max-age=31536000, immutable"
+  // 固定名、可被覆盖的文件：必须每次重验（否则改完刷新看不到变化）
+  //   /themes/*         二开主题样式
+  //   /gebai.config.js   二开配置（注入主题声明/环境变量/宿主存储映射）
+  //   /gebai.custom.js   二开初始化脚本
+  if (path.startsWith("/themes/") || CUSTOM_ROOT_FILES.has(path.slice(1))) return "no-cache"
+  return "public, max-age=86400"
 }
 
 /** 入口 HTML 的响应头：**禁止存储**（no-store 而非 no-cache）。
@@ -226,8 +249,8 @@ export function registerStaticRoutes(rc: RouteCtx): void {
     const escapeHtml = (s: string): string =>
       s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
     let cachedHtml: string | null = null
-    // HTML 缓存的 mtime 伴随值（-1 = 尚未缓存；二进制内嵌模式下恒 0）
-    let cachedHtmlMtime = -1
+    // HTML 缓存的失效指纹伴随值（"" = 尚未缓存；二进制内嵌模式下恒为 "embedded"）
+    let cachedHtmlMtime = ""
 
     /** 注入 UI 风格 + 页面标题 + dev-reload 热刷新脚本 + 重启自动刷新脚本（`/` 与 `/files` 共用）。 */
     const inject = (raw: string): string => {
@@ -277,29 +300,36 @@ export function registerStaticRoutes(rc: RouteCtx): void {
       }
     }
 
-    /** 页面文件的 mtime（二进制内嵌模式或读取失败返回 0）——HTML 缓存的失效判据。 */
-    const pageMtime = (name: string): number => {
-      if (embedded) return 0
+    /** 页面文件的失效指纹（mtime + 字节数）——HTML 缓存的失效判据。
+     *
+     * 为何不只靠 mtime：某些文件系统的时间戳粒度是秒级（或在容器/网络盘上被归一），
+     * 快速连续重建可能取到**相同的 mtime**，于是服务继续返回引用已删 hash 资源的旧 HTML——
+     * 浏览器拿旧 `main-<旧hash>.js` 去请求得到 404，或命中自身缓存拿到旧代码，
+     * 表现就是「改了代码刷新没变化」（只能强制刷新才恢复）。加字节数能接住绝大多数此类碰撞。
+     */
+    const pageStamp = (name: string): string => {
+      if (embedded) return "embedded"
       try {
-        return statSync(join(d.config.webDist, name)).mtimeMs
+        const st = statSync(join(d.config.webDist, name))
+        return `${st.mtimeMs}:${st.size}`
       } catch {
-        return 0
+        return "missing"
       }
     }
 
     app.get("/", (c) => {
-      // dev-reload：每次请求重读；其余模式按 index.html 的 **mtime 失效**——
+      // dev-reload：每次请求重读；其余模式按 index.html 的 **失效指纹（mtime + 字节数）** 判断——
       // 前端重新构建后（vite 产出新 hash 资源、clean-dist 删掉旧资源）若不失效，服务端会返回引用
       // 已删除资源的旧 HTML（页面样式与脚本全 404），看起来却像「刚改的代码有 bug」。
-      const mtime = pageMtime("index.html")
-      if (d.config.devReload || cachedHtml === null || mtime !== cachedHtmlMtime) {
+      const stamp = pageStamp("index.html")
+      if (d.config.devReload || cachedHtml === null || stamp !== cachedHtmlMtime) {
         const raw = readPage("index.html")
         if (raw === null) {
           // 构建窗口期 index.html 暂缺：返回占位页（构建完成后自动刷新），不抛异常崩溃服务
           return c.html(buildPlaceholderHtml(), 503, HTML_NO_STORE)
         }
         cachedHtml = inject(raw)
-        cachedHtmlMtime = mtime
+        cachedHtmlMtime = stamp
       }
       return c.html(cachedHtml, 200, HTML_NO_STORE)
     })
@@ -339,6 +369,13 @@ export function registerStaticRoutes(rc: RouteCtx): void {
         const inline = embedded.get(path)
         if (!inline) return c.notFound()
         return assetResponse(path, { body: inline, cacheKey: path, ext: extOf(path) }, acceptEncoding, d.config.devReload)
+      }
+      // 二开前端脚本（`custom/web/` 带来的产物根文件）：固定名且修改后必须立即生效，
+      // 不能走下方 serveStatic 兜底——那里没有 `Cache-Control`，浏览器按启发式规则自行缓存，
+      // 部署方改完刷新页面看不到变化（“改了没生效”）。逐次重验的开销只有一个 304。
+      if (CUSTOM_ROOT_FILES.has(path.slice(1))) {
+        const file = await loadAsset(embedded, d.config.webDist, path)
+        if (file) return assetResponse(path, file, acceptEncoding, d.config.devReload)
       }
       return next()
     })

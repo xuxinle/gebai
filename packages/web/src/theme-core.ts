@@ -50,6 +50,27 @@ export interface ThemeEntry {
    * 未注册的 id 在面板里直接跳过（不报错）。
    */
   options?: readonly string[]
+  /**
+   * 该主题的**变体**（亮/暗等同一主题的不同明暗档）——内联定义，不需要预先注册。
+   *
+   * 与 `options` 的分工：`options` 引用内置维度（acrylic 黑白 / cny 面额，它们各自带历史
+   * 持久化键与 URL 参数）；`variants` 是二开主题自带的档位声明，取值与应用由框架统一负责
+   * （键 `gebai.ui.variant.<主题 id>`、根元素 `data-variant`），二开配置里写一份就行。
+   *
+   * 第一项为默认档（也可用 `defaultVariant` 指定）。未声明即无档位：面板不渲染该行、
+   * 根元素不带 `data-variant`。
+   */
+  variants?: readonly ThemeVariant[]
+  /** 默认变体 id（缺省取 `variants[0].id`；不在 variants 内则视为未设置）。 */
+  defaultVariant?: string
+}
+
+/** 主题变体（同一主题的明暗档等）：面板上一行色块，点一下即切该档并切到本主题。 */
+export interface ThemeVariant {
+  id: string
+  label: string
+  desc?: string
+  swatch: string
 }
 
 /** 二次选择维度：一组互斥的单选项（点一下即生效，不改主题本身）。 */
@@ -165,6 +186,117 @@ export type ThemeId = BuiltinThemeId | (string & {})
 const customThemes = new Map<string, ThemeEntry>()
 
 /**
+ * 变体声明归一：逐项取 id/label/swatch 三个必填串字段（desc 可选），其余丢弃。
+ *
+ * id 同样按主题 id 形态收口：它会拼进 `localStorage` 键与根元素 `data-variant` 属性值，
+ * 放宽后任何等号/空白都能把持久化键写成别的东西。非法项直接丢，不报错——
+ * 配置写错不该让整个主题失效（还有其它档位可用）。
+ */
+function normalizeVariants(raw: unknown): ThemeVariant[] {
+  if (!Array.isArray(raw)) return []
+  const out: ThemeVariant[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) continue
+    const o = item as Record<string, unknown>
+    const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "")
+    const id = str(o.id)
+    const label = str(o.label)
+    const swatch = str(o.swatch)
+    if (!isThemeIdShape(id) || !label || !swatch || seen.has(id)) continue
+    seen.add(id)
+    const v: ThemeVariant = { id, label, swatch }
+    const desc = str(o.desc)
+    if (desc) v.desc = desc
+    out.push(v)
+  }
+  return out
+}
+
+/** 主题的默认变体 id（无变体返回 null）：`defaultVariant` 合法则用它，否则取第一项。 */
+export function defaultVariantOf(entry: ThemeEntry): string | null {
+  const list = entry.variants
+  if (!list?.length) return null
+  const dv = entry.defaultVariant
+  return dv && list.some((v) => v.id === dv) ? dv : list[0]!.id
+}
+
+/** 主题变体的持久化键（按主题分别存：亮/暗是同一主题的两档，不能被别的主题覆盖）。 */
+function variantKey(themeId: string): string {
+  return `gebai.ui.variant.${themeId}`
+}
+
+/** 当前主题的变体在内存里的手动覆盖（按主题 id；`"reset"` = 用户显式重置）。 */
+const variantOverrides = new Map<string, string | "reset">()
+
+/** 按 id 取主题条目（含二开）；未注册返回 undefined。 */
+export function themeEntry(id: string): ThemeEntry | undefined {
+  return THEMES.find((t) => t.id === id)
+}
+
+/**
+ * 解析某主题的生效变体：会话手动选择 → 用户持久化 → 主题声明的默认档。
+ *
+ * **不提供 URL 参数入口**：歧义大（一个 `gb_variant` 到底给哪个主题的？）且主题面板与
+ * 本地存储已经覆盖了真实的定制场景（宿主预置统一口径走 `gebai.config.js` 的 `storage`）。
+ */
+export function resolveVariant(themeId: string): string | null {
+  const entry = themeEntry(themeId)
+  if (!entry?.variants?.length) return null
+  const dv = defaultVariantOf(entry)
+  const ov = variantOverrides.get(themeId)
+  if (ov === "reset") return dv
+  if (ov && entry.variants.some((v) => v.id === ov)) return ov
+  try {
+    const saved = localStorage.getItem(variantKey(themeId))
+    if (saved && entry.variants.some((v) => v.id === saved)) return saved
+  } catch {
+    /* 隐私模式等场景忽略 */
+  }
+  return dv
+}
+
+/**
+ * 把变体写到根元素的 `data-variant`（主题 CSS 用 `[data-theme="<id>"][data-variant="dark"]` 选择）。
+ *
+ * 值带主题 id 前缀（`<themeId>:<variantId>`）：切换主题时上一主题的 `data-variant` 必须失效，
+ * 而两者共用一个属性——值里带主题 id 就能让旧值自然对不上，不依赖清除时机。
+ */
+export function applyVariant(themeId: string, variantId: string | null): void {
+  const el = document.documentElement
+  if (variantId) el.dataset.variant = `${themeId}:${variantId}`
+  else delete el.dataset.variant
+}
+
+/** 当前根元素上的变体是否属于该主题（CSS 之外偶尔要问「现在是不是暗档」时用）。 */
+export function currentVariantOf(themeId: string): string | null {
+  const raw = document.documentElement.dataset.variant
+  if (!raw) return null
+  const sep = raw.indexOf(":")
+  if (sep < 0) return null
+  return raw.slice(0, sep) === themeId ? raw.slice(sep + 1) : null
+}
+
+/** 用户手动切换某主题的变体：立即生效 + 持久化；传 null 表示显式重置为声明的默认档。 */
+export function setVariant(themeId: string, variantId: string | null): void {
+  const entry = themeEntry(themeId)
+  if (!entry?.variants?.length) return
+  const valid = variantId && entry.variants.some((v) => v.id === variantId) ? variantId : null
+  variantOverrides.set(themeId, valid ?? "reset")
+  try {
+    if (valid) localStorage.setItem(variantKey(themeId), valid)
+    else localStorage.removeItem(variantKey(themeId))
+  } catch {
+    /* ignore */
+  }
+  // 只有当该主题正在生效时才动根元素：给非当前主题设档位不应改变当前观感
+  if (document.documentElement.dataset.theme === themeId) {
+    applyVariant(themeId, valid ?? defaultVariantOf(entry))
+    notifyThemeChange()
+  }
+}
+
+/**
  * 注册二开域主题（幂等）：同 id 覆盖已有条目（含内置同名——二开域覆盖语义），位置保持首次出现处。
  *
  * **只登记元数据**，不加载 CSS：主题样式按 id 从产物根 `themes/<id>.css` 按需取（内置主题在
@@ -191,6 +323,13 @@ export function registerCustomThemes(entries: readonly unknown[] | undefined | n
     if (Array.isArray(o.options)) {
       const ids = o.options.filter((x): x is string => typeof x === "string" && !!x.trim()).map((x) => x.trim())
       if (ids.length) entry.options = ids
+    }
+    // 变体档位（亮/暗等）：内联定义，无需预先注册（二开配置是纯浏览器脚本，无法调注册 API）
+    const variants = normalizeVariants(o.variants)
+    if (variants.length) {
+      entry.variants = variants
+      const dv = typeof o.defaultVariant === "string" ? o.defaultVariant.trim() : ""
+      if (dv && variants.some((v) => v.id === dv)) entry.defaultVariant = dv
     }
     customThemes.set(id, entry)
     const at = THEMES.findIndex((t) => t.id === id)
@@ -273,7 +412,8 @@ export function desktopThemeInfo(): { theme: ThemeId; frameColor: string; light:
   const theme = resolveTheme()
   if (!isBuiltinTheme(theme)) {
     // 二开主题：静态表里没有它，按主题 CSS 已生效的 --bg 实测值推断（半透明 --bg 按黑底合成；
-    // 需要精确窗框色就用不透明 --bg 书写主题，比亚迪 AI 平台等亮色主题即如此）
+    // 需要精确窗框色就用不透明 --bg 书写主题，比亚迪 AI 平台等亮色主题即如此）。
+    // 带变体的主题（亮/暗档）切换后重测即得新值——这也是它优于静态色表的地方。
     const bg = currentBgHex()
     return { theme, frameColor: bg ?? "#0c0c0f", light: bg ? luminance(bg) >= 0.5 : false }
   }
@@ -415,6 +555,9 @@ export function resolveAcrylicLt(): AcrylicLtId | null {
  */
 export async function applyTheme(id: ThemeId): Promise<void> {
   document.documentElement.dataset.theme = id
+  // 变体必须与主题一起落到位：只切主题不带变体的话，带变体的主题（如二开主题的亮/暗档）
+  // 会落在无 `data-variant` 的基态，让「切回该主题应回到用户上次选的档」失效。
+  applyVariant(id, resolveVariant(id))
   const url = themeCssUrl(id)
   const swap = async () => {
     await loadCss(url)
@@ -535,6 +678,7 @@ export function initTheme(opts: { urlPrefs?: boolean } = {}): void {
   if (urlPrefsEnabled) applyCustomVars(new URLSearchParams(location.search).get("gb_vars"))
   applyCnyScheme(resolveCnyScheme())
   applyAcrylicLt(resolveAcrylicLt())
+  // 变体由 applyTheme 连带落位（它需要知道当前主题 id），这里不重复
   void applyTheme(resolveTheme()).then(() => notifyDesktopHost())
   bindStorageSync()
 }
@@ -568,6 +712,17 @@ function bindStorageSync(): void {
       const next = resolveAcrylicLt()
       if (next !== (document.documentElement.dataset.acrylicLt ?? null)) {
         applyAcrylicLt(next)
+        notifyThemeChange()
+      }
+    }
+    // 变体（`gebai.ui.variant.<主题 id>`）：只重放当前生效主题的那一档——
+    // 别的主题的档位变更与当前观感无关，不该触发重绘。
+    const current = document.documentElement.dataset.theme ?? ""
+    if (current && (all || e.key === variantKey(current))) {
+      variantOverrides.delete(current)
+      const next = resolveVariant(current)
+      if (next !== currentVariantOf(current)) {
+        applyVariant(current, next)
         notifyThemeChange()
       }
     }

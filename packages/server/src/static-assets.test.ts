@@ -128,3 +128,52 @@ describe("Web 静态资源托管（压缩协商 + 缓存策略）", () => {
     }
   })
 })
+
+/**
+ * 二开域文件的缓存策略。
+ *
+ * 这些文件**固定名、每次构建/编辑都被覆盖**，与 `/assets/` 的内容 hash 资源不同：
+ * 若落到 `serveStatic` 兜底（响应没有任何 Cache-Control），浏览器会按启发式规则
+ * 自行缓存——部署方改完主题、改完配置刷新页面看不到变化，表现成「改了没生效」。
+ * 故两者都必须进资源管道、拿 `no-cache`（可存但每次重验，命中 304 几乎无开销）。
+ */
+describe("二开域文件：固定名资源必须逐次重验（不得退化回无缓存头）", () => {
+  test("/themes/<id>.css 带 no-cache（二开主题样式固定名、可被覆盖）", async () => {
+    const { root, dist } = makeSite()
+    try {
+      mkdirSync(join(dist, "themes"), { recursive: true })
+      writeFileSync(join(dist, "themes", "byd-ai.css"), '[data-theme="byd-ai"]{--bg:#fff}')
+      const app = createApp(makeDeps(dist))
+      const res = await app.request("/themes/byd-ai.css")
+      expect(res.status).toBe(200)
+      expect(res.headers.get("content-type")).toBe("text/css")
+      expect(res.headers.get("cache-control")).toBe("no-cache")
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test("/gebai.config.js 带 no-cache（二开配置改完刷新即生效）", async () => {
+    const { root, dist } = makeSite()
+    try {
+      writeFileSync(join(dist, "gebai.config.js"), "window.__GEBAI_WEB_CONFIG__={themes:[]}")
+      const app = createApp(makeDeps(dist))
+      const res = await app.request("/gebai.config.js")
+      expect(res.status).toBe(200)
+      expect(res.headers.get("cache-control")).toBe("no-cache")
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test("指纹资源仍是一年 immutable（别把 no-cache 波及到 assets）", async () => {
+    const { root, dist } = makeSite()
+    try {
+      const app = createApp(makeDeps(dist))
+      const res = await app.request("/assets/main-abc123.js")
+      expect(res.headers.get("cache-control")).toBe("public, max-age=31536000, immutable")
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})

@@ -2653,7 +2653,7 @@ if (EMBEDDED) {
   window.addEventListener("message", (e: MessageEvent) => {
     // 只认同源且来自宿主窗口的消息
     if (e.origin !== location.origin || e.source !== window.parent) return
-    const data = e.data as { type?: string; theme?: string | null; cnyScheme?: string | null; acrylicLt?: string | null; side?: string | null; mode?: string | null; canSplit?: boolean } | null
+    const data = e.data as { type?: string; theme?: string | null; cnyScheme?: string | null; acrylicLt?: string | null; variant?: string | null; side?: string | null; mode?: string | null; canSplit?: boolean } | null
     // 宿主侧的停靠侧：换侧时活动栏与「更多」菜单里的箭头/文案要跟着翻（工作台自己不知道面板贴哪边）
     if (data?.type === "gebai:files-split-side") {
       const next = data.side === "right" ? "right" : "left"
@@ -2679,6 +2679,10 @@ if (EMBEDDED) {
     if (data.theme) void setTheme(data.theme as ThemeId)
     setCnyScheme((data.cnyScheme as CnySchemeId | null) ?? null)
     setAcrylicLt((data.acrylicLt as AcrylicLtId | null) ?? null)
+    // 变体（`<主题 id>:<档位 id>`）——直接落属性：宿主侧的值已是权威值，工作台无需再解析档位；
+    // 值带主题 id 前缀，上一主题的残留值不会误命中。
+    if (data.variant) document.documentElement.dataset.variant = data.variant
+    else delete document.documentElement.dataset.variant
   })
 }
 

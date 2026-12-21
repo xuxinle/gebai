@@ -151,6 +151,35 @@ describe("themes（二开域主题声明）", () => {
     expect(normalizeWebConfig({ themes: [1, "a", null, []] }).themes).toEqual([])
   })
 
+  test("variants 逐项类型过滤：非对象/非字符串字段丢掉，不用强转把脏数据带进下游", () => {
+    const cfg = normalizeWebConfig({
+      themes: [
+        {
+          id: "byd-ai",
+          label: "比亚迪",
+          swatch: "#1677ff",
+          defaultVariant: "dark",
+          variants: [
+            { id: "light", label: "亮", swatch: "#eff2fb", desc: "浅色" },
+            { id: 7, label: "x", swatch: "#000" }, // id 非字符串 → 归一为空串（形态校验在下游）
+            "not-an-object",
+            null,
+            { label: "缺色块" },
+          ],
+        },
+        { id: "plain", label: "朴素", swatch: "#111", variants: "oops" },
+      ],
+    })
+    expect(cfg.themes[0]!.variants).toEqual([
+      { id: "light", label: "亮", swatch: "#eff2fb", desc: "浅色" },
+      { id: "", label: "x", swatch: "#000" },
+      { id: "", label: "缺色块", swatch: "" },
+    ])
+    expect(cfg.themes[0]!.defaultVariant).toBe("dark")
+    // 非数组的 variants 直接不产生该字段
+    expect(cfg.themes[1]!.variants).toBeUndefined()
+  })
+
   test("只取五个字符串字段（其余类型丢弃），空 desc/group 不入条目", () => {
     const cfg = normalizeWebConfig({
       themes: [

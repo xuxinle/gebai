@@ -65,12 +65,20 @@ window.__GEBAI_WEB_CONFIG__ = {
    * ⑤ 二开域主题：声明后在主题面板里可选（样式放本目录 `themes/<id>.css`，构建时复制到前端产物根）。
    *    字段：id（必填，`[a-z0-9][a-z0-9-]{0,31}`）、label（必填，面板显示名）、
    *          swatch（必填，面板色块，CSS 颜色或渐变）、desc（可选，一行说明）、group（可选，分组标题）；
+   *    可选 `variants`（同一主题的亮/暗等档位）与 `defaultVariant`（缺省取第一项）：
+   *          每项 { id, label, swatch, desc? }，面板里该主题下方多一行色块并可点选，
+   *          选择按主题分别持久化（`gebai.ui.variant.<id>`）。主题 CSS 里用
+   *          `[data-theme="<id>"][data-variant="<id>:<variantId>"]` 写各档差异。
    *    声明后也能被服务端 `GEBAI_UI_STYLE=<id>` 设为全局默认主题（整个部署的统一观感）。
    *    主题 CSS 用 `[data-theme="<id>"] { --bg: …; --accent: … }` 覆盖设计令牌，需覆盖的令牌清单
    *    见 `packages/web/src/themes/` 下任一内置主题；观感说明见 `custom/README.md`。
    */
   themes: [
-    // { id: "byd-ai", label: "比亚迪 AI 平台", desc: "企业级浅色工作台", swatch: "#1677ff", group: "二开" },
+    // { id: "byd-ai", label: "比亚迪 AI 平台", desc: "企业级工作台", swatch: "#1677ff", group: "二开",
+    //   variants: [
+    //     { id: "light", label: "亮", swatch: "#eff2fb" },
+    //     { id: "dark", label: "暗", swatch: "#141414" },
+    //   ] },
   ],
 
   /**

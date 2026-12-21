@@ -3,12 +3,17 @@ import {
   BUILTIN_THEMES,
   THEMES,
   THEME_ID_RE,
+  applyVariant,
+  currentVariantOf,
+  defaultVariantOf,
   getThemeOptionSet,
   isBuiltinTheme,
   isTheme,
   isThemeIdShape,
   registerCustomThemes,
   registerThemeOptionSet,
+  resolveVariant,
+  setVariant,
   themeOptionSetsOf,
 } from "./theme-core"
 
@@ -23,6 +28,11 @@ afterEach(() => {
   // 重建主题表 = 内置表内容（位置与元数据都还原），并清空登记簿
   THEMES.splice(0, THEMES.length, ...BUILTIN_THEMES.map((t) => ({ ...t })))
   registered.length = 0
+  // 变体是根元素属性 + localStorage 的模块级状态，共享着会串用例，一并还原
+  const el = document.documentElement as unknown as { dataset: Record<string, string> }
+  delete el.dataset.variant
+  el.dataset.theme = ""
+  localStorage.removeItem("gebai.ui.variant.byd-ai")
 })
 
 describe("主题 id 形态（拼进 CSS 路径前的安全边界）", () => {
@@ -148,5 +158,81 @@ describe("主题的二次选择维度（黑白 / 面额 …）", () => {
     // 黑白的 resolve：未选择 → dark（默认暗色）；面额：未选择 → 100
     expect(getThemeOptionSet("acrylic-lt")!.resolve()).toBe("dark")
     expect(getThemeOptionSet("cny-scheme")!.resolve()).toBe("100")
+  })
+})
+
+describe("主题变体（二开主题自带的亮/暗档）", () => {
+  const BYD = {
+    id: "byd-ai",
+    label: "比亚迪 AI 平台",
+    swatch: "#1677ff",
+    variants: [
+      { id: "light", label: "亮", swatch: "#eff2fb" },
+      { id: "dark", label: "暗", swatch: "#141414" },
+    ],
+  }
+
+  test("变体声明归一：非法 id / 缺 label / 缺 swatch / 重复 id 一律丢弃", () => {
+    reg([{ ...BYD, variants: [
+      { id: "Bad Id", label: "x", swatch: "#000" },
+      { id: "no-label", swatch: "#000" },
+      { id: "no-swatch", label: "x" },
+      { id: "dark", label: "暗", swatch: "#141414" },
+      { id: "dark", label: "重复", swatch: "#000" },
+    ] }])
+    expect(THEMES.find((t) => t.id === "byd-ai")!.variants!.map((v) => v.id)).toEqual(["dark"])
+  })
+
+  test("默认档 = variants 第一项；defaultVariant 可指定；不在表内视为未设置", () => {
+    reg([BYD])
+    expect(defaultVariantOf(THEMES.find((t) => t.id === "byd-ai")!)).toBe("light")
+    reg([{ ...BYD, defaultVariant: "dark" }])
+    expect(defaultVariantOf(THEMES.find((t) => t.id === "byd-ai")!)).toBe("dark")
+    reg([{ ...BYD, defaultVariant: "nope" }])
+    expect(defaultVariantOf(THEMES.find((t) => t.id === "byd-ai")!)).toBe("light")
+  })
+
+  test("无变体的主题：defaultVariantOf 与 resolveVariant 均为 null（面板不渲染该行）", () => {
+    reg([{ id: "plain", label: "朴素", swatch: "#111" }])
+    const entry = THEMES.find((t) => t.id === "plain")!
+    expect(defaultVariantOf(entry)).toBeNull()
+    expect(resolveVariant("plain")).toBeNull()
+  })
+
+  test("未选择时解析为默认档；选择后按主题分别持久化；重置回默认", () => {
+    reg([BYD])
+    expect(resolveVariant("byd-ai")).toBe("light")
+    setVariant("byd-ai", "dark")
+    expect(resolveVariant("byd-ai")).toBe("dark")
+    expect(localStorage.getItem("gebai.ui.variant.byd-ai")).toBe("dark")
+    setVariant("byd-ai", null)
+    expect(resolveVariant("byd-ai")).toBe("light")
+    expect(localStorage.getItem("gebai.ui.variant.byd-ai")).toBeNull()
+  })
+
+  test("非法档位值被忽略（不写进持久化，也不改变当前档）", () => {
+    reg([BYD])
+    setVariant("byd-ai", "purple")
+    expect(resolveVariant("byd-ai")).toBe("light")
+    expect(localStorage.getItem("gebai.ui.variant.byd-ai")).toBeNull()
+  })
+
+  test("给非当前主题设档位不改变根元素（只影响该主题生效时）", () => {
+    reg([BYD])
+    ;(document.documentElement as never as { dataset: Record<string, string> }).dataset.theme = "matrix"
+    setVariant("byd-ai", "dark")
+    expect(currentVariantOf("byd-ai")).toBeNull()
+    expect(document.documentElement.dataset.variant).toBeUndefined()
+  })
+
+  test("applyVariant 写带主题 id 前缀的值：旧主题的残留不会误命中（切主题不需清属性）", () => {
+    reg([BYD])
+    applyVariant("byd-ai", "dark")
+    expect(document.documentElement.dataset.variant).toBe("byd-ai:dark")
+    expect(currentVariantOf("byd-ai")).toBe("dark")
+    // 切到另一个主题后，同一属性里存的是另一个前缀——查旧主题自然查不到
+    applyVariant("other", "light")
+    expect(currentVariantOf("byd-ai")).toBeNull()
+    expect(currentVariantOf("other")).toBe("light")
   })
 })

@@ -40,7 +40,7 @@
  * ```
  */
 
-import { registerCustomThemes, type ThemeEntry } from "./theme-core"
+import { registerCustomThemes, type ThemeEntry, type ThemeVariant } from "./theme-core"
 
 /** 配置挂载点（`gebai.config.js` 往 window 上写这个键）。 */
 export const CONFIG_KEY = "__GEBAI_WEB_CONFIG__"
@@ -136,23 +136,40 @@ function storageMap(raw: unknown): Record<string, WebConfigStorageRule> {
 }
 
 /**
- * 二开主题声明归一：逐项取 id/label/desc/swatch/group 五个字符串字段，其余类型丢弃。
+ * 二开主题声明归一：只挑认识的字段并做类型过滤，其余全部丢弃。
  *
- * 这里只做**字段过滤**，id 的合法性（正则、长度）交由 `registerCustomThemes` 统一裁决——
- * 主题 id 会拼进 CSS 路径，校验只有一处才不容易漏。
+ * 归一分为两层，各管自己那件事：本函数只筛**字段与类型**（非对象/非字符串就丢）；
+ * **id 的合法性**（形态正则、长度、去重）统一由 `registerCustomThemes` 裁决——
+ * 主题/变体 id 会拼进 CSS 路径与持久化键，校验只有一处才不容易漏。
  */
 function themeList(raw: unknown): ThemeEntry[] {
   if (!Array.isArray(raw)) return []
+  const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "")
+  /** 变体条目：只保留四个串字段（深层形态校验同样交给下游）。 */
+  const variantList = (v: unknown): ThemeVariant[] => {
+    if (!Array.isArray(v)) return []
+    return v.flatMap((item) => {
+      if (typeof item !== "object" || item === null || Array.isArray(item)) return []
+      const o = item as Record<string, unknown>
+      const one: ThemeVariant = { id: str(o.id), label: str(o.label), swatch: str(o.swatch) }
+      const d = str(o.desc)
+      if (d) one.desc = d
+      return [one]
+    })
+  }
   const out: ThemeEntry[] = []
   for (const item of raw) {
     if (typeof item !== "object" || item === null || Array.isArray(item)) continue
     const o = item as Record<string, unknown>
-    const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "")
     const entry: ThemeEntry = { id: str(o.id), label: str(o.label), swatch: str(o.swatch) }
     const desc = str(o.desc)
     const group = str(o.group)
     if (desc) entry.desc = desc
     if (group) entry.group = group
+    const variants = variantList(o.variants)
+    if (variants.length) entry.variants = variants
+    const dv = str(o.defaultVariant)
+    if (dv) entry.defaultVariant = dv
     out.push(entry)
   }
   return out
