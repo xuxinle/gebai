@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 #include <format>
 
 #include "st/core/string.hpp"
@@ -930,35 +931,66 @@ auto CodeEditor::move_lines(int delta) -> bool {
     return false;
   }
 
-  // 取出整块内容（含末尾换行），与相邻行交换
-  const std::size_t block_begin = text_.line_begin(first);
-  const std::size_t block_end = text_.line_begin(last + 1) > block_begin
-                                    ? text_.line_begin(last + 1)
-                                    : text_.size();
-  // 简化实现：逐行上下移动（一次一行）
-  std::string block = text_.text().substr(block_begin, block_end - block_begin);
-  if (delta < 0) {
-    const std::size_t prev_begin = text_.line_begin(first - 1);
-    std::string prev_line = std::string{text_.line_text(first - 1)};
-    text_.erase(prev_begin, first == last ? block_begin - prev_begin + block.size()
-                                          : block_end - prev_begin);
-    const std::string reordered =
-        block + prev_line + "\n";
-    text_.insert(prev_begin, reordered);
-  } else {
-    const std::size_t next_begin = text_.line_begin(last + 1);
-    std::string next_line = std::string{text_.line_text(last + 1)};
-    const std::size_t remove_end = text_.line_begin(last + 2) > next_begin
-                                       ? text_.line_begin(last + 2)
-                                       : text_.size();
-    text_.erase(block_begin, remove_end - block_begin);
-    std::string reordered = next_line + "\n" + block;
-    if (remove_end == text_.size() && !reordered.empty() && reordered.back() == '\n' &&
-        remove_end > 0 && block_end == remove_end) {
-      reordered.pop_back();
-    }
-    text_.insert(block_begin, reordered);
+  // **按行切片、旋转、再拼回去**（不再直接撑字节区间）。
+  //
+  // 为何不继续在字节区间上做（实测代价，2026-12-21）：旧实现在“多行块 + 块尾即文末”
+  // 时会把多出来的换行留在文本末尾（`aaa\nbbb\nccc` 上移两行块 → `ccc\naaa\nbbb\n`），
+  // 而屏幕上看不出来（多一行空行），下一次移行就基于错误的行结构继续推。
+  // `line_text(i)` 对末尾空行返回空串，于是 `join(lines, "\n")` **与原文逐字节等价**
+  //（含“末尾有无换行”这个区别），不需要另外记扇。
+  std::vector<std::string> lines;
+  lines.reserve(text_.line_count());
+  for (std::size_t i = 0; i < text_.line_count(); ++i) {
+    lines.emplace_back(text_.line_text(i));
   }
+  // 光标/锚点要**跟着块一起走**（否则移一次就再也移不回去）：
+  // 旧实现只重排文本不迁光标，“首行 Alt+↓”后光标仍停在偏移 0（新行的首列），
+  // 于是 Alt+↑ 看到 “光标在首行”直接返回 false——两条互逆的键变成单向的。
+  const std::size_t block_begin = text_.line_begin(first);
+  const std::size_t caret_before = carets_.primary().caret;
+  const std::size_t anchor_before = carets_.primary().anchor;
+  // 块内位移（光标落在块首之前时为 0——例如光标在选区尾后的情况）。
+  const std::size_t caret_in_block = caret_before >= block_begin ? caret_before - block_begin : 0;
+  const std::size_t anchor_in_block = anchor_before >= block_begin ? anchor_before - block_begin : 0;
+
+  std::size_t block_line_after = first;
+  if (delta < 0) {
+    // [first-1, last] → [first..last, first-1]
+    std::rotate(lines.begin() + static_cast<std::ptrdiff_t>(first - 1),
+                lines.begin() + static_cast<std::ptrdiff_t>(first),
+                lines.begin() + static_cast<std::ptrdiff_t>(last + 1));
+    block_line_after = first - 1;
+  } else {
+    // [first, last+1] → [last+1, first..last]
+    std::rotate(lines.begin() + static_cast<std::ptrdiff_t>(first),
+                lines.begin() + static_cast<std::ptrdiff_t>(last + 1),
+                lines.begin() + static_cast<std::ptrdiff_t>(last + 2));
+    block_line_after = first + 1;
+  }
+
+  std::string rebuilt;
+  std::size_t line_start = 0;          // 块新首行在 rebuilt 里的起始偏移
+  std::size_t block_start_after = 0;
+  for (std::size_t i = 0; i < lines.size(); ++i) {
+    if (i > 0) {
+      rebuilt.push_back('\n');
+      ++line_start;
+    }
+    // ⚠ 必须在**换行之后**才取样：行首偏移包含它前面那个 `'\n'`，
+    // 先取会少 1——实测症状是“移行后选区少一个字符”（`aaa\nbb` 而非 `aaa\nbbb`）。
+    if (i == block_line_after) block_start_after = line_start;
+    line_start += lines[i].size();
+    rebuilt += lines[i];
+  }
+  if (block_line_after >= lines.size()) block_start_after = rebuilt.size();
+
+  // 用 `replace` 而不是 `set_text`：后者会**清撤销栈**（那是“换了一份文档”的语义），
+  // 而移行是一次普通编辑，`Ctrl+Z` 必须能回去。
+  (void)text_.replace(0, text_.size(), rebuilt);
+  const auto relocate = [&](std::size_t in_block) {
+    return std::min(block_start_after + in_block, text_.size());
+  };
+  carets_.set_primary(CaretState{relocate(caret_in_block), relocate(anchor_in_block)});
   geometry_dirty_ = true;
   notify_change();
   return true;

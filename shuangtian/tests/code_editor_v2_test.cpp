@@ -223,3 +223,34 @@ ST_TEST(code_editor_v2_trailing_newline_adds_line) {
   ST_CHECK_EQ(editor.line_count(), 2U);
   ST_CHECK_EQ(editor.line_text(2), std::string_view{});
 }
+
+/// **移行必须可逆**：`Alt+↓` 把首行下移后，光标要跟着那块内容一起走；
+/// 否则再 `Alt+↑` 时“光标在首行”会提前返回 false，而屏幕上看不出任何异常
+/// （文本就是没动）。回归：e2e 的 `[24] Alt+↑/↓ 真移行`。
+ST_TEST(code_editor_v2_move_lines_is_reversible) {
+  CodeEditor editor;
+  editor.set_text("aaa\nbbb\nccc");
+  editor.set_cursor_index(0);   // 首行首列
+
+  ST_CHECK(editor.move_lines(1));
+  ST_CHECK_EQ(editor.text(), std::string{"bbb\naaa\nccc"});
+  // 光标跟到了新位置（第 2 行首列），而不是留在偏移 0。
+  ST_CHECK_EQ(editor.cursor_index(), 4U);
+
+  ST_CHECK(editor.move_lines(-1));
+  ST_CHECK_EQ(editor.text(), std::string{"aaa\nbbb\nccc"});
+  ST_CHECK_EQ(editor.cursor_index(), 0U);
+}
+
+/// 选区移行：块的**两瑞**一起迁（否则移完选区塌成一点，第二次按键就只移光标）。
+ST_TEST(code_editor_v2_move_lines_keeps_selection_on_block) {
+  CodeEditor editor;
+  editor.set_text("aaa\nbbb\nccc");
+  editor.set_selection(0, 7);   // 前两行（含中间的换行）
+  ST_CHECK(editor.move_lines(1));
+  ST_CHECK_EQ(editor.text(), std::string{"ccc\naaa\nbbb"});
+  ST_CHECK_EQ(editor.selected_text(), std::string{"aaa\nbbb"});
+  ST_CHECK(editor.move_lines(-1));
+  ST_CHECK_EQ(editor.text(), std::string{"aaa\nbbb\nccc"});
+  ST_CHECK_EQ(editor.selected_text(), std::string{"aaa\nbbb"});
+}

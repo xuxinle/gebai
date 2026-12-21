@@ -1267,7 +1267,7 @@ struct CodeEditorPage::MdLayoutTarget final : st::ui::SlowLayoutTarget {
             //
             // 为何不在回调里直接算：`diff_hunks` 是 O(ND)，大文件会把事件派发卡住；
             // 而回调是在 `CodeEditor::insert_text` 里的同步路径上。
-            view.on_text_edit = [this](std::string_view text) {
+            view.on_right_text_edit = [this](std::string_view text) {
               // 回调给的是**逻辑文本**（已剔掉填充行）；直接覆盖：`set_full_texts`
               // 的入参必须与它同口径（否则会把上一次的填充行重新带回来）。
               diff_current_text_ = std::string(text);
@@ -1517,20 +1517,29 @@ struct CodeEditorPage::MdLayoutTarget final : st::ui::SlowLayoutTarget {
           compare_focus_applied_ = compare_focus_seq_.value();
           view.request_focus_first_hunk();
         }
-        // 编辑后**立即重算**：递增版本号让声明式重生视图，下一次构建就把新文本
-        // 交给 `set_full_texts`（它自己会算差异）。
+        // ## 编辑回调：**只更新本侧状态**（方向由分侧回调给出）
         //
-        // 为何不做防抖（文件差异那边做了）：文件差异要读**整个文件**、且可能是几十万行；
-        // 而这里是用户手输/粘的两段文本，规模小得多，而多一轮“停笔才更新”的延迟
-        // 反而让人以为“没生效”。（若将来发现大段粘贴卡顿，再加阈值也不迟。）
+        // 两件事各管一样，都必须是正确的：
         //
-        // ⚠ 曾踩的坑：回调只记时间戳（普通成员）——没有任何 `State` 变化，
-        // 就不会有下一帧，帧首泵的防抖判据永远没人检查：两边都输了字，差异块仍是 0。
+        // ① **方向**：`on_text_edit`（两侧共用）不能当“右栅变了”用——两栅编辑都会触发它、
+        //   而且不告诉你是哪边。旧代码把它当右栅，结果右栅文本永远不更新
+        //   （`compare_right_text_` 恒空）⇒ 摘要 `+0 −3`（左侧 3 行全算删除）。
+        //   用 `on_right_text_edit`。
+        //
+        // ② **重建信号**：`compare_revision_` 是“普通成员变了”的唯一声明式信号
+        //   （两栅文本不能用 `State`，否则每帧回写会抹掉用户输入）。不 bump 它，
+        //   摘要就永远停在“两侧相同”（实测）。
+        //
+        // 为何 bump 不会“边打边打架”（与 devtools 那份的关键差别）：
+        // 重建会把 `compare_left_text_/compare_right_text_` 再交给 `set_full_texts`，
+        // 而两边文本此刻**已经与编辑器一致**（分侧回调刚写过）⇒ `replace_text_keep_state`
+        // 的内容相同早退不写。devtools 当时打架的根因是它把左栅内容也写进了 `right_`
+        //（上面 ① 那个错），于是回灌的确是**错的内容**。
         view.on_left_text_edit = [this](std::string_view text) {
           compare_left_text_ = std::string(text);
           compare_revision_.set(compare_revision_.value() + 1);
         };
-        view.on_text_edit = [this](std::string_view text) {
+        view.on_right_text_edit = [this](std::string_view text) {
           compare_right_text_ = std::string(text);
           compare_revision_.set(compare_revision_.value() + 1);
         };

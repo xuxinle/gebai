@@ -56,6 +56,9 @@ SEQUENCE = [
     # 用户仍会翻车的那些点——BOM/CRLF 保真、Shift+Tab、终端忙闲语义、
     # 菜单/树行的零坐标驱动（2026-10-18 实测所得）。
     "gbcode_usability_e2e.py",
+    # 应用级“能不能起来”——按需链接 + 便利函数链的守门人（见 DESIGN §7.5.2）：
+    # 单测抓不到（全量链接恒绿），产物级 nm 抓不到（不知道哪个应用调了哪个便利函数）。
+    "apps_startup_smoke.py",
     "louyue_e2e.py",
     "caiyun_e2e.py",
     # 建木：三维脚本实时预览（.js 走 three.js、.py 走 bpy）+ 热重载 + 拾取

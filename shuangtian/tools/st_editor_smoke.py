@@ -255,7 +255,9 @@ def main() -> int:
                         choices=["gbcode", "gallery", "all"])
     parser.add_argument("--st-shots", default=None, help="截图与日志目录（默认 build/editor-smoke）")
     args = parser.parse_args()
-    shots = pathlib.Path(args.shots) if args.shots else ROOT / "build" / "editor-smoke"
+    # ⚠ 属性名是 `st_shots`（argparse 把 `--st-shots` 的连字符换成下划线）——
+    # 写 `args.shots` 会直接 AttributeError，脚本一行断言都跑不到就崩。
+    shots = pathlib.Path(args.st_shots) if args.st_shots else ROOT / "build" / "editor-smoke"
     shots.mkdir(parents=True, exist_ok=True)
 
     targets = ["gbcode", "gallery"] if args.target == "all" else [args.target]

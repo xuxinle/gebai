@@ -117,17 +117,24 @@ DiffView::DiffView() : toolbar_buttons_(*this), impl_(std::make_unique<Impl>()) 
   //
   // ⚠ 这里曾经两侧都调同一个 `on_text_edit(left/right_->text())`：
   // 宿主（devtools 的对比页）把它当作"右栏内容变了"写回 `right_`，
-  // 于是**编辑左栏会把左栏内容塞进右栏**——用户看到的是"两边互相干扰"。
+  // 于是**编辑左栅会把左栏内容塞进右栏**——用户看到的是"两边互相干扰"。
   // 语义上 `on_text_edit` 是"任一栏变了（带该栏全文）"，但宿主无法区分是哪一栏，
-  // 所以两侧分别提供 `on_left_text_edit` / `on_right_text_edit` 才是可用的契约；
-  // 共用的那个只在**明确知道方向**的场合（如接受/交换）由组件自己调用。
+  // 所以两侧分别提供 `on_left_text_edit` / `on_right_text_edit` 才是可用的契约。
+  //
+  // 而 `on_text_edit` 现在**两侧编辑都会触发**（带该侧全文）：它只是“有事发生”的
+  // 聚合信号，**不能用来分辨方向**。之前它一度在这里完全没被调用，而头文件却公开
+  // 声明了它——那个“声明了但不调”的缺口让 gbcode 的右侧文本永远不更新（摘要 `+0 −3`）。
   //
   // 另外：**编辑后立刻重算差异**（`set_texts` 只重算模型 + 标记，不动文本，
   // 见它的"内容相同则不写"分支），但不回灌宿主给的内容——避免"宿主写回 →
   // 下一帧又灌 → 光标跳、输入被覆盖"的循环。
   left_->on_change = [this](std::string_view /*text*/) {
+    const std::string_view content = left_->text();
     if (on_left_text_edit) {
-      on_left_text_edit(left_->text());
+      on_left_text_edit(content);
+    }
+    if (on_text_edit) {
+      on_text_edit(content);
     }
     refresh_diff_from_editors();
     if (on_change) {
@@ -135,8 +142,12 @@ DiffView::DiffView() : toolbar_buttons_(*this), impl_(std::make_unique<Impl>()) 
     }
   };
   right_->on_change = [this](std::string_view /*text*/) {
+    const std::string_view content = right_->text();
     if (on_right_text_edit) {
-      on_right_text_edit(right_->text());
+      on_right_text_edit(content);
+    }
+    if (on_text_edit) {
+      on_text_edit(content);
     }
     refresh_diff_from_editors();
     if (on_change) {

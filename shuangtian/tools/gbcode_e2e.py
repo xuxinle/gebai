@@ -282,18 +282,14 @@ def main():
               f"切换标签未编辑就被标脏: {client.title('titlebar')!r}")
         print("[3] 点资源管理器树行 → 标签 + 语言 + 编辑器内容联动（未标脏）")
 
-        # —— 4. 终端面板（2026-11-16 起：终端 | Git | 问题 三槽；输出面板仍未做）——
+        # —— 4. 终端面板（2026-12-05 起底部只剩 **终端 | Git** 两槽）——
         #
-        # `#problems-list` 从“已删”改为“**停靠槽的第三页**”（LSP 诊断 + 内置检查汇总，可点跳行）。
-        # 底部面板是“隐藏不拆”的，所以元素**恒在树上**、只是不在当前槽时 `effective_visible=false`。
-        # 断言口径要跟着变：判“可不可见”，不判“存不存在”（后者永远为真，等于没断言）。
-        def visible_count(selector):
-            matches = client.ok("find", {"selector": selector})["matches"]
-            return sum(1 for item in matches if item.get("effective_visible"))
-
-        check(visible_count("#problems-list") == 0, "未切到问题槽时列表不该可见")
-        check(client.count("#problems-panel") >= 1, "问题槽容器应常驻声明")
-        check(client.count("#output-text") == 0, "输出面板仍未实现")
+        # 「问题」面板与「输出」面板都不存在了：前者是 `4e8726c6` 按用户要求整体删掉的
+        # （连带活动栏按钮、状态栏计数、F8、波浪线推送），后者从未实现。
+        # 旧断言查 `#problems-panel` 恒为 0——那是**陈旧断言**（删面板时没同步本文件），
+        # 红的是断言而不是应用。现行口径：两个已删面板的选择器一个都不该出现在树上。
+        for removed in ("#problems-panel", "#problems-list", "#output-text"):
+            check(client.count(removed) == 0, f"已删面板选择器不该还在树上: {removed}")
         # **启动默认不开终端**（用户 2026-11-05 要求）：面板收起时是“隐藏但不拆”，
         # 而且**不起 shell**（不白占一个 PTY）。先显式展开，再断言它是真终端。
         check(client.ok("get", {"id": "bottom-split"})["props"].get("second_hidden") == "true",
@@ -483,7 +479,15 @@ def main():
         # 旧行为：overlay 宿主是铺满视口的 Panel，把整屏点击都吃掉（什么都点不到）；
         # 中途尝试过“穿透”，但那会让“想关菜单”顺手触发背后的按钮（真实误操作）。
         check(client.count("MenuPanel") == 1, "重新打开菜单失败")
-        outside = client.ok("input.mouse", {"kind": "click", "x": 1000, "y": 740, "button": 1})
+        # 面板外坐标**从真实视口算**，不写死：
+        # 旧值是 (1000, 740)，而 headless 默认视口是 1280x720——那个点已在窗口外，
+        # 点击啥也没命中，菜单当然不会关（实测：断言红的是坐标，不是关闭逻辑）。
+        # 取「右下角往内缩一点」：必在当前视口内，又必在菜单面板矩形之外。
+        root = client.ok("tree", {"depth": 1})["tree"]["bounds"]
+        outside_x = root["width"] - 40
+        outside_y = root["height"] - 40
+        outside = client.ok("input.mouse", {"kind": "click",
+                                           "x": outside_x, "y": outside_y, "button": 1})
         time.sleep(0.5)
         check(client.count("MenuPanel") == 0, "点面板外未关闭菜单面板")
         check(outside.get("hit", {}).get("id") != "content",
@@ -541,14 +545,18 @@ def main():
             "text": "\n".join(f"row {i}" for i in range(300))}})
         time.sleep(0.4)
         client.ok("invoke", {"id": "editor", "action": "focus"})
-        line0 = int(client.ok("get", {"id": "editor"})["props"]["line"])
+        # 行号属性名是 `cursor_line`（`CodeEditor` 的 readonly 属性面），
+        # 不是 `line`——旧断言写了个不存在的属性名，`get` 不会报错、只是没有那个键
+        # （`KeyError`），看上去像应用坏了一样。`cursor` / `cursor_line` 两套都在，
+        # 前者是字符偏移（拖滚动条时用它），后者是逻辑行号（翻页时用它）。
+        line0 = int(client.ok("get", {"id": "editor"})["props"]["cursor_line"])
         client.ok("input.key", {"key": "PageDown"})
         time.sleep(0.45)
-        line1 = int(client.ok("get", {"id": "editor"})["props"]["line"])
+        line1 = int(client.ok("get", {"id": "editor"})["props"]["cursor_line"])
         check(line1 > line0, f"PageDown 未移动光标: {line0} → {line1}")
         client.ok("input.key", {"key": "PageUp"})
         time.sleep(0.45)
-        line2 = int(client.ok("get", {"id": "editor"})["props"]["line"])
+        line2 = int(client.ok("get", {"id": "editor"})["props"]["cursor_line"])
         check(line2 == line0, f"PageUp 未回到原行: {line0} → {line2}")
         print("[12] 编辑器翻页正确（PageDown {}→{}，PageUp 回到 {}）".format(line0, line1, line2))
 
@@ -809,20 +817,31 @@ def main():
         check("/" in text or "\\" in text, f"pwd 无路径输出: {text[-120:]}")
         print("[19] 终端面板显隐：隐藏保留会话 + 真跑 pwd")
 
-        # —— 20. 终端长命令：中止（Ctrl+C）——
+        # —— 20. 终端长命令：中止（Ctrl+C 语义）——
         #
-        # 真终端里"中止"= `send_bytes("\x03")`（Ctrl+C）。跑一条 sleep，
-        # 期间 shell 忙（提示符不回来），发 Ctrl+C 后提示符回归。
-        client.ok("invoke", {"id": "terminal", "action": "send_line", "argument": "sleep 30"})
-        time.sleep(0.8)
+        # ⚠ 被测命令必须是**真子进程**，不能用 shell 的内建 cmdlet：
+        # Windows 侧的中止实现是「杀掉 shell 的直接子进程、保留 shell」
+        #（`PtySession::interrupt_foreground`，ConPTY 里写 `0x03` 不起作用——
+        # 那条实测记在 `platform_pty.cpp`）。而 PowerShell 的 `sleep` / `Start-Sleep`
+        # 是跑在 shell 进程内的 cmdlet，根本没有子进程 ⇒ 中止永远不发生，
+        # 后续命令也永远排队（实测：`sleep 30` 之后 `seq 1 60` 一直不执行，
+        # 看上去像“滚回坏了”，实际是 shell 还卡在上一条命令里）。
+        # `timeout.exe` 是真子进程，两个平台都成立（POSIX 上 timeout 也是外部命令）。
+        abort_cmd = "timeout /t 30 /nobreak" if os.name == "nt" else "sleep 30"
+        client.ok("invoke", {"id": "terminal", "action": "send_line", "argument": abort_cmd})
+        time.sleep(0.9)
+        check(client.ok("get", {"id": "terminal"})["props"].get("busy") == "true",
+              "中止前 shell 应处于忙态（命令没真跑起来？）")
         # 中止动作面（面板按钮同一条路径）。
         client.ok("invoke", {"id": "terminal", "action": "stop"})
-        time.sleep(0.8)
-        # 提示符回归 = shell 活着且回到空闲（屏幕尾行是提示符而非空）。
-        screen_after = client.ok("get", {"id": "terminal"})["props"].get("screen", "")
-        tail = [line for line in screen_after.splitlines() if line.strip()]
-        check(len(tail) > 0, "Ctrl+C 后屏幕为空")
-        print("[20] 终端长命令：Ctrl+C 中止后 shell 回归空闲")
+        time.sleep(0.9)
+        # 判据：**shell 回到空闲**（`busy` 为 false）而不是“屏幕非空”——
+        # 后者在任何情形下都成立，等于没断言。
+        after_stop = client.ok("get", {"id": "terminal"})["props"]
+        check(after_stop.get("busy") == "false",
+              f"中止后 shell 应回空闲（busy={after_stop.get('busy')}）")
+        check(after_stop.get("pty") == "true", "中止不应杀死 shell（PTY 必须还在）")
+        print("[20] 终端长命令：中止（杀子进程、保留 shell）后回归空闲")
 
         # —— 21. 终端历史：↑ 翻出上一条 ——
         #
@@ -831,8 +850,11 @@ def main():
         client.ok("input.key", {"key": "ArrowUp", "kind": "press"})
         time.sleep(0.6)
         screen_hist = client.ok("get", {"id": "terminal"})["props"].get("screen", "")
-        check("sleep 30" in screen_hist, f"↑ 未翻出上一条历史: {screen_hist[-120:]!r}")
-        print("[21] 终端历史：↑ 翻出上一条（sleep 30）")
+        check(abort_cmd in screen_hist, f"↑ 未翻出上一条历史: {screen_hist[-120:]!r}")
+        # 把回填的那行清掉（不然它会跟下一步 `seq` 拼成一条不存在的命令）。
+        client.ok("input.key", {"key": "Escape", "kind": "press"})
+        time.sleep(0.2)
+        print(f"[21] 终端历史：↑ 翻出上一条（{abort_cmd}）")
 
         # —— 22. 终端滚回：滚轮回看 + 滚动条 + 回到底部 ——
         #
@@ -940,15 +962,26 @@ def main():
         print("[24] Alt+↑/↓ 真移行")
 
         # —— 25. Ctrl+D 选中下一处同词 ——
-        client.ok("input.key", {"key": "Home", "ctrl": True, "kind": "press"})
-        for _ in range(2):
-            client.ok("input.key", {"key": "ArrowRight", "kind": "press"})
-        time.sleep(0.3)
+        #
+        # 前提：**得先有选中**。`select_next_occurrence()` 的语义是“把当前选中的
+        # 词的下一次出现选中”，没有选区就无从开始（返回 false、什么也不动）。
+        # 旧写法把光标移到词中间就按 Ctrl+D——那时选区是 `2:2`（空的），
+        # 于是什么都不会选中，看着像“Ctrl+D 坏了”。
+        # 先双击选词（这是用户真会走的那条路，也顺带验了双击选词）。
+        editor_box = client.ok("find", {"selector": "CodeEditor"})["matches"][0]["bounds"]
+        # 双击首行第二个 `a`：行高与列宽从组件读，不硬编码（与第 3 步同口径）。
+        row_h = float(client.ok("get", {"id": "editor"})["props"].get("font_size") or 14) * 1.6
+        client.ok("input.mouse", {"kind": "dblclick",
+                                  "x": editor_box["x"] + 40,
+                                  "y": editor_box["y"] + row_h * 0.5, "button": 1})
+        time.sleep(0.4)
+        first_pick = client.ok("get", {"id": "editor"})["props"].get("selected_text", "")
+        check(first_pick == "aaa", f"双击未选中首行的词: {first_pick!r}")
         client.ok("input.key", {"key": "d", "ctrl": True, "kind": "press"})
         time.sleep(0.5)
         selection = client.ok("get", {"id": "editor"})["props"].get("selection", "")
         picked = client.ok("get", {"id": "editor"})["props"].get("selected_text", "")
-        check(picked == "aaa" and selection != "0:0",
+        check(picked == "aaa" and selection != "",
               f"Ctrl+D 未选中同词: selection={selection} picked={picked!r}")
         print(f"[25] Ctrl+D 选中下一处同词（{picked!r}）")
 
@@ -961,8 +994,8 @@ def main():
         client.ok("input.key", {"key": "Enter", "kind": "press"})
         time.sleep(0.6)
         check(client.count("#goto-input") == 0, "提交后浮层未关闭")
-        check(client.ok("get", {"id": "editor"})["props"].get("line") == "2",
-              f"未跳到第 2 行: {client.ok('get', {'id': 'editor'})['props'].get('line')}")
+        check(client.ok("get", {"id": "editor"})["props"].get("cursor_line") == "2",
+              f"未跳到第 2 行: {client.ok('get', {'id': 'editor'})['props'].get('cursor_line')}")
         # 越界必须**留在浮层里报错**，而不是静默夹到末行
         client.ok("input.key", {"key": "g", "ctrl": True, "kind": "press"})
         time.sleep(0.5)
@@ -1088,8 +1121,17 @@ def main():
         # → 改 1 行（beta→BETA）+ 新增 1 行（delta）= 1 处改动、+2 −1。
         check("处改动" in summary and "+2" in summary and "\u22121" in summary,
               f"对比摘要不对（期望 1 处改动 +2 \u22121，实际 {summary!r}）")
-        hunks = client.ok("get", {"id": "compare-view"})["props"].get("hunks")
-        check(hunks is not None and int(hunks) >= 1, f"对比视图没有差异段（hunks={hunks}）")
+        # 属性名是 `change_count`（`DiffView` 的 readonly 属性面），不是 `hunks`——
+        # 写错名字时 `get` 不报错、只是没有那个键（`.get()` 得 None），
+        # 看上去像“视图没算差异”。
+        #
+        # ⚠ 两个计数口径不同，不要混：
+        #   · 摘要里的“N 处改动” = `diff_hunks` 按上下文合并后的**块数**（本例 1）；
+        #   · `change_count` = 视图内部细分的**改动单元数**（本例 2：
+        #     `beta→BETA` 一处、`+delta` 一处）。两者都对，用途不同。
+        changes = client.ok("get", {"id": "compare-view"})["props"].get("change_count")
+        check(changes is not None and int(changes) >= 1,
+              f"对比视图没有差异单元（change_count={changes}）")
         print(f"[28b] 空白文本对比：粘两段文本 → {summary}")
 
         # 交换两侧：增删互换（左/右身份真的换了，不是只改标签）

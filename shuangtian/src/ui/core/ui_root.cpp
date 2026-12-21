@@ -1165,6 +1165,21 @@ void UiRoot::apply_cursor(MouseCursor wanted) {
 
 void UiRoot::publish_ime_caret() {
   if (!ime_caret_sink) return;
+  // ⚠ **先用前校验焦点指针**（2026-12-21 实测崩溃：`gbcode` 里 Ctrl+G → 输入行号 →
+  // Enter 后进程 0xC0000005 死掉，栈是 `publish_ime_caret` ← `layout`）。
+  //
+  // 为何需要：`focused_` 只在**派发开头**与**帧首**被 `prune_stale_pointers()` 校一次，
+  // 而**一次派发内部**就可能发生子树的销毁重建（回车关闭浮层 → 浮层里的 `Input`
+  // 被摘除；声明式重组更是一帧多次）。本函数在三个地方被调，其中两处正在这个窗口内：
+  //   · `layout()` 末尾（几何变了就刷新锚点）；
+  //   · `dispatch()` 末尾（键/文本/点击后上报插入点）。
+  // 于是“刚被销毁的 `focused_`”被解引用——那是 use-after-free，且**只在
+  // “按回车关浮层”这类组合下出现**，单测/截图都看不出。
+  //
+  // 代价：一次全树指针相等遍历（与 `layout` 里已有的两次几何签名遍历同量级）；
+  // 换来的是本函数“任何时候调都安全”——它是三个调用点的共同入口，修在这里
+  // 比要求每个调用点自己先 prune 更难漏。
+  prune_stale_pointers();
   const math::Rect caret = focused_ != nullptr ? focused_->caret_rect() : math::Rect{};
   // —— 空矩形：本元素没有插入点 ⇒ 什么都不发 ——
   //

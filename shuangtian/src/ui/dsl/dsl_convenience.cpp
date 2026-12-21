@@ -2,8 +2,8 @@
 //
 // ## 为什么这些函数单独一个翻译单元
 //
-// 每个便利函数都要对**具体组件类型**做 `dynamic_cast`（`Button*` / `MarkdownView*` /
-// `Table*` …）才能调它的专属 setter。于是它对本 TU 产生该组件的**未定义引用**，
+// 每个便利函数都要**具体组件类型**（`Button::set_label` / `MarkdownView::set_markdown` /
+// `Table::set_columns` …）才能写专属状态，于是它对本 TU 产生该组件的**未定义引用**，
 // 链接器必须把那个组件的 `.o` 拉进产物。
 //
 // 放在 `dsl.cpp`（声明式核心：Composer / reconcile / State 依赖追踪）里时，后果是
@@ -29,13 +29,12 @@
 
 #include "st/ui/dsl/dsl.hpp"
 
-// ## 为何只 include 实际用到的 17 个组件头，而不是 `components/all.hpp`
+// ## 为何只 include 实际用到的组件头，而不是 `components/all.hpp`
 //
 // `all.hpp` 拉进 **88 个组件头**；而本文件对具体组件的依赖只有一类——
-// 便利函数里的 `dynamic_cast<X*>`。实测 `dynamic_cast` 涉及 18 个类型，
-// 归到 17 个头（`ContextMenu`、`MenuBar`、`MenuPanel` 同在 `menu.hpp`）。
+// 便利函数体的 `custom<T>`（需要 `T` 完整类型 + 它的身份声明）。
 //
-// 实测（2026-11-23，每种 2 轮取最优）：
+// 实测（2026-11-23，每种 2 轮取最优，当时还是 `dynamic_cast<X*>`）：
 //   all.hpp     5,197 ms
 //   17 个精头   3,620 ms（**−1,577 ms / −30.3%**）
 //
@@ -43,10 +42,15 @@
 // 所以减 include 在这里回报最大。
 //
 // ⚠ 增删便利函数时**必须同步这里**：用到新组件就补它的头。漏了会报
-// “incomplete type / 未声明标识符”而不是静默错——`dynamic_cast` 需要完整类型。
+// “incomplete type / 未声明标识符”而不是静默错——`custom<T>` 需要完整类型。
 // 自查：`st build --force` 编过即对。
 #include "st/ui/components/feedback/badge.hpp"
 #include "st/ui/components/basic/button.hpp"
+#include "st/ui/components/basic/card.hpp"
+#include "st/ui/components/basic/divider.hpp"
+#include "st/ui/components/input/date_picker.hpp"
+#include "st/ui/components/input/date_time_field.hpp"
+#include "st/ui/components/input/time_picker.hpp"
 #include "st/ui/components/toggle/checkbox.hpp"
 #include "st/ui/components/basic/heading.hpp"
 #include "st/ui/components/basic/icon_view.hpp"
@@ -74,151 +78,120 @@
 namespace st::ui::dsl {
 
 // 便利函数体从 `dsl.cpp` 原样搬来（见该文件的同名函数历史）。
-// `apply_box` / `fail_missing_element_factory` 由 `dsl.cpp` 提供**外部链接**定义
-// （两者都在 `dsl.hpp` 里声明，可直接调用）。
+// `apply_box` 由 `dsl.cpp` 提供**外部链接**定义（在 `dsl.hpp` 里声明，可直接调用）。
+//
+// ## 一律经 `custom<T>`，**禁止** `create_element("名字")`（2026-12-21 实测缺陷）
+//
+// 每个便利函数都「按名字」造组件，而**字符串名字本身对组件 `.o` 不产生任何引用**。
+// 也就是说光写 `create_element("Divider")` 并不能保证 `Divider` 的 `.o` 进产物——
+// 那个 `.o` 里的静态登记（`ST_UI_COMPONENT_IMPL`）没执行，注册表里就没有它，
+// 于是 `make_element` 返回空 → 启动即 abort：
+//
+// ```
+// [dsl] 内部错误：create_element("Divider") 返回空——make_element 未覆盖该类型
+// ```
+//
+// 为何以前没炸：这些组件原先住在聚合 `basic.cpp` / `input.cpp` 里，而应用几乎总会
+// 直接用到同文件的别个组件（Text/Button），一个 `.o` 被拉入就把同族兄弟一起带进来。
+// 2026-12-20 拆成 **1 组件 1 实现**（`9f8c2cec`）后这层“搭便车”消失，gbcode 只调了
+// `dsl::divider` / `dsl::card`、从未直接引用这两个类型 ⇒ 两个 `.o` 双双缺席 ⇒
+// 启动崩溃（其他应用只是碰巧还引用着同族兄弟，暂时没露）。
+//
+// 所以本文件的规矩是：**便利函数 = `custom<T>` + 类型**。
+// `custom<T>` 在 `dsl.hpp` 里已经做了该做的声明动作（`import_if_builtin<T>()`），
+// 编译期类型信息因此变成一条真实的链接依赖——「用哪个便利函数就导入哪个组件」，
+// 与按需链接互不冲突（不调就不导入，产物该省的照省）。
+// 副作用：本文件因此不再需要 `dynamic_cast`（`custom` 已返回 `T&`），组件头的实际
+// 用途变成“提供完整类型 + 组件自己的身份声明”。
+//
+// ⚠ 新增便利函数时照此写；`create_element` 只留给 `Panel` / `Spacer` 这类登记在
+// **必链单元**（`src/ui/core/element.cpp`）里的基类级容器。
 
 auto text(Composer& c, std::function<std::string()> content, const BoxProps& props) -> Element& {
-  Element* element = c.create_element("Text", st::Json::object(), props.key);
-  if (element == nullptr) {
-    fail_missing_element_factory("Text");
-  }
-  apply_box(*element, props);
-  if (auto* text_element = dynamic_cast<Text*>(element); text_element != nullptr) {
-    text_element->set_content(content ? content() : std::string());
-  }
-  // 注：闭包被丢弃——v1 每次重组整个 build 重跑，content 在 build 期间求值即可。
-  // （惰性求值 + 依赖收集的细粒度路径在 M2 后续接入；语义见 docs/declarative.md §4.1）
-  return *element;
+  return custom<Text>(c, [&content](Text& element) {
+    // 注：闭包被丢弃——v1 每次重组整个 build 重跑，content 在 build 期间求值即可。
+    // （惰性求值 + 依赖收集的细粒度路径在 M2 后续接入；语义见 docs/declarative.md §4.1）
+    element.set_content(content ? content() : std::string());
+  }, props);
 }
 
 auto button(Composer& c, std::string label, std::function<void()> on_click,
             const BoxProps& props) -> Element& {
-  Element* element = c.create_element("Button", st::Json::object(), props.key);
-  if (element == nullptr) {
-    fail_missing_element_factory("Button");
-  }
-  apply_box(*element, props);
-  if (auto* button_element = dynamic_cast<Button*>(element); button_element != nullptr) {
-    button_element->set_label(std::move(label));
-  }
-  if (on_click) c.connect(*element, "click", std::move(on_click));
-  return *element;
+  Button& element = custom<Button>(c, [&label](Button& button_element) {
+    button_element.set_label(std::move(label));
+  }, props);
+  if (on_click) c.connect(element, "click", std::move(on_click));
+  return element;
 }
 
 auto checkbox(Composer& c, std::string label, bool checked,
               std::function<void(bool)> on_change, const BoxProps& props) -> Element& {
-  Element* element = c.create_element("Checkbox", st::Json::object(), props.key);
-  if (element == nullptr) {
-    fail_missing_element_factory("Checkbox");
-  }
-  apply_box(*element, props);
-  if (auto* box = dynamic_cast<Checkbox*>(element); box != nullptr) {
-    box->set_label(std::move(label));
-    box->set_checked(checked);
-    if (on_change) box->on_change = std::move(on_change);
-  }
-  return *element;
+  return custom<Checkbox>(c, [&](Checkbox& box) {
+    box.set_label(std::move(label));
+    box.set_checked(checked);
+    if (on_change) box.on_change = std::move(on_change);
+  }, props);
 }
 
 auto switch_(Composer& c, bool checked, std::function<void(bool)> on_change,
              const BoxProps& props) -> Element& {
-  Element* element = c.create_element("Switch", st::Json::object(), props.key);
-  if (element == nullptr) {
-    fail_missing_element_factory("Switch");
-  }
-  apply_box(*element, props);
-  if (auto* sw = dynamic_cast<Switch*>(element); sw != nullptr) {
-    sw->set_checked(checked);
-    if (on_change) sw->on_change = std::move(on_change);
-  }
-  return *element;
+  return custom<Switch>(c, [&](Switch& sw) {
+    sw.set_checked(checked);
+    if (on_change) sw.on_change = std::move(on_change);
+  }, props);
 }
 
 auto slider(Composer& c, float value, std::function<void(float)> on_change,
             const BoxProps& props) -> Element& {
-  Element* element = c.create_element("Slider", st::Json::object(), props.key);
-  if (element == nullptr) {
-    fail_missing_element_factory("Slider");
-  }
-  apply_box(*element, props);
-  if (auto* slider_element = dynamic_cast<Slider*>(element); slider_element != nullptr) {
-    slider_element->set_value(value);
-    if (on_change) slider_element->on_change = std::move(on_change);
-  }
-  return *element;
+  return custom<Slider>(c, [&](Slider& slider_element) {
+    slider_element.set_value(value);
+    if (on_change) slider_element.on_change = std::move(on_change);
+  }, props);
 }
 
 auto input(Composer& c, std::string value, std::function<void(std::string)> on_input,
            const BoxProps& props, bool password, bool password_reveal) -> Element& {
-  Element* element = c.create_element("Input", st::Json::object(), props.key);
-  if (element == nullptr) {
-    fail_missing_element_factory("Input");
-  }
-  apply_box(*element, props);
-  if (auto* input_element = dynamic_cast<Input*>(element); input_element != nullptr) {
+  return custom<Input>(c, [&value, &on_input, password, password_reveal](Input& input_element) {
     // 幂等写入：内容相同就不写——`Input::set_text` 会把光标推到末尾，
     // 而声明式下 build 随时可能重跑（任一状态变更）；无条件写会让
     // 「打字中光标乱跳」（输入框回归到上一次 set 时的末尾）——实测踩到过。
-    if (input_element->value() != value) input_element->set_text(value);
+    if (input_element.value() != value) input_element.set_text(value);
     // 密码态也幂等写（`set_password` 自身有相等早退，这里写直白些与 set_text 对齐）
-    if (input_element->password() != password) input_element->set_password(password);
+    if (input_element.password() != password) input_element.set_password(password);
     // 切换钮开关同理幂等写（它自带相等早退）。注意顺序：`set_password` 会把
     // “明文显示”复位，所以这一行必须在它之后。
-    if (input_element->password_reveal() != password_reveal) {
-      input_element->set_password_reveal(password_reveal);
+    if (input_element.password_reveal() != password_reveal) {
+      input_element.set_password_reveal(password_reveal);
     }
     if (on_input) {
-      input_element->on_change = [on_input](std::string_view v) { on_input(std::string(v)); };
+      input_element.on_change = [on_input](std::string_view v) { on_input(std::string(v)); };
     }
-  }
-  return *element;
+  }, props);
 }
 
 auto progress(Composer& c, float value, const BoxProps& props) -> Element& {
-  Element* element = c.create_element("ProgressBar", st::Json::object(), props.key);
-  if (element == nullptr) {
-    fail_missing_element_factory("ProgressBar");
-  }
-  apply_box(*element, props);
-  if (auto* bar = dynamic_cast<ProgressBar*>(element); bar != nullptr) {
-    bar->set_value(value);
-  }
-  return *element;
+  return custom<ProgressBar>(c, [value](ProgressBar& bar) { bar.set_value(value); }, props);
 }
 
 auto badge(Composer& c, std::string text_value, const BoxProps& props) -> Element& {
-  Element* element = c.create_element("Badge", st::Json::object(), props.key);
-  if (element == nullptr) {
-    fail_missing_element_factory("Badge");
-  }
-  apply_box(*element, props);
-  if (auto* badge_element = dynamic_cast<Badge*>(element); badge_element != nullptr) {
-    badge_element->set_text(std::move(text_value));
-  }
-  return *element;
+  return custom<Badge>(c, [&text_value](Badge& badge_element) {
+    badge_element.set_text(std::move(text_value));
+  }, props);
 }
 
 auto heading(Composer& c, std::string content, std::uint32_t level, const BoxProps& props)
     -> Element& {
-  Element* element = c.create_element("Heading", st::Json::object(), props.key);
-  if (element == nullptr) {
-    fail_missing_element_factory("Heading");
-  }
-  apply_box(*element, props);
-  if (auto* head = dynamic_cast<Heading*>(element); head != nullptr) {
-    head->set_level(level);
-    head->set_content(std::move(content));
-  }
-  return *element;
+  return custom<Heading>(c, [&content, level](Heading& head) {
+    head.set_level(level);
+    head.set_content(std::move(content));
+  }, props);
 }
 
 auto divider(Composer& c, bool vertical) -> Element& {
-  Element* element = c.create_element("Divider", st::Json::object());
-  if (element == nullptr) {
-    fail_missing_element_factory("Divider");
-  }
-  if (vertical) element->style().width = 1.0f;  // 竖线近似：v1 水平线为主
-  return *element;
+  if (!vertical) return custom<Divider>(c);
+  Divider& element = custom<Divider>(c);
+  element.style().width = 1.0f;  // 竖线近似：v1 水平线为主
+  return element;
 }
 
 // —— 日期/时间选择器 ——
@@ -229,46 +202,27 @@ auto divider(Composer& c, bool vertical) -> Element& {
 // 需要强类型时，调用方自己 `custom<DatePicker>(c, config, props)`。
 
 auto date_picker(Composer& c, std::string value, const BoxProps& props) -> Element& {
-  Element* element = c.create_element("DatePicker", st::Json::object(), props.key);
-  if (element == nullptr) {
-    fail_missing_element_factory("DatePicker");
-  }
-  apply_box(*element, props);
   // 初值经属性面写（与外部设值同一条路径：解析失败会如实拒绝而不是静默兜底）。
-  if (!value.empty()) (void)element->set_property("value", value);
-  return *element;
+  return custom<DatePicker>(c, [&value](DatePicker& picker) {
+    if (!value.empty()) (void)picker.set_property("value", value);
+  }, props);
 }
 
 auto time_picker(Composer& c, std::string value, const BoxProps& props) -> Element& {
-  Element* element = c.create_element("TimePicker", st::Json::object(), props.key);
-  if (element == nullptr) {
-    fail_missing_element_factory("TimePicker");
-  }
-  apply_box(*element, props);
-  if (!value.empty()) (void)element->set_property("value", value);
-  return *element;
+  return custom<TimePicker>(c, [&value](TimePicker& picker) {
+    if (!value.empty()) (void)picker.set_property("value", value);
+  }, props);
 }
 
 auto date_time_field(Composer& c, std::string value, const BoxProps& props) -> Element& {
-  Element* element = c.create_element("DateTimeField", st::Json::object(), props.key);
-  if (element == nullptr) {
-    fail_missing_element_factory("DateTimeField");
-  }
-  apply_box(*element, props);
-  // 空串 = 无值（空态是一等状态，不是哨兵：见 `date_time_field.hpp`）。
-  if (!value.empty()) (void)element->set_property("value", value);
-  return *element;
+  return custom<DateTimeField>(c, [&value](DateTimeField& field) {
+    // 空串 = 无值（空态是一等状态，不是哨兵：见 `date_time_field.hpp`）。
+    if (!value.empty()) (void)field.set_property("value", value);
+  }, props);
 }
 
 auto card(Composer& c, const BoxProps& props, std::function<void()> children) -> Element& {
-  Element* element = c.create_element("Card", st::Json::object(), props.key);
-  if (element == nullptr) {
-    fail_missing_element_factory("Card");
-  }
-  apply_box(*element, props);
-  BuildScope scope(c, element);
-  if (children) children();
-  return *element;
+  return custom_container<Card>(c, [&children] { if (children) children(); }, {}, props);
 }
 
 auto spacer(Composer& c, float size) -> Element& {
@@ -290,46 +244,35 @@ auto spacer(Composer& c, float size) -> Element& {
 }
 
 auto icon(Composer& c, std::string name, float size, const BoxProps& props) -> Element& {
-  Element* element = c.create_element("Icon", st::Json::object(), props.key);
-  if (element == nullptr) {
-    fail_missing_element_factory("Icon");
-  }
-  apply_box(*element, props);
-  if (auto* view = dynamic_cast<IconView*>(element); view != nullptr) {
-    view->set_icon(std::move(name));
-    view->set_size(size);
-  }
-  return *element;
+  return custom<IconView>(c, [&name, size](IconView& view) {
+    view.set_icon(std::move(name));
+    view.set_size(size);
+  }, props);
 }
 
 auto markdown(Composer& c, std::function<std::string()> source, const BoxProps& props)
     -> Element& {
-  Element* element = c.create_element("MarkdownView", st::Json::object(), props.key);
-  if (element == nullptr) {
-    fail_missing_element_factory("MarkdownView");
-  }
-  apply_box(*element, props);
-  if (auto* view = dynamic_cast<MarkdownView*>(element); view != nullptr) {
-    // `source` 是惰性闭包（与 `text` 同口径）：重组时重新求值，闭包内读 State 即自动订阅。
-    // `set_markdown` 自带相等早退，所以这里不必像 `input` 那样手写幂等判定。
-    view->set_markdown(source ? source() : std::string());
-    // 排版三件套的下放（dsl.hpp 的 markdown 声明注释早已承诺，此前从未接上）
-    //（见 `MarkdownView::apply_theme` 里的同一段说明）：
-    //   `size`  → 正文字号（`set_base_font_size`，盖过主题的 font_base；
-    //             其余字号与纵向度量全部由它派生，见 `MarkdownView::derive_metrics`）；
-    //   `color`/`hex_color` → 文字色显式覆盖（每帧回放，盖过主题的 text 色）。
-    // 不接的话，DSL 侧写了 `.size = 16` 首帧看似生效、下一帧被 apply_theme 盖回
-    //（文档承诺与实现脱节的静默失效）。
-    if (props.size >= 0.0f) view->set_base_font_size(props.size);
+  // `source` 是惰性闭包（与 `text` 同口径）：重组时重新求值，闭包内读 State 即自动订阅。
+  // `set_markdown` 自带相等早退，所以这里不必像 `input` 那样手写幂等判定。
+  //
+  // 排版三件套的下放（`dsl.hpp` 的 markdown 声明注释早已承诺，此前从未接上）
+  //（见 `MarkdownView::apply_theme` 里的同一段说明）：
+  //   `size`  → 正文字号（`set_base_font_size`，盖过主题的 font_base；
+  //             其余字号与纵向度量全部由它派生，见 `MarkdownView::derive_metrics`）；
+  //   `color`/`hex_color` → 文字色显式覆盖（每帧回放，盖过主题的 text 色）。
+  // 不接的话，DSL 侧写了 `.size = 16` 首帧看似生效、下一帧被 apply_theme 盖回
+  //（文档承诺与实现脱节的静默失效）。
+  return custom<MarkdownView>(c, [&source, &props](MarkdownView& view) {
+    view.set_markdown(source ? source() : std::string());
+    if (props.size >= 0.0f) view.set_base_font_size(props.size);
     if (!props.hex_color.empty()) {
       if (const auto parsed = svg::parse_color(props.hex_color); parsed.has_value()) {
-        view->set_text_color(*parsed);
+        view.set_text_color(*parsed);
       }
     } else if (props.color.has_value()) {
-      view->set_text_tone(*props.color);
+      view.set_text_tone(*props.color);
     }
-  }
-  return *element;
+  }, props);
 }
 
 auto overlay(Composer& c, std::string_view key, const BoxProps& props,
@@ -345,6 +288,10 @@ auto overlay(Composer& c, std::string_view key, const BoxProps& props,
 auto menu_bar(Composer& c, const std::vector<MenuData>& menus,
               std::function<void(const std::string&, const std::string&)> on_action,
               std::function<void(std::size_t)> on_open_menu, const BoxProps& props) -> MenuBar* {
+  // 造不出来时返回 `nullptr` 是本函数的既有约定（调用方据此降级），
+  // 所以不能走 `custom<MenuBar>`（它在类型未注册时 abort）；用 `import_if_builtin`
+  // 补上链接依赖，再按名字造。
+  ::st::ui::import_if_builtin<MenuBar>();
   Element* element = c.create_element("MenuBar", st::Json::object(), props.key);
   if (element == nullptr) return nullptr;
   apply_box(*element, props);
@@ -388,32 +335,18 @@ auto menu_bar(Composer& c, const std::vector<MenuData>& menus,
 
 auto context_menu(Composer& c, math::Point anchor, std::vector<MenuItem> items,
                   const BoxProps& props) -> ContextMenu& {
-  Element* element = c.create_element("ContextMenu", st::Json::object(), props.key);
-  if (element == nullptr) {
-    fail_missing_element_factory("ContextMenu");
-  }
-  apply_box(*element, props);
-  // 锚点与条目是构造后写入的一等接口（与 `ContextMenu::make` 同一套：
-  // 工厂里也走 `anchor_` + `MenuPanel` 两段，语义一致）。
-  auto* menu = dynamic_cast<ContextMenu*>(element);
-  if (menu != nullptr) {
-    menu->anchor_ = anchor;
-    if (menu->panel() != nullptr) {
-      menu->panel()->set_items(std::move(items));
-    }
-  }
-  return *menu;
+  // 条目要写进面板（`panel()` 是构造后才有的），而构造块需要 `anchor` 与条目——
+  // 两者都在 `custom` 的配置回调里一次做完，与工厂 `ContextMenu::make` 同一套语义。
+  return custom<ContextMenu>(c, [&](ContextMenu& menu) {
+    menu.anchor_ = anchor;
+    if (menu.panel() != nullptr) menu.panel()->set_items(std::move(items));
+  }, props);
 }
 
 
 auto list(Composer& c, const std::vector<ListItemData>& items,
           std::function<void(std::size_t)> on_click, const BoxProps& props) -> Element& {
-  Element* element = c.create_element("List", st::Json::object(), props.key);
-  if (element == nullptr) {
-    fail_missing_element_factory("List");
-  }
-  apply_box(*element, props);
-  if (auto* list_element = dynamic_cast<List*>(element); list_element != nullptr) {
+  return custom<List>(c, [&items, &on_click](List& list_element) {
     std::vector<List::Entry> entries;
     entries.reserve(items.size());
     for (const auto& item : items) {
@@ -426,36 +359,30 @@ auto list(Composer& c, const std::vector<ListItemData>& items,
       entry.icon = item.icon;
       entries.push_back(std::move(entry));
     }
-    list_element->sync_items(entries);
+    list_element.sync_items(entries);
     if (on_click) {
       // List 的统一回调口是 on_select（点击/键盘/协议 invoke 都汇聚到 select→on_select；
       // Entry::on_activate 是「项级回调」，会覆盖 bind_item 的选中链路，不用它）
-      list_element->set_on_select([on_click](std::size_t index) { on_click(index); });
+      list_element.set_on_select([on_click](std::size_t index) { on_click(index); });
     }
-  }
-  return *element;
+  }, props);
 }
 
 auto select(Composer& c, const std::vector<SelectOptionData>& options,
             std::optional<std::size_t> selected,
             std::function<void(std::size_t)> on_change, const BoxProps& props) -> Element& {
-  Element* element = c.create_element("Select", st::Json::object(), props.key);
-  if (element == nullptr) {
-    fail_missing_element_factory("Select");
-  }
-  apply_box(*element, props);
-  if (auto* widget = dynamic_cast<Select*>(element); widget != nullptr) {
+  return custom<Select>(c, [&](Select& widget) {
     std::vector<SelectOption> list;
     list.reserve(options.size());
     for (const auto& option : options) {
       list.push_back(SelectOption{option.value, option.label});
     }
-    widget->set_options(std::move(list));
-    widget->set_selected_index(selected);
+    widget.set_options(std::move(list));
+    widget.set_selected_index(selected);
     if (on_change) {
       // `Select::on_change` 传的是**选中项的 value 文本**（组件不知道调用方的索引语义）。
       // 声明式入口要的是「第几项」——按 value 反查（options 是本次声明的快照）。
-      widget->on_change = [on_change, options](std::string_view value) {
+      widget.on_change = [on_change, options](std::string_view value) {
         for (std::size_t index = 0; index < options.size(); ++index) {
           if (options[index].value == value) {
             on_change(index);
@@ -464,19 +391,13 @@ auto select(Composer& c, const std::vector<SelectOptionData>& options,
         }
       };
     }
-  }
-  return *element;
+  }, props);
 }
 
 auto table(Composer& c, const std::vector<TableColumnData>& columns,
            const std::vector<std::vector<std::string>>& rows,
            std::function<void(std::size_t)> on_row_click, const BoxProps& props) -> Element& {
-  Element* element = c.create_element("Table", st::Json::object(), props.key);
-  if (element == nullptr) {
-    fail_missing_element_factory("Table");
-  }
-  apply_box(*element, props);
-  if (auto* widget = dynamic_cast<Table*>(element); widget != nullptr) {
+  return custom<Table>(c, [&](Table& widget) {
     std::vector<TableColumn> list;
     list.reserve(columns.size());
     for (const auto& column : columns) {
@@ -485,23 +406,17 @@ auto table(Composer& c, const std::vector<TableColumnData>& columns,
       entry.width = column.width;
       list.push_back(std::move(entry));
     }
-    widget->set_columns(std::move(list));
-    widget->clear_rows();
-    for (const auto& row : rows) widget->add_row(row);
-    if (on_row_click) widget->set_on_row_click(std::move(on_row_click));
-  }
-  return *element;
+    widget.set_columns(std::move(list));
+    widget.clear_rows();
+    for (const auto& row : rows) widget.add_row(row);
+    if (on_row_click) widget.set_on_row_click(std::move(on_row_click));
+  }, props);
 }
 
 auto tree(Composer& c, const std::vector<TreeNodeData>& nodes,
           std::function<void(const std::string&, bool)> on_toggle,
           std::function<void(const std::string&)> on_select, const BoxProps& props) -> Element& {
-  Element* element = c.create_element("Tree", st::Json::object(), props.key);
-  if (element == nullptr) {
-    fail_missing_element_factory("Tree");
-  }
-  apply_box(*element, props);
-  if (auto* widget = dynamic_cast<Tree*>(element); widget != nullptr) {
+  return custom<Tree>(c, [&](Tree& widget) {
     std::vector<TreeNode> list;
     list.reserve(nodes.size());
     for (const auto& node : nodes) {
@@ -514,52 +429,44 @@ auto tree(Composer& c, const std::vector<TreeNodeData>& nodes,
       entry.icon = node.icon;
       list.push_back(std::move(entry));
     }
-    widget->sync_nodes(list);   // 按 key 对齐（同 `Tree::sync_nodes` 语义）
+    widget.sync_nodes(list);   // 按 key 对齐（同 `Tree::sync_nodes` 语义）
     if (on_toggle) {
-      widget->on_toggle = [on_toggle](std::string_view key, bool expanded) {
+      widget.on_toggle = [on_toggle](std::string_view key, bool expanded) {
         on_toggle(std::string(key), expanded);
       };
     }
     if (on_select) {
-      widget->on_select = [on_select](std::string_view key) { on_select(std::string(key)); };
+      widget.on_select = [on_select](std::string_view key) { on_select(std::string(key)); };
     }
-  }
-  return *element;
+  }, props);
 }
 
 auto tabs(Composer& c, const std::vector<TabData>& items, std::size_t active,
          std::function<void(std::size_t)> on_change,
          std::function<void(const std::string&)> on_close, const BoxProps& props) -> Element& {
-  Element* element = c.create_element("Tabs", st::Json::object(), props.key);
-  if (element == nullptr) {
-    fail_missing_element_factory("Tabs");
-  }
-  apply_box(*element, props);
-  if (auto* tabs_element = dynamic_cast<Tabs*>(element); tabs_element != nullptr) {
+  return custom<Tabs>(c, [&](Tabs& tabs_element) {
     std::vector<Tabs::Tab> list;
     list.reserve(items.size());
     for (const auto& item : items) {
       list.push_back(Tabs::Tab{item.key, item.label, item.modified, item.closable});
     }
-    tabs_element->sync_tabs(list);   // 按 key 复用（id/活动态保持）
-    tabs_element->set_active(active);
+    tabs_element.sync_tabs(list);   // 按 key 复用（id/活动态保持）
+    tabs_element.set_active(active);
     if (on_change) {
-      tabs_element->on_change = [on_change](std::size_t index) { on_change(index); };
+      tabs_element.on_change = [on_change](std::size_t index) { on_change(index); };
     }
-        if (on_close) {
-      tabs_element->on_close = [tabs_element, on_close](std::size_t index) {
+    if (on_close) {
+      tabs_element.on_close = [&tabs_element, on_close](std::size_t index) {
         // 回调给「key」而不是索引：索引会随标签增删漂移，key 才是业务身份。
         // ⚠ 用 `tab_key` 而非 `tab_label`：「标签名 ≠ key」时两者分叉
         //（如 `untitled-1.txt` vs `untitled-1`）——旧写法拿 label 回去，
         // 调用方按 key 对账对不上，关闭静默落空。
-        if (index < tabs_element->tab_count()) {
-          on_close(std::string(tabs_element->tab_key(index)));
+        if (index < tabs_element.tab_count()) {
+          on_close(std::string(tabs_element.tab_key(index)));
         }
       };
     }
-  }
-  return *element;
+  }, props);
 }
-
 
 }  // namespace st::ui::dsl
