@@ -32,7 +32,7 @@ import { confirmDialog, copyText, tip, toast } from "./ui"
 import { speak } from "./voice"
 import { rememberTaskLabels } from "./task-labels"
 import { makeCardFoldable, readCardFoldState, type CardFoldInit } from "./card-fold"
-import { isCompactHiddenMessage, isCompactMode, stripThinkBlocks } from "./compact-mode"
+import { isCompactHiddenMessage, isCompactMode, isContentTool, isHiddenCompactTool, isInteractionRecord, stripThinkBlocks } from "./compact-mode"
 
 /**
  * 消息渲染目标（pane）：默认挂到当前活动会话的容器；后台会话的事件渲染期间由
@@ -437,13 +437,27 @@ export function appendMsg(msg: Message, stream = false, parent?: HTMLElement, pa
   // 简略模式：中间执行过程（工具卡 / 子Agent 装载提示 / 旧版子会话过程消息）不在**消息流**里渲染也不挂载——
   // 返回游离空壳，调用方对 wrapper/body 的后续写入（追加输出、改头部）落在游离节点上而无害；
   // 窗口化块表与 spacer 也不受这些不存在的块污染（消息列可见条数已在加载期按同一判据收窄）。
+  // **内容展示型工具不隐**（show/ask 及服务端声明 card.args="block" 的工具）：它们的产出就是给用户看的
+  // 内容块（图表/图片/预览），隐掉等于让用户丢掉本来想看的东西。
   // `parent` 非空 = 渲染进**子会话过程区**（观察面板，用户主动打开“查看过程”才看得到）：那是显式
   // 要看清执行过程的地方，不受简略模式影响——否则面板里只剩对话、没有工具调用了。
-  if (!parent && isCompactMode() && isCompactHiddenMessage(msg)) return el("div", `msg ${msg.role}`)
+  if (!parent && isCompactMode() && isCompactHiddenMessage(msg, !!msg.name && isBlockOnly(msg.name))) {
+    return el("div", `msg ${msg.role}`)
+  }
   // 引擎提示（待办续做/收尾验证/任务结果写回/子会话合入，role=user + engineNote）：与用户自己发的输入  // 同角色落盘，但展示形态区分——弱化通知条（非右对齐用户气泡，不提供撤回）；
   // 存量数据（标记上线前的 assistant 形态提醒）按内容前缀兜底识别
   const noteKind = msg.role === "user" || msg.role === "assistant" ? engineNoteOf(msg) : undefined
-  const wrapper = el("div", `msg ${noteKind ? "engine-note" : msg.role}${stream ? " streaming" : ""}`)
+  // 内容展示型工具标记：它们的产出是给用户看的东西（show 的内容块 / ask 的问答与计划记录），
+  // 简略模式的 CSS 兜底据此放行（见 chat.css 的 `:not(.content-tool)`）。
+  // `ask` 另加 `interaction-card`：它是用户的**决策记录**，既要在简略模式里保留，也要参与
+  // 交互卡片自己的样式与收起逻辑（与审批容器里的交互卡同一语义）。
+  const contentTool = msg.role === "tool" && (isContentTool(msg.name) || (!!msg.name && isBlockOnly(msg.name)))
+  const interactionCard = msg.role === "tool" && isInteractionRecord(msg.name)
+  const wrapper = el(
+    "div",
+    `msg ${noteKind ? "engine-note" : msg.role}${stream ? " streaming" : ""}` +
+      `${contentTool ? " content-tool" : ""}${interactionCard ? " interaction-card" : ""}`,
+  )
   // 消息 id 落到 DOM：窗口化下导航段用它在已挂载块内精确落位（子会话容器内的消息同样带上）
   if (msg.id) wrapper.dataset.msgId = msg.id
   const body = el("div", "msg-body")
@@ -968,7 +982,9 @@ export function appendToolResult(sessionId: string, toolCallId: string, name: st
  *  像内容块一样在消息流开启新输出卡片；等待作答期间消息流不渲染问题预览（交互作答由审批容器选择卡片承载，
  *  与展示卡上下堆叠会被视为重复卡片）；parent 指定容器内渲染目标（子Agent 过程）。 */
 export function appendAskUserRecord(args: { prompt: string; options: Array<string | Record<string, unknown>>; multi?: boolean }, output: string, parent?: HTMLElement): HTMLElement {
-  const wrapper = el("div", "msg tool")
+  // `interaction-card`：这是用户自己的决策记录（问了什么/选了哪个），简略模式必须保留——
+  // 简略模式的 CSS 兜底按 `.interaction-card` 放行（见 chat.css `:not(.interaction-card)`）
+  const wrapper = el("div", "msg tool interaction-card")
   const body = el("div", "msg-body")
   const meta = el("div", "msg-meta")
   meta.append(el("span", "msg-name", "工具"), el("span", "msg-time", formatTime(Date.now())))
@@ -983,7 +999,8 @@ export function appendAskUserRecord(args: { prompt: string; options: Array<strin
 /** ask 计划卡片（消息流内展示计划全文，像选项询问分支一样开启新输出卡片；展示态，
  *  交互作答由审批容器选择卡片承载；结果到达后由 appendToolResult 更新头部并追加结果）。 */
 export function appendPlanCard(args: { title?: unknown; steps?: unknown; content?: unknown }, parent?: HTMLElement): HTMLElement {
-  const wrapper = el("div", "msg tool")
+  // `interaction-card`：计划审批是用户的决策记录，简略模式保留（同 appendAskUserRecord）
+  const wrapper = el("div", "msg tool interaction-card")
   const body = el("div", "msg-body")
   const meta = el("div", "msg-meta")
   meta.append(el("span", "msg-name", "工具"), el("span", "msg-time", formatTime(Date.now())))
@@ -1000,8 +1017,8 @@ export function appendPlanCard(args: { title?: unknown; steps?: unknown; content
 /** 待办卡片消息（todo 工具调用占位，结果到达后刷新为清单）。parent 指定容器内渲染目标（子Agent 过程）。 */
 export function appendTodoCard(sessionId: string, parent?: HTMLElement): HTMLElement {
   const wrapper = el("div", "msg tool")
-  // 简略模式：待办卡片是工具过程，消息流里不上屏（清单在标题栏「待办」面板）；子会话过程区不受影响
-  if (!parent && isCompactMode()) return wrapper
+  // 简略模式：待办卡片是执行过程，消息流里不上屏（清单在标题栏「待办」面板）；子会话过程区不受影响
+  if (!parent && isCompactMode() && isHiddenCompactTool("todo")) return wrapper
   const body = el("div", "msg-body")
   const meta = el("div", "msg-meta")
   meta.append(el("span", "msg-name", "工具"), el("span", "msg-time", formatTime(Date.now())))

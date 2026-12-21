@@ -257,7 +257,7 @@
   color: #aab0d8;
   background: rgba(163, 168, 207, 0.06);
 }
-[data-theme="acrylic"] .msg.tool .bubble pre {
+[data-theme="acrylic"] .msg.tool .bubble pre:not(.tool-edit-old):not(.tool-edit-new) {
   background: rgba(0, 0, 0, 0.34);
   border-color: rgba(255, 255, 255, 0.075);
 }
@@ -271,7 +271,9 @@
   border: 1px solid rgba(160, 176, 255, 0.24);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 6px 20px rgba(60, 72, 150, 0.22);
 }
-[data-theme="acrylic"] .msg:hover .bubble,
+/* 用户气泡 hover：仅限 `.msg.user`——这里曾写成 `.msg:hover .bubble`（漏了 .user 限定），
+   结果工具卡/助手气泡悬浮时也被刷上用户气泡的蓝紫渐变，整张卡“飘起来”很怪。
+   非用户气泡的 hover 反馈由 chat.css 的描边色升级承担。 */
 [data-theme="acrylic"] .msg.user:hover .bubble {
   background: var(--user-grad);
   border-color: rgba(160, 176, 255, 0.32);
@@ -609,7 +611,7 @@
   color: #3d4770;
   background: rgba(85, 102, 238, 0.05);
 }
-[data-theme="acrylic"][data-acrylic-lt="light"] .msg.tool .bubble pre {
+[data-theme="acrylic"][data-acrylic-lt="light"] .msg.tool .bubble pre:not(.tool-edit-old):not(.tool-edit-new) {
   background: rgba(255, 255, 255, 0.72);
   border-color: rgba(0, 0, 0, 0.07);
 }

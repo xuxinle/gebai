@@ -2,12 +2,14 @@ import { afterAll, afterEach, describe, expect, test } from "bun:test"
 import {
   applyCompactMode,
   bindCompactToggle,
+  CONTENT_TOOLS,
   getCompactModeSetting,
   globalCompactDefault,
   initCompactMode,
   isCompactHiddenMessage,
   isCompactMode,
   isCompactVisibleMessage,
+  isContentTool,
   isInteractionRecord,
   setCompactModeSetting,
   stripThinkBlocks,
@@ -150,6 +152,54 @@ describe("compact-mode 设置优先级（用户显式 > 服务端全局默认 > 
     setCompactModeSetting("off")
     listeners[0]!({ key: "gebai.ui.theme" })
     expect(dataset.compactMode).toBeUndefined()
+  })
+})
+
+describe("compact-mode 内容展示型工具（简略模式下必须保留）", () => {  test("show 不隐藏：它的产出就是给用户看的图表/图片", () => {
+    expect(isCompactHiddenMessage({ role: "tool", name: "show" })).toBe(false)
+    expect(isContentTool("show")).toBe(true)
+    // 带子Agent 命名空间前缀也能认（末段匹配）
+    expect(isContentTool("some_agent_show")).toBe(true)
+    expect(isCompactHiddenMessage({ role: "tool", name: "some_agent_show" })).toBe(false)
+  })
+
+  test("即使工具元数据未到位（blockOnly=false），show 仍保留——不依赖运行时拉取", () => {
+    // 元数据拉取失败/旧服务端时 isBlockOnly 返回 false；此时 show 必须仍可见
+    expect(isCompactHiddenMessage({ role: "tool", name: "show" }, false)).toBe(false)
+  })
+
+  test("声明了内容块的工具（blockOnly=true）同样保留：子Agent 的展示类工具不会丢", () => {
+    expect(isCompactHiddenMessage({ role: "tool", name: "vendor_render" }, true)).toBe(false)
+    // 同名的执行过程工具（未被声明为 block）仍然折叠
+    expect(isCompactHiddenMessage({ role: "tool", name: "vendor_render" }, false)).toBe(true)
+  })
+
+  test("执行过程类工具仍折叠（read/write/sh/grep/todo…）", () => {
+    for (const n of ["read", "write", "edit", "sh", "grep", "todo", "code_read", "bg_task", "subsession_run"]) {
+      expect(isCompactHiddenMessage({ role: "tool", name: n })).toBe(true)
+    }
+  })
+
+  test("历史可见性：show 有内容块时留下（否则切回完整模式后也找不回来）", () => {
+    expect(isCompactVisibleMessage({ role: "tool", name: "show", content: "已渲染", blocks: [{ type: "image" }] })).toBe(true)
+    expect(isCompactVisibleMessage({ role: "tool", name: "read", content: "ok", blocks: [{ type: "file" }] })).toBe(false)
+    expect(isCompactVisibleMessage({ role: "tool", name: "vendor_render", blocks: [{ type: "diagram" }] }, true)).toBe(true)
+  })
+
+  test("ask 的两种记录卡（选项询问 / 计划审批）都保留——用户自己的决策", () => {
+    // 选项询问记录卡
+    expect(isCompactHiddenMessage({ role: "tool", name: "ask" })).toBe(false)
+    expect(isCompactVisibleMessage({ role: "tool", name: "ask", content: "已选择：A" })).toBe(true)
+    // 计划审批记录卡（同一工具名，不同参数分支）
+    expect(isCompactVisibleMessage({ role: "tool", name: "ask", content: "已批准" })).toBe(true)
+    // 子Agent 命名空间前缀同样识别
+    expect(isCompactHiddenMessage({ role: "tool", name: "some_agent_ask" })).toBe(false)
+    expect(isInteractionRecord("some_agent_ask")).toBe(true)
+  })
+
+  test("内容展示型工具的完整集合：漏掉任一都会让用户丢内容或丢决策记录", () => {
+    for (const n of CONTENT_TOOLS) expect(isCompactHiddenMessage({ role: "tool", name: n })).toBe(false)
+    expect([...CONTENT_TOOLS].sort()).toEqual(["ask", "show"])
   })
 })
 

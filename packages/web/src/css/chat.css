@@ -393,7 +393,10 @@
 .file-link-ico { flex: none; }
 .file-link-name { flex: none; font-family: var(--font-ui); font-size: 13px; color: var(--tool); white-space: nowrap; }
 .file-link-path { flex: 1 1 auto; min-width: 0; font-family: var(--font-mono); font-size: 11.5px; color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* edits 参数块：每处修改旧（红）/ 新（绿）对比展示（edit 工具） */
+/* edits 参数块：每处修改旧（红）/ 新（绿）对比展示（edit 工具）
+   特异性说明：主题 CSS 的通用代码块规则（如 acrylic 的 `.msg.tool .bubble pre`）会覆盖
+   这里设置的颜色/底色，因此那些规则都带 `:not(.tool-edit-old):not(.tool-edit-new)` 排除。
+   新增主题的同名规则同样需要排除这两个类（否则红绿区分会被静默吃掉）。 */
 .msg.tool .bubble .tool-edits { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
 .msg.tool .bubble .tool-edit-idx { font-family: var(--font-ui); font-size: 11px; color: var(--text-faint); margin-top: 2px; }
 .msg.tool .bubble pre.tool-edit-old, .msg.tool .bubble pre.tool-edit-new { margin: 0; padding: 6px 10px; border-radius: var(--radius-sm); border-left: 3px solid; font-family: var(--font-mono); font-size: 13px; }
@@ -718,8 +721,9 @@
 /* 简略模式兜底（渲染层已不产出这些节点，见 compact-mode.ts）：切换瞬间的残留在重载完成前
 先隐起来，避免一闪而过的工具卡/推理块。规则**限定在 #messages（消息流容器）内**——
 子会话观察面板的过程区（.subsession-process，挂在 #subsessions-stage/#subsessions-detail）
-是用户主动打开的「看过程」，那里的工具卡与推理块要原样保留。 */
-html[data-compact-mode="on"] #messages .msg.tool:not(.interaction-card),
+是用户主动打开的「看过程」，那里的工具卡与推理块要原样保留。
+内容展示型工具（show 等，`.msg.content-tool`，见 messages.ts）**不能隐**：它们就是给用户看的图表/图片。 */
+html[data-compact-mode="on"] #messages .msg.tool:not(.interaction-card):not(.content-tool),
 html[data-compact-mode="on"] #messages .load-notice,
 html[data-compact-mode="on"] #messages .subsession-entry,
 html[data-compact-mode="on"] #messages .msg .reasoning {

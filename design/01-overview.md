@@ -395,9 +395,11 @@ class GebaiClient {
 
 **简略模式**（`compact-mode.ts`，默认关闭）
 
-消息流只留**正式助手消息与用户交互内容**，折叠中间执行过程——工具调用/结果卡、推理（思考）块、子会话入口行、子Agent 装载提示、待办卡片。保留的都是给人看的：用户输入、助手正文、引擎提示通知条、`ask` 的问答与计划记录卡（用户自己的决策）、上下文压缩通知、模型异常记录。执行过程仍可查（子会话观察面板、待办面板，或切回完整模式）。
+消息流只留**正式助手消息与用户交互内容**，折叠中间执行过程——工具调用/结果卡、推理（思考）块、子会话入口行、子Agent 装载提示、待办卡片。保留的都是给人看的：用户输入、助手正文、**内容展示型工具（`show` 的图表/图片/预览、`ask` 的问答与计划记录卡）**、引擎提示通知条、上下文压缩通知、模型异常记录。执行过程仍可查（子会话观察面板、待办面板，或切回完整模式）。
 
-- **实现是渲染期跳过，不是 CSS 隐藏**：消息列是窗口化的（`virtualize.ts`），`display:none` 的元素实测高为 0，块高/估高/spacer 与实际布局脸不上（滚动条长度与锚点全错）。历史侧在 `loadMessages` 的块表过滤里剔除，实时侧由 `appendMsg`/`subSessionEntry`/`appendTodoCard` 直接不挂载，流式推理不累积不建块。切换模式时重载当前会话并回收闲置容器（与「文件展示方式」同构）。
+- **内容展示型与交互记录必须保留**（`CONTENT_TOOLS` 硬编码表 = `show`/`ask`，+ 工具元数据 `card.args="block"` 补位）：这两类是**给人看的结果**，不是执行细节。`show` 是图表/图片/HTML 预览的官方途径（服务端声明 `card: { args: "block" }`，消息流里不显示工具卡、只渲染内容块）；`ask` 是选项询问与计划审批的**用户决策记录**。把它们当“工具过程”隐掉，就是用户要的图表/决策凭空消失。硬编码而不只靠元数据的理由：元数据靠启动时 `listTools` 拉取，拉取失败/旧服务端/离线时会退化成“都不是内容展示型”，让用户静默丢掉内容。渲染时给这两类消息分别打 `.content-tool` / `.interaction-card` 类，简略模式的 CSS 兜底据此放行（`chat.css` 的 `:not(.interaction-card):not(.content-tool)`）；`ask` 的记录卡（`appendAskUserRecord`/`appendPlanCard`）与历史回放路径都要带上这个类，历史侧过滤同样要保留。
+
+- **实现是渲染期跳过，不是 CSS 隐藏**：消息列是窗口化的（`virtualize.ts`），`display:none` 的元素实测高为 0，块高/估高/spacer 与实际布局对不上（滚动条长度与锚点全错）。历史侧在 `loadMessages` 的块表过滤里剔除（内容展示型工具留），实时侧由 `appendMsg`/`subSessionEntry`/`appendTodoCard` 直接不挂载，流式推理不累积不建块。切换模式时重载当前会话并回收闲置容器（与「文件展示方式」同构）。
 - **子会话观察面板过程区不受影响**：`appendMsg` 的 `parent` 非空即渲染进观察面板的过程区（用户主动打开的「看过程」）；历史过滤也保留带 `subSession`/`subAgent`/`subSessionArchive`/`subSessionMerged` 登记载荷的消息（面板记录靠它重建，与消息流是否可见无关）。
 - 设置优先级：默认关闭 → 服务端全局默认（`GEBAI_UI_COMPACT=true` 注入 `window.__GEBAI_UI_COMPACT__`）→ 浏览器本地显式选择（localStorage `gebai.ui.compact`，`on`/`off` 两种都落盘，显式关能压过服务端默认）。
 - **两个切换入口互通**（同一 `setCompactModeSetting`，状态经 `gebai:compact-mode-change` 双向同步）：① 设置面板「外观」行；② **标题栏轮盘外圈开关**（`#compact-toggle`，与自动审批同层；开启态打 `.active` 并提示如何切回）。两入口均**持久化**：写入 localStorage 即时生效、刷新后保持、跨标签页 storage 事件同步。生效标记根元素 `data-compact-mode="on"`（CSS 只做切换瞬间的兜底隐藏，且限定 `#messages` 内）。

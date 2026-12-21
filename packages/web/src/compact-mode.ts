@@ -162,22 +162,53 @@ export function isInteractionRecord(name?: string): boolean {
   return !!name && shortName(name) === "ask"
 }
 
-/** 工具消息在简略模式下是否隐藏（交互记录卡除外）。 */
-export function isHiddenCompactTool(name?: string): boolean {
-  return !isInteractionRecord(name)
+/**
+ * **内容展示型**工具（它们的存在目的就是把东西呈给用户看，不是执行过程）：
+ * 简略模式必须保留，否则用户会丢掉**本来就想看的东西**。
+ *
+ * - `show`：图表/图片/HTML 预览的官方途径（服务端 `card: { args: "block" }`）；
+ *   它在消息流里**不显示工具卡**、只渲染内容块，所以简略模式把它一并隐了就是“图表凭空消失”。
+ * - `ask`：询问/计划审批的落卡（用户自己做的决策，见 isInteractionRecord）。
+ *
+ * 判定口径：**硬编码短名表**而不是读 `isBlockOnly(name)`——后者依赖启动时拉取的
+ * 服务端工具元数据（`loadToolCardMeta`），拉取失败/旧服务端/离线时会退化成“都不是内容展示型”，
+ * 让用户静默丢掉内容。这里宁可保守：内置内容展示工具恒保留，与元数据是否到位无关。
+ * （子Agent 若声明 `card.args="block"` 而名字不在此表——目前只有 playwright_* 与图表类，
+ * 前者是过程、后者归 `show`——由工具元数据补位，见 `isCompactHiddenTool` 的第二参。）
+ */
+export const CONTENT_TOOLS: ReadonlySet<string> = new Set(["show", "ask"])
+
+/** 是否为内容展示型工具（其产出是给用户看的内容，简略模式保留）。 */
+export function isContentTool(name?: string): boolean {
+  return !!name && CONTENT_TOOLS.has(shortName(name))
+}
+
+/**
+ * 工具消息在简略模式下是否隐藏。
+ *
+ * 保留两类：**内容展示型**（show/ask——用户要看的东西）与**声明了内容块的工具**
+ * （`blockOnly`：调用方从工具元数据 `card.args==="block"` 算好传进来；子Agent 的
+ * 展示类工具也能因此被保留）。其余工具卡（read/write/sh/grep… 执行过程）一律折叠。
+ */
+export function isHiddenCompactTool(name?: string, blockOnly = false): boolean {
+  if (isContentTool(name)) return false
+  if (blockOnly) return false
+  return true
 }
 
 /**
  * 消息在简略模式下是否隐藏：
  * - 子会话过程消息（存量数据逐条落盘的 subSession/subAgent 形态）；
- * - 工具消息（交互记录卡除外）；
+ * - **执行过程类**工具消息（内容展示型 show/ask 与声明了内容块的工具除外，见 isHiddenCompactTool）；
  * - 子Agent 装载提示（`role=system` + `loadedAgent`，每装载一次就是一条过程噪声）。
  *
  * 引擎提示（`engineNote`）与压缩通知**不隐藏**：它们是给用户看的事件与状态变化，不是执行细节。
+ *
+ * `blockOnly`：调用方（渲染/加载路径）从工具元数据算好的“这是内容块型工具”。
  */
-export function isCompactHiddenMessage(m: CompactMessageLike): boolean {
+export function isCompactHiddenMessage(m: CompactMessageLike, blockOnly = false): boolean {
   if (m.subSession || m.subAgent) return true
-  if (m.role === "tool") return isHiddenCompactTool(m.name)
+  if (m.role === "tool") return isHiddenCompactTool(m.name, blockOnly)
   if (m.role === "system" && m.loadedAgent) return true
   return false
 }
@@ -190,11 +221,12 @@ export function isCompactHiddenMessage(m: CompactMessageLike): boolean {
  *   重建（列表/状态/阶段合入次数），这与「消息流里看不看得见」是两件事——从消息表里删掉它们，
  *   切回完整模式后刷新也再拼不回来。这些消息在渲染处本来就不上屏（只登记 + 行入口行），
  *   行入口行在简略模式下也不挂载，所以留下不产生多余可见内容。
+ * - 内容展示型工具（show/ask 等）**必须留下**：它们就是给用户看的东西。
  * - 其余按 `isCompactHiddenMessage` 隐藏；正文为空（只有推理块）的消息也没有可看的内容。
  */
-export function isCompactVisibleMessage(m: CompactMessageLike): boolean {
+export function isCompactVisibleMessage(m: CompactMessageLike, blockOnly = false): boolean {
   if (m.subSession || m.subAgent || m.subSessionArchive || m.subAgentRun || m.subSessionMerged) return true
-  if (isCompactHiddenMessage(m)) return false
+  if (isCompactHiddenMessage(m, blockOnly)) return false
   return !!(m.content || m.blocks?.length || m.attachments?.length)
 }
 

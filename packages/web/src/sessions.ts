@@ -54,6 +54,7 @@ import { DEFAULT_PER_MSG } from "./virtual-window"
 import { dismissOnScroll } from "./scroll-dismiss"
 import { msgWindow, setBlockRenderer } from "./msg-window"
 import { isCompactMode, isCompactVisibleMessage } from "./compact-mode"
+import { isBlockOnly } from "./tool-cards"
 import { renderAttachments } from "./attachments"
 import { clearQueue, renderQueue } from "./queue"
 import { rememberTaskLabels } from "./task-labels"
@@ -222,11 +223,14 @@ export async function loadMessages(sessionId: string) {
   }
   void applyApprovalSkip(sessionId) // 自动审批开启时，确保该会话 env 同步
   // 空内容消息（无 content/blocks/attachments/reasoning）不显示：按渲染后的实际可见消息数判空。
-  // 简略模式在此基础上再收窄（工具卡/推理/装载提示/子会话过程不着屏）：**在块表建立之前**就删掉——
-  // 窗口化的块高与 spacer 按块表消息条数估算，留到渲染期再用 CSS 隐藏会让估高与实际布局脸不上
+  // 简略模式在此基础上再收窄（执行过程类工具卡/推理/装载提示/子会话过程不着屏）：**在块表建立之前**
+  // 就删掉——窗口化的块高与 spacer 按块表消息条数估算，留到渲染期再用 CSS 隐藏会让估高与实际布局对不上。
+  // **内容展示型工具（show 等）在这一步就要保留**，否则历史里的图表/图片会静默消失。
   const compact = isCompactMode()
   const visible = (session.messages ?? []).filter((m) =>
-    compact ? isCompactVisibleMessage(m) : m.content || m.blocks?.length || m.attachments?.length || m.reasoning,
+    compact
+      ? isCompactVisibleMessage(m, !!m.name && isBlockOnly(m.name))
+      : m.content || m.blocks?.length || m.attachments?.length || m.reasoning,
   )
   // 运行中的会话状态（新会话容器恢复/流式累积引用；先于消息循环就位）
   const run = runs.get(sessionId)
