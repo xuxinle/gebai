@@ -30,6 +30,19 @@ auto offset_of_line(const CodeEditor& editor, std::size_t line) -> std::size_t {
   return editor.line_offset(line + 1);   // `line_offset` 是 1 起
 }
 
+/// 取 `[start, end)` 行对应的字节内容（供盖到对侧用）。
+///
+/// 空区间（`end <= start`）返回空串——那是“纯插入/纯删除”的 0 行侧，
+/// 插入内容该带什么换行由调用方按插入位置决定（见 `accept_change` 的 `at_eof` 分支）。
+auto take_block(const CodeEditor& editor, std::size_t start, std::size_t end) -> std::string {
+  if (end <= start) {
+    return {};
+  }
+  const std::size_t span_begin = offset_of_line(editor, start);
+  const std::size_t span_end = offset_of_line(editor, end);
+  return std::string{std::string_view{editor.text()}.substr(span_begin, span_end - span_begin)};
+}
+
 }  // namespace
 
 struct DiffView::Impl {};
@@ -327,15 +340,40 @@ auto DiffView::accept_change(std::size_t index) -> bool {
   }
   const auto& change = model_.changes()[index];
 
-  // 把左栏该区间的内容替换到右栏对应区间
-  const auto old_span = std::string_view{left_->text()}.substr(
-      offset_of_line(*left_, change.start1),
-      offset_of_line(*left_, change.end1) - offset_of_line(*left_, change.start1));
-  const std::size_t right_begin = offset_of_line(*right_, change.start2);
-  const std::size_t right_end = offset_of_line(*right_, change.end2);
+  // 把左栏该行区间的**整行内容**盖到右栏对应行区间上。
+  //
+  // 两个关键点（旧实现两个都错了）：
+  // ① 行区间是半开的，`[start,end)` 要取到 `line_begin(end)`——**含末尾换行**；
+  // ② `start == end` 是**纯插入/纯删除**，此时要按“一块整行”拼：内容自带末尾换行，
+  //    或在文末插行时把换行放到插入点**前面**（否则会与上一行粘成一行）。
+  std::size_t right_begin = offset_of_line(*right_, change.start2);
+  std::size_t right_end = offset_of_line(*right_, change.end2);
+  std::string incoming = take_block(*left_, change.start1, change.end1);
+  if (change.start1 == change.end1) {
+    // 左栏是 0 行（纯删除块）⇒ 要做的就是删掉右栏这几行。
+    // “删整行”要把换行一起删（否则留一个空行）——同 `revert_change` 里那段说明。
+    incoming.clear();
+    if (right_end >= right_->text().size() && right_begin > 0 &&
+        right_->text()[right_begin - 1] == '\n') {
+      --right_begin;
+    }
+  } else if (right_begin == right_end) {
+    // 右栏是 0 行（纯新增行）：插入内容必须自己带换行。
+    //
+    // 插在**文末**时换行要加在**前面**：右栏 "1" 插第 2 行 → "1\\n" + "2"；
+    // 若加成 "1" + "2\\n" 就得到 "12\\n"（= 用户看到的“追加到上一行后面”）。
+    const bool at_eof = right_begin == right_->text().size();
+    if (!incoming.empty() && incoming.back() != '\n') {
+      if (at_eof && right_begin > 0 && right_->text().back() != '\n') {
+        incoming.insert(incoming.begin(), '\n');
+      } else {
+        incoming.push_back('\n');
+      }
+    }
+  }
 
   right_->set_selection(right_begin, right_end);
-  right_->replace_selection(old_span);
+  right_->replace_selection(incoming);
 
   // 重算（内容变了，改动块也要更新）
   model_ = DiffModel::compute(left_->text(), right_->text());
@@ -438,14 +476,35 @@ auto DiffView::revert_change(std::size_t index) -> bool {
     return false;
   }
   const auto& change = model_.changes()[index];
-  const auto new_span = std::string_view{right_->text()}.substr(
-      offset_of_line(*right_, change.start2),
-      offset_of_line(*right_, change.end2) - offset_of_line(*right_, change.start2));
-  const std::size_t left_begin = offset_of_line(*left_, change.start1);
-  const std::size_t left_end = offset_of_line(*left_, change.end1);
+  // 与 `accept_change` 同一条区间语义（反方向）：见那里的逐条说明。
+  std::size_t left_begin = offset_of_line(*left_, change.start1);
+  std::size_t left_end = offset_of_line(*left_, change.end1);
+  std::string incoming = take_block(*right_, change.start2, change.end2);
+  if (change.start2 == change.end2) {
+    // 右栏是 0 行（纯删除块）⇒ 要做的就是删掉左栏这几行。
+    //
+    // ⚠ “删整行”不是“删行内容”：`[left_begin, left_end)` 里包含了最后一行末尾的
+    // 换行符，删完会留下一个**空行**（实测：左 "1\\n2" 删第 2 行 → "1\\n"）。
+    // 真编辑器删行删的是「己行 + 自己那个换行」或「前一个换行 + 己行」。
+    // 这里取前者；已在文本末尾时（后面没有换行可吃）改吃前一个换行。
+    incoming.clear();
+    if (left_end >= left_->text().size() && left_begin > 0 &&
+        left_->text()[left_begin - 1] == '\n') {
+      --left_begin;   // 文末行：把上一行末尾的换行一起删掉
+    }
+  } else if (left_begin == left_end) {
+    const bool at_eof = left_begin == left_->text().size();
+    if (!incoming.empty() && incoming.back() != '\n') {
+      if (at_eof && left_begin > 0 && left_->text().back() != '\n') {
+        incoming.insert(incoming.begin(), '\n');
+      } else {
+        incoming.push_back('\n');
+      }
+    }
+  }
 
   left_->set_selection(left_begin, left_end);
-  left_->replace_selection(new_span);
+  left_->replace_selection(incoming);
 
   model_ = DiffModel::compute(left_->text(), right_->text());
   rebuild_marks();

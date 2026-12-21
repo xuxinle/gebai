@@ -178,3 +178,74 @@ ST_TEST(diff_view_set_side_text_recomputes) {
   ST_CHECK(view.change_count() > 0);
   ST_CHECK_EQ(view.new_text(), std::string{"a\nX"});
 }
+
+// ───────────────────────── 接受/还原的**行边界** ─────────────────────────
+//
+// 用户 2026-12-21 报图实测：devtools 对比页左 `1\n2` / 右 `1`，点接受后右栏变成
+// `12`——新行被**追加到上一行后面**，而不是新起一行。
+//
+// 根因：`DiffModel` 的行区间是**半开**的（`[start,end)`、0 基），而 `start == end`
+// 有**两种完全不同的含义**：
+//
+//   `[1,2)` = 第 1 行（1 行），要取 `[line_begin(1), line_begin(2))`——含末尾换行；
+//   `[1,1)` = 第 1 行**之前插入**（0 行），插入内容得自己带换行。
+//
+// 旧实现只算了前者（`substr(offset(start), offset(end)-offset(start))`），于是
+// 纯新增行那一侧拿到空串 ⇒ 插在文末得到 `"1" + "2"` = `"12"`。
+// 纯删除行那一侧同理，而且还有个「删整行却只删了行内容 ⇒ 留个空行」的变体。
+
+ST_TEST(diff_view_accept_new_line_does_not_join_previous_line) {
+  // 左侧多出一行（纯新增）：接受后右栏应当是 `1\n2`，**不是** `12`。
+  DiffView view;
+  view.set_full_texts("1\n2", "1");
+  view.set_both_sides_editable(true);
+  ST_CHECK_EQ(view.change_count(), 1U);
+  ST_CHECK(view.accept_change(0));
+  ST_CHECK_EQ(view.new_text(), std::string{"1\n2"});
+  // 接完两侧一致 ⇒ 差异归零
+  ST_CHECK_EQ(view.change_count(), 0U);
+}
+
+ST_TEST(diff_view_accept_new_line_in_middle_keeps_following_lines) {
+  // 插在**中间**（不是文末）：换行该在行尾，后面那行不能粘上来。
+  DiffView view;
+  view.set_full_texts("a\nb\nc", "a\nc");
+  view.set_both_sides_editable(true);
+  ST_CHECK(view.change_count() >= 1U);
+  ST_CHECK(view.accept_change(0));
+  ST_CHECK_EQ(view.new_text(), std::string{"a\nb\nc"});
+  ST_CHECK_EQ(view.change_count(), 0U);
+}
+
+ST_TEST(diff_view_revert_new_line_does_not_join_previous_line) {
+  // 反方向：右栏多一行，还原到左栏，左栏要新起一行而不是粘成 `12`。
+  DiffView view;
+  view.set_full_texts("1", "1\n2");
+  view.set_both_sides_editable(true);
+  ST_CHECK(view.revert_change(0));
+  ST_CHECK_EQ(view.old_text(), std::string{"1\n2"});
+  ST_CHECK_EQ(view.change_count(), 0U);
+}
+
+ST_TEST(diff_view_accept_deleted_line_leaves_no_blank_line) {
+  // 删整行，不是“删行内容”：删完不能留一个空行（`1\n2` 删第 2 行 → `1`，不是 `1\n`）。
+  DiffView view;
+  view.set_full_texts("1\n2", "1");
+  view.set_both_sides_editable(true);
+  // 方向反过来：把右栏还原到左栏 = 删掉左栏多出的那行
+  ST_CHECK(view.revert_change(0));
+  ST_CHECK_EQ(view.old_text(), std::string{"1"});
+  ST_CHECK_EQ(view.change_count(), 0U);
+}
+
+ST_TEST(diff_view_accept_modified_line_keeps_trailing_structure) {
+  // 既有改动（不是纯增删）：行数与末尾结构都不该动。
+  DiffView view;
+  view.set_full_texts("a\nB\nc\nd", "a\nb\nc\nd");
+  view.set_both_sides_editable(true);
+  ST_CHECK(view.accept_change(0));
+  ST_CHECK_EQ(view.new_text(), std::string{"a\nB\nc\nd"});
+  ST_CHECK_EQ(view.change_count(), 0U);
+  ST_CHECK_EQ(view.editor(Side::Right)->line_count(), 4U);
+}
+
