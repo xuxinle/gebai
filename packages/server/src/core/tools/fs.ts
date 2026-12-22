@@ -141,6 +141,7 @@ function stripBom(s: string): string {
 }
 export const readTool: Tool = {
   name: "read",
+  label: "读取中",
   description:
     "读取文件内容。默认每行前缀真实行号（cat -n 风格；复制原文给 edit 时须去掉；不需要可传 line_numbers:false）。编码自动识别（BOM/UTF-16/GBK），也可传 encoding 指定。图片（png/jpg/jpeg/gif/webp）不以文本读取：主模型多模态时内联供查看，非多模态返回 vision 指引。",
   card: { titleParams: ["path"], file: "path" },
@@ -275,6 +276,7 @@ async function withPathWriteLock<T>(absPath: string, fn: () => Promise<T>): Prom
 
 export const writeTool: Tool = {
   name: "write",
+  label: "写入中",
   description:
     "写入文件（默认整体覆盖；append:true 追加到文件末尾、不存在则新建）。写入一律**不带 UTF-8 BOM**（原文件带 BOM 时覆盖写会清掉它）。目标文件**已存在且本会话未 read 过**、或**自上次读取/写入后已被改动**（并行分支、脚本命令、外部编辑）时拒绝写入（防盲覆盖与陈旧覆盖；新建文件不受限）。**内容护栏**：content 若以「[输出超长，已截断」开头会被拒绝——那是 `read` 的**截断提示文本**、不是文件内容。**大文件（约 300 行以上）分段写入**：先 write 首段，再以 append:true 续写（每段 200~300 行），避免单次输出过长被截断或接口超时。",
   card: { titleParams: ["path"], args: "code", codeField: "content", file: "path" },
@@ -359,6 +361,7 @@ export const writeTool: Tool = {
 
 export const lsTool: Tool = {
   name: "ls",
+  label: "列目录中",
   description: "列出目录内容（文件/子目录、大小）。路径默认工作目录。",
   card: { titleParams: ["path"] },
   parameters: schema({ path: { type: "string", description: "目录路径（默认 .）" } }),
@@ -512,6 +515,7 @@ function looksBinary(buf: Buffer, bytesRead: number): boolean {
 const FILE_COPY_MAX_BYTES = 100 * 1024 * 1024
 export const fileTool: Tool = {
   name: "file",
+  label: "文件操作中",
   description:
     "文件管理（单工具多动作）：copy 复制文件（支持二进制，to 含文件名，父目录自动创建）/ rename 重命名 / move 移动或跨目录改名 / mkdir 新建目录（递归）/ delete 删除文件或目录（递归，不可恢复，需审批）/ info 查看文件信息——**按内容探测**：魔数识别类型、文本/二进制判定（二进制勿盲 read）、编码、**扩展名与实际内容不符时提示**、大小与修改时间。",
   card: { titleParams: ["action", "path"] },
@@ -982,6 +986,7 @@ async function searchWithBuiltin(opts: {
 
 export const grepTool: Tool = {
   name: "grep",
+  label: "搜索中",
   description:
     "按正则表达式在会话工作目录（tmp/）中递归搜索文本内容，返回命中按文件分组（路径独占一行、其下 `行号: 匹配行`；路径带 tmp/ 前缀可直接用于 read 等文件工具）。宽泛摸底优先 output=files。node_modules/.git/dist 等大型目录默认跳过（显式 include 点名除外）。搜索含正则元字符的代码片段（如 foo.bar(）传 literal:true 按字面匹配。include/exclude 支持逗号分隔多模式与花括号（如 *.{ts,tsx}、tests/**,*.md）。匹配上限 200 处。文件大小上限：目录递归跳过超过 1MB 的文件，**显式指定单个文件时放宽到 8MB**。内置 ripgrep 优先，rg 不可用或其正则语法不支持该 pattern 时自动回退内置遍历引擎。",
   card: { titleParams: ["pattern"] },
@@ -1290,6 +1295,7 @@ function isDefaultExcluded(candidates: string[], rawPattern: string): boolean {
 }
 export const globTool: Tool = {
   name: "glob",
+  label: "找文件中",
   description:
     "按文件名模式（glob，如 *.ts、**/test/*.js、*.{ts,tsx}——花括号交替）递归查找文件，返回相对路径（带 tmp/ 前缀，可直接用于 read 等文件工具）。node_modules/.git/dist 等大型目录默认跳过（模式显式点名除外）。path 可限定起点，也支持 tmp/ 外的绝对/相对路径（本地模式实际遍历该目录）。",
   card: { titleParams: ["pattern"] },
@@ -1600,6 +1606,7 @@ interface EditItem {
 
 export const editTool: Tool = {
   name: "edit",
+  label: "修改中",
   description:
     "精确修改文件：old_string → new_string 定点替换（或 pattern 正则），可一次多处、整体原子落盘；编辑项按序应用——后一项在前几项应用后的内容上匹配，因此原文落在前项改写范围内也能继续改（自动合并，无需自己拼一个大编辑项）。目标文件须本会话已 read（防盲改）；编码与行尾自适应（UTF-8 文件写回时**清掉 BOM**，UTF-16 的 BOM 保留）；old_string 误携行号前缀时自动剥离。大文件改动用本工具或 write 分段，不要 read 全文后整体 write。",
   card: { titleParams: ["path"], args: "edits", codeField: "edits", file: "path" },

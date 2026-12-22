@@ -68,6 +68,7 @@ export function createPlaywrightTools(deps: { bridge?: BridgeLike } = {}): ToolS
   const tools: ToolSet = {
     open: {
       name: "open",
+      label: "打开页面中",
       description:
         "打开 URL（http/https 或 file:// 本地文件），返回页面标题与最终地址。会话内首次调用自动启动无头浏览器；后续调用复用当前页面。waitUntil 可选择加载完成条件（默认 load）。本地 HTML 文件可用 file:// 直接打开，或先用 serve_dir 起静态服务器。",
       card: { titleParams: ["url"], args: "none" },
@@ -98,6 +99,7 @@ export function createPlaywrightTools(deps: { bridge?: BridgeLike } = {}): ToolS
 
     content: {
       name: "content",
+      label: "读取页面中",
       description:
         "读取当前页面（或指定元素）的内容。mode 选择 text（可见文本，省 token）/ html（DOM 结构）/ both（默认 text）；selector 省略则作用于整个页面。内容较大时自动截断保存，可用 read 读取全文。文本与结构另以结构化 data 给出（`data.text` / `data.html`，供 js 编排取用；超长截断时不再附 data）。",
       parameters: schema({
@@ -132,6 +134,7 @@ export function createPlaywrightTools(deps: { bridge?: BridgeLike } = {}): ToolS
 
     screenshot: {
       name: "screenshot",
+      label: "截图中",
       description:
         "对当前页面（或指定元素）截图，保存 PNG 到会话 tmp/ 并返回图片。full_page 截整页、selector 指定元素区域。",
       card: { titleParams: ["selector"], args: "none" },
@@ -159,6 +162,7 @@ export function createPlaywrightTools(deps: { bridge?: BridgeLike } = {}): ToolS
 
     click: {
       name: "click",
+      label: "点击中",
       description: "点击页面元素（CSS 选择器；支持 `iframe选择器 >> 目标选择器` 穿透 iframe，多级 iframe 用多个 >> 链接）。点击前建议先用 content/pages 确认目标存在。",
       parameters: schema(
         {
@@ -174,6 +178,7 @@ export function createPlaywrightTools(deps: { bridge?: BridgeLike } = {}): ToolS
 
     fill: {
       name: "fill",
+      label: "填写中",
       description: "向输入框/文本域填入文本（覆盖原值；先自动清空）。textarea 与 contenteditable 均支持。",
       parameters: schema(
         {
@@ -190,6 +195,7 @@ export function createPlaywrightTools(deps: { bridge?: BridgeLike } = {}): ToolS
 
     press: {
       name: "press",
+      label: "按键中",
       description:
         "按键：selector 省略时作用于当前焦点（如 Enter 提交表单）；提供 selector 时先聚焦该元素。键名如 Enter/Tab/Escape/ArrowDown/Control+a。",
       parameters: schema({
@@ -206,6 +212,7 @@ export function createPlaywrightTools(deps: { bridge?: BridgeLike } = {}): ToolS
 
     select: {
       name: "select",
+      label: "选择中",
       description: "下拉框（<select>）选择：value（选项值）或 label（选项文本）二选一。",
       parameters: schema(
         {
@@ -228,6 +235,7 @@ export function createPlaywrightTools(deps: { bridge?: BridgeLike } = {}): ToolS
 
     check: {
       name: "check",
+      label: "勾选中",
       description: "勾选/取消勾选 checkbox 或 radio。checked=false 表示取消勾选。",
       parameters: schema(
         {
@@ -254,6 +262,7 @@ export function createPlaywrightTools(deps: { bridge?: BridgeLike } = {}): ToolS
 
     hover: {
       name: "hover",
+      label: "悬停中",
       description: "悬停在页面元素上（展开下拉菜单/触发 hover 显示的内容）。",
       parameters: schema(
         {
@@ -300,6 +309,7 @@ export function createPlaywrightTools(deps: { bridge?: BridgeLike } = {}): ToolS
 
     upload: {
       name: "upload",
+      label: "上传中",
       description: "向文件上传控件（input[type=file]）设置本地文件（可多选）。files 为相对会话工作区的路径或绝对路径。",
       parameters: schema(
         {
@@ -321,6 +331,7 @@ export function createPlaywrightTools(deps: { bridge?: BridgeLike } = {}): ToolS
 
     wait_for: {
       name: "wait_for",
+      label: "等待页面中",
       description:
         "等待页面条件：selector（元素出现，state 指定等待状态）、url（地址匹配，支持 glob）、或 loadState（网络加载状态，默认 networkidle）。适合等待异步渲染完成后再读取/截图。",
       parameters: schema({
@@ -343,6 +354,7 @@ export function createPlaywrightTools(deps: { bridge?: BridgeLike } = {}): ToolS
 
     evaluate: {
       name: "evaluate",
+      label: "执行脚本中",
       description:
         "在当前页面执行 JavaScript 表达式并返回结果（JSON 序列化）。适用于读取动态数据、模拟复杂交互。返回结果超长时自动截断。**返回值同时以结构化形式给编排用**（`data.value` = 返回值的 JSON 解析结果，可直接用于 js 脚本比较/断言，不必再解析 output 文本；返回值序列化被截断时 data 省略）。注意：可访问页面内一切数据（含表单值/cookie），请谨慎使用。**页面内 fetch 取 JSON 前先确认响应是 JSON**（看 `r.ok` 与 `content-type`）——对非 JSON 响应（如 404 的 text/plain 正文）调用 `r.json()` 会抛 JSON 解析错误，错误文本描述的是响应体、与本工具无关；执行失败时错误里附求值形态与表达式首行（据此判断是表达式自身问题还是页面问题）。",
       parameters: schema(
@@ -410,6 +422,7 @@ export function createPlaywrightTools(deps: { bridge?: BridgeLike } = {}): ToolS
 
     new_page: {
       name: "new_page",
+      label: "开新页中",
       description: "新开一个标签页（可选直接导航到 url，支持 http(s)/file://），新页成为当前操作页。",
       card: { titleParams: ["url"], args: "none" },
       parameters: schema({
@@ -476,6 +489,7 @@ export function createPlaywrightTools(deps: { bridge?: BridgeLike } = {}): ToolS
 
     close: {
       name: "close",
+      label: "关闭中",
       description: "关闭当前会话的整个浏览器上下文（清空全部标签页与 Cookie 等站点数据），释放资源。结束浏览器任务时调用。",
       card: { args: "none" },
       parameters: schema({}),
@@ -486,6 +500,7 @@ export function createPlaywrightTools(deps: { bridge?: BridgeLike } = {}): ToolS
 
     serve_dir: {
       name: "serve_dir",
+      label: "起服务中",
       description:
         "启动内置静态文件服务器服务本地目录（解决 file:// 受限场景：本地 HTML/资源用浏览器打开），返回 http://127.0.0.1:<port>/ 地址供 open 使用。同一目录重复调用返回已有地址。服务端部署模式仅可服务预置项目目录。",
       card: { titleParams: ["path"], args: "none" },

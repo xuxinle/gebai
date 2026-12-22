@@ -1034,6 +1034,7 @@ export const compareTool: Tool = {
 
 export const locateTool: Tool = {
   name: "locate",
+  label: "定位中",
   description:
     "把报告符号定位到工程源码（定位到代码问题的关键一步）：输入内核符号/NVTX 名/源文件名（或直接给 report 自动取该报告的问题符号），在工程内搜索内核定义（__global__）、启动点（<<<>>>）、NVTX 打点与名称引用，返回 文件:行 与上下文。",
   parameters: schema(

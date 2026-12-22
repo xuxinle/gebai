@@ -319,14 +319,17 @@ describe("标题栏轮盘开关（#compact-toggle：随手切 + 状态同步）"
     try {
       withButton(btn, () => {
         bindCompactToggle()
-        const onChange = listeners.at(-1)
+        // 订阅了两条：按钮态同步 + 模式变更钩子（供状态气泡等订阅方）。
+        // 取**第一条**（按钮态）——调用它才能观察按钮跟着变。
+        const onChange = listeners[0]
         expect(typeof onChange).toBe("function")
         // 设置面板把值改了（同一 set 入口）→ 变更事件 → 按钮态刷新
         setCompactModeSetting("on")
-        onChange!({})
+        // 所有订阅者都要收到（真实事件会全部派发，这里模拟同一语义）
+        for (const cb of listeners) cb({})
         expect(btn.classList.contains("active")).toBe(true)
         setCompactModeSetting("off")
-        onChange!({})
+        for (const cb of listeners) cb({})
         expect(btn.classList.contains("active")).toBe(false)
       })
     } finally {

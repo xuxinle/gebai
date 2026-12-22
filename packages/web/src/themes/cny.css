@@ -360,13 +360,15 @@
   border-color: rgba(232, 163, 61, 0.3);
 }
 
-/* assistant 气泡：丝绒浮卡，左下小圆角；overflow 裁齐圆角——左侧鎏金竖条（::before）
-   是直角元素，气泡大圆角处（尤其左上 14px）竖条会戳出圆角外造成「边条与圆角分离」，
-   裁剪后竖条沿圆角收边（卡片内容本就全部盒内，无外溢元素受影响） */
+/* assistant 气泡：丝绒浮卡。**左侧上下两角小、右侧大**——左缘有一条 2px 鎏金竖条（::before）
+   贯通上下，大圆角会把竖条两端裁成斜切（观感像被削尖）；左侧收小后竖条近乎直线到底，
+   右侧保留大圆角承接主体视觉。overflow 裁齐圆角：竖条是直角元素，裁剪后沿圆角收边
+   （卡片内容本就全部盒内，无外溢元素受影响）。 */
 [data-theme="cny"] .msg.assistant .bubble {
   background: var(--bg-elev);
   border: 1px solid var(--border);
-  border-radius: var(--radius-msg) var(--radius-msg) var(--radius-msg) 6px;
+  /* 顺序：左上 右上 右下 左下 */
+  border-radius: 4px var(--radius-msg) var(--radius-msg) 4px;
   box-shadow: var(--msg-shadow);
   position: relative;
   overflow: hidden;

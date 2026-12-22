@@ -730,6 +730,44 @@ html[data-compact-mode="on"] #messages .msg .reasoning {
   display: none;
 }
 
+/* 简略模式下 msg-meta（气泡下方那行：时间 + 复制/朗读/反馈/撤回）也一并隐掉——
+   简略模式只留正文与交互内容，这一行属于消息附属信息。每条省 ~22px（min-height 22 + padding 2）。
+   **节点仍留在 DOM 里**（仅 CSS 隐藏，非渲染期跳过）：
+   - `addMetaActions` 靠 `.msg-meta` 作挂点（`querySelector(".msg-meta") ?? wrapper`）；
+   - 历史/实时两条渲染路径都往它里面塞按钮，删节点会让后续调用各自新建一份或挂到 wrapper 上造成结构分叉；
+   - 切回完整模式时无需重载即可立即恢复显示。
+   `display:none` 对窗口化估高是安全的：这个选择器是静态确定态（不随滚动/交互变化），
+   块实测高度本身就含它被隐藏后的值，不存在「先量到有、后来没有」的塌缩。
+   限定在 #messages 内：子会话观察面板的过程区要保留 meta（那里是「看过程」的完整视图）。 */
+html[data-compact-mode="on"] #messages .msg .msg-meta {
+  display: none;
+}
+
+/* ---------- 标题栏右侧：模型 / 耗时 / 速率 ----------
+   统一设计（两条独立规则，互不干扰）：
+
+   1. **简略模式：一律隐藏**——简略模式的定义就是「只看正文与交互」，标题栏这三项与消息流里
+      被折叠的工具卡/推理同属执行过程信息（用的哪条模型、这轮跑了多久、多快）。
+      节点仍留在 DOM（不删）：它们各自有显隐状态机（`syncModelPicker` / 计时器 / 速率自身的
+      hidden 与文本刷新），删节点会打断这些状态机；`display:none` 让切回完整模式免重载即恢复。
+      不隐整个 `.header-right`：信号灯（`#header-ctx`，运行中指示）、轮盘、子会话入口在那里，
+      那些是操作/状态入口而非过程信息。
+
+   2. **完整模式：它们优先于标题**——空间不够时由标题自己缩字（`.header-title` 是
+      `flex: 1 1 auto; min-width: 0` + ellipsis），不因宽度隐掉这几项；
+      仅极窄窗（≤420px）才兜底收起速率（它判断价值最低）。 */
+html[data-compact-mode="on"] #model-picker,
+html[data-compact-mode="on"] #turn-timer,
+html[data-compact-mode="on"] #token-rate {
+  display: none;
+}
+
+/* 极窄窗兜底（完整模式）：真放不下时先舍速率——模型名说明「用的什么」、
+   耗时说明「跑了多久」，速率的判断价值最低。 */
+@container header (max-width: 420px) {
+  .header-right #token-rate { display: none; }
+}
+
 /* ---------- 子会话：消息流单行入口 ---------- */
 /* 过程不进消息流（一次运行是「推理 + 工具卡 + 多轮回复」，展开后数屏长、并发时几条流互相交错），
    流里只占一行：名称 + 状态摘要 + 「查看过程」，点击开右侧观察面板 */
@@ -1604,6 +1642,49 @@ html[data-compact-mode="on"] #messages .msg .reasoning {
 /* 降级视图（无行级数据）：两侧代码块贴边；同样自动换行不横向溢出 */
 .diff-panes .tool-code { margin: 0; border: none; border-radius: 0; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
 .diff-panes .tool-code + .tool-code { border-left: 1px solid var(--border); }
+
+/* 简略模式的「正在做什么」气泡（`#compact-status`，由 compact-status.ts 驱动）——
+   就是一条**普通助手消息**（.msg.assistant > .msg-body > .bubble），沿用同一套对齐/限宽/底色，
+   只是内容换成一个呼吸圆点 + 当前动作。
+   位置：挂在消息流容器的**尾部活动区**（底部 spacer 之后）——那里恒定挂载、不参与估高，
+   所以它出现/消失不扰动任何滚动锚点（消息列是窗口化的，往块表里插临时块会参与估高与 spacer 计算）。
+   只显示**当前这一刻**在干什么，完成即推进，整轮结束消失；历史消息永不参与。 */
+.compact-status .cs-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--text-muted);
+}
+/* 与工具卡运行态同源的呼吸圆点（accent 圆点 + 光晕 + conn-thinking 不规则闪烁） */
+.compact-status .cs-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 4px color-mix(in srgb, var(--accent) 60%, transparent);
+  animation: conn-thinking var(--conn-blink, 0.25s) ease-in-out infinite;
+}
+.compact-status .cs-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.compact-status .cs-count {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bg-elev);
+  font-size: 11px;
+  color: var(--text-faint);
+}
+/* 低功耗：去掉光晕（与其他降载规则一致） */
+html[data-low-power="on"] .compact-status .cs-dot {
+  animation: none;
+  box-shadow: none;
+}
 
 /* 模型服务异常记录（event.model.error：引擎自动重试中，消息流内常驻，不随恢复/任务结束消失） */
 .model-error-notice {

@@ -28,6 +28,7 @@ const UIA_MAX_DEPTH = 12
 
 export const uiaInspectTool: Tool = {
   name: "uia_inspect",
+  label: "读界面中",
   description:
     "枚举目标窗口的 UI Automation 语义控件树（仅 Windows，只读）：控件角色/名称/AutomationId/类名/bounds/状态（enabled/focused）/值（输入框文本等）。定位窗口按 hwnd / pid / title（可组合）——hwnd 取自 window_list 最后一列，同进程多窗口（explorer 的桌面与任务栏、浏览器多窗口）时精确指向；只给 pid 命中多个顶层窗口时自动选面积最大者，并在输出中报告候选数。与像素通道互补：控件状态（禁用/勾选/焦点）与值是 OCR 判不了的，控件中心坐标可直接 mouse_click 交叉校验；Chromium/Electron 系无障碍树惰性构建已内置双查询（首查触发构建，400ms 后正式收集），并在未显式指定 depth 时对浅树自动加深重查一次（这类应用的容器节点与真实语义常跨多层）。空树/浅树（<5 节点）说明目标是 Flutter/游戏/自绘框架（不暴露语义），应回落 desktop_ocr/desktop_locate/desktop_locate_image 像素通道。find 关键词只输出名称/ID 匹配的控件（含路径），depth 控制深度（默认 6，自动加深至 12，上限 12），max 控制行数上限（默认 200，上限 400）。",
   card: { titleParams: ["pid", "title", "find"], args: "none" },

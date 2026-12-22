@@ -490,6 +490,8 @@ export interface UserPatch {
 export interface ToolInfo {
   name: string
   description: string
+  /** 中文显示名（工具自声明，如「读取中」）。缺省时前端回退到工具名。 */
+  label?: string
   enabled: boolean
   group: "global" | string
   approvalRequired: boolean

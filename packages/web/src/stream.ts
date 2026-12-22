@@ -9,6 +9,7 @@ import { toast } from "./ui"
 import { createModelErrorNotice, modelErrorText } from "./model-error"
 import { createStreamRenderer } from "./stream-render"
 import { isCompactMode, stripThinkBlocks } from "./compact-mode"
+import { clearCompactStatus, setCompactThinking } from "./compact-status"
 import { clearApprovals, hasPendingInteraction } from "./approvals"
 import { clearPendingTools, focusInput } from "./state"
 import { loadMessages, markSessionRunning, maybeAutoTitle } from "./sessions"
@@ -119,6 +120,8 @@ function applyStreamChunkIn(run: RunState, sessionId: string, chunk: ChatChunk):
   if (chunk.kind === "text") {
     // 模型恢复输出：异常记录标注为已恢复（记录本身常驻，报错信息不随恢复消失）
     run.modelError?.recovered()
+    // 简略模式气泡：正文开始输出 = 推理阶段结束（工具开始时另行接管显示）
+    if (!chunk.subSessionId && isCompactMode()) setCompactThinking(sessionId, false)
     const prevMsgId = run.messageId // 轮界检测用前值（messageId 随后刷新，见下方 text 分支）
     if (chunk.messageId) run.messageId = chunk.messageId
     const runId = chunk.subSessionId
@@ -174,8 +177,13 @@ function applyStreamChunkIn(run: RunState, sessionId: string, chunk: ChatChunk):
     scheduleStreamRender(run)
   } else if (chunk.kind === "reasoning") {
     // 简略模式：推理（思考过程）整体不展示——不累积、不建推理块、不建空气泡；
-    // 正文照常渲染（流结束后历史重载也只留正文，两路径同形态）
-    if (isCompactMode()) return
+    // 正文照常渲染（流结束后历史重载也只留正文，两路径同形态）。
+    // 但「正在思考」这个**状态**要报出去：简略模式把所有过程拟平了，若不显示思考中，
+    // 用户会以为卡死（尤其在第一个工具调用前的长时间推理阶段）。它只活在浮层里，不产生历史。
+    if (isCompactMode()) {
+      if (!chunk.subSessionId) setCompactThinking(sessionId, true)
+      return
+    }
     const runId = chunk.subSessionId
     if (runId) {
       // 子会话运行过程推理：渲染进观察面板过程区（与主循环同构的折叠推理块）
@@ -450,6 +458,7 @@ export async function consumeTaskStream(sessionId: string, makeSource: (run: Run
     clearApprovals(sessionId) // 任务结束：该会话残留审批卡片随任务终止失效并解除输入锁定
     clearInteractionCards(sessionId) // 任务结束：选择/环境变量填值卡片随任务终止失效
     clearPendingTools(sessionId) // 任务结束：工具调用配对清理（结果已落盘历史）
+    clearCompactStatus(sessionId) // 简略模式气泡：整轮结束，任何进行中提示均消失（无历史残留）
     syncConnThinking() // 运行结束：信号灯恢复常亮
     syncSendButton()
     void maybeAutoTitle(sessionId) // 兜底重试：发送时点自动命名失败（未标记 autoNamed）时补一次，已命名空转

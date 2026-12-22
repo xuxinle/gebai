@@ -229,6 +229,10 @@ tasks?: TaskService
 export interface Tool {
   name: string
   description: string
+  /** 中文显示名（给人看的短标签，如「读取中」「命令执行中」）。
+   *  用于**简略模式的运行中指示**等只放一个词的位置——那里不能摆参数或英文标识符。
+   *  缺省时前端回退到工具名；子Agent 工具不声明也不影响使用。 */
+  label?: string
   parameters: ToolSchema
   /** 是否需审批：布尔静态声明，或函数按调用参数动态判定（js 等编排工具据此实现「一次审批覆盖内部全部调用」，
    *  引擎在审批点解析两种形态；函数异常按需审批处理）。 */

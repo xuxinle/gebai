@@ -58,6 +58,7 @@ export function makeTodoTool(): Tool {
   }
   const tool: Tool = {
     name: "todo",
+    label: "整理待办中",
     description:
       "待办管理：entries 为操作列表，每项 op=add/update/delete；省略/传空数组 = 查询（清单含 id）。返回操作摘要与当前全部待办。开启新任务时及时 delete 清理无关的历史残留（待办只跟踪当前任务，陈旧条目徒增干扰与 token 浪费）。",
     parameters: schema({
@@ -229,6 +230,7 @@ function normalizeChoiceOption(o: unknown): ChoiceOption {
  */
 export const askTool: Tool = {
   name: "ask",
+  label: "等待回复",
   description:
     "向用户询问并**阻塞等待回应**（统一入口，按参数三选一）：①选项询问——prompt + options（multi=true 可多选），适合方案确认与方向决策。②环境变量填值——name（+description 用途说明、secret 敏感掩码），前端弹窗填值后注入本次任务环境并保存浏览器本地，适合缺必需凭证时索取。③计划审批——title + steps（或 content），批准后严格按计划执行、拒绝可附修改意见重提（多步骤/有风险/需用户把关的任务用；简单任务用 todo）。",
   card: { args: "none" },

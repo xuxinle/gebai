@@ -109,10 +109,20 @@ export function toolOutput(text: string): HTMLElement {
 /** 工具卡片展示元数据缓存（服务端 Tool.card 注册声明，前端按声明渲染，不硬编码工具名）。 */
 const toolCardMeta = new Map<string, NonNullable<ToolInfo["card"]>>()
 
+/** 工具中文显示名缓存（服务端 Tool.label 注册声明）。
+ *  简略模式的运行中气泡只放一个词，不能摆参数或英文标识符，所以靠工具自己声明。 */
+const toolLabels = new Map<string, string>()
+
 /** 测试注入：直接填充元数据缓存（bun test 环境无 WS，绕过 listTools）。 */
 export function __setToolCardMetaForTest(entries: Array<[string, NonNullable<ToolInfo["card"]>]>): void {
   toolCardMeta.clear()
   for (const [k, v] of entries) toolCardMeta.set(k, v)
+}
+
+/** 测试注入：直接填充工具中文名缓存（同上）。 */
+export function __setToolLabelsForTest(entries: Array<[string, string]>): void {
+  toolLabels.clear()
+  for (const [k, v] of entries) toolLabels.set(k, v)
 }
 
 /** 拉取当前会话可用工具元数据（启动时调用一次；失败静默按默认渲染）。 */
@@ -120,10 +130,21 @@ export async function loadToolCardMeta(): Promise<void> {
   try {
     const tools = await client.listTools()
     toolCardMeta.clear()
-    for (const t of tools) if (t.card) toolCardMeta.set(t.name, t.card)
+    toolLabels.clear()
+    for (const t of tools) {
+      if (t.card) toolCardMeta.set(t.name, t.card)
+      if (t.label) toolLabels.set(t.name, t.label)
+    }
   } catch {
     /* 工具清单不可用：按默认渲染 */
   }
+}
+
+/** 工具中文显示名（服务端声明，全名查不到时退短名）；未声明返回 undefined。 */
+export function toolLabelOf(name?: string): string | undefined {
+  const n = String(name ?? "")
+  if (!n) return undefined
+  return toolLabels.get(n) ?? toolLabels.get(shortToolName(n))
 }
 
 /** 按工具全名/短名查展示元数据（子 Agent 工具带 {agent}_ 前缀，全名查不到时退短名）。 */

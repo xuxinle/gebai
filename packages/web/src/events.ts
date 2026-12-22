@@ -9,6 +9,8 @@ import { renderDiagramSvg } from "./diagram"
 import { client, getCurrentSession, pendingTools, pendingToolsKey, runs, todoState } from "./state"
 import { ensureProcessArea, noteToolCall } from "./subsessions"
 import { paneOf, type MsgPane } from "./msg-panes"
+import { beginCompactTool, endCompactTool, toolWord } from "./compact-status"
+import { isCompactMode } from "./compact-mode"
 import { uuid } from "./uuid"
 
 /**
@@ -100,6 +102,11 @@ export function onToolCall(ev: { sessionId: string; toolCallId: string; name: st
   // 切回即所见即所得；非运行会话无 pane（paneForRender 返回 null），保持旧行为（由 loadMessages 兜底）
   const pane = paneForRender(ev.sessionId)
   if (pane === undefined) return
+  // 简略模式的状态气泡：工具开始即报「在干什么」（中文动作词，不带参数；
+  // 子会话过程在观察面板里看，不进主状态气泡）
+  if (isCompactMode() && !ev.subSessionId) {
+    beginCompactTool(ev.sessionId, ev.toolCallId, toolWord(String(ev.name ?? "")))
+  }
   return withPane(pane ?? null, () => renderToolCall(ev))
 }
 
@@ -187,6 +194,8 @@ function renderToolCall(ev: { sessionId: string; toolCallId: string; name: strin
   if (body) pendingTools.set(pendingToolsKey(ev.sessionId, ev.toolCallId), { wrapper, body, session: ev.sessionId, kind: "tool", name: String(ev.name ?? ""), argsText: args })
 }
 export function onToolResult(ev: { sessionId: string; toolCallId: string; name: string; output: string; blocks?: ContentBlock[]; subSessionId?: string }) {
+  // 简略模式气泡：这一步完成（无论成败）就退出进行中列表
+  if (isCompactMode() && !ev.subSessionId) endCompactTool(ev.sessionId, ev.toolCallId)
   const pane = paneForRender(ev.sessionId)
   if (pane === undefined) {
     // 无容器的会话（未运行且已切走）：不渲染，但配对必须清理：残留会让下次 loadMessages

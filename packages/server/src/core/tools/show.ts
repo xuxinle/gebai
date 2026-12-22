@@ -29,6 +29,7 @@ const FETCH_URL_TIMEOUT = 15000
 const FETCH_URL_STREAM_MAX_BYTES = 10 * 1024 * 1024
 export const fetchUrlTool: Tool = {
   name: "fetch_url",
+  label: "访问网页中",
   description: "抓取 URL 内容（网页/API/文档）。服务端部署模式限制公网地址（防 SSRF，含重定向逐跳校验）；响应超过阈值截断。",
   card: { titleParams: ["url"], args: "none" },
   parameters: schema({ url: { type: "string" } }, ["url"]),
@@ -348,6 +349,7 @@ async function showHtml(ctx: ToolContext, html: string, base: string, width: unk
  */
 export const showTool: Tool = {
   name: "show",
+  label: "展示中",
   description:
     "向用户展示内容（聊天界面内联呈现）——content（内容）与 path（已有文件）二选一：content 须同时传 format（图表语言 Mermaid/PlantUML/D2/ECharts、html 页面、文本型 markdown/code/text），图表分支渲染成功才返回成功、失败返回错误供修正；path 按**文件真实类型**直显（与 name 无关），适合交付产物或需用户过目的文件。产物落盘会话 tmp/ 并返回内容块。",
   card: { args: "block" },

@@ -169,6 +169,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 export const waitForTool: Tool = {
   name: "wait_for",
+  label: "等待页面中",
   description:
     "等待屏幕满足条件后返回（只读，轮询截图判断，省去反复手动截图轮询）：mode=text 等待指定文字出现（本地 OCR）；text_gone 等待文字消失；image 等待模板图像出现；image_gone 等待模板消失（加载动画/图标等非文字元素）；change 等待区域内画面发生变化（相对首次截图）。timeout_s 默认 20（上限 120），interval_s 轮询间隔默认 2。超时不视为错误，返回当前最后观察状态。",
   card: { titleParams: ["text", "template", "mode", "region"], args: "none" },

@@ -127,6 +127,7 @@ async function callSearch(cfg: ModelSearchConfig, body: Record<string, unknown>,
 
 export const webSearchTool: Tool = {
   name: "web_search",
+  label: "联网搜索中",
   description:
     "网络搜索（DeepSeek 搜索服务）：按查询返回排好序的网页结果（标题/链接/站点/发布时间/权威度/摘要，可选页面正文）。" +
     "需要最新或外部事实、需要引用出处时用。默认先只要摘要（便宜且紧凑）；确认某一条才是你需要的，再对它用 fetch_url 取全文，" +

@@ -9,6 +9,7 @@ export function registerToolRoutes(rc: RouteCtx): void {
       d.registry.list(false).map((rt) => ({
         name: rt.name,
         description: rt.tool.description,
+        label: rt.tool.label,
         enabled: rt.enabled,
         group: rt.agent || "global",
         approvalRequired: !!rt.tool.requiresApproval,

@@ -460,6 +460,39 @@ describe("sealSegment", () => {
     expect((detached as HTMLDetailsElement).open).toBe(true) // 不在 DOM 的块不动
     runs.clear()
   })
+
+  /** 造一段带 meta/bubble 的已挂载消息骨架（封段补按钮需要它）。 */
+  function segmentEl(): MockElWithQuery {
+    const wrapper = makeMockEl("div") as unknown as MockElWithQuery
+    const meta = makeMockEl("div")
+    const bubble = makeMockEl("div")
+    ;(wrapper as unknown as { isConnected: boolean }).isConnected = true
+    ;(wrapper as unknown as { classList: { remove(): void } }).classList = { remove() {} } as unknown as { remove(): void }
+    ;(wrapper as unknown as { dataset: Record<string, string> }).dataset = { msgId: "m1" }
+    ;(wrapper as unknown as { querySelector: (s: string) => unknown }).querySelector = (sel: string) =>
+      sel.includes(".msg-meta") ? meta : sel.includes(".bubble") ? bubble : null
+    return wrapper
+  }
+
+  test("封段时就补操作按钮——否则工具调用前那段永远没有按钮，只有刷新（历史回放）才出现", () => {
+    const wrapper = segmentEl()
+    // acc 非空 + el 已挂载 = 这段有正文，定型后应补按钮
+    runs.set("s1", fakeRun({ el: wrapper as unknown as HTMLElement, acc: "第一段文本" }))
+    sealSegment("s1")
+    const meta = (wrapper as unknown as { querySelector: (s: string) => MockElWithQuery }).querySelector(".msg-meta")
+    // 复制 / 朗读 / 两个反馈 / 撤回 全在（与历史回放同形）
+    expect(meta.querySelectorAll("button").length).toBeGreaterThanOrEqual(4)
+    runs.clear()
+  })
+
+  test("空段（只有推理、无正文）封段不补按钮：没有可复制/朗读的内容", () => {
+    const wrapper = segmentEl()
+    runs.set("s1", fakeRun({ el: wrapper as unknown as HTMLElement, acc: "" }))
+    sealSegment("s1")
+    const meta = (wrapper as unknown as { querySelector: (s: string) => MockElWithQuery }).querySelector(".msg-meta")
+    expect(meta.querySelectorAll("button").length).toBe(0)
+    runs.clear()
+  })
 })
 
 describe("sealBlockResultSegment（块级工具结果封段：图表卡片独立展示、后续输出另起新卡片）", () => {

@@ -959,6 +959,7 @@ export function makeRestartServerTool(overrides: Partial<RestartDeps> = {}): Too
   }
   return {
     name: "restart_server",
+    label: "重启服务中",
     description:
       "重启本歌白服务进程（仅本地模式可用）。执行后当前连接（飞书/Web）会短暂中断，几秒后自动恢复——以同端口/同配置启动新服务并确认就绪，Web 页面自动重新加载（无需刷新）。" +
       "可传 prompt 指定「重启后续跑」：新服务就绪后自动把该提示词作为用户消息注入本会话并继续执行。" +

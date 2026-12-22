@@ -78,6 +78,14 @@ export function setCompactModeSetting(v: CompactSetting): void {
   applyCompactMode()
 }
 
+/** 模式变更监听器（由 `compact-status` 注册，避免两个模块互相 import 形成环）。 */
+const changeHooks: Array<() => void> = []
+
+/** 登记一个「模式变了」回调（目前只有简化模式的「正在做什么」浮层用它）。 */
+export function onCompactModeChange(fn: () => void): void {
+  changeHooks.push(fn)
+}
+
 /** 初始化：应用当前设置 + 把轮盘开关接线 + 跟随跨标签页修改。 */
 export function initCompactMode(): void {
   applyCompactMode()
@@ -120,6 +128,9 @@ export function bindCompactToggle(): void {
   // 订阅失败不能把整个启动带下水（按钮已能用，仅少一层反馈）。
   try {
     document.addEventListener("gebai:compact-mode-change", syncCompactToggle)
+    document.addEventListener("gebai:compact-mode-change", () => {
+      for (const fn of changeHooks) fn()
+    })
   } catch {
     /* 无事件通道的环境（降级页面/测试桩）：按钮仍然可点 */
   }

@@ -981,6 +981,7 @@ const kLaunchTimeoutMs = 3_000
 
 const runTool: Tool = {
   name: "run",
+  label: "运行中",
   description:
     "构建与运行霜天应用（框架生命周期入口）。**先看 action=shape**：它只探测不执行，告诉你当前是源码树还是只有分发的 exe、目标在哪、能不能构建。action=build 构建（自动自举 stpm 工具链）；action=test 跑框架单元测试（可选 san=true 开 ASan/UBSan）；action=lint 跑禁用特性静态扫描；action=start 启动应用并等待控制通道**验证就绪**（文件新鲜 + 握手成功才算；返回 port 与 PID；已有存活实例时明确拒绝，先 stop）。**默认以无头模式启动**（开发/回归用）；需要**真实窗口**让用户亲手操作（鼠标缩放/拖动/键盘）时传 window=true——那时不注入 --st-headless，后端会自动落到 win32/x11 真窗口（无显示服务时框架自己回退无头）。action=stop 结束进程；action=status 查看进程与端口；action=logs 取运行日志尾部。target 为应用名（gallery/mdeditor 或自带工程的目标名），profile 为构建档（dev/debug/release/san）。**按需分发形态**（只有 exe、无源码）下：build/test/lint 会被明确拒绝，start 直接跑已有 exe，exe 按 源码构建目录 → 歌白 exe 同级 → {GEBAI_HOME}/bin → PATH → framework 目录 依次查找。",
   parameters: schema(
@@ -1867,6 +1868,7 @@ const invokeTool: Tool = {
 
 const clickTool: Tool = {
   name: "click",
+  label: "点击中",
   description:
     "在逻辑坐标处注入真实鼠标事件（坐标与 capture 截图一致；无头模式下这是唯一的点击通道）。两种定位方式：给 id（点该元素**布局后的中心**，服务端会拒绝未找到/未布局/不可见的元素）或给 x/y。kind=click/dblclick/down/up/move/triple/drag/wheel：drag 需 to_x/to_y（合成 move→down→move→up），wheel 需 delta（正数向下滚）。支持 ctrl/shift/alt 修饰键。回包的 hit 为空即坐标没落在任何元素上（点了也白点）。",
   parameters: schema(
@@ -1949,6 +1951,7 @@ const clickTool: Tool = {
 
 const typeTool: Tool = {
   name: "type",
+  label: "输入中",
   description:
     "向当前焦点组件输入文本（无头模式下无系统键盘，经控制通道注入 TextInput 事件）。可先 invoke/focus 指定组件，或用 id 参数直接聚焦。",
   parameters: schema(
@@ -1974,6 +1977,7 @@ const typeTool: Tool = {
 
 const keyTool: Tool = {
   name: "key",
+  label: "按键中",
   description: '发送按键（如 Tab/Enter/Escape/Backspace/ArrowDown/Ctrl+S）。kind=press（默认）/down/up，支持修饰键。',
   parameters: schema(
     {
@@ -2602,6 +2606,7 @@ const appTool: Tool = {
 
 const clipboardTool: Tool = {
   name: "clipboard",
+  label: "剪贴板中",
   description:
     "读/写**应用自己的**剪贴板（跟真实窗口一样走宿主后端；不是宿主机系统剪贴板——那个用 desktop 子Agent）。验证「复制/粘贴」「Ctrl+C 后内容对不对」时用它：写入后发 Ctrl+V 看是否变回来，比只看界面文本强弱的多。action=get（默认）返回 {text, available}；action=set 需写 text。",
   parameters: schema(

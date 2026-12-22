@@ -273,6 +273,7 @@ function blackFrameWarn(mean: number | null, colors: number | null): string | nu
 
 export const screenshotTool: Tool = {
   name: "screenshot",
+  label: "截图中",
   description:
     "截取屏幕（全屏或指定区域），保存 PNG 到会话 tmp/ 并返回图片供 UI 展示。全屏覆盖所有显示器的虚拟屏幕（多显示器含负坐标副屏）；region 参数指定截取区域（相对主屏左上角，x/y 可为负以覆盖副屏，省略则全屏）。返回尺寸/原点元数据并自动检测黑屏/纯色帧（显示器休眠/锁屏时主动提示）。平台：Windows/macOS 内置支持；Linux 需 scrot 或 ImageMagick import。",
   card: { titleParams: ["region"], args: "none" },

@@ -70,6 +70,7 @@ function bgJobLine(r: BgJobRecord): string {
 
 export const agentListTool: Tool = {
   name: "agent_list",
+  label: "查子Agent",
   description: "列出可用子Agent（名称、描述、是否已装载）。工具名以已注册的工具集为准，不在此列出。",
   parameters: schema({}),
   outputSchema: schema({
@@ -92,6 +93,7 @@ export const agentListTool: Tool = {
 
 export const agentLoadTool: Tool = {
   name: "agent_load",
+  label: "装载中",
   description: "装载指定子Agent 能力模块（类比 import 子模块）：其工具立即并入当前工具集（以 {agent}_ 前缀调用，schema 直接可见）、完整系统提示词注入当前上下文。不创建新上下文、无独立执行——装载后直接调用其工具，全程在当前会话内完成；重复装载幂等跳过。",
   card: { titleParams: ["name"], args: "none" },
   parameters: schema({ name: { type: "string" } }, ["name"]),
@@ -136,6 +138,7 @@ function subSessionLine(r: SubSessionRecord): string {
  *  隔离新上下文，`async` 决定同步阻塞还是后台运行（同步不注入合并工具，异步注入 subsession_merge）。 */
 export const subSessionRunTool: Tool = {
   name: "subsession_run",
+  label: "并行执行中",
   description:
     "子会话运行（一个入口覆盖「执行新会话」与「并行分支」两种用法）：派生一个或多个子会话执行任务，" +
     "每个子会话是独立 LLM 循环（独立上下文与工具面、可各自指定模型路由走不同接口并行）。\n" +
@@ -281,6 +284,7 @@ export const subSessionRunTool: Tool = {
  *  同步子会话不可见）——子会话唯一协作工具，传 content 即交出、不传即拉取，均返回父会话增量。 */
 export const subSessionMergeTool: Tool = {
   name: "subsession_merge",
+  label: "合入中",
   description:
     "子会话与父会话双向同步（异步子会话内唯一协作工具，两种用法）：\n" +
     "① **交出**——传 content 把阶段性成果（重要结论/产物清单/对其他并行子会话有用的发现）立即合入父会话并广播其他并行子会话（各自下一轮可见）；本子会话继续执行不受影响、可多次调用（继承上下文形态运行完成时的最终报告仍会自动合入）。\n" +
@@ -306,6 +310,7 @@ export const subSessionMergeTool: Tool = {
  *  隔离形态 wait 取回结果；status/wait/stop/list 同构管理）。管理动作免审批。 */
 export const bgTaskTool: Tool = {
   name: "bg_task",
+  label: "后台任务中",
   description:
     "统一管理后台异步任务（按 id 前缀自动识别三类，无需指定类型）：命令任务（sh 的 async:true 启动或同步等待超时转后台，taskId 以 t 开头）、子会话运行（subsession_run async:true 启动，runId 以 s 开头）与通用后台任务（jobId 以 j 开头）。" +
     "action=status 立即返回状态；action=wait 阻塞等待完成并取回结果（子会话附完整存档）；最长阻塞 1 分钟，超时返回当前状态；action=stop 终止（命令任务杀进程树；后台任务保留已落盘的部分结果）；" +

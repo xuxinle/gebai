@@ -37,6 +37,7 @@ function messageTailLine(m: { role: string; content?: unknown; name?: string }, 
 
 export const sessionTool: Tool = {
   name: "session",
+  label: "会话操作中",
   description:
     "会话管控（跨会话控制平面）：创建新会话、列出/查看会话状态与消息尾部、向会话注入消息（触发其执行）、终止运行中的任务、删除会话。与 subsession_run 不同：本工具创建/操作的会话与当前上下文无父子绑定（脱管），适合驻留工作会话、多会话编排、演进会话观察与干预。send 驱动的轮次**默认免审**（无人值守，需审批工具不阻塞；approve=false 可收紧；interactive=false 同时关闭依赖前端的交互能力）。自保护：不能对当前会话自身执行任何动作（终止自己=结果无处落盘；注入自己=与任务循环竞态），create 的新会话不受此限。",
   parameters: schema(

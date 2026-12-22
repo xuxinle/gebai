@@ -162,16 +162,25 @@ header {
   /* 不得反过来撑宽栅格：栅格项自动最小尺寸默认取 min-content，标题（窄屏下是常流 flex 项）
      的 nowrap 文本会被当成最小宽度，把 1fr 列撑到超过视口、右侧控件被裁掉 */
   min-width: 0;
+  /* 标题栏自己的尺寸容器：仅用于极窄窗兜底（`chat.css` 的 `@container header` 在 ≤420px
+     时收起输出速率）。模型/耗时/速率的显隐由**简略模式**与**各自模块**决定，不按宽度逐级收起 */
+  container-type: inline-size;
+  container-name: header;
 }
-/* 标题栏居中显示当前会话标题：绝对居中（left 50% + 反向位移），不受左右元素（折叠按钮/上下文圆环组）宽度影响 */
+/* 标题栏标题：占据左右两侧之间的**全部剩余空间**（能显示多少显示多少，放不下才省略号截断），
+   而不是固定 40% 上限。
+
+   为何不再绝对居中：标题容器有底按钮组、右侧是模型/耗时/速率/信号灯/轮盘。绝对居中 + max-width:40%
+   会在窄屏把标题与右侧控件顶到一起（标题不参与 flex 流，不会主动让位），而在宽屏又白浪费中间大片空白
+   ——“能显示多少就显示多少”只有让它参与布局才做得到。
+   居中观感改为 `text-align: center`：文本在**它实际占据的区间内**居中，不需要靠绝对定位。 */
 .header-title {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  max-width: 40%;
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: 13px;
   font-weight: 600;
   color: var(--text-muted);
+  text-align: center;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -499,6 +508,13 @@ aside {
   display: flex;
   align-items: center;
   gap: 12px;
+  /* 右侧组**绝不收缩**：模型名/耗时/速率是标题栏最有判断价值的信息，空间不够时
+     应当由标题自己缩字省略（`.header-title` 是 flex: 1 1 auto + min-width: 0），
+     而不是把这几项挤没 */
+  flex: none;
+}
+/* 组内各项同样不参与收缩：否则 flex 会先压缩它们的文本（模型名被搮成省略号） */
+.header-right > * {
   flex: none;
 }
 /* 单轮计时器：上下文占比左侧常驻显示——运行中实时走（沙漏图标呼吸），运行结束定格保留、
@@ -762,8 +778,6 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; backg
   #app > aside.open { transform: translateX(0); }
   /* 抽屉遮罩：抽屉展开时压住主区（点击/ Esc 收起），见 sessions.ts */
   .sidebar-backdrop:not([hidden]) { display: block; }
-  /* 标题改普通 flex 项：窄屏右侧控件组空间不够，绝对居中会让标题与控件重叠 */
-  .header-title { position: static; transform: none; max-width: none; flex: 1 1 auto; min-width: 0; text-align: center; }
   .header-right { gap: 8px; }
   .msg.user { max-width: 88%; }
   .msg.assistant, .msg.tool { max-width: 94%; }
@@ -795,8 +809,9 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; backg
 
 /* ---------- 超小屏（手机竖屏）---------- */
 @media (max-width: 560px) {
-  /* 标题栏放不下居中标题：会话标题在会话列表里可见，窄屏让位给操作按钮 */
-  .header-title { display: none; }
+  /* 标题不隐藏：它已和右侧控件参与同一条 flex 流，空间不够时自己省略号截断
+     （“能显示多少就显示多少”）；仅降低字号让出一点宽度。 */
+  .header-title { font-size: 12.5px; }
 }
 @media (max-width: 480px) {
   :root { --font-size: 13.5px; --msg-gap: 12px; }

@@ -54,6 +54,7 @@ import { DEFAULT_PER_MSG } from "./virtual-window"
 import { dismissOnScroll } from "./scroll-dismiss"
 import { msgWindow, setBlockRenderer } from "./msg-window"
 import { isCompactMode, isCompactVisibleMessage } from "./compact-mode"
+import { syncCompactStatus } from "./compact-status"
 import { isBlockOnly } from "./tool-cards"
 import { renderAttachments } from "./attachments"
 import { clearQueue, renderQueue } from "./queue"
@@ -240,6 +241,8 @@ export async function loadMessages(sessionId: string) {
   setChunks({ msgs: visible, bounds, sessionId, index: buildMsgIndex(visible) })
   msgWindow.reset(chunkSeeds(bounds))
   buildMsgNav(visible)
+  // 简略模式的「正在做什么」气泡随视图切会话：只反映**当前会话**的进行中状态（别的会话在跑不在这里显示）
+  syncCompactStatus()
   if (visible.length === 0) showEmptyState()
   else hideEmptyState()
   // 回显缓冲补挂：重置清空了容器，而本次读到的快照可能早于「重载进行中刚回显的那条消息」落盘

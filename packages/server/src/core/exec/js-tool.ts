@@ -626,6 +626,7 @@ function jsApprovalFreeAllowed(code: string): boolean {
 
 export const jsTool: Tool = {
   name: "js",
+  label: "脚本运行中",
   description:
     "执行 JS/TS 脚本（Bun 运行时，支持 TS/await/fetch/Bun API），可直接调用其他工具并注入会话上下文——完整语言能力编排工具链。\n" +
     "- **工具即内置函数**：`const r = await read({ path: \"a.txt\" })`（每个已启用工具名都是可直接 await 的函数）；动态名字用 `await tools.call(name, params)`。返回 `{ output, data, blocks, truncated, filePath }`（data 为结构化输出，结构可用 tool_schemas 查）；工具抛错 = Promise reject（可 try/catch）。并行用 `Promise.all`；调用总数上限 100 次。\n" +

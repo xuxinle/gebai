@@ -68,6 +68,7 @@ const NO_REGISTRY =
 
 export const actTool: Tool = {
   name: "act",
+  label: "发送消息中",
   description:
     "做一件事（对外动作，0~N 次）。统一入口：发消息、引用回复、提交工单、改状态、写记忆、落盘产物……都走这里。\n" +
     "**目标格式 `channel:address`**（如 `feishu:oc_xxx`、`local:memory`、`jira:PROJ`）；\n" +
@@ -169,6 +170,7 @@ export const actTool: Tool = {
 
 export const observeTool: Tool = {
   name: "observe",
+  label: "读取消息中",
   description:
     "查一件事（只读，无副作用）。统一入口：读群消息、看群成员、读长期记忆、列产物……都走这里。\n" +
     "**目标格式 `channel:address`**；**观测项由渠道声明**——先用 `channels_list` 查看有哪些可观测项与参数。\n" +
@@ -229,6 +231,7 @@ export const observeTool: Tool = {
  */
 export const channelsListTool: Tool = {
   name: "channels_list",
+  label: "查渠道",
   description:
     "查看可用渠道、每个渠道支持的动词（写）与观测项（读）、以及参数形状。**调用 act/observe 前先看这里**，避免猜错渠道名或能力名。",
   parameters: schema({

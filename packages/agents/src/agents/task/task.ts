@@ -309,6 +309,7 @@ const update: Tool = {
 }
 const run: Tool = {
   name: "run",
+  label: "运行中",
   description:
     "手动执行任务（需审批）：立即入队跑一次（不改动既定调度节奏；定时任务的 nextRunAt 不变）。默认排普通任务队尾，front=true 置顶（定时任务到期仍自动插队首）。额度满或目标会话忙时排队等待，不会中断正在运行的任务。",
   requiresApproval: true,

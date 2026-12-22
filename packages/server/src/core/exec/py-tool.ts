@@ -676,6 +676,7 @@ const pyOutputSchema = schema(
 
 export const pyTool: Tool = {
   name: "py",
+  label: "脚本运行中",
   description:
     "执行 Python 代码（经临时文件），stdout 为输出。**本地模式下代码可调用其他工具并注入会话上下文（工具桥）**：已启用工具名即函数——`r = read({\"path\": \"a.txt\"})`，返回 dict（`r[\"output\"]` / `r.output` 等价；**属性访问仅作用于顶层**，嵌套字段按下标如 `r[\"data\"][\"exitCode\"]`）；动态名字用 `tools.call(name, params)`；工具调用为同步 API；工具失败抛 `_G_ToolError`（可 try/except）。顶层变量 `result = ...` 作为结构化返回值；注入 `ctx` 与 `input`（与 js 一致；注意遮蔽内建 `input()`）。\n" +
     "- **仅本地模式**：沙箱/安全模式下不注入工具桥，纯脚本执行；不支持 defineTool。\n" +

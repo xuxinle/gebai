@@ -52,6 +52,16 @@ export function withPane<T>(pane: MsgPane | null, fn: () => T): T {
   }
 }
 
+/** 「新尾部节点挂上了」的钩子（目前只有简略模式的正在执行气泡用）：
+ *  它常驻容器末尾，而新消息走 `appendTail` 追加到容器末尾——会把它挤到前面。
+ *  这里不直接引 compact-status（会形成 messages ⇄ compact-status 环），只开一个回老口，
+ *  由 compact-status 自注册。 */
+let tailMountedHook: (() => void) | null = null
+/** 登记尾部挂载钩子（传 null 注销）。 */
+export function onTailMounted(fn: (() => void) | null): void {
+  tailMountedHook = fn
+}
+
 /** 消息节点的挂载：parent（子容器）> batchFrag（批量回放）> 渲染目标 pane 的尾部活动区。
  *  `pane` 显式指定时优先于模块级渲染目标（异步渲染路径用：定时器回调时同步作用域已失效）。
  *  返回是否挂到了**活动** pane 的尾部区（决定要不要做滚动跟进）。 */
@@ -67,6 +77,8 @@ function mountMsg(wrapper: HTMLElement, parent?: HTMLElement, pane?: MsgPane | n
   const target = pane ?? renderPane ?? activePane()
   if (!target) return false
   target.virtualizer.appendTail(wrapper)
+  // 尾部新节点可能把这个常驻末尾的浮层挤到前面：挂完立即回调更正顺序
+  tailMountedHook?.()
   return target === activePane()
 }
 
@@ -732,7 +744,12 @@ function flushStreamRender(s: { renderTimer?: ReturnType<typeof setTimeout>; el:
   textWrap.appendChild(assistantContent(s.acc))
 }
 
-/** 封存文本段通用逻辑：冲刷未上屏的节流窗口内容、移除流式光标、折叠推理块、清空累积（主循环与新会话容器共用）。 */
+/** 封存文本段通用逻辑：冲刷未上屏的节流窗口内容、移除流式光标、补操作按钮、折叠推理块、清空累积（主循环与新会话容器共用）。
+ *
+ * **补按钮是本函数的关键职责**：一轮回复含工具调用时，文本被切成多段（工具调用处 `sealSegment`），
+ * 而整轮结束的收尾只给**最后一段**（`run.el`）挂按钮——已经被封存、`el` 置 null 的中间段
+ * 就永远没有复制/朗读/点赞/撤回，只有刷新页面走历史回放（`appendMsg` 的 `!stream` 分支）才补上。
+ * 在封段处补上：段一旦定型就补，与历史回放同形态。 */
 function sealTextState(s: { renderTimer?: ReturnType<typeof setTimeout>; el: HTMLElement | null; reasoningEl: HTMLElement | null; acc: string; reasoningAcc: string }): void {
   // 节流排期待触发 = acc/reasoningAcc 存在未上屏增量：先同步冲刷最后一帧再清零，
   // 否则封段前最后一个节流窗口（120ms）内的内容永久丢失——快速模型整轮回复可全部
@@ -741,6 +758,15 @@ function sealTextState(s: { renderTimer?: ReturnType<typeof setTimeout>; el: HTM
   // 无条件移除流式光标：工具执行期间即使正文为空（只有推理/无内容）也不应持续闪烁；
   // 工具调用后若继续输出，文本/推理分支会惰性重建 streaming 气泡
   if (s.el?.isConnected) s.el.classList.remove("streaming")
+  // 这一段定型了：补上操作按钮（详见上方说明——整轮收尾只给最后一段补，中间段漏在这里）
+  if (s.el?.isConnected && typeof s.el.querySelector === "function") {
+    const bubble = s.el.querySelector<HTMLElement>(".msg-body .bubble")
+    const meta = s.el.querySelector<HTMLElement>(".msg-meta")
+    // 空段（只有推理、无正文）不补：没有可复制/朗读的内容，与历史回放的空消息一致
+    if (bubble && meta && s.acc.trim()) {
+      addMetaActions(meta, s.el, bubble, { role: "assistant", content: s.acc, id: s.el.dataset?.msgId ?? "" })
+    }
+  }
   // 推理结束于工具调用处：先折叠再丢弃引用——正文为空时流结束兜底折叠依赖 el，
   // 而封段后 el 为 null，推理块若不在此折叠将残留展开态
   if (s.reasoningEl?.isConnected && (s.reasoningEl as HTMLDetailsElement).open) (s.reasoningEl as HTMLDetailsElement).open = false

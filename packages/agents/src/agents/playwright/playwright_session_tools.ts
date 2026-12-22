@@ -56,6 +56,7 @@ export function createPlaywrightSessionTools(deps: { bridge?: BridgeLike } = {})
 
     downloads: {
       name: "downloads",
+      label: "取下载中",
       description: "查看/保存页面触发的文件下载（页面点击下载链接后自动捕获到临时目录，几秒后可见）。action=list 列出已完成下载；action=save 把指定下载复制进会话目录。",
       parameters: schema({
         action: { type: "string", description: "list（默认，列出下载）/ save（保存指定下载到会话目录）" },
