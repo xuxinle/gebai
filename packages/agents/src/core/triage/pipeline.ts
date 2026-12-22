@@ -12,6 +12,7 @@
  *   * **成本结构**：整体 = 廉价的 O(N) + 昂贵的 O(k)，k ≪ N。
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, appendFileSync, statSync, rmSync, writeFileSync } from "node:fs"
+import { readdir, stat, rm } from "node:fs/promises"
 import { join, dirname } from "node:path"
 import { runBatch, extractJson, type BatchItem, type BatchResult } from "../../agents/llm_infer/api"
 import { l1GateHub } from "./scheduler"
@@ -71,6 +72,13 @@ export const TRIAGE_DEFAULT_KEEP_DAYS = 7
  * 超出时按最后写入时间（`job.json` 的 mtime，无则目录 mtime）**从旧到新删**，直到回到上限以内。 */
 export const TRIAGE_DEFAULT_KEEP_JOBS = 100
 
+/** 清理时间预算（毫秒，缺省 **3000**；`GEBAI_TRIAGE_PRUNE_BUDGET_MS` 可调，0 = 不限）。
+ *
+ * 缺省 3 秒是刻意取的：一次研判本身只有几秒，花同样长的时间在“删旧文件”上
+ * 已经很不划算；而只要每次研判都清一点，长期就能赶上产生速度（高频场景下
+ * 真正兜底的是条数上限）。关键是**任何情况都不能让清理拖过请求超时**。 */
+export const TRIAGE_DEFAULT_PRUNE_BUDGET_MS = 3000
+
 /** 是否记录原始请求（缺省开；`GEBAI_TRIAGE_CAPTURE_REQUEST=0` / `false` / `off` 关闭）。
  *  默认开是刻意的：出事之后再开就回溯不了历史请求，而丢掉的那次恰恰就是要查的那次。 */
 export function captureEnabled(env: Record<string, string> | undefined): boolean {
@@ -113,6 +121,112 @@ function jobDirMtime(dir: string): number {
  * 只删**研判自己生成的子目录**（调用方传入的是 triageRoot），逐个 `rm -rf`：
  * 权限不足/目录消失都不抛错（清理是尽力而为，不得阻断研判）。
  * 传 `keepAtMost` 时，即使在保留天数内也会把超出部分按旧→新删掉。
+ */
+/** 清理的时间预算（毫秒）：一次研判收尾最多花这么久在清理上。
+ *
+ * 为什么必须带预算：`pruneOldJobDirs` 是**同步**实现（`readdirSync` + 逐目录
+ * `statSync` + `rmSync`），跑在事件循环上。目录数一多就会把整个进程卡住——
+ * 实测 Lustre 共享盘上 300 个目录 stat 就要 330ms，4 万个≈**44 秒纯 stat**
+ * （还没算 rm）。线上曾因此出现「启动后 health 探针全超时 → 被 kubelet 杀掉
+ * → 重启再清 → 再被杀」的启动失败循环。
+ *
+ * 所以清理改成**异步 + 预算**：每次最多投入预算内时长，剩下的留给下次研判
+ * （每次研判都会再清一批，长期自然收敛），绝不因清理拖垮服务可用性。
+ * `GEBAI_TRIAGE_PRUNE_BUDGET_MS` 可调；**0 = 完全不在请求路径里清**（不困
+ * 事件循环，代价是历史目录不会自动回收，得靠外部定时任务清）。 */
+export function pruneBudgetMs(env: Record<string, string> | undefined): number {
+  const raw = env?.GEBAI_TRIAGE_PRUNE_BUDGET_MS
+  if (raw === undefined || raw === "") return TRIAGE_DEFAULT_PRUNE_BUDGET_MS
+  const n = Number(raw)
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : TRIAGE_DEFAULT_PRUNE_BUDGET_MS
+}
+
+/** 异步版清理：策略与同步版完全一致，但逐项 `await`（不堵事件循环）+ 带时间预算。
+ *
+ * 返回 {removed, truncated}：truncated=true 表示预算耗尽、本轮没清完（下次接着清）。
+ */
+export async function pruneOldJobDirsAsync(
+  triageRoot: string,
+  days: number,
+  opts: { keepAtMost?: number; now?: number; budgetMs?: number } = {},
+): Promise<{ removed: number; truncated: boolean }> {
+  const keepAtMost = opts.keepAtMost ?? 0
+  const now = opts.now ?? Date.now()
+  if (days <= 0 && keepAtMost <= 0) return { removed: 0, truncated: false }
+  const cutoff = days > 0 ? now - days * 86400_000 : 0
+  const budget = opts.budgetMs ?? TRIAGE_DEFAULT_PRUNE_BUDGET_MS
+  // ★ 预算 0 = 完全不清（不是“不限”）：与限流/RATE 的「任一为 0 即关闭」
+  //   习惯一致，也避开了一个危险歧义——若 0 当“不限”，运维想关掉清理反而
+  //   会把事件循环彻底堵死。
+  if (budget <= 0) return { removed: 0, truncated: false }
+  const deadline = Date.now() + budget
+
+  let names: string[]
+  try {
+    names = await readdir(triageRoot)
+  } catch {
+    return { removed: 0, truncated: false }
+  }
+
+  const survivors: Array<{ mtime: number; dir: string }> = []
+  let removed = 0
+  let truncated = false
+  for (const name of names) {
+    // 每一项都看一眼预算：单次 await 让位，长批次也不会长时间独占事件循环
+    if (Date.now() > deadline) {
+      truncated = true
+      break
+    }
+    const dir = join(triageRoot, name)
+    try {
+      const st = await stat(dir)
+      if (!st.isDirectory()) continue
+      const mtime = await jobDirMtimeAsync(dir, st.mtimeMs)
+      if (days > 0 && mtime > 0 && mtime < cutoff) {
+        await rm(dir, { recursive: true, force: true })
+        removed++
+        continue
+      }
+      survivors.push({ mtime, dir })
+    } catch {
+      /* 单个目录清理失败不影响其它目录 */
+    }
+  }
+
+  // 条数上限：按旧→新删到只剩 keepAtMost 个（mtime 缺失的当作最旧，优先清）
+  if (keepAtMost > 0 && survivors.length > keepAtMost) {
+    survivors.sort((a, b) => a.mtime - b.mtime)
+    const overflow = survivors.length - keepAtMost
+    for (let i = 0; i < overflow; i++) {
+      if (Date.now() > deadline) {
+        truncated = true
+        break
+      }
+      try {
+        await rm(survivors[i].dir, { recursive: true, force: true })
+        removed++
+      } catch {
+        /* 同上：尽力而为 */
+      }
+    }
+  }
+  return { removed, truncated }
+}
+
+/** 异步版目录 mtime（job.json 的 mtime 优先，否则用已拿到的目录 mtime）——
+ *  `jobDirMtime` 的 async 孪生，免得再补一次同步 stat。 */
+async function jobDirMtimeAsync(dir: string, dirMtimeMs: number): Promise<number> {
+  try {
+    return (await stat(join(dir, "job.json"))).mtimeMs
+  } catch {
+    return dirMtimeMs
+  }
+}
+
+/** 同步清理（保留给测试与需要即时语义的调用方）。
+ *
+ * ⚠️ **不要在请求路径里用**：它跑在事件循环上，目录多时会整个卡住进程
+ * （见 `pruneBudgetMs` 上的实测数据）。请求路径统一用 `pruneOldJobDirsAsync`。
  */
 export function pruneOldJobDirs(
   triageRoot: string,
@@ -919,18 +1033,32 @@ const started_at = new Date().toISOString()
   //   ① 保留天数（防长期沉积）；② 保留任务数（防单日爆量：压测一天几千个 job 时，
   //      单靠 7 天留会给目录遍历、inode 与运维 ls 都带来压力）。
   // 单条请求体不截断（可到 6 万字符/条），高频压测下不清理会无界增长，所以必须带保留策略。
+  //
+  // ★ 必须走异步版 + 时间预算：同步版（readdirSync + 逐目录 statSync + rmSync）
+  //   跑在事件循环上，目录数一多就把整个进程卡住（实测 Lustre 上 4 万个目录
+  //   ≈44 秒纯 stat），线上曾因此出现「启动后 health 探测全超时→被 kubelet
+  //   杀掉→重启再清→再被杀」的启动失败循环。预算远小于任何请求超时，
+  //   剩下的留给下次研判接着清。
   try {
     const days = keepDays(opts.env)
     const maxJobs = keepJobs(opts.env)
     if (days > 0 || maxJobs > 0) {
       const triageRoot = dirname(jobDir)
-      const removed = pruneOldJobDirs(triageRoot, days, { keepAtMost: maxJobs })
+      const { removed, truncated } = await pruneOldJobDirsAsync(triageRoot, days, {
+        keepAtMost: maxJobs,
+        budgetMs: pruneBudgetMs(opts.env),
+      })
       if (removed > 0) {
         const why = [days > 0 ? `超过 ${days} 天` : "", maxJobs > 0 ? `超出 ${maxJobs} 个任务上限` : ""]
           .filter(Boolean)
           .join("或")
         notes.push(
           `已清理 ${removed} 个历史任务目录（${why}；保留策略 GEBAI_TRIAGE_KEEP_DAYS / GEBAI_TRIAGE_KEEP_JOBS 可调，0 = 不限）`,
+        )
+      }
+      if (truncated) {
+        notes.push(
+          `清理因时间预算（GEBAI_TRIAGE_PRUNE_BUDGET_MS）提前收手，剩余历史目录留待下次研判继续（不影响本次结论）`,
         )
       }
     }

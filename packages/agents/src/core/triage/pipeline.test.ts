@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -10,6 +10,9 @@ import {
   keepDays,
   keepJobs,
   pruneOldJobDirs,
+  pruneOldJobDirsAsync,
+  pruneBudgetMs,
+  TRIAGE_DEFAULT_PRUNE_BUDGET_MS,
   TRIAGE_DEFAULT_L1_MAX_TOKENS,
   buildL1Prompt,
   buildL2Prompt,
@@ -550,6 +553,108 @@ describe("L1 输出预算（max_tokens）", () => {
 describe("缺省任务目录", () => {
   test("用户级路径可预测", () => {
     expect(defaultJobDir("/home/gebai", "admin", "t1").replaceAll("\\", "/")).toBe("/home/gebai/users/admin/triage/t1")
+  })
+})
+
+// ── 保留策略清理：异步版与时间预算 ───────────────────────────────
+
+/** 造 n 个 job 目录，mtime 依次递增（越后面的越新）。 */
+function makeJobDirs(root: string, n: number): string[] {
+  const dirs: string[] = []
+  const base = 1_600_000_000_000
+  for (let i = 0; i < n; i++) {
+    const d = join(root, `triage-${String(i).padStart(5, "0")}`)
+    mkdirSync(d, { recursive: true })
+    writeFileSync(join(d, "job.json"), "{}", "utf-8")
+    const t = (base + i * 1000) / 1000
+    utimesSync(d, t, t)
+    utimesSync(join(d, "job.json"), t, t)
+    dirs.push(d)
+  }
+  return dirs
+}
+
+describe("pruneOldJobDirsAsync：异步清理与时间预算", () => {
+  test("预算缺省与解析（非法/0 语义）", () => {
+    expect(pruneBudgetMs(undefined)).toBe(TRIAGE_DEFAULT_PRUNE_BUDGET_MS)
+    expect(pruneBudgetMs({})).toBe(TRIAGE_DEFAULT_PRUNE_BUDGET_MS)
+    expect(pruneBudgetMs({ GEBAI_TRIAGE_PRUNE_BUDGET_MS: "500" })).toBe(500)
+    // 0 是有效值（= 不限），不能被当成非法回落缺省
+    expect(pruneBudgetMs({ GEBAI_TRIAGE_PRUNE_BUDGET_MS: "0" })).toBe(0)
+    expect(pruneBudgetMs({ GEBAI_TRIAGE_PRUNE_BUDGET_MS: "abc" })).toBe(TRIAGE_DEFAULT_PRUNE_BUDGET_MS)
+    expect(pruneBudgetMs({ GEBAI_TRIAGE_PRUNE_BUDGET_MS: "-5" })).toBe(TRIAGE_DEFAULT_PRUNE_BUDGET_MS)
+  })
+
+  test("与同步版行为一致：条数上限按旧→新删", async () => {
+    const root = mkdtempSync(join(tmpdir(), "triage-prune-async-"))
+    try {
+      makeJobDirs(root, 10)
+      const { removed, truncated } = await pruneOldJobDirsAsync(root, 0, { keepAtMost: 4 })
+      expect(removed).toBe(6)
+      expect(truncated).toBe(false)
+      // 剩下的是最后 4 个（最新的）
+      const left = readdirSync(root).sort()
+      expect(left).toEqual(["triage-00006", "triage-00007", "triage-00008", "triage-00009"])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test("天数维度：超期删除", async () => {
+    const root = mkdtempSync(join(tmpdir(), "triage-prune-days-"))
+    try {
+      makeJobDirs(root, 5)
+      // now 设到最后一个目录之后 40 天 → 全部超期
+      const now = 1_600_000_000_000 + 5 * 1000 + 40 * 86400_000
+      const { removed } = await pruneOldJobDirsAsync(root, 7, { now })
+      expect(removed).toBe(5)
+      expect(readdirSync(root)).toHaveLength(0)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test("★ 预算 0 = 完全不清（不是“不限”）：防误配把事件循环堵死", async () => {
+    const root = mkdtempSync(join(tmpdir(), "triage-prune-budget0-"))
+    try {
+      makeJobDirs(root, 40)
+      const { removed, truncated } = await pruneOldJobDirsAsync(root, 0, { keepAtMost: 1, budgetMs: 0 })
+      expect(removed).toBe(0)
+      expect(truncated).toBe(false)
+      expect(readdirSync(root)).toHaveLength(40)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test("★ 预算极紧：删多少算多少，但绝不丢目录、不谎报", async () => {
+    const root = mkdtempSync(join(tmpdir(), "triage-prune-tight-"))
+    try {
+      makeJobDirs(root, 40)
+      // 1ms 预算。注意：**断言只能验行为契约，不能验机器速度**——
+      // 缓存热时 1ms 也可能把 40 个删完，所以不断言“一定没删完”。
+      const { removed, truncated } = await pruneOldJobDirsAsync(root, 0, { keepAtMost: 1, budgetMs: 1 })
+      const left = readdirSync(root).length
+      // ① 守恒：删掉的 + 剩下的 = 全部（没有任何目录无故消失）
+      expect(removed + left).toBe(40)
+      // ② 一致性：报 truncated 就一定是没清完（还剩不止 keepAtMost 个）
+      if (truncated) expect(left).toBeGreaterThan(1)
+      // ③ 没报 truncated 就一定是真清完了
+      if (!truncated) expect(left).toBe(1)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test("空目录 / 不存在的根：不抛错、当没清", async () => {
+    const root = mkdtempSync(join(tmpdir(), "triage-prune-empty-"))
+    try {
+      expect((await pruneOldJobDirsAsync(root, 7, { keepAtMost: 10 })).removed).toBe(0)
+      const missing = join(root, "nope")
+      expect(await pruneOldJobDirsAsync(missing, 7, { keepAtMost: 10 })).toEqual({ removed: 0, truncated: false })
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
 

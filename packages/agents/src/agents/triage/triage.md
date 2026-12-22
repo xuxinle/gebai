@@ -55,7 +55,9 @@
 - **配错要响**：JSON 写坏、填了 `items`/`mode` 这类调用侧字段、`threshold` 越界——都直接报错**并带上文件路径**，不静默忽略（静默忽略会让人以为配上了、实际没生效）。
 - 需要多套预设（不同业务各带自己的标签与提示词）时，文件可放旁处并用名字指定（如 `<home>/triage/log-check.json`）——当前通道尚未暴露该开关，需要时再加。
 
-**仍然走环境变量的**（它们随机器/部署走，不随研判任务走）：小模型端点 `GEBAI_LLM_INFER_TARGETS` + `GEBAI_LLM_INFER_REMOTE_API_KEY`、并发 `GEBAI_TRIAGE_L1_CONCURRENCY`、全局在途上限 `GEBAI_TRIAGE_L1_GATE`、单条输出上限 `GEBAI_TRIAGE_L1_MAX_TOKENS`（缺省 32768）、REST 同步超时 `GEBAI_TRIAGE_SYNC_TIMEOUT_MS`、限流 `GEBAI_TRIAGE_RATE_BURST` / `GEBAI_TRIAGE_RATE_PER_SEC`。
+**仍然走环境变量的**（它们随机器/部署走，不随研判任务走）：小模型端点 `GEBAI_LLM_INFER_TARGETS` + `GEBAI_LLM_INFER_REMOTE_API_KEY`、并发 `GEBAI_TRIAGE_L1_CONCURRENCY`（注：请求体里显式传了 `l1_concurrency` 时**以前者为准**，环境变量会被短路）、全局在途上限 `GEBAI_TRIAGE_L1_GATE`、单条输出上限 `GEBAI_TRIAGE_L1_MAX_TOKENS`（缺省 32768，**不要调小**）、REST 同步超时 `GEBAI_TRIAGE_SYNC_TIMEOUT_MS`、限流 `GEBAI_TRIAGE_RATE_BURST` / `GEBAI_TRIAGE_RATE_PER_SEC`、清理时间预算 `GEBAI_TRIAGE_PRUNE_BUDGET_MS`（缺省 3000ms）；留存 `GEBAI_TRIAGE_CAPTURE_REQUEST` / `GEBAI_TRIAGE_KEEP_DAYS` / `GEBAI_TRIAGE_KEEP_JOBS`。
+
+> **预设没有环境变量开关**：只有在 `{GEBAI_HOME}/triage/preset.json` 放文件一条路（旧注释提过 `GEBAI_TRIAGE_L1_PRESET`，代码从未实现，已按实修正）。
 
 ## 关键约定（都是踩过的坑）
 
@@ -67,6 +69,7 @@
 6. **`escalate` 决定成本结构**：`true`（缺省）= 低置信度交大模型精审；`false` = 只跑小模型，低置信度结论**按原样输出**（置信度如实偏低，不标失败）——适合只要快速分类、不做取证的场景。低置信度条数看 `escalated`。
 7. **精审允许说"证据不足"**——它必须给出工具取证链（工具名 + 关键发现原文）。低置信度被修正的条数（`revised`）就是小模型的质量校准指标。
 8. **证据质量下限**（`min_evidence_chars`，缺省 6 字符）：至少一条证据达该长度才算有效——挡住弱模型把「任务失败」这类无信息量文本当证据、以高置信度击穿「证据非空」防线。
+9. **清理是异步 + 限时的，且必须如此**：保留策略清理会遍历 triage 根目录逐个 stat/rm，在 Lustre/NFS 这类共享盘上目录一多就极慢（实测 4 万个目录≈ 44 秒纯 stat）。旧实现是同步的，会把事件循环整个卡住——线上曾因此让 health 探针全超时、Pod 被反复杀掉进不了就绪（启动失败循环）。现在走 `pruneOldJobDirsAsync`，每次最多花 `GEBAI_TRIAGE_PRUNE_BUDGET_MS`（缺省 3s），清不完记进 `notes` 留待下次。**不要在请求路径里改回同步版。**
 
 ## 工作要点
 

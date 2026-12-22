@@ -417,8 +417,11 @@ export interface NormalizeOptions {
   /** 读文本（工具传 ctx 侧读取器以走宿主守卫；缺省 node:fs）。 */
   readText?: (absPath: string) => string
   /**
-   * 业务面预设（`GEBAI_TRIAGE_L1_PRESET` 的解析结果）：把它当**参数最底层缺省**。
+   * 业务面预设（`{GEBAI_HOME}/triage/preset.json` 的解析结果）：把它当**参数最底层缺省**。
    * 优先级恒为「显式调用参数 > 预设 > 内置缺省」——不传即完全不介入（旧调用方行为不变）。
+   *
+   * 注：预设**只有文件位置一个入口**，没有环境变量开关（旧注释提过
+   * `GEBAI_TRIAGE_L1_PRESET`，但代码里从未实现——已按实修正，别去配它）。
    */
   preset?: Record<string, unknown>
 }
