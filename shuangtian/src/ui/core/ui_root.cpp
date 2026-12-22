@@ -1964,8 +1964,21 @@ auto UiRoot::needs_frame() const noexcept -> bool {
   //
   // 只加这一处就够了（不要再动 `paint_frame` 的空帧判据）：下一帧进来后，
   // 帧首的 `flush_pending_phase()` 会报出**局部**脏区，走正常局部重绘。
-  const bool phase_running = content_ != nullptr && content_->any_phase_running();
-  return dirty_ || followup_ || phase_running || pending_full_ ||
+  //
+  // ⚠ **叠加层也必须查**（2026-12-22 实测，用户原话“弹窗的动画怎么会卡在中间，
+  // 要鼠标再在上面悬浮下才恢复”）：只看 `content_` 时，**浮层里的**相位动画
+  // 永远进不了续帧链——弹窗（模态/命令面板/菜单）整个挂在 `overlays_` 上，
+  // 它的 `drive_phase` 落了脏区、置了 `phase_running`，而这里看不见，
+  // 于是死锁：下一帧要等续帧请求，续帧请求要下一帧。
+  // 主循环于是直接睡过去，动画停在中间某处；之后**任意一次鼠标移动**
+  // （产生 damage）把帧拉起来，才继续走——就是用户说的“悬浮一下就恢复”。
+  // 两个判断点（本函数与 `advance_time_driven_states`）必须同一口径，
+  // 漏一个都是同一个缺陷的一半。
+  if (content_ != nullptr && content_->any_phase_running()) return true;
+  for (const auto& overlay : overlays_) {
+    if (overlay != nullptr && overlay->any_phase_running()) return true;
+  }
+  return dirty_ || followup_ || pending_full_ ||
          !pending_damage_list_.empty() || !pending_damage_.is_empty() || tree_layout_dirty() ||
          tree_damage_pending() || hint_due || hint_leave_pending || hint_sticky || wake_due;
 }
@@ -2004,7 +2017,19 @@ void UiRoot::advance_time_driven_states() {
   // （那里才知道“要画什么”），而绘制期报的脏区会被帧尾 `take_root_damage()` 清掉。
   // 若只靠①②，第 1 帧就不满足条件 → 不进本函数 → 相位脏区没人 flush
   // → 动画停在第一帧。用户看到的就是“第一帧动了、后面不动”。
-  const bool phase_pending = content_ != nullptr && content_->any_phase_running();
+  //
+  // ⚠ **叠加层也必须算在内**（2026-12-22）：弹窗/菜单/命令面板整个挂在
+  // `overlays_` 上，它的相位动画与内容树是同一套机制。只认 `content_` 时，
+  // 浮层里的动画既不续帧也不 flush——停在中间，直到有鼠标事件把帧拉起来。
+  bool phase_pending = content_ != nullptr && content_->any_phase_running();
+  if (!phase_pending) {
+    for (const auto& overlay : overlays_) {
+      if (overlay != nullptr && overlay->any_phase_running()) {
+        phase_pending = true;
+        break;
+      }
+    }
+  }
   if (wake_at_ < 0.0 && !followup_ && !phase_pending) return;
   const RenderContext context = render_context();
   // 全树调一次（基类默认空实现，只有真正按时间变外观的组件覆写）。

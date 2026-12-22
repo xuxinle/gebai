@@ -398,6 +398,23 @@ struct Composer::Impl {
     const std::size_t saved_cursor = child_cursor[host_parent];
     child_cursor[host_parent] = scope.slot;
     reset_subtree_cursor(scope.host_parent, scope.slot);
+    // **本作用域的浮层内容也要从游标 0 重来**（2026-12-21 实测缺陷：
+    // devtools 待办页“一编辑就不断画新弹窗”）。
+    //
+    // 真因：`overlay` 宿主挂在 `UiRoot` 的叠加层通道上，**不在这棵声明子树里**——
+    // 上面的 `reset_subtree_cursor` 沿声明树走，根本走不到它。于是浮层内容的游标
+    // 跨帧单调增长：本作用域每重跑一次，就往同一个宿主里再 append 一份
+    // 遮罩 + 面板（实测：打开编辑弹窗后在标题输入框里打一个字 → 页作用域重跑 →
+    // 屏上多一层完全相同的弹窗；连打三个字就三层，像“不断画新弹窗”）。
+    //
+    // 为什么之前没暴露：根作用域重跑开头有 `child_cursor.clear()`，把浮层宿主的
+    // 游标一起清了——所以“关掉再打开”正常；只有**子作用域单独重跑**（页面自己的
+    // 状态变化，壳与根都不重跑）才踩到，而声明式页面普遍挂在 `sub_component` 里。
+    for (const auto& [key, owner_scope] : overlay_owner) {
+      if (owner_scope != static_cast<const void*>(&scope)) continue;
+      const auto found = overlays.find(key);
+      if (found != overlays.end() && found->second != nullptr) reset_cursor_tree(*found->second);
+    }
     // 清声明标记（build 中重新声明的会被置回 true）
     for (auto& child : scope.children) child->declared = false;
     // 清**本作用域上次认领的** overlay 标记。
@@ -489,18 +506,24 @@ struct Composer::Impl {
                   [](std::unique_ptr<Scope>& child) { return !child->declared; });
   }
 
+  /// 把 `element` 及其全部后代的子游标清零（重组前复位，供 `reset_subtree_cursor`
+  /// 与“浮层宿主”两处共用——浮层宿主不在声明树里，得能单独点名复位）。
+  void reset_cursor_tree(Element& element) {
+    const auto walk = [&](auto&& self, Element& node) -> void {
+      child_cursor[&node] = 0;
+      for (std::size_t index = 0; index < node.children().size(); ++index) {
+        if (Element* child = node.child_at(index); child != nullptr) self(self, *child);
+      }
+    };
+    walk(walk, element);
+  }
+
   /// 重置某个宿主元素下第 `slot` 个子元素及其全部后代的游标（子作用域的清理）。
   /// `parent == nullptr` 表示根层：扫根内容。
   void reset_subtree_cursor(Element* parent, std::size_t slot) {
-    const auto walk = [&](auto&& self, Element& element) -> void {
-      child_cursor[&element] = 0;
-      for (std::size_t index = 0; index < element.children().size(); ++index) {
-        if (Element* child = element.child_at(index); child != nullptr) self(self, *child);
-      }
-    };
     Element* root_element = parent != nullptr ? parent->child_at(slot) : nullptr;
     if (parent == nullptr) root_element = root_element_of_scope();
-    if (root_element != nullptr) walk(walk, *root_element);
+    if (root_element != nullptr) reset_cursor_tree(*root_element);
   }
 
   /// 根层子作用域的宿主元素：根内容（子作用域接在它后面）。
@@ -1463,6 +1486,16 @@ auto Composer::overlay_slot(std::string_view key) -> Element* {
   if (found != impl_->overlays.end()) {
     // 复用：标为“已认领”（本帧被重新声明，不清理）
     impl_->claimed_overlays.insert(name);
+    // 声明者换了作用域（同一 key 先由根声明、后来由页面声明，或页面重建）时
+    // 把归属迁过来并复位游标：否则复位只覆盖“上次那个作用域”，新声明者会
+    // 接着旧游标往后 append（与上面 `run_scope` 里那段是同一个缺陷的两条入口）。
+    const void* const claimed_by = static_cast<const void*>(impl_->active_scope);
+    const auto owner_it = impl_->overlay_owner.find(name);
+    const void* const owner = owner_it != impl_->overlay_owner.end() ? owner_it->second : nullptr;
+    if (found->second != nullptr && owner != claimed_by) {
+      impl_->reset_cursor_tree(*found->second);
+      impl_->overlay_owner[name] = claimed_by;
+    }
     return found->second;
   }
   // 新建：FillViewport 形态（浮层自行定位卡片——模态/命令面板标准形态）

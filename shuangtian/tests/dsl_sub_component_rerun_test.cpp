@@ -360,3 +360,61 @@ ST_TEST(sub_component_overlay_is_removed_when_not_declared) {
   host->tick();
   ST_CHECK_EQ(root.overlay_count(), 0U);
 }
+
+/// ⑥ **浮层保持打开、页面因自己的状态重跑时，浮层内容不能越叠越多**。
+///
+/// ## 这条守的是什么（2026-12-21 的真缺陷）
+///
+/// 现象（devtools 待办页）：点「编辑」弹出编辑弹窗，随便在标题框里打一个字——
+/// 屏上就**再多出一层完全相同的弹窗**；再打一个字又多一层。用户口径是
+/// “一编辑就不断画新弹窗”。
+///
+/// 真因：`overlay` 宿主挂在 `UiRoot` 的**叠加层通道**上，不在声明式子树里。
+/// 而 `run_scope` 重跑前只沿**声明子树**清子游标（`reset_subtree_cursor`），
+/// 走不到浮层宿主——于是浮层内容的游标跨帧单调增长，本作用域每跑一次 build
+/// 就往同一个宿主里再 append 一份遮罩 + 面板。
+///
+/// 为什么以前测不出来：根作用域重跑开头有 `child_cursor.clear()`，把浮层宿主的
+/// 游标一起清了 ⇒“关掉再打开”“切页签回来”都正常。只有**子作用域单独重跑**
+/// （页面自己的状态变化，壳与根都不跑）才踩到，而声明式页面普遍挂在
+/// `sub_component` 里——所以上面的用例全绿，真机上却一眼看得见。
+ST_TEST(sub_component_overlay_kept_open_across_scope_reruns_does_not_stack) {
+  auto page = std::make_shared<ProbePage>();
+  auto shell = std::make_shared<ProbeShell>(page);
+  st::ui::UiRoot root;
+  root.set_viewport({800.0F, 600.0F});
+  auto host = st::ui::dsl::mount(root, shell);
+  ST_REQUIRE(host != nullptr);
+
+  page->overlay_open.set(true);
+  host->tick();
+  root.layout(true);
+  ST_CHECK_EQ(root.overlay_count(), 1U);
+  st::ui::Element* overlay_host = root.overlay_at(0);
+  ST_REQUIRE(overlay_host != nullptr);
+  ST_CHECK_EQ(overlay_host->child_count(), 1U);   // 浮层内容一份
+  st::ui::Element* slot = overlay_host;
+
+  // 「在弹窗里打字」：页面作用域重跑三轮，浮层每轮都照样声明（保持打开）。
+  for (int round = 0; round < 3; ++round) {
+    page->count.set(3 + round * 2);   // 页面自己的状态 → 只重跑页面作用域
+    host->tick();
+    root.layout(true);
+    ST_CHECK_EQ(root.overlay_count(), 1U);
+    // 宿主还是那一个（同 key 复用），内容不许叠份
+    ST_CHECK(root.overlay_at(0) == slot);
+    ST_CHECK_EQ(slot->child_count(), 1U);
+    ST_CHECK_EQ(count_id(*slot, "probe-overlay-body"), 1U);
+  }
+
+  // 关掉后重启一次，仍是干净的一份（复位不能把“复用”弄坏）。
+  page->overlay_open.set(false);
+  host->tick();
+  ST_CHECK_EQ(root.overlay_count(), 0U);
+  page->overlay_open.set(true);
+  host->tick();
+  root.layout(true);
+  ST_CHECK_EQ(root.overlay_count(), 1U);
+  ST_REQUIRE(root.overlay_at(0) != nullptr);
+  ST_CHECK_EQ(root.overlay_at(0)->child_count(), 1U);
+}

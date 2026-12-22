@@ -4187,6 +4187,74 @@ A/B 的必要性：阈值只要还挂在「单点标定」上，无论标在哪�
 **不要做的事**：不要因为“接口已经写好了、不用可惜”就去接调用点——
 本轮实测就是这条路径：接上去只得到 +0.5%（噪声内）和掉进短段陷阱的风险。
 
+## 已完成（2026-12-22：浮层里的相位动画续帧死锁 —— “弹窗动画卡在中间，悬浮一下才恢复”）
+
+**现象**（用户原话）：「弹窗的动画怎么会卡在中间，要鼠标再在上面悬浮下才恢复」。
+待办编辑弹窗里的「高/中/低」分段控件，点一下切换，滑块走到**一半就停住**；
+鼠标在弹窗上随便动一下，它才继续滑到终点。
+
+**真因**（框架，`src/ui/core/ui_root.cpp`）：两处“要不要下一帧 / 要不要推进”的判据
+都只查了 `content_` 的 `any_phase_running()`，**没查 `overlays_`**：
+
+1. `UiRoot::needs_frame()` —— 决定帧循环“还要不要出帧”；
+2. `UiRoot::advance_time_driven_states()` —— 决定帧首要不要跑时间驱动（含 `flush_pending_phase`）。
+
+而弹窗/菜单/命令面板整个挂在 `overlays_` 上。于是形成死锁：`drive_phase` 在绘制期
+只置 `phase_running`，真正的续帧请求要等**下一帧帧首**才发；而“下一帧来不来”由
+`needs_frame()` 定，它看不见浮层 ⇒ 主循环睡过去 ⇒ 动画停在中间。
+之后**任意一次鼠标移动**产生 damage 把帧拉起来，才继续——就是“悬浮一下就恢复”。
+
+**为何内容树上的同类动画没事**：`Switch`/`Tabs` 那些在 `content_` 里，判据看得到它们。
+只有“动画在浮层里”才踩到，而模态弹窗/命令面板/下拉菜单全是这种形态。
+
+**旁证：同一组判据的其他成员早就覆盖了 overlay**：`tree_layout_dirty()`、
+`tree_damage_pending()`、`mark_dirty_all()` 的整树遍历、`apply_theme_tree` 都是
+`content_ + overlays_` 两边走——括相位这两处漏了，所以缺陷只在“浮层里跑动画”时现形。
+
+**修法**：两个判据都改成 `content_ + 逐个 overlays_` 查。帧首 `advance_time_driven_states`
+里的 `phase_pending` 同样补上 overlay 分支（漏一半 = 续了帧也不推进）。
+
+**回归**：`tests/overlay_phase_driving_test.cpp`
+- `overlay_phase_animation_keeps_requesting_frames`：浮层里切段后**无任何输入**，
+  8 轮（×30ms）里必须大部分出帧、且滑块落到目标位（旧实现几乎不出帧、滑块停在中间）；
+- `overlay_phase_matches_content_phase`：同一控件分别放 `content_` / `overlays_`，
+  相同帧序列下必须走到同一位置（防止“两边一起错”也通过）。
+
+逆向验证：去掉 `needs_frame` 的 overlay 分支（或去掉 `advance_time_driven_states` 的），
+用例当即变红（`painted >= 4` 与滑块落位两条断言）。
+
+**真机验证**（devtools 无头 + 控制通道，帧号作续帧判据）：切段后**完全不发请求**
+静置 500ms，主循环帧号自发增长（20 → 30，即空闲期出了 10 帧），动画收敛、
+`index` 落到目标段。
+
+## 已完成（2026-12-21：`overlay` 保持打开时子作用域重跑 —— 弹窗越叠越多）
+
+**现象**（devtools 待办页，用户报“待办修改弹窗，一编辑就不断画新弹窗”）：点「编辑」弹出编辑弹窗，
+在标题输入框里打一个字，屏上就**再多出一层完全相同的弹窗**；连打三个字三层。截图里两层弹窗
+叠在一起（位置、内容一模一样）。
+
+**真因**（框架，`src/ui/dsl/dsl.cpp`）：`overlay(c, key, …)` 的宿主元素由 `overlay_slot` 建好后
+挂在 `UiRoot` 的**叠加层通道**上（`root.add_overlay`），**不在这棵声明子树里**。而 `run_scope`
+重跑前只沿声明子树清子游标（`reset_subtree_cursor`），根本走不到浮层宿主 —— 于是浮层内容的游标
+跨帧单调增长：本作用域每跑一次 `build`，就往同一个宿主里再 append 一份遮罩 + 面板。
+
+**为何先前所有用例都绿**：根作用域重跑开头有 `child_cursor.clear()`，把浮层宿主的游标一起清了，
+所以“关掉再打开”“切页签回来”全都正常。只有**子作用域单独重跑**（页面自己的状态变，壳与根
+都不跑）才踩到 —— 而声明式页面普遍挂在 `sub_component` 里，这是最常见的形态。
+
+**修法**：① `run_scope` 重跑前，按 `overlay_owner` 把**本作用域声明过的**浮层宿主的游标树清零
+（新增 `reset_cursor_tree`，与 `reset_subtree_cursor` 共用同一段 walk）；② `overlay_slot` 复用
+已有宿主时，若声明者作用域变了（同 key 先由根声明、后来由页面声明，或页面重建）则**迁归属并复位**，
+否则复位只覆盖“上次那个作用域”。
+
+**回归**：`tests/dsl_sub_component_rerun_test.cpp` 的
+`sub_component_overlay_kept_open_across_scope_reruns_does_not_stack`（保持打开三轮重跑，
+宿主 `child_count` 与 `#probe-overlay-body` 份数恒为 1）。逆向验证：去掉 `run_scope` 里那段复位，
+用例当即变红（内容叠到 3、4 份）。
+
+**真机验证**（devtools 待办页，无头控制通道 + 截图）：点「编辑」后 `#todo-edit-panel` / `#todo-edit-mask`
+的 `total` 恒为 1；在标题框连续输入两轮，截图只有一层弹窗；取消后重开再改 `text`，仍是一层。
+
 ## 已完成（2026-12-02：框架库预构建 —— 框架只编一次，全部应用复用）
 
 **背景**：用户提出“霜天的独立应用不该再编译一遍库，库的编译都放到霜天的目录下，所有应用复用”，
