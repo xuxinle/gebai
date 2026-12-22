@@ -135,7 +135,7 @@
 .jump-bottom[hidden] { display: none; }
 .jump-bottom:hover {
   background: var(--bg-hover);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .jump-bottom:active { transform: scale(0.92); }
 .jump-bottom svg { color: currentColor; flex: none; }
@@ -244,7 +244,7 @@
 .msg-act.done { color: var(--success); cursor: default; }
 /* 朗读按钮状态：合成中呼吸脉冲（等待反馈）、播放中强调色（再次点击即停止） */
 .msg-act.voice-loading { color: var(--text-muted); animation: voice-pulse 1s ease-in-out infinite; }
-.msg-act.voice-playing { color: var(--accent); }
+.msg-act.voice-playing { color: var(--accent-text); }
 @keyframes voice-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
 /* 质量反馈弹层（👍/👎 → 原因标签 + 补充说明） */
 .fb-popover {
@@ -274,7 +274,7 @@
   cursor: pointer;
 }
 .fb-chip:hover { color: var(--text); }
-.fb-chip.selected { border-color: var(--accent); color: var(--accent); }
+.fb-chip.selected { border-color: var(--accent); color: var(--accent-text); }
 .fb-text {
   width: 100%;
   resize: vertical;
@@ -291,7 +291,7 @@
   border-radius: 6px;
   cursor: pointer;
 }
-.fb-submit { border: 1px solid var(--accent); color: var(--accent); background: transparent; }
+.fb-submit { border: 1px solid var(--accent); color: var(--accent-text); background: transparent; }
 .fb-cancel { border: 1px solid var(--border); color: var(--text-muted); background: transparent; }
 .msg.tool { max-width: 100%; }
 .msg.tool .bubble .tool-head { font-family: var(--font-ui); font-weight: 600; font-size: 13px; color: var(--tool); display: flex; align-items: center; gap: 6px; margin-bottom: 2px; min-width: 0; }
@@ -462,7 +462,7 @@
 
 /* 待办卡片 */
 .todo-item { display: flex; gap: 8px; padding: 3px 0; align-items: flex-start; }
-.todo-ico { flex: none; width: 14px; height: 14px; margin-top: 3px; color: var(--accent); }
+.todo-ico { flex: none; width: 14px; height: 14px; margin-top: 3px; color: var(--accent-text); }
 .todo-ico svg { width: 100%; height: 100%; display: block; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 /* 状态语义色：进行中沿用主题强调色（.todo-ico 基色/主题覆写）；.todo-item 前缀提升优先级压过主题 .todo-ico 覆写 */
 .todo-item .todo-ico.st-pending { color: var(--text-muted); }
@@ -488,7 +488,7 @@
   cursor: pointer;
   transition: color var(--transition), border-color var(--transition);
 }
-.todo-collapse:hover { color: var(--accent); border-color: var(--accent); }
+.todo-collapse:hover { color: var(--accent-text); border-color: var(--accent); }
 
 /* 选择卡片 */
 .choice-opts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
@@ -541,7 +541,7 @@
   font-family: var(--font-ui);
   transition: border-color var(--transition), background var(--transition), color var(--transition);
 }
-.choice-opt:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.choice-opt:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); }
 .choice-opt:disabled { opacity: 0.55; cursor: default; }
 /* 问答记录卡：禁用态中的选中项保持不透明（高亮不被弱化，与未选项区分明显） */
 .choice-opt:disabled.selected { opacity: 1; }
@@ -806,7 +806,7 @@ html[data-compact-mode="on"] #token-rate {
 }
 .subsession-entry.open-state .subsession-entry-state,
 .subsession-entry[data-state="done"] .subsession-entry-state { color: var(--text-muted); }
-.subsession-entry-open { flex: none; color: var(--accent); font-size: 12px; }
+.subsession-entry-open { flex: none; color: var(--accent-text); font-size: 12px; }
 .subsession-entry.nested { margin: 4px 0; padding: 5px 9px; }
 /* 合入通知（报告按 markdown 渲染）后的「查看子会话过程」入口 */
 .subsession-merge-open {
@@ -815,7 +815,7 @@ html[data-compact-mode="on"] #token-rate {
   padding: 3px 9px;
   font: inherit;
   font-size: 12px;
-  color: var(--accent);
+  color: var(--accent-text);
   background: transparent;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
@@ -839,7 +839,7 @@ html[data-compact-mode="on"] #token-rate {
 .msg.streaming .bubble::after {
   content: "▍";
   margin-left: 2px;
-  color: var(--accent);
+  color: var(--accent-text);
   animation: caret-blink 1s steps(2, start) infinite;
 }
 @keyframes caret-blink { 50% { opacity: 0; } }
@@ -880,7 +880,7 @@ html[data-compact-mode="on"] #token-rate {
   font-size: 10px;
   line-height: 1;
 }
-.markdown a { color: var(--accent); text-decoration: none; }
+.markdown a { color: var(--accent-text); text-decoration: none; }
 .markdown a:hover { text-decoration: underline; }
 .markdown strong { font-weight: 650; }
 .markdown blockquote {
@@ -1135,7 +1135,7 @@ html[data-compact-mode="on"] #token-rate {
   background: var(--bg-inset);
   font-family: var(--font-mono);
   font-size: 11.5px;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .kbd-row span {
   color: var(--text-muted);
@@ -1145,7 +1145,7 @@ html[data-compact-mode="on"] #token-rate {
   border: 1px solid var(--border);
   border-radius: 999px;
   font-size: 10.5px;
-  color: var(--accent);
+  color: var(--accent-text);
   opacity: 0.85;
   white-space: nowrap;
 }

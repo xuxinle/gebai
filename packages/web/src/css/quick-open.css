@@ -79,7 +79,7 @@
 
 /* 命中字符：加粗 + 强调色（目录段与文件名共用同一套高亮，切段处已对好下标） */
 .fw-qo-hit {
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
 }
 

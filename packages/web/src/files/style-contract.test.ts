@@ -618,7 +618,8 @@ describe("样式契约：Git 工具窗无标题栏（提示在状态栏）", () 
   })
 
   test("在途提示由状态栏那格承担（有样式、有动画、宿主确实渲染它）", () => {
-    expect(ruleBody(".fw-status-item.git-busy")).toMatch(/color:\s*var\(--accent\)/)
+    // 文字色走 --accent-text（主色的文字版；未声明该令牌的主题回退到 --accent）
+    expect(ruleBody(".fw-status-item.git-busy")).toMatch(/color:\s*var\(--accent(-text)?\)/)
     expect(ruleBody(".fw-status-item.git-busy .fw-icon")).toMatch(/animation:/)
     const main = normalized(readFileSync(join(SRC, "files", "main.ts"), "utf8"))
     expect(main).toContain("state.gitBusy")

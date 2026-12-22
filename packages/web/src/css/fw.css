@@ -43,7 +43,7 @@ select.fw-input { cursor: pointer; }
 }
 .fw-seg-btn + .fw-seg-btn { border-left: 1px solid var(--border); }
 .fw-seg-btn:hover { background: var(--bg-hover); }
-.fw-seg-btn.active { background: var(--accent-soft); color: var(--accent); }
+.fw-seg-btn.active { background: var(--accent-soft); color: var(--accent-text); }
 
 .fw-btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .fw-btn {

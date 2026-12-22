@@ -171,7 +171,7 @@
   color: var(--text-muted);
   white-space: nowrap;
 }
-#session-list li.active .session-group-tag { border-color: var(--accent); color: var(--accent); }
+#session-list li.active .session-group-tag { border-color: var(--accent); color: var(--accent-text); }
 /* 群内身份行（会话标题栏下方的小字）：让「我现在以什么身份在说话」始终可见。
    位置在 main 内（不是 #app 直接子元素）：main 是 flex 列，这一行自然落在消息区之上。 */
 #group-identity {

@@ -31,6 +31,10 @@
 
   /* 中国红主色 + 鎏金点缀 */
   --accent: #d92d3a;
+  /* 主色当**文字**用的版本：原 #d92d3a 压在卡片面 #fdf6e8 上仅 4.00:1，
+     低于可读性契约；提亮到 #e0555f 后三层底均 ≥ 4.6（占比最差的 elev-2 为 4.61）。
+     填充与描边仍用 --accent（保持原观感）。 */
+  --accent-text: #e0555f;
   --accent-hover: #ea5a63;
   --accent-soft: rgba(217, 45, 58, 0.14);
   --on-accent: #ffffff;

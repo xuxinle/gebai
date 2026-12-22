@@ -66,6 +66,16 @@
      以前无主题定义 → 四处 var() 都回落成 currentColor（随父元素，深浅不可控） */
   --text-dim: var(--text-muted);
   --accent: #3b82f6;
+  /**
+   * 主色的**文字版**：`--accent` 同时用于填充/边框与文字，两者对明度的要求相反——
+   * 当文字压在浅底/深底上要够对比（≥ 4.5:1），而 `--on-accent` 的浅色文字压在主色块上
+   * 又要求主色够暗。实测秦汉/人民币两套主题下这两个要求**取值空间是空集**，
+   * 单靠调一个色值无法同时达标，所以拆出这个令牌专供文字。
+   *
+   * 默认严格回退到 `--accent`：**未声明的主题像素级零变化**（不要为了“统一”改默认值）。
+   * 只有文字对比度不达标的主题才自己声明一个更亮的 `--accent-text`。
+   */
+  --accent-text: var(--accent);
   --accent-hover: #5a93f8;
   --accent-soft: rgba(59, 130, 246, 0.14);
   --on-accent: #ffffff;
@@ -276,7 +286,7 @@ header {
 .icon-btn svg { pointer-events: none; }
 .icon-btn:hover { background: var(--bg-hover); color: var(--text); }
 .icon-btn.active {
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--accent-soft);
   border-color: color-mix(in srgb, var(--accent) 40%, transparent);
 }
@@ -305,7 +315,7 @@ aside {
   pointer-events: none;
   transition: color var(--transition);
 }
-.session-search-wrap:focus-within .session-search-ico { color: var(--accent); }
+.session-search-wrap:focus-within .session-search-ico { color: var(--accent-text); }
 #session-search {
   width: 100%;
   min-width: 0;
@@ -422,7 +432,7 @@ aside {
 #session-list li.active { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
 /* 批量模式：选中行高亮（比当前会话 active 弱一档，避免混淆） */
 #session-list li.selected { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
-#session-list li.selected .session-name { color: var(--accent); }
+#session-list li.selected .session-name { color: var(--accent-text); }
 /* 设置面板工具启停勾选框（自绘，非原生外观） */
 .ck {
   flex: none;
@@ -473,13 +483,13 @@ aside {
 }
 /* 会话图标：冗余（每个会话前面都是同一个 💬，无辨识度）—— 直接隐藏，节省空间 */
 .session-ico { display: none; }
-#session-list li.active .session-ico { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); }
+#session-list li.active .session-ico { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent-text); }
 /* 会话置顶标识（📌 行首）：字号收敛不抢名称焦点 */
 .session-pin { flex: none; font-size: 11px; opacity: .9; }
 /* 会话运行态角标（服务端 runtime 快照 + 事件增量）：运行中为圆点、等待用户输入为沙漏——
    后台会话同样标出，不必切过去才知道在跑/在等人 */
 .session-run { flex: none; font-size: 9px; line-height: 1; color: var(--text-faint); }
-.session-run.waiting { font-size: 11px; color: var(--accent); }
+.session-run.waiting { font-size: 11px; color: var(--accent-text); }
 /* 会话列表条目正文（名称容器）。作用域限定 #session-list：面板/工具栏等模块也有同名类
  .session-body，全局规则会靠同名类意外耦合，任何一侧改动都会静默影响另一侧 */
 #session-list .session-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -534,7 +544,7 @@ aside {
 }
 .turn-timer[data-dur="1"] { color: var(--text-muted); } /* 10-30s：中性 */
 .turn-timer[data-dur="2"] { color: var(--tool); }       /* 30s-1m：工具青绿 */
-.turn-timer[data-dur="3"] { color: var(--accent); }     /* 1-3m：主题色 */
+.turn-timer[data-dur="3"] { color: var(--accent-text); }     /* 1-3m：主题色 */
 .turn-timer[data-dur="4"] { color: var(--warning); }    /* 3-5m：警告 */
 .turn-timer[data-dur="5"] { color: var(--danger); }     /* ≥5m：危险 */
 .turn-timer .tt-ico { flex: none; opacity: 0.9; }
@@ -627,7 +637,7 @@ aside {
   cursor: pointer;
   transition: background var(--transition), color var(--transition);
 }
-.session-ctx-menu .ctx-item:hover { background: var(--bg-hover); color: var(--accent); }
+.session-ctx-menu .ctx-item:hover { background: var(--bg-hover); color: var(--accent-text); }
 .session-ctx-menu .ctx-item.danger { color: var(--danger); }
 .session-ctx-menu .ctx-item.danger:hover { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
 /* 会话分组头（今天/昨天/近7天/更早）：点击折叠/展开组；行尾勾选框与普通会话行同一套（默认隐藏、

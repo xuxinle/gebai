@@ -137,7 +137,7 @@
 }
 
 .fw-rail-btn.active {
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--accent-soft);
   box-shadow: inset 2px 0 0 var(--accent);
 }
@@ -734,13 +734,13 @@
 
 /* 有未保存修改时的保存按钮：给个强调底色（标签页上的 ● 是另一个信号） */
 .fw-icon-btn.primary {
-  color: var(--accent);
+  color: var(--accent-text);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
 /* 处于编辑模式的切换按钮 */
 .fw-icon-btn.active {
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--accent-soft);
 }
 
@@ -1052,7 +1052,7 @@ button.fw-status-item:hover {
   align-items: center;
   gap: 18px;
   padding: 60px 20px;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .fw-audio-name {
@@ -1170,7 +1170,7 @@ button.fw-status-item:hover {
 }
 
 .fw-doc a {
-  color: var(--accent);
+  color: var(--accent-text);
   text-decoration: none;
 }
 
@@ -1330,7 +1330,7 @@ button.fw-status-item:hover {
 }
 
 .fw-archive-row.dir .fw-archive-name {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* 降级编辑器 */
@@ -1624,7 +1624,7 @@ button.fw-status-item:hover {
 }
 
 .fw-git-refs-tab:hover { color: var(--text); background: var(--bg-hover); }
-.fw-git-refs-tab.active { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.fw-git-refs-tab.active { color: var(--accent-text); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 
 /* 栏标题右侧的次要信息（提交内容栏的短哈希）。
    它同时承担「把右侧动作按钮推到栏头末瑞」的 margin-left:auto（见 .fw-git-col-actions）。 */
@@ -1732,7 +1732,7 @@ button.fw-status-item:hover {
   padding: 0 5px;
   border-radius: 8px;
   background: color-mix(in srgb, var(--accent) 22%, transparent);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 10.5px;
   font-weight: 600;
   line-height: 15px;
@@ -1855,7 +1855,7 @@ button.fw-status-item:hover {
 .fw-change-mark.A { color: var(--success); }
 .fw-change-mark.U { color: var(--success); opacity: 0.8; }
 .fw-change-mark.D { color: var(--danger); }
-.fw-change-mark.R { color: var(--accent); }
+.fw-change-mark.R { color: var(--accent-text); }
 .fw-change-mark.conflict { color: var(--danger); }
 
 /* 路径区 = 这一行里**唯一可收缩**的部分：顺序固定为「文件名 → 目录」，**先收缩的是目录**。
@@ -2040,7 +2040,7 @@ button.fw-status-item:hover {
   padding: 0 5px;
   border-radius: 8px;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
   font-family: var(--font-mono);
   font-size: 10.5px;
   font-weight: 500;
@@ -2126,7 +2126,7 @@ button.fw-status-item:hover {
 
 .fw-log-hash {
   font-family: var(--font-mono);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 11px;
 }
 
@@ -2134,7 +2134,7 @@ button.fw-status-item:hover {
   padding: 0 5px;
   border-radius: 4px;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 10.5px;
   line-height: 15px;
   /* 分支名可能很长（feature/xxx）：标签自身绝不折行，否则一行标签会变成两行、把标题挤没 */
@@ -2262,7 +2262,7 @@ button.fw-status-item:hover {
 /* 已检出分支：**只点亮行首那个 ✓ 图标**（仓库状态），不给整行底色——底色已被「正在看它的日志」占用，
  两者拆开后：扫一眼图标就知道自己站在哪个分支上，而看日志的当前范围由底色表达。 */
 .fw-branch-row.current .fw-icon {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .fw-branch-name {
@@ -2480,7 +2480,7 @@ button.fw-status-item:hover {
 .fw-hunk-head {
   padding: 3px 10px;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .fw-hunk-line {
@@ -2550,7 +2550,7 @@ button.fw-status-item:hover {
   /* sticky 块头：同样垫实（--accent-soft 叠两层不会变重到刺眼，但不会让内容透出来） */
   background-color: var(--accent-soft);
   background-image: linear-gradient(var(--accent-soft), var(--accent-soft)), linear-gradient(var(--accent-soft), var(--accent-soft));
-  color: var(--accent);
+  color: var(--accent-text);
   position: sticky;
   top: 33px;
   z-index: 1;
@@ -2721,7 +2721,7 @@ button.fw-status-item:hover {
 }
 
 .fw-search-ln {
-  color: var(--accent);
+  color: var(--accent-text);
   flex: none;
   width: 40px;
   text-align: right;
@@ -2823,7 +2823,7 @@ button.fw-status-item:hover {
 }
 
 .fw-icon-btn.active {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .fw-icon-btn:disabled {
@@ -2936,14 +2936,14 @@ button.fw-status-item:hover {
 .fw-chip.active {
   background: color-mix(in srgb, var(--accent) 18%, var(--bg-inset));
   border-color: color-mix(in srgb, var(--accent) 50%, transparent);
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
 }
 
 .fw-btn.active {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* 按下的按钮悬停时保持语义色（.fw-btn.ghost:hover 特异度更高，不补这条会被换成中性底色、看起来像“按下态没了”） */
@@ -3138,7 +3138,7 @@ button.fw-status-item:hover {
 /* 序号只是键盘直选的提示，选中时不该继续抢视觉重心 */
 .fw-choice-item.active .fw-choice-key {
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .fw-choice-item.danger.active .fw-choice-key {
@@ -3187,7 +3187,7 @@ button.fw-status-item:hover {
   border: 1px solid var(--border);
   border-radius: 999px;
   font-size: 10.5px;
-  color: var(--accent);
+  color: var(--accent-text);
   opacity: 0.85;
   white-space: nowrap;
 }
@@ -3200,7 +3200,7 @@ button.fw-status-item:hover {
   background: var(--bg-inset);
   font-family: var(--font-mono);
   font-size: 11.5px;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* 快捷键一览的分组（内容由键位表生成，见 keymap-wb.ts） */
@@ -3320,7 +3320,7 @@ button.fw-status-item:hover {
   border: 2px dashed var(--accent);
   border-radius: var(--radius-md);
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3733,7 +3733,7 @@ button.fw-status-item:hover {
 
 /* 在途写操作：Git 面板里没有任何标题栏/状态条，进度落在状态栏这一格（同步图标转起来表示“正在做”） */
 .fw-status-item.git-busy {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .fw-status-item.git-busy .fw-icon {

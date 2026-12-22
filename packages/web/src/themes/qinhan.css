@@ -32,13 +32,16 @@
 
   /* 朱红主色（汉漆器朱）+ 鎏金点缀 */
   --accent: #c2452f;
+  /* 主色当**文字**用的版本：原 #c2452f 压在卡片面 #291d14 上仅 3.76:1；
+     提亮到 #d56754 后三层底均 ≥ 4.6。填充与描边仍用 --accent。 */
+  --accent-text: #d56754;
   --accent-hover: #d95f44;
   --accent-soft: rgba(194, 69, 47, 0.14);
   --on-accent: #fdf6e8; /* 对朱红 #c2452f 4.66:1（原 #f9f0dd 只有 4.43） */
   --gold: #d0a13f;
   --gold-hover: #e8c268;
   --success: #5a9e6f;
-  --danger: #e05545;
+  --danger: #e15d4e;
   --warning: #c98a3d;
   --tool: #6a9ab8;
   --user-grad: linear-gradient(135deg, #6d1d13, #b03a28 55%, #d0a13f);

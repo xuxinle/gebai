@@ -109,7 +109,7 @@
   transition: transform var(--transition);
 }
 #approvals .ic-fold-btn::after { content: ""; position: absolute; inset: -12px -6px; }
-#approvals .ic-fold-btn:hover { color: var(--accent); }
+#approvals .ic-fold-btn:hover { color: var(--accent-text); }
 #approvals .is-collapsed .ic-fold-btn::before { transform: translateY(2px) rotate(-135deg); }
 /* 可折叠卡片的内容区：上限一律取 --ic-max（折叠态 = 预览高度，展开态 = 拖出值或本尺寸配额），
    超出部分内容区自己滚动，滚到头不把滚动链带给消息区。
@@ -196,7 +196,7 @@
   place-items: center;
   transition: background var(--transition), color var(--transition);
 }
-#attach-btn:hover { background: var(--bg-hover); color: var(--accent); }
+#attach-btn:hover { background: var(--bg-hover); color: var(--accent-text); }
 #input {
   flex: 1;
   min-height: 36px;
@@ -312,7 +312,7 @@
   cursor: pointer;
   transition: border-color var(--transition), background var(--transition), color var(--transition);
 }
-.es-suggestions button:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.es-suggestions button:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); }
 /* 快捷按钮：单按钮胶囊（无嵌套元素，杜绝双层边框）；hover 右上角显现 ✕ 删除徽章 */
 .es-shortcut {
   position: relative;
@@ -325,7 +325,7 @@
   cursor: pointer;
   transition: border-color var(--transition), background var(--transition), color var(--transition);
 }
-.es-shortcut:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.es-shortcut:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); }
 .es-shortcut .es-shortcut-del {
   position: absolute;
   top: -5px;
@@ -427,7 +427,7 @@
   cursor: pointer;
   transition: background var(--transition), color var(--transition);
 }
-.queue-act:hover { background: var(--bg-hover); color: var(--accent); }
+.queue-act:hover { background: var(--bg-hover); color: var(--accent-text); }
 .queue-act.queue-del:hover { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
 .queue-editor { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .queue-editor textarea {
@@ -494,12 +494,12 @@
    与 hover 几乎分不出高下，加粗与左竖条都是一眼可辨的部分 */
 .am-opt.active {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
   box-shadow: inset 2px 0 0 var(--accent);
 }
 .am-name { flex: none; font-family: var(--font-mono); font-size: 12.5px; }
 /* 名称中命中输入片段的部分：与选中态共用强调色，但靠粗体与下划线自证「命中」而非「选中」 */
-.am-hit { font-weight: 700; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.am-hit { font-weight: 700; color: var(--accent-text); text-decoration: underline; text-underline-offset: 2px; }
 .am-opt.active .am-hit { color: inherit; }
 .am-desc {
   flex: 1;

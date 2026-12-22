@@ -115,7 +115,7 @@
 }
 .accent-reset:hover {
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-text);
   transform: scale(1.1);
   box-shadow: 0 0 8px var(--accent-soft);
 }
@@ -360,7 +360,7 @@
   transition: background var(--transition), color var(--transition);
 }
 .model-opt:hover { background: var(--bg-hover); }
-.model-opt.active { background: var(--accent-soft); color: var(--accent); }
+.model-opt.active { background: var(--accent-soft); color: var(--accent-text); }
 .model-opt .mo-sub { font-size: 11px; color: var(--text-faint); }
 .model-opt.active .mo-sub { color: inherit; opacity: 0.8; }
 .sel-btn {
@@ -422,7 +422,7 @@
   transition: background var(--transition), color var(--transition);
 }
 .sel-opt:hover { background: var(--bg-hover); }
-.sel-opt.active { background: var(--accent-soft); color: var(--accent); }
+.sel-opt.active { background: var(--accent-soft); color: var(--accent-text); }
 .suggest-pop { width: 224px; }
 
 /* ---------- 响应式（窄屏折叠侧栏） ---------- */
@@ -488,7 +488,7 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.login-toggle:hover { color: var(--accent); }
+.login-toggle:hover { color: var(--accent-text); }
 .login-err { color: var(--danger); font-size: 12.5px; text-align: center; }
 
 /* ---------- 设置抽屉 ---------- */
@@ -536,7 +536,7 @@
   white-space: nowrap;
 }
 .settings-tabs button:hover { background: var(--bg-hover); color: var(--text); }
-.settings-tabs button.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.settings-tabs button.active { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
 .settings-body { flex: 1; overflow-y: auto; padding: 14px 16px; }
 .settings-body details { margin-bottom: 16px; }
 .settings-body details:last-child { margin-bottom: 0; }
@@ -806,10 +806,10 @@
   font-size: 11px;
   cursor: pointer;
 }
-.todo-more:hover { border-color: var(--accent); color: var(--accent); }
+.todo-more:hover { border-color: var(--accent); color: var(--accent-text); }
 .todo-item.done .todo-text { color: var(--text-faint); text-decoration: line-through; }
 .todo-meta { margin-top: 3px; color: var(--text-muted); font-size: 11.5px; line-height: 1.45; word-break: break-word; }
-.todo-item.idle .todo-meta { color: var(--accent); }
+.todo-item.idle .todo-meta { color: var(--accent-text); }
 .todo-item.failed .todo-meta { color: var(--danger); }
 .todo-actions { flex: none; display: flex; gap: 2px; opacity: 0.5; }
 .todo-item:hover .todo-actions,
@@ -827,7 +827,7 @@
   cursor: pointer;
 }
 .todo-act:hover { background: var(--bg-inset); color: var(--text); }
-.todo-act.on { color: var(--accent); }
+.todo-act.on { color: var(--accent-text); }
 .todo-act-run:hover { color: var(--success); }
 .todo-act-del:hover { color: var(--danger); }
 /* 行内编辑：多行文本域（可拖拽调高）——待办正文即详细提示词，编辑区要够大 */
@@ -903,7 +903,7 @@
   cursor: pointer;
   transition: color 0.12s, border-color 0.12s, background 0.12s, transform 0.08s;
 }
-.todo-add-submit:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
+.todo-add-submit:hover:not(:disabled) { color: var(--accent-text); border-color: var(--accent); }
 .todo-add-submit:active:not(:disabled) { transform: scale(0.9); }
 .todo-add-submit:disabled { opacity: 0.4; cursor: default; }
 /* 行内编辑的「保存 / 取消」文字按钮 */
@@ -917,7 +917,7 @@
   font-size: 13px;
   cursor: pointer;
 }
-.todo-add-btn:hover { border-color: var(--accent); color: var(--accent); }
+.todo-add-btn:hover { border-color: var(--accent); color: var(--accent-text); }
 .todo-add-btn.ghost { background: transparent; color: var(--text-muted); }
 .todo-add-btn.ghost:hover { color: var(--text); }
 
@@ -975,7 +975,7 @@
   white-space: nowrap;
 }
 .tasks-seg-btn:hover { background: var(--bg-hover); color: var(--text); }
-.tasks-seg-btn.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.tasks-seg-btn.active { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
 .tasks-notice {
   padding: 10px 12px;
   border-radius: var(--radius-sm);
@@ -1015,7 +1015,7 @@
 }
 .tasks-badge.off { border-color: rgba(248, 81, 73, 0.4); color: var(--danger); }
 .tasks-state { flex: none; font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border-strong); color: var(--text-muted); }
-.tasks-state.running { border-color: var(--accent); color: var(--accent); }
+.tasks-state.running { border-color: var(--accent); color: var(--accent-text); }
 .tasks-state.queued { border-color: var(--border-strong); color: var(--text); }
 .tasks-pos { flex: none; font-size: 11px; color: var(--text-faint); min-width: 22px; }
 .tasks-act {
@@ -1035,7 +1035,7 @@
 .tasks-act.danger:hover:not(:disabled) { background: rgba(248, 81, 73, 0.12); }
 .tasks-quota { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--bg-inset); border: 1px solid var(--border); margin-bottom: 14px; }
 .tasks-quota-label { font-size: 12px; color: var(--text-faint); }
-.tasks-quota-value { font-weight: 700; color: var(--accent); }
+.tasks-quota-value { font-weight: 700; color: var(--accent-text); }
 .tasks-hint { font-size: 11.5px; color: var(--text-faint); }
 .tasks-detail-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
 .tasks-detail-title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -1071,7 +1071,7 @@
   white-space: nowrap;
 }
 .tasks-file-name:hover:not(:disabled) { border-color: var(--border-strong); }
-.tasks-file-name.active { border-color: var(--accent); color: var(--accent); }
+.tasks-file-name.active { border-color: var(--accent); color: var(--accent-text); }
 .tasks-file-name:disabled { opacity: 0.6; cursor: default; }
 .tasks-file-editor { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: var(--radius-sm); background: var(--bg-elev-2); border: 1px solid var(--border); }
 .tasks-file-text {
@@ -1117,7 +1117,7 @@
   cursor: pointer;
 }
 .tasks-idlewin-day input { width: auto; display: none; }
-.tasks-idlewin-day:has(input:checked) { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.tasks-idlewin-day:has(input:checked) { border-color: var(--accent); color: var(--accent-text); background: var(--accent-soft); }
 .tasks-idlewin-desc { font-size: 12px; color: var(--text-muted); }
 .tasks-idlewin-desc.bad { color: var(--danger); }
 .tasks-idlewin.compact .tasks-idlewin-time { width: 64px !important; }
@@ -1187,7 +1187,7 @@
   padding: 0 5px;
   font-size: 10.5px;
   line-height: 15px;
-  color: var(--accent);
+  color: var(--accent-text);
   border: 1px solid currentColor;
   border-radius: 999px;
 }
@@ -1212,7 +1212,7 @@
 .subsessions-detail-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .subsessions-detail-name { font-weight: 700; font-size: 14px; }
 .subsessions-status { font-size: 12px; color: var(--text-muted); }
-.subsessions-status.running { color: var(--accent); }
+.subsessions-status.running { color: var(--accent-text); }
 .subsessions-status.done { color: var(--success, #3fb950); }
 .subsessions-detail-agents { font-size: 11.5px; color: var(--text-faint); }
 .subsessions-section { display: flex; flex-direction: column; gap: 6px; }
@@ -1241,7 +1241,7 @@
 .subsessions-stage { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
 /* 标题栏入口角标（运行中高亮） */
 .subsessions-btn { position: relative; }
-.subsessions-btn.has-running { color: var(--accent); }
+.subsessions-btn.has-running { color: var(--accent-text); }
 .subsessions-badge {
   position: absolute;
   top: -2px;

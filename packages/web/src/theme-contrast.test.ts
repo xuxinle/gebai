@@ -135,6 +135,48 @@ describe("内置主题可读性：--on-accent（accent 色块上的文字）对 
   })
 })
 
+describe("内置主题可读性：--accent-text（主色当文字）对各层底色 ≥ 4.5:1", () => {
+  /** 为何单独一个令牌：`--accent` 同时用于填充/描边与文字，两者对明度的要求相反——
+   *  当文字压在底色上要够对比（≥ 4.5），而 `--on-accent` 的浅色文字压在主色块上又要求主色够暗。
+   *  实测秦汉/人民币下这两个要求的取值空间是**空集**，调单一色值无解，所以拆出 `--accent-text`。
+   *  未声明的主题回退到 `--accent`（像素级零变化），只有不达标的主题才自己声明。 */
+  for (const t of BUILTIN_THEMES) {
+    test(`${t.id}（${t.label}）`, () => {
+      const block = rootBlock(t.id)
+      // 未声明时按 base.css 的回退语义取 --accent
+      const raw = block["--accent-text"] ?? block["--accent"]
+      const c = parseColor(raw ?? "")
+      expect(c, `${t.id} 缺 --accent-text 与 --accent`).not.toBeNull()
+      const hex = toHex([c![0], c![1], c![2]])
+      for (const [token, bg] of surfacesOf(t.id)) {
+        const ratio = contrastRatio(hex, toHex(bg))
+        expect(ratio, `${t.id} 的 --accent-text(${hex}) 压在 ${token}(${toHex(bg)}) 上只有 ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5)
+      }
+    })
+  }
+})
+
+describe("内置主题可读性：语义色（--danger/--warning/--success）当文字用也需 ≥ 4.5:1", () => {
+  /** 这些色同样既用于填充又用于文字：错误提示、警告行、成功态摘要里的文字都是小字，
+   *  跟 `--text-faint` 一样需要守住 AA 线；主题若把某个语义色压得过淡，也是「看不清」而非「风格淡雅」。 */
+  for (const t of BUILTIN_THEMES) {
+    test(`${t.id}（${t.label}）`, () => {
+      const block = rootBlock(t.id)
+      for (const token of ["--danger", "--warning", "--success"]) {
+        const raw = block[token]
+        if (!raw) continue // 主题未覆盖时用 :root 默认值，不在本断言范围
+        const c = parseColor(raw)
+        if (!c) continue
+        const hex = toHex([c[0], c[1], c[2]])
+        for (const [bgToken, bg] of surfacesOf(t.id)) {
+          const ratio = contrastRatio(hex, toHex(bg))
+          expect(ratio, `${t.id} 的 ${token}(${hex}) 压在 ${bgToken}(${toHex(bg)}) 上只有 ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5)
+        }
+      }
+    })
+  }
+})
+
 describe("空状态标语的对比度契约：不靠降不透明度，「淡」由主题的淡色承担", () => {
   test("composer.css 里 .es-slogan 不再声明 opacity（降不透明度会让任何主题的标语跌破 3:1）", () => {
     const css = readFileSync(join(import.meta.dirname, "css", "composer.css"), "utf8")

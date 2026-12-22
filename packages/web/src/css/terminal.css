@@ -152,7 +152,7 @@
   padding: 1px 7px;
   border-radius: 10px;
   background: color-mix(in srgb, var(--accent) 14%, transparent);
-  color: var(--accent);
+  color: var(--accent-text);
   font-family: var(--font-mono);
   font-size: 11.5px;
   white-space: nowrap;
@@ -205,7 +205,7 @@
 
 /* 激活态的开关（跟随当前根） */
 .fw-term-btn.on {
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--accent-soft);
 }
 
@@ -332,7 +332,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 12.5px;
 }
 
@@ -408,7 +408,7 @@
   color: var(--warning);
 }
 .fw-term-fg-blue {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .fw-term-fg-magenta {
   color: #c678dd;
