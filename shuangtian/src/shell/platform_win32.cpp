@@ -367,7 +367,17 @@ class Win32Backend final : public Backend {
     if (window_ != nullptr) ::DestroyWindow(window_);
     if (icon_large_ != nullptr) ::DestroyIcon(icon_large_);
     if (icon_small_ != nullptr) ::DestroyIcon(icon_small_);
-    if (class_registered_) ::UnregisterClassW(kWindowClass, ::GetModuleHandleW(nullptr));
+    // **不注销窗口类**（进程级共享资源）。
+    //
+    // 踩到的坑（2026-12-23，多 App 场景实测）：`class_registered_` 是**每实例**的成员，
+    // 而 `kWindowClass` 是**进程级**的全局类名。于是「建 App A -> 建 App B ->
+    // 销毁 A」时，A 的析构会把 B 正依赖的窗口类注销掉——B 之后任何
+    // `CreateWindowExW`（例如 B 的 WebView、子宿主窗口）都会失败，
+    // 而错误报在最远的地方（"窗口创建失败"），根本看不出是 A 的析构干的。
+    //
+    // 窗口类只占几十字节且随进程消亡，不注销没有任何代价；
+    // 而注销的代价是一个只在「多实例 + 特定销毁顺序」下出现的幽灵缺陷。
+    // 同文件 `kChildHostClass()` 早就是这个取舍（注册一次、从不注销）。
   }
 
   [[nodiscard]] auto name() const noexcept -> std::string_view override { return "win32"; }
@@ -562,7 +572,10 @@ class Win32Backend final : public Backend {
       // 32512 = 标准箭头光标（`IDC_ARROW` 是 ANSI 资源宏，类型与宽字符 API 不匹配，故用数值）
       window_class.hCursor = ::LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
       window_class.lpszClassName = kWindowClass;
-      if (::RegisterClassExW(&window_class) == 0) {
+      // `ERROR_CLASS_ALREADY_EXISTS` 不是错误：同进程里已经有别的 App 注册过
+      // 同名窗口类（多 App / 多窗口是合法用法）。此时类名已可用，直接继续。
+      if (::RegisterClassExW(&window_class) == 0 &&
+          ::GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
         return unexpected(ErrorCode::Unsupported, "RegisterClassExW 失败（无窗口系统会话？）");
       }
       class_registered_ = true;

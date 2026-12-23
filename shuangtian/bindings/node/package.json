@@ -1,0 +1,9 @@
+{
+  "name": "shuangtian-node",
+  "version": "0.1.0",
+  "private": true,
+  "main": "shuangtian.js",
+  "dependencies": {
+    "koffi": "^3.5.1"
+  }
+}

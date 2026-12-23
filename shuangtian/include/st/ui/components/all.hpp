@@ -39,6 +39,7 @@
 #include "st/ui/components/basic/button.hpp"
 #include "st/ui/components/basic/card.hpp"
 #include "st/ui/components/feedback/chip.hpp"
+#include "st/ui/components/basic/canvas.hpp"
 #include "st/ui/components/basic/divider.hpp"
 #include "st/ui/components/basic/heading.hpp"
 #include "st/ui/components/basic/icon_view.hpp"
@@ -161,6 +162,7 @@ inline void import_all_components() {
   import_components<
       // 基础
       Text, Heading, IconView, ImageView, Button, Card, Divider, KeyValueRow, Panel, Spacer,
+      Canvas,
       ProgressBar, Spinner, Badge, Chip, Avatar, Tooltip,
       // 导航与定位
       Breadcrumb, Pagination, SegmentedControl, Steps,

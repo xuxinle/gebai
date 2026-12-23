@@ -300,6 +300,16 @@
       ],
       "//libraries": "group 的 libraries 是**成员目标**（依次构建），不是链接的库——语义见 manifest.hpp 的 TargetSpec::libraries。"
     },
+    "st_c": {
+      "kind": "shared",
+      "sources": [
+        "src/c/st_c.cpp"
+      ],
+      "//exports": "导出白名单。**必需**：不带它时 -shared 会把静态库里所有被拉进来的成员符号全导出（实测 18 个 extern \"C\" 函数 → 4018 个导出，含整个 std:: / st::ui:: 面）。带它后降到 20 个。设计依据见 manifest.hpp 的 TargetSpec::exports。",
+      "exports": "src/c/st_c_exports.def",
+      "//note": "跨语言 C ABI（Python/Node/C#/Go/Java/Rust 的公共契约）。头文件是 include/st/c/st_c.h，六条铁律写在那里。自测在 tests/st_c_abi_test.c（纯 C 编译，确保头文件真 C 兼容）。",
+      "system": "console"
+    },
     "st_core": {
       "kind": "library",
       "include_sources": [

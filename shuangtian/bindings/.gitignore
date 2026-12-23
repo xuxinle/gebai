@@ -1,0 +1,10 @@
+# 构建产物与本地依赖（由 run_all_tests.bat 自动生成/复制）
+*/st_c.dll
+*/Shuangtian.dll
+*/selftest.exe
+*/st-c-*.png
+java/out/
+rust/target/
+node/node_modules/
+__pycache__/
+*.pyc

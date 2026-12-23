@@ -3031,7 +3031,83 @@ auto verify_capability_sources(const Manifest& framework_manifest,
    return out;
  }
 
- [[nodiscard]] auto link(const Manifest& manifest, const BuildOptions& options,
+ /// 为 Windows 共享库生成导入库（`lib<name>.dll.a`）。
+///
+/// ## 为何需要它
+///
+/// cgo / 其它 C 工具链链接 `-lst_c` 时找的是 `libst_c.dll.a`，不是 `st_c.dll`。
+/// 不生成时症状是 `undefined reference to 'st_app_callbacks_list'`——
+/// 而符号就在那个 DLL 里（`gendef` 能看到）。旧导入库是上一版的，
+/// 新增函数不在其中，于是新增的 ABI 函数在 cgo 侧“不存在”。
+///
+/// ## 为何每次都做（不做增量判断）
+///
+/// 导入库是**导出表的函数**：`.def` 一改就得跟着改。而导出表只占几 KB，
+/// `gendef` + `dlltool` 两步合计几十毫秒——比重算指纹便宜，也更不容易错。
+///
+/// ## 依赖的工具
+///
+/// `gendef`（taskkill/gendef 来自 mingw 生态）与 `dlltool`。
+/// 两者都在 MinGW-w64 的 bin 里。拿不到时返回错误——由调用方记 warn 而不阻断
+/// （纯 C++ 用户不需要导入库）。
+[[nodiscard]] auto make_import_library(const std::string& dll_path,
+                                       const ResolvedToolchain& toolchain)
+    -> Result<void> {
+  namespace fs = std::filesystem;
+  const fs::path dll(dll_path);
+  const fs::path directory = dll.parent_path();
+  const std::string stem = dll.stem().string();          // "st_c"
+  const fs::path def = directory / (stem + ".importlib.def");
+  const fs::path import_library = directory / ("lib" + stem + ".dll.a");
+
+  // 工具路径：与编译器同目录（MinGW 的 bin 里就有 gendef/dlltool）
+  const fs::path compiler = fs::path(toolchain.compiler_path);
+  const fs::path bin_dir = compiler.parent_path();
+  const fs::path gendef = bin_dir / "gendef.exe";
+  const fs::path dlltool = bin_dir / "dlltool.exe";
+  if (!fs::is_regular_file(gendef)) {
+    return unexpected(ErrorCode::NotFound,
+                      std::format("找不到 gendef（{}）", gendef.string()));
+  }
+  if (!fs::is_regular_file(dlltool)) {
+    return unexpected(ErrorCode::NotFound,
+                      std::format("找不到 dlltool（{}）", dlltool.string()));
+  }
+
+  // ① 导出 def（gendef 会写 <dll 同目录>/<stem>.def）
+  if (auto ran = process::run(gendef.string(), {dll.filename().string()},
+                              process::Options{.cwd = directory.string()});
+      !ran) {
+    return forward_error(ran.error());
+  } else if (ran->exit_code != 0) {
+    return unexpected(ErrorCode::Io,
+                      std::format("gendef 失败（退出码 {}）：{}{}", ran->exit_code,
+                                  ran->stdout_text, ran->stderr_text));
+  }
+  const fs::path generated = directory / (stem + ".def");
+  if (!fs::is_regular_file(generated)) {
+    return unexpected(ErrorCode::Io, std::format("gendef 未生成 {}", generated.string()));
+  }
+
+  // ② dlltool 生成导入库
+  auto ran = process::run(
+      dlltool.string(),
+      {"-d", generated.string(), "-l", import_library.string(), "-D", dll.filename().string()},
+      process::Options{.cwd = directory.string()});
+  if (!ran) return forward_error(ran.error());
+  if (ran->exit_code != 0) {
+    return unexpected(ErrorCode::Io,
+                      std::format("dlltool 失败（退出码 {}）：{}{}", ran->exit_code,
+                                  ran->stdout_text, ran->stderr_text));
+  }
+
+  // 清理中间 def（不留垃圾：它随时可以从 DLL 重新生成）
+  std::error_code ignored;
+  fs::remove(generated, ignored);
+  return {};
+}
+
+[[nodiscard]] auto link(const Manifest& manifest, const BuildOptions& options,
  const std::vector<CompileUnit>& units, const std::string& output,
  const std::vector<std::string>& profile_flags_list,
  const ResolvedToolchain& toolchain,
@@ -3146,6 +3222,34 @@ auto verify_capability_sources(const Manifest& framework_manifest,
     // Windows 无此概念（`-Wl,-soname` 会被 mingw 的 ld 忽略，但不必试）。
     if (toolchain.platform == "linux") {
       args.emplace_back("-Wl,-soname," + fs::file_name(output));
+    }
+    // —— 导出白名单（`TargetSpec::exports`）——
+    //
+    // 为何非做不可（2026-12-22 实测）：`-shared` 链接静态库时，ld 会把归档里
+    // **所有被拉进来的成员**的全局符号全部导出。`st_c.dll` 只写了 18 个
+    // `extern "C"` 函数，实际却导出了 **4018** 个（`std::` / `st::ui::` /
+    // Win32 GUID 全在里面）。后果：DLL 32 MB、符号污染、以及最关键的
+    // ——「只有 C ABI 是契约」这条设计前提当场失效。
+    //
+    // 传入 .def 后实测降到 20 个（18 个我们的 + 2 个标准）。
+    if (!link_target->exports.empty()) {
+      // 工程根的口径与图标一致（options.root 优先，否则取清单所在目录）。
+      const std::string export_root = options.root.empty() ? manifest.directory : options.root;
+      const std::string def_path = export_root + "/" + link_target->exports;
+      if (toolchain.platform == "windows") {
+        if (!fs::is_regular_file(def_path)) {
+          return unexpected(ErrorCode::NotFound,
+                            std::format("目标 {} 声明的导出表不存在：{}", link_target->name,
+                                        link_target->exports));
+        }
+        // .def 作为**链接输入**直接给驱动（GNU ld 认它）
+        args.push_back(def_path);
+      } else {
+        // POSIX 等价物是 version script（--version-script）。尚未实现——
+        // 记一条 warn 而不是静默：否则“我声明了导出表却不生效”完全不可发现。
+        ST_LOG_WARN("目标 {} 的 exports 字段在 {} 上尚未实现（需 --version-script 形式），已忽略",
+                    link_target->name, toolchain.platform);
+      }
     }
   }
 
@@ -3395,6 +3499,34 @@ auto verify_capability_sources(const Manifest& framework_manifest,
     }
     return unexpected(ErrorCode::Invalid,
                       std::format("链接失败: {}\n{}", output, diagnostics));
+  }
+
+  // ── 为 Windows 共享库生成**导入库**（`.dll.a`）──
+  //
+  // 为何非做不可（2026-12-23 实测踩到）：cgo / 其它 C 工具链链接
+  // `-lst_c` 时找的是 `libst_c.dll.a`，而不是 `st_c.dll`。
+  // 不生成它时症状是：
+  //
+  //     undefined reference to `st_app_callbacks_list'
+  //
+  // ——而符号就在那个 DLL 里（gendef 能看到）。旧导入库是上一版的，
+  // 新增函数不在其中，于是新增的 ABI 函数在 cgo 侧“不存在”。
+  //
+  // 这一步必须在**链接成功后**做，且要**每次都做**（导入库是导出表的函数）：
+  // 导出表（.def）一改，导入库就得跟着改。
+  //
+  // 拿不到 dlltool 时记 warn 而不失败：纯 C++ 用户不需要导入库，
+  // 不该因为缺一个辅助工具就建不了库。
+  if (toolchain.platform == "windows" && link_target != nullptr &&
+      link_target->kind == "shared") {
+    if (auto import_library = make_import_library(output, toolchain); !import_library) {
+      ST_LOG_WARN("导入库生成失败（{}）：其它语言用 cgo/ld 链接本 DLL 时会找不到新符号。\n"
+                  "自行修复：gendef {} && dlltool -d <def> -l {} -D {}",
+                  import_library.error().message, output,
+                  std::format("{}/lib{}.dll.a", std::filesystem::path(output).parent_path().string(),
+                              std::filesystem::path(output).stem().string()),
+                  output);
+    }
   }
   (void)options;
   return output;
@@ -3733,6 +3865,24 @@ auto deps_entry_matches(std::string_view path, std::uint64_t recorded_hash) -> b
   }
   // 分离调试信息与否决定产物字节（见本函数头注释 ⑩）。
   material.append("\n~strip=").append(options.strip_debug ? "1" : "0");
+  // 共享库的**导出白名单**（`TargetSpec::exports`）也决定产物字节。
+  //
+  // 不纳入的代价（2026-12-22 实测）：改了 `st_c_exports.def` 后，源与标志集均未变 →
+  // 指纹未变 → 「链接已跳过」→ 产物**还是旧的导出表**。
+  // 症状极具误导性：`--check` 说头文件与 .def 一致，但 DLL 里就是少几个符号，
+  // 而报错发生在最远的地方（Python 报 `AttributeError: function 'st_version' not found`）。
+  // 与图标同理用字节哈希：.def 是几 KB 的文本，哈希成本可忽。
+  if (spec != nullptr && !spec->exports.empty()) {
+    const std::string def_path = (options.root.empty() ? std::string{"."} : options.root) + "/" +
+                                 spec->exports;
+    material.append("\n~exports=").append(def_path).append("\t");
+    const auto def_bytes = fs::read_bytes(def_path);
+    if (def_bytes) {
+      material.append(std::to_string(st::hash::fnv1a64_bytes(*def_bytes)));
+    } else {
+      material.append("missing");
+    }
+  }
   // `--force` 不进指纹：它是「这一轮忽略判定」，不是产物的属性；
   // 由调用方的 `up_to_date` 先判它（见 `link_is_up_to_date`）。
   return std::string(st::hash::fnv1a64_hex(material));

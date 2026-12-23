@@ -94,6 +94,9 @@ inline constexpr std::array<std::string_view, 24> known_keys{
   // “非 Windows 时忽略”由构建层决定（否则同一份清单在不同宿主上语义不一）。
   target.system = json_get_string(json, "system", "console");
   target.icon = json_get_string(json, "icon", "");
+  // 共享库导出白名单（`.def` 文件）。语义与平台判断同上：解析层只收值，
+  // “非 Windows 时忽略”由构建层决定。
+  target.exports = json_get_string(json, "exports", "");
   if (target.system != "console" && target.system != "gui") {
     return unexpected(ErrorCode::Parse, std::format("目标 {} 的 system 只能是 console 或 gui，得到：{}",
                                                     name, target.system));

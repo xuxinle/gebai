@@ -395,6 +395,44 @@ class Application final : public control::Host, public ui::WindowControl {
   auto run(std::unique_ptr<ui::Element> content) -> Result<int>;
   /// 直接运行**已设置**的根组件（返回进程退出码）。
   ///
+  // ── 多窗口 ──
+  //
+  // 主窗口恒为 "main"，由 root_ + impl_->backend 直接承载；
+  // 子窗口是轻量壳（自持界面树与后端窗口），共享文本端口/主题/DPI。
+  //
+  // 为什么不是「再建一个 Application」：实测那样能工作，但每个实例都要跑一遍
+  // 完整后端初始化（注册窗口类、探测 GPU、加载字体表、起控制通道端口），
+  // 而且主题、字体缩放、快捷键表这些**应用级**配置会分裂成互不相认的多份。
+
+  /// 子窗口创建参数。
+  struct WindowRequest {
+    std::string id{};        ///< 空 = 自动生成 "win-N"；不可为 "main" 或与现有重复
+    std::string title{};
+    int width{480};
+    int height{320};
+    bool resizable{true};
+    bool decorations{true};
+  };
+
+  /// 窗口总数（含主窗口，所以恒 >= 1）。
+  [[nodiscard]] auto window_count() const -> std::size_t;
+  /// 全部窗口 id（主窗口 "main" 在首位）。
+  [[nodiscard]] auto window_ids() const -> std::vector<std::string>;
+  /// 创建子窗口。返回实际使用的 id（自动生成时便于调用方拿名字）。
+  auto create_window(const WindowRequest& request) -> Result<std::string>;
+  /// 销毁子窗口（主窗口不可销毁）。
+  auto destroy_window(std::string_view id) -> Status;
+  /// 取某窗口的界面树（"main" 或子窗口 id；找不到 = nullptr）。
+  [[nodiscard]] auto window_ui_root(std::string_view id) -> ui::UiRoot*;
+  /// 该窗口是否请求关闭（宿主循环据此收尾）。
+  [[nodiscard]] auto window_close_requested(std::string_view id) -> bool;
+  /// 某窗口的标题。
+  [[nodiscard]] auto window_title(std::string_view id) const -> std::string;
+  /// 某窗口是否可见。
+  [[nodiscard]] auto window_visible(std::string_view id) const -> bool;
+  /// 某窗口的视口尺寸（逻辑像素）。
+  [[nodiscard]] auto window_size(std::string_view id) const -> math::Size;
+
   /// 与 `run(content)` 的区别很实在：后者会先 `set_content(...)`，
   /// 因此 `run(nullptr)` 会把先前 `set_content` 的界面**清掉**（实测踩过：
   /// 先建好界面再 `run(nullptr)`，结果界面是空的）。

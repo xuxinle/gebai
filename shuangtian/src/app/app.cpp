@@ -618,6 +618,28 @@ class WebViewPortAdapter final : public ui::WebViewPort {
   shell::webview::WebViewHost* host_{nullptr};
 };
 
+/// 子窗口：自持界面树与后端窗口，共享应用级的文本端口/主题/DPI。
+///
+/// 为什么不是「再建一个 Application」：实测那样能工作，但每个实例都要跑一遍
+/// 完整后端初始化（注册窗口类、探测 GPU、加载字体表、起控制通道），
+/// 开第 N 个窗口要付一次完整启动开销；而且主题、字体缩放、快捷键表这些
+/// **应用级**配置会分裂成互不相认的多份。
+struct SecondaryWindow {
+  std::string id{};
+  std::string title{};
+  ui::UiRoot root{};
+  std::unique_ptr<shell::Backend> backend{};
+  /// 关闭后保留在表里一拍，让宿主有机会观察到"它请求过关闭"再移除。
+  bool visible{true};
+};
+
+namespace {
+
+/// 驱动一帧子窗口（定义在文件末尾；此处前置声明，供 `tick()` 调用）。
+auto render_secondary_frame(SecondaryWindow& window, std::int64_t started_ns) -> void;
+
+}  // namespace
+
 struct Application::Impl {
   shell::Backend* backend{nullptr};
   std::unique_ptr<shell::Backend> backend_holder{};
@@ -663,6 +685,13 @@ struct Application::Impl {
 #else
   std::unique_ptr<ui::ScriptHost> script{};
 #endif
+  /// 子窗口表（主窗口不在此表里，由 root_ + backend 直接承载）。
+  ///
+  /// 为何放在 Impl 而非公共头：SecondaryWindow 内含 ui::UiRoot 与 shell::Backend，
+  /// 都是重类型，不该进 app.hpp 的编译面。
+  std::vector<std::unique_ptr<SecondaryWindow>> secondary_windows{};
+  /// 自动生成的窗口名计数器（win-1、win-2…）。
+  int next_window_serial{1};
   RingBuffer frame_times{};
   /// 相邻帧开始时刻之差（墙钟间隔；与 `frame_times` 的帧内耗时对照看）。
   RingBuffer wall_times{};
@@ -1541,19 +1570,27 @@ auto Application::metrics() const -> control::Metrics {
   }
   metrics.last_frame_ms = impl_->last_frame_ms;
   // 几何 sprite 缓存命中率（软件光栅器专属；GPU 画布不实现，保持 0）。
-  if (auto* software = dynamic_cast<raster::Canvas*>(&impl_->backend->framebuffer())) {
+  //
+  // ⚠ `backend` 可能为空：`metrics()` 在 `start()` 之前被调用时就是这样。
+  // 早先这里直接 `impl_->backend->framebuffer()` —— 空指针解引用，实测症状是
+  // 进程级 `access violation reading 0x0000000000000000`（Python 侧报成
+  // `OSError: exception: access violation`，完全看不出是哪一行）。
+  // 读指标是**纯查询**，任何状态下都该能安全返回，而不是把进程带走。
+  if (impl_->backend != nullptr) {
+    if (auto* software = dynamic_cast<raster::Canvas*>(&impl_->backend->framebuffer())) {
     const raster::Canvas::GeometryStats stats = software->geometry_stats();
-    metrics.sprite_hits = stats.hits;
-    metrics.sprite_misses = stats.misses;
-    metrics.sprite_rejected = stats.rejected;
-    metrics.sprite_entries = static_cast<std::uint64_t>(stats.entries);
+      metrics.sprite_hits = stats.hits;
+      metrics.sprite_misses = stats.misses;
+      metrics.sprite_rejected = stats.rejected;
+      metrics.sprite_entries = static_cast<std::uint64_t>(stats.entries);
+    }
   }
   metrics.layout_ms = impl_->layout_ms;
   metrics.paint_ms = impl_->paint_ms;
   metrics.present_ms = impl_->present_ms;
   // “调了 present 但没送到屏幕”的帧数：软渲染路径曾有“早退后 DIB 永不重建”的缺陷，
   // 而旧指标里它与“每帧都正常上屏”完全不可区分（`present_ms` 照样有值）。
-  metrics.present_skipped = impl_->backend->present_skipped();
+  metrics.present_skipped = impl_->backend != nullptr ? impl_->backend->present_skipped() : 0;
   // p50/p95 从环形缓冲取副本后排序（两个 percentile 块合并成一处：
   // 原先两份代码除容器外逐字相同——那种重复在改口径时必偏一半）。
   const auto percentile_of = [](const std::vector<double>& sorted, double ratio) -> double {
@@ -1580,11 +1617,14 @@ auto Application::metrics() const -> control::Metrics {
   }
   metrics.uptime_ms = time::now_ms() - impl_->started_ms;
   metrics.backend = std::string(backend_name());
-  metrics.renderer = std::string(impl_->backend->renderer_name());
-  metrics.renderer_note = impl_->backend->renderer_note();
+  // 三项都依赖后端；`start()` 之前它们没有值——留空串而不是崩。
+  if (impl_->backend != nullptr) {
+    metrics.renderer = std::string(impl_->backend->renderer_name());
+    metrics.renderer_note = impl_->backend->renderer_note();
+  }
   // 上屏路径（如 X11 的 MIT-SHM vs XPutImage）：它**取决于环境**（扩展库/服务端/
   // 远程转发），回退了得一跟可见——与 `renderer` 同一条理由。
-  metrics.present_note = impl_->backend->present_note();
+  if (impl_->backend != nullptr) metrics.present_note = impl_->backend->present_note();
   if (impl_->renderer != nullptr) {
     metrics.text_renderer = impl_->renderer->subpixel() ? "lcd" : "grayscale";
     // Skia 管线的对比度：它是“字看着多重”的直接决定量，
@@ -3211,6 +3251,21 @@ void Application::tick() {
   // 与输入事件同一个教训：**所有能把 repaint 置真的源都要在渲染之前**。
   if (impl_->server != nullptr) impl_->server->poll();
   if (impl_->repaint || root_.dirty()) render_frame();
+  // ── 子窗口：同一次 tick 里全部驱动 ──
+  //
+  // 位置在渲染主窗口**之后**，不是一个无所谓的顺序：主窗口承载着宿主最关心的
+  // 界面（也是 `render_frame` 里挂着启动卡/帧剖析/动画泵点的那一个），
+  // 把它排在前面可以让它的帧时序与单窗口时**完全一致**——多开窗口不会
+  // 悄悄改变主窗口的启动与帧率特征。
+  //
+  // 为什么每帧无条件驱动全部子窗口（不像主窗口那样看 dirty 标志）：
+  // 子窗口没有集中的 `repaint` 标志（它是 Application 级的，被所有窗口共享，
+  // 一看就脏了全画），而"每个子窗口自己判断要不要重画"需要一个逐窗口的脏标记。
+  // 眼下的取舍是**先简单正确**：子窗口通常只有少数几个，一帧多画两块画布的代价
+  // 远小于"漏画导致窗口定格"的排查成本。真遇到窗口数很多的场景再引入逐窗口脏标记。
+  for (auto& window : impl_->secondary_windows) {
+    if (window != nullptr) render_secondary_frame(*window, impl_->started_ns);
+  }
   // 脚本定时器：按帧推进，不额外起线程（ST_NO_SCRIPT 下恒空，编译期消除）
 #ifndef ST_NO_SCRIPT
   if (impl_->script != nullptr) (void)impl_->script->tick(0.0);
@@ -3365,5 +3420,191 @@ void Application::wake_control() {
   const std::vector<std::intptr_t> handles = impl_->server->wait_handles();
   if (!handles.empty()) (void)platform::wait_any_readable(handles, 0);
 }
+
+}  // namespace st::app
+
+namespace st::app {
+
+// ════════════════════════════════════════════════════════════════════════════
+// 多窗口
+// ════════════════════════════════════════════════════════════════════════════
+
+auto Application::window_count() const -> std::size_t {
+  // +1 是主窗口（它不在 secondary_windows 里）。
+  return impl_->secondary_windows.size() + 1;
+}
+
+auto Application::window_ids() const -> std::vector<std::string> {
+  std::vector<std::string> ids;
+  ids.reserve(impl_->secondary_windows.size() + 1);
+  ids.emplace_back("main");   // 主窗口恒在首位，调用方可假设 ids[0] 是主窗
+  for (const auto& window : impl_->secondary_windows) ids.push_back(window->id);
+  return ids;
+}
+
+namespace {
+
+/// 在子窗口表里按 id 找（找不到 = nullptr）。表是私有的，用自由函数避免
+/// 把查找逻辑暴露成公共 API。
+auto find_secondary(const std::vector<std::unique_ptr<SecondaryWindow>>& windows,
+                    std::string_view id) -> SecondaryWindow* {
+  for (const auto& window : windows) {
+    if (window->id == id) return window.get();
+  }
+  return nullptr;
+}
+
+}  // namespace
+
+auto Application::create_window(const WindowRequest& request) -> Result<std::string> {
+  if (impl_->backend == nullptr) {
+    return unexpected(ErrorCode::Invalid, "应用未初始化（backend 为空）");
+  }
+
+  // id 唯一性：重复 id 会让后续 set_root/find 落到歧义窗口上。
+  // 这条不是过度防御——「固定名字 + 动态创建」的写法里重复很常见，
+  // 而症状（界面挂到旧窗口上）与原因隔得很远。
+  std::string id = request.id;
+  if (id.empty()) {
+    id = "win-" + std::to_string(impl_->next_window_serial++);
+  } else if (id == "main" || find_secondary(impl_->secondary_windows, id) != nullptr) {
+    return unexpected(ErrorCode::Invalid, "窗口 id 重复或保留了 'main'：" + id);
+  }
+
+  auto window = std::make_unique<SecondaryWindow>();
+  window->id = id;
+  window->title = request.title.empty() ? id : request.title;
+
+  // 后端：与主窗口同一套（headless 主窗 → headless 子窗）。
+  // 不能用 create_backend("") 自动探测：那样会在无显示环境里为每个子窗口
+  // 重复尝试平台后端，失败再回退，白白付几次探测开销。
+  shell::WindowOptions options;
+  options.width = request.width > 0 ? request.width : 480;
+  options.height = request.height > 0 ? request.height : 320;
+  options.title = window->title;
+  options.resizable = request.resizable;
+  options.decorations = request.decorations;
+  options.scale = options_.scale;   // 0 = 交给后端查 DPI（显式指定时才覆盖）
+
+  const std::string backend_name =
+      impl_->backend->headless() ? std::string("headless") : std::string(impl_->backend->name());
+  auto backend = shell::create_backend(backend_name);
+  if (!backend) {
+    return unexpected(backend.error().code, "子窗口后端创建失败：" + backend.error().message);
+  }
+  window->backend = std::move(*backend);
+  if (auto status = window->backend->create_window(options); !status) {
+    return unexpected(status.error().code, "子窗口创建失败：" + status.error().message);
+  }
+
+  // 界面树接上**同一个**文本端口——字体表只加载一份，这才是共享的意义。
+  window->root.set_text_port(impl_->text_port.get());
+  window->root.set_theme(custom_theme_);
+  const auto size = window->backend->logical_size();
+  if (size.width > 0.0f && size.height > 0.0f) window->root.set_viewport(size);
+
+  const std::string created_id = id;
+  impl_->secondary_windows.push_back(std::move(window));
+  ST_LOG_INFO("子窗口已创建：{}（{}×{}）", created_id, options.width, options.height);
+  return created_id;
+}
+
+auto Application::destroy_window(std::string_view id) -> Status {
+  if (id == "main") {
+    // 主窗口不可销毁：tick 与宿主循环都以它为主轴，销毁它等于把应用抽掉。
+    // 要收尾用「退出主循环」，不是删掉主窗口。
+    return unexpected(ErrorCode::Invalid, "主窗口不可销毁（用退出循环收尾）");
+  }
+  for (auto iterator = impl_->secondary_windows.begin();
+       iterator != impl_->secondary_windows.end(); ++iterator) {
+    if ((*iterator)->id == id) {
+      const std::string removed = (*iterator)->id;
+      impl_->secondary_windows.erase(iterator);
+      ST_LOG_INFO("子窗口已销毁：{}", removed);
+      return ok();
+    }
+  }
+  return unexpected(ErrorCode::NotFound, "找不到窗口：" + std::string(id));
+}
+
+auto Application::window_ui_root(std::string_view id) -> ui::UiRoot* {
+  if (id == "main") return &root_;
+  if (auto* window = find_secondary(impl_->secondary_windows, id); window != nullptr) {
+    return &window->root;
+  }
+  return nullptr;
+}
+
+auto Application::window_close_requested(std::string_view id) -> bool {
+  if (id == "main") {
+    return impl_->backend != nullptr && impl_->backend->close_requested();
+  }
+  if (auto* window = find_secondary(impl_->secondary_windows, id); window != nullptr) {
+    return window->backend != nullptr && window->backend->close_requested();
+  }
+  return false;
+}
+
+auto Application::window_title(std::string_view id) const -> std::string {
+  if (id == "main") return options_.title;
+  if (auto* window = find_secondary(impl_->secondary_windows, id); window != nullptr) {
+    return window->title;
+  }
+  return {};
+}
+
+auto Application::window_visible(std::string_view id) const -> bool {
+  if (id == "main") return true;   // 主窗口的生命周期等于应用本身
+  if (auto* window = find_secondary(impl_->secondary_windows, id); window != nullptr) {
+    return window->visible;
+  }
+  return false;
+}
+
+auto Application::window_size(std::string_view id) const -> math::Size {
+  if (id == "main") {
+    return impl_->backend != nullptr ? impl_->backend->logical_size() : math::Size{};
+  }
+  if (auto* window = find_secondary(impl_->secondary_windows, id); window != nullptr) {
+    return window->backend != nullptr ? window->backend->logical_size() : math::Size{};
+  }
+  return {};
+}
+
+namespace {
+
+/// 驱动一帧子窗口：泵事件 → 对齐视口 → 布局 → 绘制 → 送显。
+///
+/// 与主窗口的 `render_frame()` **刻意不共用代码**：主窗口那条路径上挂着
+/// 启动卡、帧剖析、动画泵点、早期升级等一堆只在「第一个窗口」上成立的东西；
+/// 硬抽公共函数会让两边都被条件分支污染。子窗口要的就是这四步。
+///
+/// 用自由函数而非成员：它只用到 `started_ns` 一个应用级状态，做成成员就得
+/// 在公共头里暴露 `SecondaryWindow`（内含 UiRoot + Backend 两个重类型）。
+auto render_secondary_frame(SecondaryWindow& window, std::int64_t started_ns) -> void {
+  if (window.backend == nullptr) return;
+
+  // ① 泵事件（关闭请求、尺寸变化都从这里来）
+  window.backend->pump_events();
+  while (auto event = window.backend->poll_event()) {
+    (void)window.root.dispatch(*event);
+  }
+
+  // ② 视口对齐（拖动缩放期间尺寸会变，不重设就会按旧视口排）
+  const auto size = window.backend->logical_size();
+  if (size.width > 0.0f && size.height > 0.0f) window.root.set_viewport(size);
+
+  // ③ 布局 + 绘制
+  window.root.set_time(static_cast<double>(time::now_ns() - started_ns) / 1'000'000'000.0);
+  window.root.layout();
+  raster::Surface& canvas = window.backend->framebuffer();
+  window.root.paint_frame(canvas);
+
+  // ④ 送显
+  window.backend->present();
+}
+
+}  // namespace
+
 
 }  // namespace st::app
