@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>歌白嵌入宿主示例</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; font: 14px/1.6 system-ui, -apple-system, "Segoe UI", "PingFang SC", sans-serif; background: #14161a; color: #e6e8ee; height: 100vh; display: flex; flex-direction: column; }
+  header { padding: 10px 16px; background: #1c1f26; border-bottom: 1px solid #2a2e37; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  header h1 { font-size: 14px; margin: 0; font-weight: 600; }
+  header .tag { font-size: 12px; color: #7f8797; }
+  .wrap { flex: 1; display: flex; min-height: 0; }
+  aside { width: 300px; padding: 12px; border-right: 1px solid #2a2e37; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
+  aside h2 { font-size: 12px; color: #7f8797; text-transform: uppercase; letter-spacing: .08em; margin: 8px 0 0; }
+  button { font: inherit; padding: 6px 10px; border-radius: 6px; border: 1px solid #333846; background: #232732; color: #dfe3ea; cursor: pointer; }
+  button:hover { background: #2b3040; }
+  button.primary { background: #3b6cf6; border-color: #3b6cf6; color: #fff; }
+  input, textarea { font: inherit; width: 100%; box-sizing: border-box; padding: 6px 8px; border-radius: 6px; border: 1px solid #333846; background: #1a1d24; color: #e6e8ee; }
+  textarea { resize: vertical; min-height: 60px; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; }
+  iframe { flex: 1; border: 0; background: #0c0c0e; }
+  pre { margin: 0; padding: 10px; background: #111318; border: 1px solid #262a33; border-radius: 6px; font-size: 12px; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+  .log-line { border-bottom: 1px dashed #232732; padding-bottom: 4px; margin-bottom: 4px; }
+  .who-in { color: #7ee0a0; }
+  .who-out { color: #8ab4ff; }
+  .approval { background: #2a2118; border: 1px solid #5a4526; border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+  /* 待作答区：歌白的审批/询问/填值请求在宿主侧的落点（用户点了才回传） */
+  .pending { display: flex; flex-direction: column; gap: 8px; }
+  .pending-item { background: #2a2118; border: 1px solid #5a4526; border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+  .pending-title { font-weight: 600; color: #f0c987; font-size: 12.5px; }
+  .hint { font-size: 12px; color: #7f8797; }
+</style>
+</head>
+<body>
+<header>
+  <h1>歌白嵌入宿主示例</h1>
+  <span class="tag">宿主页面（父窗口）：右侧 iframe 里是歌白，标题栏已由歌白自己隐藏</span>
+  <span id="conn" class="tag">未握手</span>
+</header>
+<div class="wrap">
+  <aside>
+    <div id="pending" class="pending" hidden></div>
+    <h2>发送提示词</h2>
+    <textarea id="prompt" placeholder="要交给歌白做的事…">读取宿主页面顶部标题，把它改成「由歌白改过的标题」</textarea>
+    <div class="row">
+      <button class="primary" id="send">发送（gebai:command / prompt）</button>
+      <button id="stop">停止</button>
+    </div>
+
+    <h2>宿主子代理</h2>
+    <p class="hint">下面这些工具由**本页面**实现——注册后歌白模型能调用它们，直接读改这个宿主界面。</p>
+    <div class="row">
+      <button id="reg">注册宿主子代理</button>
+      <button id="unreg">注销</button>
+    </div>
+
+    <h2>外观</h2>
+    <div class="row">
+      <button id="chrome-toggle">切换歌白标题栏</button>
+      <button id="sidebar-toggle">切换歌白侧栏</button>
+    </div>
+
+    <h2>会话</h2>
+    <div class="row">
+      <button id="new-session">新建会话</button>
+      <button id="state">取当前状态</button>
+    </div>
+
+    <h2>消息日志</h2>
+    <pre id="log"></pre>
+  </aside>
+  <iframe id="gebai" title="歌白"></iframe>
+</div>
+
+<script>
+/* ------------------------------------------------------------------
+ * 宿主侧接入要点（四步）
+ * 1) iframe src 带参数：gb_embed=1（声明嵌入）、gb_chrome=none（隐藏歌白标题栏）、
+ *    gb_sidebar=none（可选：收起会话侧栏）、gb_embed_origin=<本页 origin>（跨源时必须显式声明，
+ *    否则歌白只认同源父页面——这是安全边界，不是配置遗漏）。
+ *    简略模式缺省已开启（只留正文与交互）；想给用户完整过程就加 gb_compact=full。
+ * 2) 监听 message：gebai:ready（握手）、gebai:reply（命令应答）、gebai:state、gebai:event、
+ *    gebai:host-call（模型要调用宿主工具）、gebai:host-agent（子代理注册结果）。
+ * 3) 下发命令：postMessage({ type:"gebai:command", id, cmd, args })。
+ * 4) 收到 gebai:host-call 就执行对应工具逻辑，再回 { type:"gebai:host-result", id, ok, output|error }。
+ * ------------------------------------------------------------------ */
+const KEY = "gebai.embed.demo.origin"
+const FRAME_ORIGIN = (() => {
+  // 示例页由歌白服务自己提供（同源，/embed-demo.html）：frame 与服务同一 origin
+  return location.origin
+})()
+const frame = document.getElementById("gebai")
+const logEl = document.getElementById("log")
+const connEl = document.getElementById("conn")
+
+let seq = 0
+const pending = new Map() // 命令 id → resolve
+const log = (who, text) => {
+  const line = document.createElement("div")
+  line.className = "log-line"
+  line.innerHTML = `<span class="${who === "in" ? "who-in" : "who-out"}">${who === "in" ? "← 歌白" : "→ 宿主"}</span> ${String(text).replace(/[<>&]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" })[c])}`
+  logEl.prepend(line)
+  while (logEl.childElementCount > 60) logEl.lastElementChild.remove()
+}
+
+/* ---------- 宿主侧的待作答区（只展示、不自动作答）----------
+ * 歌白的交互事件（审批/询问/填值）到这里就停下，等**用户点击**才 `command(...)` 回传。
+ * 不在事件回调里直接 confirm/prompt：那等于代替用户作答（详见上方事件处理里的注释）。 */
+const pendingUI = (() => {
+  const box = document.getElementById("pending")
+  const items = new Map()
+  const render = () => {
+    box.innerHTML = ""
+    if (!items.size) { box.hidden = true; return }
+    box.hidden = false
+    for (const [id, it] of items) {
+      const wrap = document.createElement("div")
+      wrap.className = "pending-item"
+      const h = document.createElement("div")
+      h.className = "pending-title"
+      h.textContent = it.title
+      wrap.appendChild(h)
+      if (it.desc) {
+        const d = document.createElement("div")
+        d.className = "hint"
+        d.textContent = it.desc
+        wrap.appendChild(d)
+      }
+      const row = document.createElement("div")
+      row.className = "row"
+      const done = (label) => {
+        items.delete(id)
+        render()
+        log("out", `作答 ${it.kind}（${label}）`)
+      }
+      if (it.kind === "choice" && it.options?.length) {
+        for (const opt of it.options) {
+          const b = document.createElement("button")
+          b.textContent = opt
+          b.onclick = () => { it.onDecide(opt); done(opt) }
+          row.appendChild(b)
+        }
+      } else if (it.kind === "env") {
+        const inp = document.createElement("input")
+        inp.placeholder = "输入值"
+        inp.style.flex = "1"
+        const b = document.createElement("button")
+        b.textContent = "提交"
+        b.className = "primary"
+        b.onclick = () => { it.onDecide(inp.value); done("已填值") }
+        row.append(inp, b)
+      } else {
+        const yes = document.createElement("button")
+        yes.textContent = "通过"
+        yes.className = "primary"
+        yes.onclick = () => { it.onDecide(true); done("通过") }
+        const no = document.createElement("button")
+        no.textContent = "拒绝"
+        no.onclick = () => { it.onDecide(false); done("拒绝") }
+        row.append(yes, no)
+      }
+      const later = document.createElement("div")
+      later.className = "hint"
+      later.textContent = "也可直接去歌白页面作答（任一处作答即生效）"
+      wrap.append(row, later)
+      box.appendChild(wrap)
+    }
+  }
+  return {
+    add(it) { items.set(it.payload.toolCallId || it.payload.choiceId || it.payload.envId, it); render() },
+    dismiss(id) { if (items.delete(id)) render() },
+  }
+})()
+
+/** 下发命令并等应答（超时返回 undefined，不阻塞界面）。 */
+function command(cmd, args = {}, timeoutMs = 20000) {
+  return new Promise((resolve) => {
+    const id = `c${++seq}`
+    const timer = setTimeout(() => {
+      pending.delete(id)
+      resolve(undefined)
+    }, timeoutMs)
+    pending.set(id, (r) => {
+      clearTimeout(timer)
+      resolve(r)
+    })
+    log("out", `${cmd} ${JSON.stringify(args)}`)
+    frame.contentWindow.postMessage({ type: "gebai:command", id, cmd, args }, FRAME_ORIGIN)
+  })
+}
+
+/* ---------- 宿主侧「子代理」：这套工具由本页面实现 ---------- */
+const hostTools = {
+  get_headline: () => `当前标题：${document.querySelector("header h1").textContent.trim()}`,
+  set_headline: (args) => {
+    const text = String(args.text || "").trim()
+    if (!text) throw new Error("text 不能为空")
+    document.querySelector("header h1").textContent = text
+    return `宿主标题已改为「${text}」`
+  },
+  highlight_row: (args) => {
+    const el = document.querySelector(String(args.selector || ""))
+    if (!el) throw new Error(`找不到元素: ${args.selector}`)
+    el.style.outline = "2px solid #3b6cf6"
+    el.style.outlineOffset = "2px"
+    return `已高亮 ${args.selector}`
+  },
+}
+
+const HOST_AGENT = {
+  name: "hostui",
+  description: "操作当前宿主页面（这是嵌入歌白的业务界面）：读标题、改标题、高亮某个界面元素。用户提到「这个页面/我的界面/上面的标题」时用它。",
+  systemPrompt: undefined, // 省略则由歌白生成（说明这些工具由宿主页面执行）
+  tools: [
+    { name: "get_headline", description: "读取宿主页面顶部标题的当前文字", approval: false },
+    {
+      name: "set_headline",
+      description: "把宿主页面顶部标题改为给定文字（会立刻反映在用户看到的界面上）",
+      parameters: { type: "object", properties: { text: { type: "string", description: "新的标题文字" } }, required: ["text"] },
+      label: "改标题",
+    },
+    {
+      name: "highlight_row",
+      description: "按 CSS 选择器给宿主界面上的某个元素加高亮外框（引导用户看某处）",
+      parameters: { type: "object", properties: { selector: { type: "string", description: "CSS 选择器" } }, required: ["selector"] },
+    },
+  ],
+}
+
+/* ---------- 消息处理：歌白 → 宿主 ---------- */
+window.addEventListener("message", async (e) => {
+  if (e.source !== frame.contentWindow) return
+  const data = e.data
+  if (!data || typeof data !== "object") return
+
+  if (data.type === "gebai:ready") {
+    connEl.textContent = `已握手（可用命令 ${data.capabilities.length} 个）`
+    log("in", `gebai:ready chrome=${JSON.stringify(data.chrome)} state=${JSON.stringify(data.state)}`)
+    // 握手后即可注册宿主子代理：只有注册了，模型才有「操作宿主窗口」的能力
+    const r = await command("agent.register", { agent: HOST_AGENT })
+    log("in", `agent.register → ${JSON.stringify(r)}`)
+    return
+  }
+  if (data.type === "gebai:reply") {
+    log("in", `reply ${JSON.stringify(data.ok ? data.result : data.error)}`)
+    const cb = pending.get(data.id)
+    if (cb) {
+      pending.delete(data.id)
+      cb(data)
+    }
+    return
+  }
+  if (data.type === "gebai:state") {
+    connEl.textContent = `已握手 · 会话 ${data.state.sessionId ?? "（草稿）"}${data.state.running ? " · 运行中" : ""}`
+    log("in", `state ${JSON.stringify(data.state)}`)
+    return
+  }
+  if (data.type === "gebai:chrome") {
+    log("in", `chrome ${JSON.stringify(data)}`)
+    return
+  }
+  if (data.type === "gebai:host-agent") {
+    log("in", `host-agent ${data.name} ok=${data.ok} ${JSON.stringify(data.result ?? data.error)}`)
+    return
+  }
+  if (data.type === "gebai:event") {
+    const ev = data.event || {}
+    log("in", `event ${ev.type}`)
+    /* 审批/询问/填值：宿主**只展示、不自动作答**。
+     *
+     * 这很重要：宿主不能替用户点头。用 confirm()/prompt() 看起来省事，实际有两个坑：
+     * ① 它会在事件到达的一瞬间就作答，用户在歌白页面上还没来得及看清那张卡；
+     * ② 无头/自动化/被浏览器拦掉弹窗的环境下，confirm() 立即返回 false，
+     *    于是所有需审批的调用都被静默拒绝，表现为「审批卡根本不出现，工具直接失败」。
+     * 正确做法：把请求渲染成宿主界面上的一个待办项，用户点击后才回传。
+     * 不答也没关系——歌白页面自己的审批卡仍然有效，任一处作答即生效。 */
+    if (ev.type === "event.approval.request") {
+      pendingUI.add({
+        kind: "approval",
+        title: `歌白请求执行「${ev.payload.tool}」`,
+        payload: ev.payload,
+        onDecide: (approve) => command("approval.decide", { sessionId: ev.payload.sessionId, toolCallId: ev.payload.toolCallId, approve }),
+      })
+    }
+    if (ev.type === "event.choice.request") {
+      const options = Array.isArray(ev.payload.options) ? ev.payload.options.map((o) => (typeof o === "string" ? o : o.title)) : []
+      pendingUI.add({
+        kind: "choice",
+        title: `歌白在问：${ev.payload.prompt}`,
+        options,
+        payload: ev.payload,
+        onDecide: (selection) => command("choice.decide", { sessionId: ev.payload.sessionId, choiceId: ev.payload.choiceId, selection }),
+      })
+    }
+    if (ev.type === "event.env.request") {
+      pendingUI.add({
+        kind: "env",
+        title: `歌白需要环境变量 ${ev.payload.name}`,
+        desc: String(ev.payload.description || ""),
+        payload: ev.payload,
+        onDecide: (value) => command("env.decide", { sessionId: ev.payload.sessionId, envId: ev.payload.envId, value }),
+      })
+    }
+    // 交互已在别处了结（用户在歌白页面作答/超时/任务结束）：把宿主这边的待办项撤掉，
+    // 否则宿主界面上会留一个点了才知道已失效的按钮
+    if (ev.type === "event.interaction.settled") pendingUI.dismiss(ev.payload.id)
+    return
+  }
+  if (data.type === "gebai:host-call") {
+    // 模型在调宿主工具：执行本页面自己的逻辑（这是「agent 控制宿主窗口」的落点）
+    log("in", `host-call ${data.agent}_${data.tool} ${JSON.stringify(data.args)}`)
+    const fn = hostTools[data.tool]
+    try {
+      if (!fn) throw new Error(`宿主没有实现工具 ${data.tool}`)
+      const output = await fn(data.args || {})
+      frame.contentWindow.postMessage({ type: "gebai:host-result", id: data.id, ok: true, output }, FRAME_ORIGIN)
+    } catch (err) {
+      frame.contentWindow.postMessage({ type: "gebai:host-result", id: data.id, ok: false, error: err.message || String(err) }, FRAME_ORIGIN)
+    }
+    return
+  }
+})
+
+/* ---------- 界面按钮 ---------- */
+document.getElementById("send").onclick = () => command("prompt", { text: document.getElementById("prompt").value })
+document.getElementById("stop").onclick = () => command("stop")
+document.getElementById("reg").onclick = async () => log("in", `agent.register → ${JSON.stringify(await command("agent.register", { agent: HOST_AGENT }))}`)
+document.getElementById("unreg").onclick = async () => log("in", `agent.unregister → ${JSON.stringify(await command("agent.unregister", { name: HOST_AGENT.name }))}`)
+document.getElementById("new-session").onclick = async () => log("in", `session.new → ${JSON.stringify(await command("session.new"))}`)
+document.getElementById("state").onclick = async () => log("in", `state.get → ${JSON.stringify(await command("state.get"))}`)
+let headerOn = false
+document.getElementById("chrome-toggle").onclick = async () => {
+  headerOn = !headerOn
+  log("in", `chrome → ${JSON.stringify(await command("chrome", { header: headerOn }))}`)
+}
+let sidebarOn = false
+document.getElementById("sidebar-toggle").onclick = async () => {
+  sidebarOn = !sidebarOn
+  log("in", `chrome → ${JSON.stringify(await command("chrome", { sidebar: sidebarOn }))}`)
+}
+
+/* ---------- 启动：带上嵌入参数 ---------- */
+const params = new URLSearchParams({ gb_embed: "1", gb_chrome: "none", gb_sidebar: "none" })
+// 跨源部署时必须显式声明宿主 origin（这里同源，写上也更直观）
+params.set("gb_embed_origin", location.origin)
+frame.src = `/?${params.toString()}`
+</script>
+</body>
+</html>

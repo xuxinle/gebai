@@ -1,0 +1,39 @@
+/* 嵌入（iframe）外观裁剪：由 `embed-core.ts` 解析 URL 参数后写在根元素上——
+   `data-embed-header="none"` 隐藏标题栏、`data-embed-sidebar="none"` 收起会话侧栏。
+
+   两条约束缺一不可：
+   ① **布局变量归零**（`--header-h`/`--sidebar-w`）：这两个变量还被侧栏遮罩、主题面板、
+      审批容器高度等处消费（`inset: var(--header-h) …`），标题栏/侧栏不在了它们就该是 0。
+   ② **网格轨道一起换掉**：`display: none` 让 header/aside **完全脱离网格流**，自动排布会把
+      `main` 填到原本属于它们的那条轨道上——轨道若还是 `0 1fr`，主区就落进 0 宽/0 高的格子里，
+      表现是「输入框剩几十像素宽、对话区一片空」。所以隐藏哪一侧就把哪一侧的轨道换成单轨。 */
+
+/* ---------- 隐藏标题栏 ---------- */
+/* 特异性高于 base.css 里窄屏的 `:root { --header-h: 44px }` 回写：嵌入态不再需要触摸目标的高度，
+   而且那时标题栏本身就不显示 */
+:root[data-embed-header="none"] {
+  --header-h: 0px;
+}
+/* 行轨换成单轨：header 不在流里，剩下 aside/main 落在同一行 */
+:root[data-embed-header="none"] #app {
+  grid-template-rows: 1fr;
+}
+:root[data-embed-header="none"] #app > header {
+  display: none;
+}
+
+/* ---------- 收起会话侧栏 ---------- */
+:root[data-embed-sidebar="none"] {
+  --sidebar-w: 0px;
+}
+/* 列轨换成单轨：aside 不在流里，header（`1 / -1` 覆盖整行）与 main 各占该行 */
+:root[data-embed-sidebar="none"] #app {
+  grid-template-columns: 1fr;
+}
+:root[data-embed-sidebar="none"] #app > aside {
+  display: none;
+}
+/* 侧栏收起时窄屏抽屉的遮罩与滑出都不该再出现（否则点主区冒出一层黑） */
+:root[data-embed-sidebar="none"] .sidebar-backdrop {
+  display: none !important;
+}

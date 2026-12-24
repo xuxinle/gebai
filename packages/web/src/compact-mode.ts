@@ -15,10 +15,14 @@
  * 则块表本身只含会显示的消息，窗口化算术不受影响；代价是切换模式要重建会话视图（与
  * 「文件展示方式」同构：变更后重载当前会话 + 回收闲置容器）。
  *
- * 设置来源（后者覆盖前者）：默认关闭 → 服务端全局默认（`GEBAI_UI_COMPACT` 注入
- * `window.__GEBAI_UI_COMPACT__`）→ 浏览器本地显式选择（localStorage `gebai.ui.compact`；
- * `on`/`off` 两种都落盘——用户显式关闭要能压过服务端默认值）。
+ * 设置来源（后者覆盖前者）：默认关闭 → **嵌入态默认**（iframe 嵌入时默认简略，见 `setCompactFallback`）
+ * → 服务端全局默认（`GEBAI_UI_COMPACT` 注入 `window.__GEBAI_UI_COMPACT__`）→ 浏览器本地显式选择
+ * （localStorage `gebai.ui.compact`；`on`/`off` 两种都落盘——用户显式关闭要能压过上面两层默认值）。
  * 生效标记：根元素 `data-compact-mode="on"`。
+ *
+ * 为何嵌入默认要单独一层而不是并入 `GEBAI_UI_COMPACT`：部署方常同一份构建既供整页使用又供嵌入——
+ * 嵌入式默认简略只是“这个场景下噪声少”，不是全局产品决策；而且它在运行时可变（`gb_compact` 参数 /
+ * `chrome` 命令），全局变量做不到。
  */
 
 export type CompactSetting = "on" | "off"
@@ -47,9 +51,19 @@ export function globalCompactDefault(): boolean {
   }
 }
 
-/** 当前设置：用户显式选择优先，未选择时取服务端全局默认值。 */
+/** 嵌入态兜底默认（iframe 嵌入时默认简略）：设置后作为**最底层**默认值——用户显式选择与服务端
+ *  全局默认都比它高，所以部署方仍能用 `GEBAI_UI_COMPACT` 或用户在面板里的选择改写它。 */
+let embedFallback: CompactSetting | null = null
+
+/** 设置/清除嵌入态默认（`embed-bridge` 按 URL 参数调一次；清除传 null）。
+ *  只改默认值，不直接应用——应用由 `initCompactMode`/`applyCompactMode` 统一做。 */
+export function setCompactFallback(v: CompactSetting | null): void {
+  embedFallback = v
+}
+
+/** 当前设置：用户显式选择 > 服务端全局默认 > 嵌入态默认 > 关闭。 */
 export function getCompactModeSetting(): CompactSetting {
-  return storedSetting() ?? (globalCompactDefault() ? "on" : "off")
+  return storedSetting() ?? (globalCompactDefault() ? "on" : (embedFallback ?? "off"))
 }
 
 /** 当前是否处于简略模式（渲染路径的热判据，读内存态存储，无缓存）。 */

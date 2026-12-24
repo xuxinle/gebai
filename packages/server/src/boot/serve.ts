@@ -11,6 +11,7 @@ import { loginRequiredOf } from "../core/base/config"
 import type { Composed } from "./compose"
 import { log } from "@gebai/sdk/node"
 import { xiangqiController } from "@gebai/agents"
+import { releaseHostAgents } from "../ws-handlers/host"
 
 /** 每个 WS 连接的事件总线退订函数（以连接为键，避免与 ws.data 的 user 字段互相覆盖）。 */
 const wsSubs = new WeakMap<object, () => void>()
@@ -231,6 +232,15 @@ export function serveComposed(c: Composed): ReturnType<typeof Bun.serve> {
           deps.lsp?.detach(sink)
         }
         wsSinks.delete(ws)
+        // 宿主子代理（iframe 嵌入）：页面/连接消失后它的执行通道也没了——注销它注册的子代理，
+        // 否则模型会调到一个永远没人执行的工具（等满超时才失败）。免登录形态下才有占位用户，
+        // 这里用与建连时同一套用户解析（makeWsConn 内置缓存，重入安全）。
+        const conn = wsConns.get(ws)
+        if (conn) {
+          void releaseHostAgents(conn, deps, conn.get().id).catch((err: unknown) => {
+            log.warn(`[host-agent] 连接断开清理失败: ${String((err as Error).message || err)}`)
+          })
+        }
       },
     },
   })

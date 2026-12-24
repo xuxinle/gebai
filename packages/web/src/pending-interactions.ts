@@ -9,6 +9,7 @@ import { addApproval, settleApproval } from "./approvals"
 import { onCaptureRequest, onDrawRender, onToolCall } from "./events"
 import { renderChoiceCard, renderEnvRequestCard, settleInteractionCard } from "./messages"
 import { approvalsEl, client } from "./state"
+import { relayHostCall } from "./embed-bridge"
 
 /** 渲染一条待决交互（同 reqId 重复重建由各卡片自身的替换逻辑去重）。 */
 export function renderPendingInteraction(sessionId: string, it: PendingInteraction): void {
@@ -17,6 +18,9 @@ export function renderPendingInteraction(sessionId: string, it: PendingInteracti
   else if (it.type === "env") renderEnvRequestCard(it.name, it.description, it.secret, it.envId, sessionId)
   else if (it.type === "draw") onDrawRender({ sessionId, renderId: it.renderId, code: it.code, format: it.format ?? "" })
   else if (it.type === "capture") onCaptureRequest({ sessionId, captureId: it.captureId, fullPage: it.fullPage, delay: it.delay })
+  // 宿主工具调用（iframe 嵌入）：页面刷新/重连后引擎仍在等这个回传——重新转给宿主页面，
+  // 否则宿主永远不知道要执行，调用只能干等超时
+  else if (it.type === "host") relayHostCall({ callId: it.callId, agent: it.agent, tool: it.tool, args: it.arguments ?? {} })
 }
 
 /** 页面上该会话现有待决卡的标识（审批卡取 toolCallId，交互卡取 reqId/choiceId）。

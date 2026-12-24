@@ -1037,6 +1037,24 @@ getSignupConfig(): Promise<{ mode: "open" | "approval" | null; builtinAllowed: b
   submitCaptureResult(sessionId: string, captureId: string, result: { html: string; imageBase64?: string; error?: string }): Promise<void> {
     return this.request<void>("capture.result", { id: sessionId, captureId, ...result })
   }
+  /**
+   * 注册宿主子代理（iframe 嵌入）：把嵌入方页面贡献的能力单元落成歌白的真子代理并装载进该会话。
+   * 同名内置/二开/客卿子代理会被拒绝；同来源重复注册视为更新（工具 execute 换成新的）。
+   */
+  registerHostAgent(
+    sessionId: string,
+    agent: { name: string; description: string; systemPrompt?: string; tools?: Array<{ name: string; description: string; parameters?: Record<string, unknown>; approval?: boolean; label?: string }> },
+  ): Promise<{ name: string; replaced: boolean; loaded: boolean; tools: string[] }> {
+    return this.request("host_agent.register", { id: sessionId, agent })
+  }
+  /** 注销宿主子代理（页面卸载/主动收回能力时调用）。 */
+  unregisterHostAgent(sessionId: string, name: string): Promise<void> {
+    return this.request<void>("host_agent.unregister", { id: sessionId, name })
+  }
+  /** 回传宿主子代理工具的执行结果（`event.host.call` 到达后由宿主执行完调这里）。 */
+  submitHostResult(sessionId: string, callId: string, result: { ok: boolean; output?: string; data?: unknown; error?: string }): Promise<void> {
+    return this.request<void>("host.result", { id: sessionId, callId, ...result })
+  }
   submitFeedback(feedback: FeedbackInput): Promise<void> {
     return this.request<void>("feedback.submit", { feedback })
   }

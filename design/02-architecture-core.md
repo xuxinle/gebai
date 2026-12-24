@@ -245,12 +245,12 @@ src/
   boot/             # 启动装配：compose.ts（DI 组合根）/ serve.ts（Bun.serve + WS 运行时）/ cli.ts（exec 子命令与 web dist 自动构建）
   routes/           # REST 路由按域拆分（auth/users/sessions/session-files/tools/tasks/todos/docs/static + **文件工作台：fs/fs-shared/roots/git** + misc(feedback+webhook)），
                     #   每文件 register{Domain}Routes(rc)，契约见 routes/context.ts；装配顺序：sessions 先于 session-files（共享 :id 白名单中间件），fs 先于 git（共享 fs-shared 的根解析与审计）
-  ws-handlers/      # WS 消息处理器按域拆分（auth/session/prompt/interaction/admin），每文件导出 Record<消息类型, WsHandler>；
+  ws-handlers/      # WS 消息处理器按域拆分（auth/session/prompt/interaction/admin/host），每文件导出 Record<消息类型, WsHandler>；
                     #   ws.ts 为分发器（未登录守卫/会话 id 白名单/异常兜底）
   core/             # 领域核心（根目录只放构建生成物，源码按域入子目录）：
     base/           #   基础层：types/config/paths/event-bus/registry + 文本行/补丁纯算法
     llm/            #   LLM 接入（Provider 工厂与三接口实现）+ 多模态解析
-    engine/         #   引擎：engine.ts（主循环）+ interactions.ts（五种阻塞交互的等待/决策）+ compressor.ts（上下文压缩/溢出恢复）+ prompt.ts（系统提示词构建）
+    engine/         #   引擎：engine.ts（主循环）+ interactions.ts（六种阻塞交互的等待/决策）+ compressor.ts（上下文压缩/溢出恢复）+ prompt.ts（系统提示词构建）
     tools/          #   全局工具域：注册文件（fs/exec/show/agent/interact/schemas/restart/projects）+ shared.ts（GlobalToolEntry 契约与 schema/parseRegion 助手）+ index.ts（聚合器/barrel）。本地识别共享工厂（cv-analysis）与 vision 工厂已迁 @gebai/agents core/shared，经 registry 直调消费
     support/        #   工具与引擎共用支撑：truncate/walk/artifacts/plan/exec-opts/fetch-scope/diagram-render/child-env（analyzer 与 image-resize 已迁 @gebai/agents）
     session/        #   会话域：store（持久化）/env/subsessions（子会话运行）/gc
@@ -546,6 +546,31 @@ session.prompt → 组装上下文（历史+系统提示词+临时文件提示�
 - **子Agent 只声明独有工具（重复工具彻底删除）**：文件读写查询类工具（read/write/edit/ls/grep/glob/file/diff/sh/py）与交互编排类工具（fetch_url/todo/ask/subsession_run/bg_task）为**全局工具**——code/explore 等编码类子Agent 不再以 `projectAware` 双胞胎形态重复定义同款，只声明全局集没有的独有工具（code：search_symbols/analyze/git/preview_server/env_detect/system_info；explore：search_symbols/analyze/git）。装载与子会话运行（全局工具默认继承）均直接用全局名，`{agent}_` 前缀名只有独有工具一种形态。**取代旧版「双胞胎合并」机制**：此前子Agent 版与全局版同名共存（code_read 与 read），主会话经会话视图把同名校并为子Agent 版一份、前缀名留作解析别名——工具删重后该合并层（twinMerge/alias）整体移除，历史消息中的 `code_read` 等前缀名调用按未知工具处理（错误信息附该子Agent 可用工具清单，一步引导改用全局名）
 - **全局文件工具带 `project` 参数**（`core/tools/projects.ts` 的 `projectAware` 在全局注册处统一包装）：默认会话相对路径（行为不变），操作项目须显式指定——`project` 参数传**预置项目名**或**项目根路径**（自由项目），路径即相对所选根解析（沙箱模式限定该根内）；保留名 `tmp` = 会话工作区。code/explore 的独有工具同规则包装。受限模式（`CODE_RESTRICT_PROJECTS=true`）下未传 project 的自由路径被拒绝（预置项目/绑定根放行）
 - **审批姿态归一**：子Agent 不再覆写与全局同名工具的审批——全局 write/edit 维持「默认无需审批」（与总Agent 既有姿态一致，防盲写守卫约束写入安全）；子Agent `requiresApproval` 只对**独有工具**生效
+
+#### 宿主子代理（iframe 嵌入时由宿主页面贡献的能力单元）
+
+子Agent 的第五个来源（前四个：内置域 / 二开域 / 客卿域 / 运行期 `register`）：**嵌入歌白的宿主页面**在握手中注册。
+语义与其他来源完全一致——它同样是命名空间（`{agent}_` 一组工具）、同样有系统提示词（告诉模型这组能力属于同一个宿主界面）、
+同样出现在未装载清单与 `agent_list` 里、同样可被 `agent_load` 装载；区别只在**工具执行在宿主页面**。
+
+- 定义：`core/agents/host-agents.ts` 的 `buildHostAgentDef`——宿主载荷（`name`/`description`/`systemPrompt?`/`tools[]`，
+  每工具含 `name`/`description`/`parameters?`/`approval?`/`label?`）经 `validateHostAgentSpec` 严格校验后构造 `SubAgentDef`；
+  工具 `execute` 只做一件事：把 `{agent, tool, arguments}` 交给 `ctx.waitForHostCall`（引擎按任务注入，见下）
+- 注册：`SubAgentManager.registerHostAgent` 写入手工贡献集（热加载重扫不冲掉）并单独记账 `hostDefs`；
+  **同名（内置/二开/客卿）一律拒绝**——宿主无权替换歌白自身能力；同来源重注册视为更新（旧 execute 闭包必须换掉，
+  否则页面重连后工具行为还是上一版）；`removedDefs`（启动级启停名单）中的名字不允许因注册而复活
+- 生命周期：绑 WS 连接。`host_agent.register` 时登记「连接 → 子代理名 → 会话」，连接关闭时 `releaseHostAgents`
+  逐条卸载（会话记录里的装载痕迹 + 定义层）——否则模型会调到一个永远没人执行的工具，只能干等超时
+- **执行通道（交互中枢的第六类阻塞等待）**：`waitForHostCall` 发布 `event.host.call`（含 `callId`/`agent`/`tool`/`arguments`），
+  前端桥转成 `gebai:host-call` 给宿主窗口；宿主执行完经 WS `host.result` 回传，`decideHostCallResult` 解开等待。
+  超时 60s 返回 null（工具侧如实报「宿主页面未响应」，不假装成功）；`attachSnapshot` 的 pending 带 `type:"host"`，
+  页面刷新后前端桥按快照重放该调用（否则宿主永远不知道要执行）。输入防线同捕获通道：`output` 截断到 200KB、
+  `error` 截断 500 字符
+- **审批姿态**：宿主工具**默认需审批**（执行权在宿主页面，**批准权仍在用户与引擎**——宿主不能自证免审，
+  只能对自己页面上的工具做 `approval: false` 的静态声明，可 diff 可审阅）；审批卡照常出现在歌白界面，
+  也可由宿主经 `approval.decide` 命令作答（提交成功后页面上的卡同步撕掉）
+- **边界**：名字 `[a-z][a-z0-9_]{0,39}`、工具数 ≤ 24、描述 ≤ 2000 字符、提示词 ≤ 8000 字符（跨窗口往返，接口不宜过宽）；
+  注册须带已存在会话 id（能力属于某个会话，不是全局）
 
 #### 子Agent 依赖与自动装载（`dependencies`）
 

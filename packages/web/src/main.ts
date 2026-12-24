@@ -11,6 +11,9 @@ import "./css/overlays.css"
 import "./css/wheel.css"
 import "./css/groups.css"
 import "./css/files-split.css"
+// 嵌入（iframe）外观裁剪：data-embed-* 属性由 embed-bridge 按 URL 参数落位（样式本身不参与打包顺序约定，
+// 放最后使它的 layout 覆盖优先于各主题的 --header-h/--sidebar-w 回写）
+import "./css/embed.css"
 import { restoreToken, bindAuth, showLogin, syncTokenCookie, tryExternalAuth } from "./auth"
 import { bindApprovalSkip, applyApprovalSkip, syncApprovalSkipForRunning } from "./approval-skip"
 import { autosize, bindComposer, bindInputBehavior, recordInput, syncSendButton, takeInterruptNext } from "./composer"
@@ -60,6 +63,7 @@ import "./attach"
 import { bindConnectionVerify, verifyConnection } from "./attach"
 import { clearApprovals } from "./approvals"
 import { BOOT_REST_TIMEOUT_MS, bindBootRetry, bootStatus, withTimeout } from "./boot-guard"
+import { bindEmbedBridge, forwardEmbedEvent, postEmbedState, relayHostCall } from "./embed-bridge"
 
 // 二开前端脚本（custom/web/，产物根 gebai.config.js 与 gebai.custom.js）：配置模块加载即应用——先于任何
 // 模块级/初始化期读取 localStorage 的代码；初始化脚本的异步引导在 init 首行等待（awaitCustomBoot）
@@ -271,6 +275,46 @@ function hideSplash(): void {
 }
 
 /**
+ * 宿主驱动的发送（iframe 嵌入的 `prompt` 命令）：与用户在输入框回车**同一条受理链路**——
+ * 临时把文本放进输入框、走 `submitOnce`（串行化/建会话/排队/上屏/任务流全都不用重写），
+ * 随后把用户原有草稿放回。做法看着笨，但能让宿主发送与手打发送永远保持一字不差。
+ */
+async function sendEmbedPrompt(text: string): Promise<{ ok: boolean; sessionId?: string; error?: string }> {
+  const saved = input.value
+  const savedFiles = pendingFiles.length
+  if (savedFiles > 0) {
+    // 附件属于用户正在编辑的草稿：宿主发文字时不带它们（也不清它们）
+    return { ok: false, error: "输入框里有待发送的附件，请先处理（这属于用户草稿，宿主发送不会带上）" }
+  }
+  try {
+    input.value = text
+    autosize()
+    syncSendButton()
+    await submitOnce()
+    const sid = getCurrentSession()?.id
+    // 受理即成功：任务流本身脱离 await 运行（见 createSubmitQueue 的契约），宿主靠事件跟进度
+    return { ok: true, ...(sid ? { sessionId: sid } : {}) }
+  } catch (err) {
+    return { ok: false, error: (err as Error).message || String(err) }
+  } finally {
+    if (saved.trim() && !input.value.trim()) {
+      input.value = saved
+      autosize()
+      syncSendButton()
+    }
+  }
+}
+
+/** 宿主驱动的停止（iframe 嵌入的 `stop` 命令）：与点停止按钮同一条调用。 */
+async function stopEmbedTask(): Promise<void> {
+  const cur = getCurrentSession()
+  if (!cur) return
+  await client.cancelTask(cur.id).catch((err: unknown) => {
+    toast(`停止未送达：${(err as Error).message || "连接不可用"}`)
+  })
+}
+
+/**
  * 发送外部链接携带的提示词（URL 参数 gb_prompt 自动运行的发送端）：与输入框发送同一条链路
  * （用户消息上屏 → 自动命名 → sendPrompt 任务流），只是文本不来自输入框；任务已在跑时排队。
  */
@@ -297,6 +341,25 @@ async function init() {
     void verifyConnection()
   })
   blockNativeContextMenu() // 全局禁掉浏览器原生右键菜单（自绘菜单不受影响，见 native-menu.ts）
+  // 嵌入（iframe）桥：解析 URL 参数、落外观（隐藏标题栏/侧栏）、挂宿主命令监听。
+  // 放在主题与各模块绑定**之前**：外观属性先就位，避免首帧又显示一次标题栏；未嵌入时零行为
+  bindEmbedBridge({
+    send: sendEmbedPrompt,
+    stop: stopEmbedTask,
+    decideApproval: (sessionId, toolCallId, approve) => client.decideApproval(sessionId, toolCallId, approve),
+    decideChoice: (sessionId, choiceId, selection) => client.decideChoice(sessionId, choiceId, selection),
+    decideEnv: (sessionId, envId, value) => client.decideEnv(sessionId, envId, value),
+    registerHostAgent: (spec) => {
+      const cur = getCurrentSession()
+      if (!cur) throw new Error("当前没有会话：先发一条消息或选一个会话，再注册宿主子代理")
+      return client.registerHostAgent(cur.id, spec as never)
+    },
+    unregisterHostAgent: async (name) => {
+      const cur = getCurrentSession()
+      if (!cur) return
+      await client.unregisterHostAgent(cur.id, name)
+    },
+  })
   initLowPower() // 先于主题：data-low-power 就位后再应用主题（避免切换动画）
   initFxPanels() // 特效面板形态（毛玻璃/实底）：根元素标记先于主题与特效挂载
   initCompactMode() // 简略模式：根元素标记 + 跨标签同步（消息渲染读内存态存储，无缓存）
@@ -362,6 +425,10 @@ bindShortcutSheet() // 轮盘「快捷键」按钮 → 由键位表生成的快�
   // "跳到最新"按钮的滚动监听已由 jump-bottom.ts 内部绑定，无需重复
   // 先注册事件监听再建连：避免建连期间服务端推送的实时事件（审批/选择/待办等）丢失
   client.onEvent((ev) => {
+    // 宿主转发（iframe 嵌入）：放进事件分发最前面——桥与界面渲染互相独立，不应受某个分支
+    // 提前 return 影响（如“非当前会话直接返回”）。未嵌入时 forwardEmbedEvent 自己就是 no-op。
+    // 必须同时传 sessionId：宿主的作答命令需要它（见 forwardEmbedEvent 注释）。
+    forwardEmbedEvent(ev.type, ev.sessionId, ev.payload)
     if (ev.type === "event.approval.request") {
       onApprovalRequest({ sessionId: ev.sessionId, toolCallId: String(ev.payload.toolCallId ?? ""), tool: String(ev.payload.tool ?? "") })
     } else if (ev.type === "event.todo.update") {
@@ -379,6 +446,15 @@ bindShortcutSheet() // 轮盘「快捷键」按钮 → 由键位表生成的快�
       onDrawRender({ sessionId: ev.sessionId, renderId: String(ev.payload.renderId ?? ""), code: String(ev.payload.code ?? ""), format: String(ev.payload.format ?? "") })
     } else if (ev.type === "event.capture.request") {
       onCaptureRequest({ sessionId: ev.sessionId, captureId: String(ev.payload.captureId ?? ""), fullPage: ev.payload.fullPage === true, delay: Number(ev.payload.delay ?? 0) })
+    } else if (ev.type === "event.host.call") {
+      // 宿主子代理工具调用（iframe 嵌入）：转给嵌入方页面执行，结果经 host.result 回引擎。
+      // 未嵌入（无宿主窗口）时不转——服务端那边等满超时后向模型如实报“宿主未响应”。
+      relayHostCall({
+        callId: String(ev.payload.callId ?? ""),
+        agent: String(ev.payload.agent ?? ""),
+        tool: String(ev.payload.tool ?? ""),
+        args: (ev.payload.arguments as Record<string, unknown> | undefined) ?? {},
+      })
     } else if (ev.type === "event.tool.call") {
       onToolCall({ sessionId: ev.sessionId, toolCallId: String(ev.payload.toolCallId ?? ""), name: String(ev.payload.name ?? ""), arguments: ev.payload.arguments as Record<string, unknown> | undefined, subSessionId: ev.payload.subSessionId as string | undefined })
     } else if (ev.type === "event.tool.alive" || ev.type === "event.interaction.alive") {
@@ -467,6 +543,7 @@ bindShortcutSheet() // 轮盘「快捷键」按钮 → 由键位表生成的快�
       // （信号灯/停止按钮/单轮计时/在途流）——否则页面在空闲期间错过任务开始会一直显示为空闲
       markSessionRunning(ev.sessionId, true) // 会话列表角标：后台会话开始跑同样看得见
       if (getCurrentSession()?.id === ev.sessionId) attachRunningIfNeeded(ev.sessionId)
+      postEmbedState()
     } else if (ev.type === "event.task.done" || ev.type === "event.task.error") {
       // 任务结束（完成/取消/失败）：列表角标即时收敛，不必等下一次快照
       markSessionRunning(ev.sessionId, false)
@@ -474,6 +551,8 @@ bindShortcutSheet() // 轮盘「快捷键」按钮 → 由键位表生成的快�
       // 只清本会话：其他会话的待决交互与本任务无关
       clearApprovals(ev.sessionId)
       clearInteractionCards(ev.sessionId)
+      // 运行态广播给宿主（iframe 嵌入）：宿主用自己的按钮显示/隐藏“停止”
+      postEmbedState()
     } else if (ev.type === "event.session.truncated") {
       // 消息撤回（truncate）广播：另一页面/设备撤回了消息，本页不会自发重拉，旧段落会一直显示到刷新。
       // 本页自己撤回的那一条也已收到此事件（它自己已经重载过）——重载幂等（按存储重建），重复一次无副作用。

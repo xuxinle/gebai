@@ -280,6 +280,8 @@ export type PendingInteraction =
   | { type: "env"; envId: string; name: string; description: string; secret: boolean }
   | { type: "draw"; renderId: string; code: string; name?: string; format?: string }
   | { type: "capture"; captureId: string; fullPage: boolean; delay: number }
+  /** 宿主子代理工具调用（iframe 嵌入）：等待嵌入方页面执行后回传。 */
+  | { type: "host"; callId: string; agent: string; tool: string; arguments?: Record<string, unknown> }
 
 /** 运行中会话附加快照（session.attach，DESIGN「运行中会话恢复」）：页面刷新/切换后恢复用。 */
 export interface AttachSnapshot {
@@ -288,7 +290,7 @@ export interface AttachSnapshot {
   startedAt?: number
   /** 在途 assistant 回合的累积文本/推理（尚未持久化——刷新后从存储恢复不了的部分）。 */
   stream?: { messageId: string; text: string; reasoning: string; subSession?: boolean; subSessionId?: string }
-  /** 待决交互清单（审批/选择/填值/画图/捕获）。 */
+  /** 待决交互清单（审批/选择/填值/画图/捕获/宿主工具调用）。 */
   pending: PendingInteraction[]
   /** 在途工具调用（已发出、尚未产出结果）：刷新/重连后重建「等待中的工具卡」——与实时事件同一渲染入口，
    *  结果到达时按 toolCallId 配对填充（不重建则卡片随页面丢失，只能等结果到达时突兀出现）。 */

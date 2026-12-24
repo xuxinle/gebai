@@ -670,6 +670,62 @@ export class SubAgentManager {
     this.rebuildMergedDefs()
   }
 
+  /** 宿主注册的子代理名（iframe 嵌入的宿主页面贡献）：它们存在于 manualDefs，单独记账以便
+   *  宿主断开时精确注销与重注册（不依赖去掉整个 manualDefs）。 */
+  private hostDefs = new Set<string>()
+
+  /**
+   * 注册**宿主子代理**（嵌入方页面贡献的能力单元，见 `core/agents/host-agents.ts`）。
+   *
+   * 与内置/二开/客卿子代理同处 manualDefs → 装载、提示词注入、agent_list 都走同一套机制；
+   * 差别只在两条约束：**同名一律拒绝**（宿主页面无权替换歌白自身能力）与**可重复注册**（页面刷新后
+   * 重新握手会再注册一次，同名同来源视为更新）。已装载的同名宿主子代理在重注册时先卸载再装，
+   * 否则注册表里的旧工具（旧 execute 闭包）会盖住新定义。
+   */
+  registerHostAgent(def: SubAgentDef): { replaced: boolean } {
+    const existing = this.defs.get(def.name)
+    const ownedByHost = this.hostDefs.has(def.name)
+    if (existing && !ownedByHost) {
+      throw new Error(`子代理名已被占用: ${def.name}（内置/二开/客卿子代理不可被宿主页面覆盖，请换一个名字）`)
+    }
+    // 同名曾在 removedDefs（被启停名单移除）时不得因注册而复活：那是启动级策略，宿主无权改
+    if (this.removedDefs.has(def.name)) {
+      throw new Error(`子代理 ${def.name} 已被启动配置禁用（GEBAI_SUB_AGENTS_DISABLE / 领域档案），宿主不能注册`)
+    }
+    // 已装载的重注册：注册表里的旧工具（旧 execute 闭包）必须先摘掉——
+    // 直接覆盖定义会让模型调到旧闭包（表现：页面重连后工具行为还是上一版的）
+    const wasLoaded = ownedByHost && this.loaded.has(def.name)
+    if (wasLoaded) this.registry.unregisterAgent(def.name)
+    this.hostDefs.add(def.name)
+    this.manualDefs.set(def.name, def)
+    this.rebuildMergedDefs()
+    if (wasLoaded) {
+      // 装载态与 owner 引用保持不变，立即把新 execute 装回（不等下一个任务）
+      const fresh = this.defs.get(def.name)!
+      this.registry.registerSubAgentTools(fresh.name, fresh.tools ?? {}, fresh.requiresApproval)
+    }
+    return { replaced: ownedByHost }
+  }
+
+  /** 注销宿主注册的子代理（宿主断开/主动注销时调；幂等）。已装载的先注销工具注册。 */
+  unregisterHostAgent(name: string): boolean {
+    if (!this.hostDefs.has(name)) return false
+    this.hostDefs.delete(name)
+    if (this.loaded.has(name)) {
+      this.registry.unregisterAgent(name)
+      this.loaded.delete(name)
+      this.ownersByAgent.delete(name)
+    }
+    this.manualDefs.delete(name)
+    this.defs.delete(name)
+    return true
+  }
+
+  /** 宿主来源的子代理名清单（宿主/管理面查“当前有哪些页面贡献了能力”用）。 */
+  hostAgentNames(): string[] {
+    return [...this.hostDefs]
+  }
+
   /** 撤销子Agent 定义（能力开关关闭时隐藏，如 GEBAI_TASKS_ENABLED=false 移除 task）：未装载直接删除定义；
    *  已装载则先注销其工具（注册表残留工具不清理会让模型可见但引擎不可用）；热加载重扫后仍保持移除
    *  （从三套贡献集删除，合并视图随重建消失）。 */

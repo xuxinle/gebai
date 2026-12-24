@@ -34,12 +34,14 @@ import { shTaskStatus } from "../exec/sh-tasks"
 import {
   APPROVAL_TIMEOUT,
   CAPTURE_TIMEOUT,
+  HOST_CALL_TIMEOUT,
   type ApprovalVerdict,
   decideApproval,
   decideCaptureResult,
   decideChoice,
   decideDrawResult,
   decideEnvResult,
+  decideHostCallResult,
   startInteractionAlive,
   markSettled,
   notifyInteractionSettled,
@@ -48,8 +50,10 @@ import {
   waitForChoice,
   waitForDraw,
   waitForEnv,
+  waitForHostCall,
   type CaptureResult,
   type DrawResult,
+  type HostCallResult,
   type StreamSnapshot,
   type TaskState,
 } from "./interactions"
@@ -550,6 +554,9 @@ export class AgentEngine {
     for (const [captureId, c] of task.captures) {
       pending.push({ type: "capture", captureId, fullPage: c.opts.fullPage, delay: c.opts.delayMs })
     }
+    for (const [callId, w] of task.hostCalls) {
+      pending.push({ type: "host", callId, agent: w.call.agent, tool: w.call.tool, ...(w.call.arguments ? { arguments: w.call.arguments } : {}) })
+    }
     return { running: true, startedAt: task.startedAt, stream: task.stream, pending, tools: [...task.activeTools].map(([toolCallId, t]) => ({ toolCallId, name: t.name, ...(t.arguments ? { arguments: t.arguments } : {}), ...(t.subSessionId ? { subSessionId: t.subSessionId } : {}) })) }
   }
 
@@ -572,6 +579,23 @@ export class AgentEngine {
 
   async decideEnvResult(sessionId: string, envId: string, value: string | null): Promise<InteractionVerdict> {
     return decideEnvResult(this.tasks.get(sessionId), envId, value, (name) => this.isEnvNameAllowed(name))
+  }
+
+  /** 提交宿主子代理工具调用的执行结果（WS `host.result`）：解开该次调用的等待。 */
+  async decideHostCallResult(sessionId: string, callId: string, result: HostCallResult): Promise<InteractionVerdict> {
+    return decideHostCallResult(this.tasks.get(sessionId), callId, result)
+  }
+
+  /** 转交一次子代理工具调用给宿主页面并等结果（宿主子代理的工具 execute 走这里）。 */
+  private async waitForHostCall(
+    sessionId: string,
+    call: { agent: string; tool: string; arguments?: Record<string, unknown> },
+    signal?: AbortSignal,
+  ): Promise<HostCallResult | null> {
+    const task = this.tasks.get(sessionId)
+    // 任务已结束（异步分支晚于主线完成）：无人可回传，按「宿主未响应」返回，不抛错中断整个工具批
+    if (!task) return null
+    return waitForHostCall(sessionId, task, this.publishFn, call, HOST_CALL_TIMEOUT, signal)
   }
 
   private async waitForDraw(sessionId: string, render: { code: string; name?: string; format?: DiagramFormat }, signal?: AbortSignal): Promise<DrawResult | null> {
@@ -1283,7 +1307,7 @@ private activeSchemas(sessionId: string) {
     // 会双双通过检查导致同会话双任务——消息交错持久化、tasks 注册互相覆盖、先结束任务的 finally
     // 删掉后者的注册（isRunning 归假而任务仍在跑）。先注册再异步校验，准备失败同步回滚。
     const controller = new AbortController()
-    const task: TaskState = { controller, startedAt: Date.now(), user, settled: new Set(), activeTools: new Map(), approvals: new Map(), pendingDecisions: new Map(), retries: new Map(), choices: new Map(), pendingChoices: new Map(), draws: new Map(), pendingDraws: new Map(), captures: new Map(), pendingCaptures: new Map(), disabledTools: opts.disabledTools ?? [], interactionMode: opts.interactionMode ?? "realtime", outputMode: opts.outputMode ?? "streaming", role: opts.role, channelNote: opts.channelNote, env: {}, envRequests: new Map(), pendingEnvRequests: new Map(), ...(opts.autoApprove === undefined ? {} : { approvalPolicy: opts.autoApprove ? ("auto" as const) : ("deny" as const) }), ...(opts.notifyIntermediate ? { notifyIntermediate: true } : {}) }
+    const task: TaskState = { controller, startedAt: Date.now(), user, settled: new Set(), activeTools: new Map(), approvals: new Map(), pendingDecisions: new Map(), retries: new Map(), choices: new Map(), pendingChoices: new Map(), draws: new Map(), pendingDraws: new Map(), captures: new Map(), pendingCaptures: new Map(), hostCalls: new Map(), pendingHostCalls: new Map(), disabledTools: opts.disabledTools ?? [], interactionMode: opts.interactionMode ?? "realtime", outputMode: opts.outputMode ?? "streaming", role: opts.role, channelNote: opts.channelNote, env: {}, envRequests: new Map(), pendingEnvRequests: new Map(), ...(opts.autoApprove === undefined ? {} : { approvalPolicy: opts.autoApprove ? ("auto" as const) : ("deny" as const) }), ...(opts.notifyIntermediate ? { notifyIntermediate: true } : {}) }
     this.tasks.set(sessionId, task)
     // 收尾验证提醒数据（本任务范围）：修改的代码文件 + 是否运行过测试/检查类命令（runToolInterruptible 收集）
     this.taskMods.set(sessionId, { files: new Set(), verified: false })
@@ -2255,6 +2279,9 @@ private activeSchemas(sessionId: string) {
       waitForEnv: (name, description, secret) => self.waitForEnv(sessionId, name, description ?? "", secret === true, execSignal),
       waitForDraw: (render) => self.waitForDraw(sessionId, render, execSignal),
       waitForCapture: (opts) => self.waitForCapture(sessionId, opts, execSignal),
+      // 宿主子代理工具转发（iframe 嵌入）：宿主子代理的工具体只声明「要转给宿主什么」，
+      // 具体转发（发事件、等回传）由引擎承担——子Agent 定义因此不含任何通道细节
+      waitForHostCall: (call) => self.waitForHostCall(sessionId, call, execSignal),
       // 重启前在运行会话登记（restart_server 用）：列全部在跑会话而非只本会话——重置进程丢的是
       // 整个进程的会话内存态 env，定时任务/飞书桥接/其他标签页在跑的会话没有本页可重新同步
       runningSessions: () => self.runningSessionRegistry(),

@@ -84,6 +84,13 @@ const SCENARIOS: Record<string, Step[]> = {
     { delayMs: 4000, toolCall: { id: "c1", name: "plan", args: { title: "演示计划", steps: ["第一步：分析", "第二步：执行", "第三步：验证"] } } },
     { text: "计划已批准，开始执行。" },
   ],
+  // 宿主子代理链路（iframe 嵌入的端到端自测）：调宿主工具（由页面实现的 set_headline）
+  // → 等宿主回传 → 根据结果收尾。配套 embed-demo.html 页面。
+  host_agent: [
+    { text: "先读一下宿主页面标题。", toolCall: { id: "c1", name: "hostui_get_headline", args: {} } },
+    { toolCall: { id: "c2", name: "hostui_set_headline", args: { text: "由歌白改过的标题" } } },
+    { text: "已通过宿主子代理修改宿主页面标题。" },
+  ],
   error: [],
 }
 

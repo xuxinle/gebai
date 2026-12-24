@@ -607,7 +607,7 @@ WebSocket 消息格式（JSON）：
 - **官方 SDK（`@gebai/sdk`）**：WebSocket 连接管理 + REST 调用封装，开箱即用（`login`、`sendPrompt` 流式消费等）
 - **OpenAPI 规范**：`/api/docs` 的**端点表由路由注册自动生成**（请求时遍历 `app.routes`，故注册顺序无关；只取 `/api/` 域、跳过 Hono 派生的 `HEAD` 与中间件 `ALL`，路径参数 `:id` → `{id}`），**摘要取自补充表**（未登记的端点仍列出并标注「未登记摘要」，不隐藏）——手写清单会与实现漂移（新增忘登记、删掉的仍列着），生成器保证「有哪些端点」永远与代码一致；响应含 `x-endpoints-total`/`x-summary-covered` 便于判断摘要覆盖度。业务系统可据此生成任意语言客户端（Java/Go/Python 等）
 - **任意前端接入**：任何支持 WebSocket/HTTP 的前端（React/Vue/小程序/App 等）均可直接对接双通道 API，不绑定 UI
-- **Web UI 嵌入**：内置 Web UI 支持 iframe 嵌入业务系统页面，可通过 URL 参数指定 UI 风格/自定义主题变量（`gb_style`/`gb_vars`/`gb_cny`）；**无「URL 参数携带令牌免登录」**——登录态只存浏览器本地（`localStorage`），跨系统免登录走外部身份兑换（`gb_ext_username`/`gb_ext_credential`）
+- **Web UI 嵌入**：内置 Web UI 支持 iframe 嵌入业务系统页面，可通过 URL 参数指定 UI 风格/自定义主题变量（`gb_style`/`gb_vars`/`gb_cny`）与**嵌入形态**（`gb_embed`/`gb_chrome`/`gb_sidebar`/`gb_embed_origin`，见「Web UI 嵌入与控制」）；**无「URL 参数携带令牌免登录」**——登录态只存浏览器本地（`localStorage`），跨系统免登录走外部身份兑换（`gb_ext_username`/`gb_ext_credential`）
 - **接口认证**：REST 支持 `Authorization: Bearer <token>`（先登录获取令牌）、HTTP Basic（单次请求直验账号密码，复用登录限流、不签发令牌）与部署方自定义的凭证来源（缺省含同源 cookie，仅 GET/HEAD；见「凭证来源扩展点」）三种形态，WS 统一 `auth.login`；不提供独立服务令牌（原 `X-API-Key` 服务身份机制已移除）
 - **外部身份扩展点（同源集成）**：服务模式下网站可复用自身登录态作为 GEBAI 用户——配置 `GEBAI_EXTERNAL_AUTH_*` 后，前端把本地登录态经 URL 参数（`?gb_ext_username=&gb_ext_credential=`）或 localStorage（`GEBAI_EXTERNAL_AUTH_STORAGE_KEY`，同源直读）交给 Web UI，Web UI 启动时自动调 `POST /api/v1/auth/exchange` 兑换令牌（HMAC 验签或 HTTP 回调验证，见「认证与鉴权」）；业务系统也可用 SDK `exchangeExternalUser` 自行对接（React/Vue 等任意前端），无需依赖内置 UI
 - **身份对接**：服务模式下支持**外部身份兑换扩展点**（`GEBAI_EXTERNAL_AUTH_SECRET` HMAC / `GEBAI_EXTERNAL_AUTH_URL` 回调，见「多用户隔离与安全」），复用业务系统已有账号体系；**标准 SSO/OIDC 对接未实现**（列于「待实现」）
@@ -615,6 +615,60 @@ WebSocket 消息格式（JSON）：
 - **二开前端脚本（`custom/web/`）**：二开域内的浏览器端脚本，**先于应用初始化执行**——`packages/web/vite.config.ts` 的 `gebai-custom-web` 插件把已启用的脚本（`gebai.config.js` / `init.js`，出厂为同目录 `*.example.js` 示例模板，复制改名即启用；示例不参与接入，上游更新复制 `custom/` 时只刷新示例、不动已启用文件）带到前端产物根（dev 按产物根路径伺服；构建结束时复制），`index.html` / `files.html` 在入口模块脚本之前引入**存在的那几个**（普通 script 同步执行，而 module 为 deferred，故两者都在应用初始化之前运行；`./` 相对路径，反代子路径下成立）。两个文件分工：`gebai.config.js` 是**配置**——经 `window.__GEBAI_WEB_CONFIG__` 暴露 `env`（预置浏览器环境变量，随消息请求注入，与设置面板同一通道）、`envFromStorage`（环境变量 ← 宿主 localStorage 键，运行时读取）、`storage`（歌白设置键 ← 宿主键/字面值，仅在歌白键**未设置**时写入，`force: true` 才覆盖）、`themes`（二开域主题声明，见下条）、`allowUrlPrompt`、`allowSignup`、`bootTimeout`（二开初始化脚本异步引导的等待上限，默认 3000ms、0 = 不等待）；`init.js`（产物根名 `gebai.custom.js`）是**初始化脚本**——页面加载即执行，承担二开的本地存储初始化、用户注册与登录等（调 `/api/v1/auth/*` 写 `gebai.auth.token`，或写宿主登录态交给外部身份兑换）；需要 await 的动作赋给 `window.__GEBAI_WEB_BOOT__`（Promise / 返回 Promise 的函数 / 二者组成的数组），`awaitCustomBoot` 在两个页面入口的 init 首行等待其完成（异常与超时只记控制台警告、不阻塞页面）。配置应用时机在最早期（先于主题/低功耗/文件展示等读取 localStorage 的模块），优先级为 URL 参数 > 用户本次手动选择 > 本地存储既有值 > 配置文件 > 服务端全局配置 > 内置默认；读取与容错归一化见 `packages/web/src/boot-config.ts`（配置写错不使页面失效，按空配置处理）。目录内脚本按产物根文件名自动接入（无需清单），升级时整个 `custom/` 拷到新仓库根即完成迁移
 - **二开域主题（`custom/web/themes/`）**：同一 vite 插件把目录内的 `*.css`（`*.example.css` 除外）复制到前端产物根 `themes/`（dev 按 `/themes/<id>.css` 伺服），前端按主题 id 拼路径按需 `<link>` 加载。与内置主题的两点差别：① **不进 `/assets/`**——那里是内容 hash + 一年 immutable 缓存，改一个色值就得重建换 hash；产物根文件固定名 + **`no-cache` 逐次重验**，改完刷新即见；② **要声明才可用**——样式文件本身不构成主题（主题表 `packages/web/src/theme-core.ts` 的 `THEMES` 是唯一真相源，`registerCustomThemes` 按 id 登记元数据），在 `gebai.config.js` 的 `themes: [{ id, label, swatch, desc?, group? }]` 里声明后即可在面板中选、可被 `?gb_style=` 指定、可被服务端 `GEBAI_UI_STYLE` 设为全局默认。id 必须是 `[a-z0-9][a-z0-9-]{0,31}`（会拼进 CSS 路径与 `<script>`，服务端 `routes/static.ts` 按同形态放行），非法 id 与缺 `label`/`swatch` 的条目静默丢弃（不影响其他主题与页面本身）
 - **审批集成**：审批请求可通过 REST/Webhook 转发到业务系统审批流，而非局限于内置 UI
+
+### Web UI 嵌入与控制（iframe）
+
+业务系统把歌白当作**嵌在页面里的智能助手**：外观可裁剪（隐藏标题栏/侧栏）、主要操作可由宿主窗口下发命令、
+宿主页面还能**注册自己的子代理**让模型直接操作宿主界面。前端实现在 `packages/web/src/embed-core.ts`（纯逻辑：
+参数解析/来源校验/协议帧，可单测）与 `embed-bridge.ts`（桥接）；样式 `css/embed.css`；宿主示例页 `/embed-demo.html`
+（`packages/web/public/embed-demo.html`，可直接打开看完整接入写法）。
+
+**① URL 参数（外观裁剪）**
+
+| 参数 | 作用 |
+|---|---|
+| `gb_embed=1` | 声明本页被嵌入：启用桥接握手；**默认隐藏标题栏**（缺省外观跟随嵌入态） |
+| `gb_chrome=full\|none` | 显式指定标题栏显隐（`none` 隐藏；缺省按嵌入态） |
+| `gb_sidebar=full\|none` | 会话侧栏显隐（缺省保留） |
+| `gb_embed_origin=<origin>[,<origin>…]` | 允许下发命令的宿主 origin 白名单；`*` = 任意来源（控制台建议避免） |
+| `gb_compact=full\|off` | 嵌入态是否默认简略模式；**缺省开**（窗口不宽、宿主已承载业务信息，工具调用与推理是噪声） |
+
+隐藏不是 `display:none` 了事，而是**变量与轨道一起换**：`--header-h` / `--sidebar-w` 归零（还有侧栏遮罩、主题面板、审批容器高度在消费它们），同时把 `#app` 的对应轨道换成单轨——`display:none` 让 header/aside **脱离网格流**，自动排布会把 `main` 填到它们原本占用的那条轨道上；轨道若还是 `0 1fr`，主区就落进 0 宽/0 高的格子里（实测：`main` 与 `.chat-wrap` 宽度均为 0、输入框只剩 89px）。特异性高于窄屏的 44px 回写。
+运行期可再切（`chrome` 命令），透明地改 `data-embed-header` / `data-embed-sidebar`；四种显隐组合均为主区占满剩余空间。
+
+**简略模式默认开**：嵌入态默认进简略模式（只留正文与交互内容，折叠工具卡/推理块/子会话过程），理由与外观裁剪同源——嵌入窗口通常不宽，而宿主页面已经承载了业务信息，逐条工具调用是噪声。优先级从高到低：用户显式选择（`localStorage`）> 服务端全局默认（`GEBAI_UI_COMPACT`）> **嵌入默认（`gb_compact`，缺省开）** > 关闭——即它是**最低优先级的默认值而非强制值**，用户在歌白里切过完整模式就按用户的来。宿主也可经 `chrome` 命令即时切换（显式落盘，与用户手动选择同语义）。
+
+**② 安全边界（默认从严）**：只认**父窗口** `window.parent` 且 origin 在允许表内；未显式声明 `gb_embed_origin`
+时**只认同源父页面**。回发 origin 取自实际收到消息的 `e.origin`，**从不用 `*`**——嵌在宿主页面里时 `*`
+等于把会话内容广播给任何监听方。逐条消息校验（握手前的「父页面 origin 探测」仅是快速通道）。
+
+**③ 消息协议（统一信封）**
+
+宿主 → 歌白：`{ type:"gebai:command", id, cmd, args }` → 歌白回 `{ type:"gebai:reply", id, ok, result?|error? }`；
+宿主子代理工具的结果回传 `{ type:"gebai:host-result", id, ok, output?, data?, error? }`。
+歌白 → 宿主：`gebai:ready`（握手+能力清单+当前状态+外观）、`gebai:reply`、`gebai:state`（会话/运行态变化）、
+`gebai:event`（任务开始结束、用户/助手消息、审批/询问/填值请求、交互了结、通知）、`gebai:host-call`（模型要调宿主工具）、
+`gebai:chrome`（外观变化）。流式增量（`event.message.delta` 等）**不转发**（逐字跨窗口投递无收益，宿主按需自己拉）。
+
+命令集：`state.get` / `session.list` / `session.open` / `session.new` / `prompt` / `stop` / `composer.set` /
+`approval.decide` / `choice.decide` / `env.decide` / `chrome` / `theme` / `agent.register` / `agent.unregister`。
+`prompt` 走**与用户回车完全相同的受理链路**（临时把文本放进输入框再走提交串行化，随后放回用户草稿）：
+宿主发送与手打发送因此永远一字不差（建会话/排队/上屏/任务流全复用）；`approval.decide` 等作答命令提交成功后
+**同步撕掉页面上对应的卡片**（不留「点了才知道已失效」的死卡）。
+
+**④ 宿主注册子代理（让 agent 操作宿主窗口）**
+
+宿主页面可经 `agent.register` 贡献一个**真子代理**（服务端 `core/agents/host-agents.ts`）：名字/描述/系统提示词/
+工具清单（含 JSON Schema 与逐工具审批声明），落成 `SubAgentDef` 并装载进会话——于是它出现在可选子Agent 清单里、
+工具以 `{agent}_` 前缀可解析、提示词写进会话记录。**唯一区别是工具执行在宿主页**：模型调用时引擎发布
+`event.host.call`（交互中枢的第六类阻塞等待 `waitForHostCall`，超时 60s），前端桥转成 `gebai:host-call` 给宿主，
+宿主执行完回传 `host.result` 解开等待（`attach` 快照带 pending 宿主调用，页面刷新后重放）。
+
+约束：① **默认需审批**（执行权在宿主页面，批准权留给用户；宿主可逐工具 `approval:false` 声明免审）；
+② **同名（内置/二开/客卿）一律拒绝**，宿主无权替换歌白自身能力；③ 同来源重注册视为更新（换掉旧 execute 闭包）；
+④ 生命周期绑 WS 连接——页面/连接消失即注销（否则模型会调到一个永远没人执行的工具）；⑤ 名字 `[a-z][a-z0-9_]`、
+工具数 ≤ 24、描述/提示词有长度上限（跨窗口往返，接口不宜过宽）。WS 消息：`host_agent.register` /
+`host_agent.unregister` / `host.result`（SDK 对应 `registerHostAgent` / `unregisterHostAgent` / `submitHostResult`）。
 
 ### 飞书机器人集成
 

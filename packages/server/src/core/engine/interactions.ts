@@ -1,4 +1,4 @@
-/** 交互等待中枢（自 engine.ts 拆分）：审批/选择/填值/画图/捕获五种阻塞交互的注册-等待-决策机制。
+/** 交互等待中枢（自 engine.ts 拆分）：审批/选择/填值/画图/捕获/宿主工具调用六种阻塞交互的注册-等待-决策机制。
  *  等待状态存于每任务 TaskState（本文件定义，engine 构建与清理），函数为无状态自由函数——
  *  engine 的 decide 系列与 waitFor 系列方法一行委托至此。含「先到决策/回传排队」竞态处理（决策先于
  *  注册到达时入队，注册时立即消费）与条数上限防堆积。 */
@@ -10,7 +10,11 @@ export const APPROVAL_TIMEOUT = 5 * 60 * 1000
 export const DRAW_TIMEOUT = 5000
 /** page_capture 工具：等待前端页面捕获结果的最长时间（超时返回「页面捕获失败」）。 */
 export const CAPTURE_TIMEOUT = 30_000
-/** 提前到达回传（pendingCaptures）的条数上限：超限丢最旧，防恶意高频回传堆积。 */
+/** 宿主子代理工具调用：回传文本的长度上限（超长截断，与工具结果封顶同口径）。 */
+export const HOST_CALL_OUTPUT_LIMIT = 200 * 1024
+/** 宿主子代理工具调用：等待嵌入方页面执行并回传的最长时间（超时按「宿主未响应」返回模型）。 */
+export const HOST_CALL_TIMEOUT = 60_000
+/** 提前到达回传（pendingCaptures/pendingHostCalls）的条数上限：超限丢最旧，防恶意高频回传堆积。 */
 export const CAPTURE_PENDING_LIMIT = 64
 /** 先到决策/选择/环境值排队 Map 的条数上限：随机 id 可无界堆积（任务期内存放大防护，同捕获队列）。 */
 export const PENDING_QUEUE_LIMIT = 64
@@ -78,6 +82,29 @@ interface PendingCapture {
   ts: number
 }
 
+/** 宿主子代理工具调用的执行结果（嵌入方页面回传）。 */
+export interface HostCallResult {
+  ok: boolean
+  /** 宿主返回给模型的文本（工具输出）。 */
+  output?: string
+  /** 结构化输出（不进模型上下文，供 js 编排消费）。 */
+  data?: unknown
+  error?: string
+}
+
+interface HostCallWait {
+  /** 展示载茷（attach 快照重放待决调用用）。 */
+  call: { agent: string; tool: string; arguments?: Record<string, unknown> }
+  resolve: (result: HostCallResult | null) => void
+  timer: ReturnType<typeof setTimeout>
+}
+
+/** 宿主调用结果先于注册到达时排队（与捕获同款惰性清理）。 */
+interface PendingHostCall {
+  result: HostCallResult
+  ts: number
+}
+
 /** ask 填值分支：等待中的环境变量请求（envId → 变量名 + 回调）。 */
 interface EnvWait {
   name: string
@@ -131,6 +158,10 @@ export interface TaskState {
   captures: Map<string, CaptureWait>
   /** 捕获结果先于注册到达时排队。 */
   pendingCaptures: Map<string, PendingCapture>
+  /** 宿主子代理工具调用：callId → 等待中的回传回调。 */
+  hostCalls: Map<string, HostCallWait>
+  /** 宿主调用结果先于注册到达时排队。 */
+  pendingHostCalls: Map<string, PendingHostCall>
   /** 通道级禁用工具（如飞书桥接禁用依赖前端页面的工具）：精确名或 {agent}_ 前缀名匹配。 */
   disabledTools: string[]
   /** 交互模式（none/multi_turn/realtime，DESIGN「交互模式」）：工具声明的最低可用模式高于此值时被禁用。 */
@@ -384,6 +415,91 @@ export async function waitForCapture(
     signal?.addEventListener("abort", onAbort, { once: true })
     task.captures.set(captureId, { opts: { fullPage: opts.fullPage === true, delayMs: opts.delayMs ?? 0 }, resolve: done, timer })
   })
+}
+
+/**
+ * 把子代理工具调用转发给注册它的宿主页面并阻塞等待执行结果（iframe 嵌入的宿主子代理）。
+ *
+ * 发布 `event.host.call`（含 callId），前端桥转成 `gebai:host-call` 给宿主窗口，宿主执行完经
+ * WS `host.result` 回传（`decideHostCallResult`）；超时/取消返回 null（工具侧据此如实告知模型
+ * 「宿主未响应」，而不是假装成功）。
+ *
+ * 与其余交互通道同构：先消费「回传先到」的排队项，等待期间发心跳（避免空闲看门狗误杀长调用的
+ * 任务），了结时从两条 map 里注销。
+ */
+export async function waitForHostCall(
+  sessionId: string,
+  task: TaskState,
+  publish: Publish,
+  call: { agent: string; tool: string; arguments?: Record<string, unknown> },
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<HostCallResult | null> {
+  const callId = crypto.randomUUID().replace(/-/g, "")
+  publish(sessionId, "event.host.call", { callId, sessionId, agent: call.agent, tool: call.tool, arguments: call.arguments ?? {} })
+  // 先消费提前到达的结果；顺带惰性清理超时后迟到的回传（防堆积）
+  for (const [id, p] of task.pendingHostCalls) {
+    if (Date.now() - p.ts > timeoutMs) task.pendingHostCalls.delete(id)
+  }
+  const pre = task.pendingHostCalls.get(callId)
+  if (pre !== undefined) {
+    task.pendingHostCalls.delete(callId)
+    markSettled(task, callId)
+    return pre.result
+  }
+  if (signal?.aborted) return null
+  return new Promise<HostCallResult | null>((resolve) => {
+    let timer: ReturnType<typeof setTimeout>
+    let onAbort: () => void
+    const stopAlive = startInteractionAlive(sessionId, publish, "host", callId)
+    const done = (result: HostCallResult | null) => {
+      clearTimeout(timer)
+      stopAlive()
+      signal?.removeEventListener("abort", onAbort)
+      task.hostCalls.delete(callId)
+      markSettled(task, callId)
+      resolve(result)
+    }
+    onAbort = () => done(null)
+    timer = setTimeout(() => done(null), timeoutMs)
+    signal?.addEventListener("abort", onAbort, { once: true })
+    task.hostCalls.set(callId, { call, resolve: done, timer })
+  })
+}
+
+/** 提交宿主回传的工具调用结果（WS `host.result`）。输入防线同捕获通道：任意 WS 客户端可发，
+ *  output 截断、data 不做深校验（随工具结果落盘时由引擎统一封顶）。 */
+export function decideHostCallResult(task: TaskState | undefined, callId: string, result: HostCallResult): InteractionVerdict {
+  if (!task) return "expired"
+  const safe: HostCallResult = {
+    ok: result.ok === true,
+    ...(result.output !== undefined ? { output: String(result.output).slice(0, HOST_CALL_OUTPUT_LIMIT) } : {}),
+    ...(result.data !== undefined ? { data: result.data } : {}),
+    ...(result.error ? { error: String(result.error).slice(0, 500) } : {}),
+  }
+  const wait = task.hostCalls.get(callId)
+  if (wait) {
+    clearTimeout(wait.timer)
+    task.hostCalls.delete(callId)
+    markSettled(task, callId)
+    wait.resolve(safe)
+    return "ok"
+  }
+  if (task.settled.has(callId)) return "expired"
+  // 回传先于注册到达（并发竞态）：排队，waitForHostCall 注册时立即消费
+  if (task.pendingHostCalls.size >= CAPTURE_PENDING_LIMIT) {
+    let oldest: string | null = null
+    let oldestTs = Infinity
+    for (const [id, p] of task.pendingHostCalls) {
+      if (p.ts < oldestTs) {
+        oldestTs = p.ts
+        oldest = id
+      }
+    }
+    if (oldest) task.pendingHostCalls.delete(oldest)
+  }
+  task.pendingHostCalls.set(callId, { result: safe, ts: Date.now() })
+  return "queued"
 }
 
 /**

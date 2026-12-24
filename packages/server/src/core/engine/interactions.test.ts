@@ -6,10 +6,13 @@ import {
   decideCaptureResult,
   decideDrawResult,
   decideEnvResult,
+  decideHostCallResult,
+  HOST_CALL_OUTPUT_LIMIT,
   markSettled,
   startInteractionAlive,
   waitForChoice,
   waitForEnv,
+  waitForHostCall,
   type TaskState,
 } from "./interactions"
 
@@ -30,6 +33,8 @@ function fakeTask(): TaskState {
     pendingDraws: new Map(),
     captures: new Map(),
     pendingCaptures: new Map(),
+    hostCalls: new Map(),
+    pendingHostCalls: new Map(),
     disabledTools: [],
     interactionMode: "realtime",
     outputMode: "streaming",
@@ -46,6 +51,7 @@ describe("交互决策的失效语义", () => {
     expect(decideEnvResult(undefined, "e1", "v", () => true)).toBe("expired")
     expect(decideDrawResult(undefined, "d1", { ok: true })).toBe("expired")
     expect(decideCaptureResult(undefined, "cap1", { html: "" }, 100, 100)).toBe("expired")
+    expect(decideHostCallResult(undefined, "hc1", { ok: true })).toBe("expired")
   })
 
   test("已了结的交互：迟到的审批/选择/填值判 expired（不排队、不假成功）", () => {
@@ -143,5 +149,66 @@ describe("交互了结告知（多页面各自的卡片随之处置）", () => {
     expect(seen.filter((e) => e.type === "event.interaction.settled")).toEqual([
       { type: "event.interaction.settled", payload: { kind: "env", id: envId } },
     ])
+  })
+})
+
+describe("宿主工具调用通道（iframe 嵌入的宿主子代理）", () => {
+  test("发布 event.host.call（带 callId/agent/tool/args），宿主回传后解开等待", async () => {
+    const task = fakeTask()
+    const seen: Array<{ type: string; payload: Record<string, unknown> }> = []
+    const publish = (_sessionId: string, type: string, payload: Record<string, unknown>) => void seen.push({ type, payload })
+    const pending = waitForHostCall("s1", task, publish, { agent: "hostui", tool: "set_field", arguments: { path: "#a" } }, 5000)
+    const req = seen.find((e) => e.type === "event.host.call")!
+    expect(req.payload.agent).toBe("hostui")
+    expect(req.payload.tool).toBe("set_field")
+    expect(req.payload.arguments).toEqual({ path: "#a" })
+    const callId = String(req.payload.callId)
+    expect(decideHostCallResult(task, callId, { ok: true, output: "done" })).toBe("ok")
+    expect(await pending).toEqual({ ok: true, output: "done" })
+    expect(task.hostCalls.size).toBe(0)
+    expect(task.settled.has(callId)).toBe(true)
+  })
+
+  test("宿主回传先于注册到达（竞态）：排队后立即被消费，不超时", async () => {
+    const task = fakeTask()
+    // 同步分发：订阅回调里立即回传 → 回传先于 waitForHostCall 的 Promise 注册（进 pendingHostCalls），
+    // 注册后应被立即消费而非等满超时
+    const publish = (_sessionId: string, type: string, payload: Record<string, unknown>) => {
+      if (type !== "event.host.call") return
+      void decideHostCallResult(task, String(payload.callId), { ok: true, output: "early" })
+    }
+    const res = await waitForHostCall("s1", task, publish, { agent: "hostui", tool: "get_state" }, 5000)
+    expect(res).toEqual({ ok: true, output: "early" })
+    // 回传已分配：两个表里都不留残余
+    expect(task.pendingHostCalls.size).toBe(0)
+    expect(task.hostCalls.size).toBe(0)
+  })
+
+  test("超时：返回 null（工具侧据此如实告知模型“宿主未响应”）", async () => {
+    const task = fakeTask()
+    const publish = () => {}
+    expect(await waitForHostCall("s1", task, publish, { agent: "a", tool: "t" }, 20)).toBeNull()
+    expect(task.hostCalls.size).toBe(0)
+  })
+
+  test("取消：信号中止立即解开等待，且不残留等待项", async () => {
+    const task = fakeTask()
+    const ac = new AbortController()
+    const pending = waitForHostCall("s1", task, () => {}, { agent: "a", tool: "t" }, 5000, ac.signal)
+    ac.abort()
+    expect(await pending).toBeNull()
+    expect(task.hostCalls.size).toBe(0)
+  })
+
+  test("回传输入防线：output 截断到上限、error 截断到 500 字符", async () => {
+    const task = fakeTask()
+    const publish = () => {}
+    const pending = waitForHostCall("s1", task, publish, { agent: "a", tool: "t" }, 5000)
+    const callId = [...task.hostCalls.keys()][0]!
+    const huge = "x".repeat(HOST_CALL_OUTPUT_LIMIT + 1000)
+    expect(decideHostCallResult(task, callId, { ok: true, output: huge, error: "e".repeat(900) })).toBe("ok")
+    const res = (await pending)!
+    expect(res.output!.length).toBe(HOST_CALL_OUTPUT_LIMIT)
+    expect(res.error!.length).toBe(500)
   })
 })

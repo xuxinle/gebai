@@ -14,6 +14,7 @@ import { userHandlers, feedbackHandlers, subAgentHandlers } from "./ws-handlers/
 import { terminalHandlers } from "./ws-handlers/terminal"
 import { lspHandlers } from "./ws-handlers/lsp"
 import { groupHandlers } from "./ws-handlers/group"
+import { hostHandlers } from "./ws-handlers/host"
 
 /** 消息类型 → 处理器分发表（域文件导出汇总）。 */
 const handlers: Record<string, WsHandler> = {
@@ -28,6 +29,7 @@ const handlers: Record<string, WsHandler> = {
   ...terminalHandlers,
   ...lspHandlers,
   ...groupHandlers,
+  ...hostHandlers,
 }
 
 /** 需要合法会话 ID 的 WS 消息类型（入口统一校验，防 sessionId 路径穿越）。 */
@@ -37,6 +39,8 @@ const SESSION_ID_MSGS = new Set([
   "session.queue.list", "session.queue.edit", "session.queue.remove", "session.queue.run",
   "session.files.list", "session.files.get", "session.cancel", "session.restore", "session.attach",
   "approval.decide", "choice.decide", "env.decide", "draw.result", "capture.result",
+  // 宿主子代理（iframe 嵌入）：注册/注销/回传都绑在某个会话上
+  "host_agent.register", "host_agent.unregister", "host.result",
 ])
 
 /** WS 连接上下文：用户 + 连接级当前会话（session.switch/current 用）。 */

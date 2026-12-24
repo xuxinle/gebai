@@ -215,6 +215,12 @@ export type ToolContext = {
    */
   waitForCapture?: (opts?: { fullPage?: boolean; delayMs?: number }) => Promise<{ html: string; imageBase64?: string; error?: string } | null>
   /**
+   * 把一次子代理工具调用转发给注册它的宿主页面并等待执行结果（iframe 嵌入的宿主子代理用）：
+   * 发布 `event.host.call`、等宿主经 `host.result` 回传；宿主不在线/超时返回 null。
+   * 可选：测试桩/无引擎环境未注入时，宿主子代理工具返回不可用说明。
+   */
+  waitForHostCall?: (call: { agent: string; tool: string; arguments?: Record<string, unknown> }) => Promise<{ ok: boolean; output?: string; data?: unknown; error?: string } | null>
+  /**
     * 统一任务（task_* 工具用，按当前用户绑定——用户级资源与会话解耦；服务端未启用任务能力时为空）。
  */
 tasks?: TaskService
