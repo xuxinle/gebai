@@ -18,6 +18,44 @@ namespace {
 
 }  // namespace
 
+auto Color::try_parse(std::string_view css) noexcept -> std::optional<Color> {
+  // 去空白 + 可选 `#`。颜色字符串常从配置里来，前后带空格很常见。
+  while (!css.empty() && (css.front() == ' ' || css.front() == '\t')) css.remove_prefix(1);
+  while (!css.empty() && (css.back() == ' ' || css.back() == '\t')) css.remove_suffix(1);
+  if (!css.empty() && css.front() == '#') css.remove_prefix(1);
+
+  const auto nibble = [](char ch) noexcept -> int {
+    if (ch >= '0' && ch <= '9') return ch - '0';
+    if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+    if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+    return -1;
+  };
+
+  // 短写展开：`#abc` → `#aabbcc`，`#abcd` → `#aabbccdd`。
+  //
+  // 为何必须支持短写：它与 CSS/SVG 同口径，而主题文件、设计稿导出、
+  // 手写色值里 `#fff` 的出现频率非常高；不支持就只能报“格式错”。
+  std::uint8_t channel[4] = {0, 0, 0, 255};
+  if (css.size() == 3 || css.size() == 4) {
+    for (std::size_t i = 0; i < css.size(); ++i) {
+      const int value = nibble(css[i]);
+      if (value < 0) return std::nullopt;
+      channel[i] = static_cast<std::uint8_t>(value * 17);  // 0x0→0, 0xf→255
+    }
+    return Color{channel[0], channel[1], channel[2], channel[3]};
+  }
+  if (css.size() == 6 || css.size() == 8) {
+    for (std::size_t i = 0; i < css.size() / 2; ++i) {
+      const int high = nibble(css[i * 2]);
+      const int low = nibble(css[i * 2 + 1]);
+      if (high < 0 || low < 0) return std::nullopt;
+      channel[i] = static_cast<std::uint8_t>(high * 16 + low);
+    }
+    return Color{channel[0], channel[1], channel[2], channel[3]};
+  }
+  return std::nullopt;
+}
+
 auto Color::to_css() const -> std::string {
   if (a == 255U) return std::format("#{:02x}{:02x}{:02x}", r, g, b);
   return std::format("rgba({},{},{},{:.3f})", static_cast<unsigned>(r), static_cast<unsigned>(g),

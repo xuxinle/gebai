@@ -49,7 +49,12 @@ struct WindowOptions {
   int work_area_width{0};
   int work_area_height{0};
   float scale{1.0f};    ///< DPI 缩放（物理像素 = 逻辑 × scale；1.0 = 传统 96dpi）
-  std::string title{"霜天应用"};
+  /// 窗口标题。空串 = 由后端回落成中性文字（`application_title_fallback()`）。
+  ///
+  /// 为何改成空串默认（2026-12-25）：`AppOptions::title` 的默认值一旦非空，
+  /// 应用惯用的 `if (title.empty()) title = "我的应用";` 就**永远不生效**——
+  /// 现象是任务栏/Alt+Tab 里全是默认名，而应用自己的标题栏完全正常。
+  std::string title{};
   /// **应用标识**（Linux 桌面环境用它认出“这是哪个应用”）。
   ///
   /// ## 为何必须有它（2026-11-29，用户：“Linux 也要支持运行时图标与文件管理器图标”）
@@ -201,6 +206,13 @@ enum class BackdropSupport {
 using ui::WindowEdge;
 /// 缩放命中带（逻辑像素）：与 UI 层同一常量（见 `ui::kWindowResizeBorder`）。
 inline constexpr float k_resize_border = ui::kWindowResizeBorder;
+
+/// `WindowOptions::title` 为空时的回落文字（后端建窗用，**单一来源**）。
+///
+/// 为何做成常量而不是各后端自己写一份：三个平台各写一个字面量，
+/// 早晚会漂成三种叫法（实测过 X11 写而死 Win32 不写，于是同一份代码
+/// 在 Linux 上窗口名是空的）。而它是**用户看得见**的东西，不该有平台差异。
+inline constexpr std::string_view k_title_fallback = "霜天应用";
 
 /// 嵌入式子视图的自检读数（`Backend::child_view_probe` 的返回）。
 ///

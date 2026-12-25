@@ -95,7 +95,17 @@ struct AppOptions {
   math::Size work_area_override{0.0f, 0.0f};
   float scale{0.0f}; ///< DPI 缩放：0 = 自动（ST_SCALE 环境变量 → 后端默认：win32 查窗口 DPI，
                     ///< headless 查系统显示缩放（Windows）/1.0（其它）；显式值不被覆盖）
-  std::string title{"霜天应用"};
+  /// 窗口标题（窗**系统**标题：任务栏 / Alt+Tab / 窗口列表里看到的那个）。
+  ///
+  /// ⚠ **默认值是空串，不是 `"霜天应用"`**（2026-12-25 改）——
+  /// 旧默认值非空，导致各应用惯用的 `if (app.title.empty()) app.title = "我的应用";`
+  /// **永远不生效**。实测代价：曲谱应用的标题栏写着「动态简谱 · Jianpu」，
+  /// 而任务栏/Alt+Tab 里全是「霜天应用」——同一个窗口两个名字，
+  /// 而代码看上去一点没错（每个应用里都规规矩矩写了空判）。
+  ///
+  /// 空串的语义是“没有应用自己的标题”，由后端在**建窗时**回落成中性的
+  /// `kWindowTitleFallback`（而不是反过来：默认值非空、应用无法用空判覆盖）。
+  std::string title{};
   bool headless{false};
   std::string backend{};              ///< 空=自动（无显示则 headless）
   /// 渲染器：`auto`（**按实测帧耗时选更快的那条**）/ `gpu` / `software`。

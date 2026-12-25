@@ -1,0 +1,4032 @@
+{
+ "title": "A Thousand Years",
+ "subtitle": "Christina Perri",
+ "composer": "Christina Perri / David Hodges",
+ "arranger": "顺其自然 制谱",
+ "source": "https://www.kuaiyuepu.com/jianpu/t4I9l1ZAj.html",
+ "tag": "12孔AC陶笛F调指法",
+ "keynote": "1=bB",
+ "timeSignature": [
+  3,
+  4
+ ],
+ "bpm": 72,
+ "systems": 11,
+ "measures": [
+  {
+   "system": 0,
+   "beats": 3.0,
+   "first_note": 0,
+   "count": 3
+  },
+  {
+   "system": 0,
+   "beats": 3.0,
+   "first_note": 3,
+   "count": 3
+  },
+  {
+   "system": 0,
+   "beats": 3.0,
+   "first_note": 6,
+   "count": 3
+  },
+  {
+   "system": 0,
+   "beats": 3.0,
+   "first_note": 9,
+   "count": 3
+  },
+  {
+   "system": 0,
+   "beats": 3.0,
+   "first_note": 12,
+   "count": 3
+  },
+  {
+   "system": 0,
+   "beats": 3.0,
+   "first_note": 15,
+   "count": 3
+  },
+  {
+   "system": 0,
+   "beats": 3.0,
+   "first_note": 18,
+   "count": 3
+  },
+  {
+   "system": 0,
+   "beats": 3.0,
+   "first_note": 21,
+   "count": 3
+  },
+  {
+   "system": 0,
+   "beats": 3.0,
+   "first_note": 24,
+   "count": 3
+  },
+  {
+   "system": 0,
+   "beats": 3.0,
+   "first_note": 27,
+   "count": 3
+  },
+  {
+   "system": 1,
+   "beats": 3.0,
+   "first_note": 30,
+   "count": 3
+  },
+  {
+   "system": 1,
+   "beats": 3.0,
+   "first_note": 33,
+   "count": 3
+  },
+  {
+   "system": 1,
+   "beats": 3.0,
+   "first_note": 36,
+   "count": 3
+  },
+  {
+   "system": 1,
+   "beats": 3.0,
+   "first_note": 39,
+   "count": 3
+  },
+  {
+   "system": 1,
+   "beats": 3.0,
+   "first_note": 42,
+   "count": 3
+  },
+  {
+   "system": 1,
+   "beats": 3.0,
+   "first_note": 45,
+   "count": 3
+  },
+  {
+   "system": 1,
+   "beats": 3.0,
+   "first_note": 48,
+   "count": 3
+  },
+  {
+   "system": 1,
+   "beats": 3.0,
+   "first_note": 51,
+   "count": 3
+  },
+  {
+   "system": 1,
+   "beats": 3.0,
+   "first_note": 54,
+   "count": 3
+  },
+  {
+   "system": 2,
+   "beats": 3.0,
+   "first_note": 57,
+   "count": 3
+  },
+  {
+   "system": 2,
+   "beats": 3.0,
+   "first_note": 60,
+   "count": 3
+  },
+  {
+   "system": 2,
+   "beats": 3.0,
+   "first_note": 63,
+   "count": 3
+  },
+  {
+   "system": 2,
+   "beats": 3.0,
+   "first_note": 66,
+   "count": 3
+  },
+  {
+   "system": 2,
+   "beats": 3.0,
+   "first_note": 69,
+   "count": 3
+  },
+  {
+   "system": 2,
+   "beats": 3.0,
+   "first_note": 72,
+   "count": 3
+  },
+  {
+   "system": 2,
+   "beats": 3.0,
+   "first_note": 75,
+   "count": 3
+  },
+  {
+   "system": 2,
+   "beats": 3.0,
+   "first_note": 78,
+   "count": 3
+  },
+  {
+   "system": 2,
+   "beats": 3.0,
+   "first_note": 81,
+   "count": 3
+  },
+  {
+   "system": 2,
+   "beats": 3.0,
+   "first_note": 84,
+   "count": 3
+  },
+  {
+   "system": 3,
+   "beats": 3.0,
+   "first_note": 87,
+   "count": 3
+  },
+  {
+   "system": 3,
+   "beats": 3.0,
+   "first_note": 90,
+   "count": 3
+  },
+  {
+   "system": 3,
+   "beats": 3.0,
+   "first_note": 93,
+   "count": 3
+  },
+  {
+   "system": 3,
+   "beats": 3.0,
+   "first_note": 96,
+   "count": 3
+  },
+  {
+   "system": 3,
+   "beats": 3.0,
+   "first_note": 99,
+   "count": 3
+  },
+  {
+   "system": 3,
+   "beats": 3.0,
+   "first_note": 102,
+   "count": 4
+  },
+  {
+   "system": 3,
+   "beats": 3.0,
+   "first_note": 106,
+   "count": 4
+  },
+  {
+   "system": 3,
+   "beats": 3.0,
+   "first_note": 110,
+   "count": 3
+  },
+  {
+   "system": 3,
+   "beats": 3.0,
+   "first_note": 113,
+   "count": 3
+  },
+  {
+   "system": 4,
+   "beats": 3.0,
+   "first_note": 116,
+   "count": 4
+  },
+  {
+   "system": 4,
+   "beats": 3.0,
+   "first_note": 120,
+   "count": 5
+  },
+  {
+   "system": 4,
+   "beats": 3.0,
+   "first_note": 125,
+   "count": 3
+  },
+  {
+   "system": 4,
+   "beats": 3.0,
+   "first_note": 128,
+   "count": 3
+  },
+  {
+   "system": 4,
+   "beats": 3.0,
+   "first_note": 131,
+   "count": 4
+  },
+  {
+   "system": 4,
+   "beats": 3.0,
+   "first_note": 135,
+   "count": 4
+  },
+  {
+   "system": 4,
+   "beats": 3.0,
+   "first_note": 139,
+   "count": 3
+  },
+  {
+   "system": 4,
+   "beats": 3.0,
+   "first_note": 142,
+   "count": 3
+  },
+  {
+   "system": 4,
+   "beats": 3.0,
+   "first_note": 145,
+   "count": 3
+  },
+  {
+   "system": 4,
+   "beats": 3.0,
+   "first_note": 148,
+   "count": 3
+  },
+  {
+   "system": 5,
+   "beats": 0.0,
+   "first_note": 151,
+   "count": 0
+  },
+  {
+   "system": 5,
+   "beats": 0.0,
+   "first_note": 151,
+   "count": 0
+  },
+  {
+   "system": 5,
+   "beats": 3.0,
+   "first_note": 151,
+   "count": 3
+  },
+  {
+   "system": 5,
+   "beats": 3.0,
+   "first_note": 154,
+   "count": 4
+  },
+  {
+   "system": 5,
+   "beats": 3.0,
+   "first_note": 158,
+   "count": 3
+  },
+  {
+   "system": 5,
+   "beats": 3.0,
+   "first_note": 161,
+   "count": 3
+  },
+  {
+   "system": 5,
+   "beats": 3.0,
+   "first_note": 164,
+   "count": 4
+  },
+  {
+   "system": 5,
+   "beats": 3.0,
+   "first_note": 168,
+   "count": 4
+  },
+  {
+   "system": 5,
+   "beats": 3.0,
+   "first_note": 172,
+   "count": 4
+  },
+  {
+   "system": 6,
+   "beats": 3.0,
+   "first_note": 176,
+   "count": 3
+  },
+  {
+   "system": 6,
+   "beats": 3.0,
+   "first_note": 179,
+   "count": 4
+  },
+  {
+   "system": 6,
+   "beats": 3.0,
+   "first_note": 183,
+   "count": 5
+  },
+  {
+   "system": 6,
+   "beats": 3.0,
+   "first_note": 188,
+   "count": 3
+  },
+  {
+   "system": 6,
+   "beats": 3.0,
+   "first_note": 191,
+   "count": 3
+  },
+  {
+   "system": 6,
+   "beats": 3.0,
+   "first_note": 194,
+   "count": 4
+  },
+  {
+   "system": 6,
+   "beats": 3.0,
+   "first_note": 198,
+   "count": 4
+  },
+  {
+   "system": 6,
+   "beats": 3.0,
+   "first_note": 202,
+   "count": 3
+  },
+  {
+   "system": 6,
+   "beats": 3.0,
+   "first_note": 205,
+   "count": 3
+  },
+  {
+   "system": 7,
+   "beats": 3.0,
+   "first_note": 208,
+   "count": 3
+  },
+  {
+   "system": 7,
+   "beats": 3.0,
+   "first_note": 211,
+   "count": 3
+  },
+  {
+   "system": 7,
+   "beats": 3.0,
+   "first_note": 214,
+   "count": 3
+  },
+  {
+   "system": 7,
+   "beats": 3.0,
+   "first_note": 217,
+   "count": 3
+  },
+  {
+   "system": 7,
+   "beats": 3.0,
+   "first_note": 220,
+   "count": 3
+  },
+  {
+   "system": 7,
+   "beats": 3.0,
+   "first_note": 223,
+   "count": 3
+  },
+  {
+   "system": 7,
+   "beats": 0.0,
+   "first_note": 226,
+   "count": 0
+  },
+  {
+   "system": 7,
+   "beats": 3.0,
+   "first_note": 226,
+   "count": 3
+  },
+  {
+   "system": 7,
+   "beats": 3.0,
+   "first_note": 229,
+   "count": 3
+  },
+  {
+   "system": 7,
+   "beats": 3.0,
+   "first_note": 232,
+   "count": 3
+  },
+  {
+   "system": 7,
+   "beats": 3.0,
+   "first_note": 235,
+   "count": 3
+  },
+  {
+   "system": 8,
+   "beats": 3.0,
+   "first_note": 238,
+   "count": 3
+  },
+  {
+   "system": 8,
+   "beats": 3.0,
+   "first_note": 241,
+   "count": 3
+  },
+  {
+   "system": 8,
+   "beats": 3.0,
+   "first_note": 244,
+   "count": 3
+  },
+  {
+   "system": 8,
+   "beats": 3.0,
+   "first_note": 247,
+   "count": 3
+  },
+  {
+   "system": 8,
+   "beats": 3.0,
+   "first_note": 250,
+   "count": 3
+  },
+  {
+   "system": 8,
+   "beats": 3.0,
+   "first_note": 253,
+   "count": 3
+  },
+  {
+   "system": 8,
+   "beats": 3.0,
+   "first_note": 256,
+   "count": 3
+  },
+  {
+   "system": 8,
+   "beats": 3.0,
+   "first_note": 259,
+   "count": 3
+  },
+  {
+   "system": 8,
+   "beats": 3.0,
+   "first_note": 262,
+   "count": 3
+  },
+  {
+   "system": 8,
+   "beats": 3.0,
+   "first_note": 265,
+   "count": 3
+  },
+  {
+   "system": 8,
+   "beats": 3.0,
+   "first_note": 268,
+   "count": 3,
+   "repeat_from": 87
+  },
+  {
+   "system": 9,
+   "beats": 3.0,
+   "first_note": 271,
+   "count": 3
+  },
+  {
+   "system": 9,
+   "beats": 3.0,
+   "first_note": 274,
+   "count": 4
+  },
+  {
+   "system": 9,
+   "beats": 3.0,
+   "first_note": 278,
+   "count": 4
+  },
+  {
+   "system": 9,
+   "beats": 3.0,
+   "first_note": 282,
+   "count": 3
+  },
+  {
+   "system": 9,
+   "beats": 3.0,
+   "first_note": 285,
+   "count": 3
+  },
+  {
+   "system": 9,
+   "beats": 3.0,
+   "first_note": 288,
+   "count": 4
+  },
+  {
+   "system": 9,
+   "beats": 3.0,
+   "first_note": 292,
+   "count": 5
+  },
+  {
+   "system": 9,
+   "beats": 3.0,
+   "first_note": 297,
+   "count": 3
+  },
+  {
+   "system": 10,
+   "beats": 3.0,
+   "first_note": 300,
+   "count": 3
+  },
+  {
+   "system": 10,
+   "beats": 3.0,
+   "first_note": 303,
+   "count": 4
+  },
+  {
+   "system": 10,
+   "beats": 2.5,
+   "first_note": 307,
+   "count": 4
+  },
+  {
+   "system": 10,
+   "beats": 3.0,
+   "first_note": 311,
+   "count": 3
+  },
+  {
+   "system": 10,
+   "beats": 3.0,
+   "first_note": 314,
+   "count": 3
+  },
+  {
+   "system": 10,
+   "beats": 3.0,
+   "first_note": 317,
+   "count": 3
+  },
+  {
+   "system": 10,
+   "beats": 3.0,
+   "first_note": 320,
+   "count": 4,
+   "first_ending_from": 102,
+   "ending_number": 1
+  },
+  {
+   "system": 10,
+   "beats": 3.0,
+   "first_note": 324,
+   "count": 3,
+   "ending_number": 1
+  },
+  {
+   "system": 10,
+   "beats": 3.0,
+   "first_note": 327,
+   "count": 3,
+   "first_ending_end": 104,
+   "ending_number": 1
+  },
+  {
+   "system": 10,
+   "beats": 3.0,
+   "first_note": 330,
+   "count": 3,
+   "repeat_to": 87,
+   "ending_number": 2
+  }
+ ],
+ "notes": [
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "Heart",
+    "Time"
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "beats",
+    "stands"
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "fast",
+    "still"
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "Colors",
+    "Beauty"
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 0,
+   "dot": true,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "and",
+    "in"
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "pro",
+    "all"
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "mi",
+    "she"
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "ses",
+    "is"
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "How",
+    "I"
+   ]
+  },
+  {
+   "d": 4,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "to",
+    "will"
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": true,
+   "octave": 0,
+   "lyrics": [
+    "be",
+    "be"
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "bra",
+    "bra"
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 0,
+   "dot": false,
+   "octave": -1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 0,
+   "dot": false,
+   "octave": -1,
+   "lyrics": [
+    "ve",
+    "ve"
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "How",
+    "I"
+   ]
+  },
+  {
+   "d": 4,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "can",
+    "will"
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": true,
+   "octave": 0,
+   "lyrics": [
+    "I",
+    "not"
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "love",
+    "let"
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "when",
+    "an"
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 0,
+   "dot": false,
+   "octave": -1,
+   "lyrics": [
+    "I'm",
+    "yth"
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "a",
+    "ing"
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "fraid",
+    "take"
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "to",
+    "aw"
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "fall",
+    "ay"
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": true,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "But",
+    "What's"
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "watch",
+    "standing"
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 0,
+   "dot": true,
+   "octave": 0,
+   "lyrics": [
+    "ing",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "you",
+    "in"
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "stand",
+    "front"
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "a",
+    "of"
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "lone",
+    "me"
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "All",
+    "Ev"
+   ]
+  },
+  {
+   "d": 4,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "of",
+    "er"
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": true,
+   "octave": 0,
+   "lyrics": [
+    "my",
+    "y"
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 0,
+   "dot": false,
+   "octave": -1,
+   "lyrics": [
+    "doubt",
+    "breath"
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "Su",
+    "Ev"
+   ]
+  },
+  {
+   "d": 4,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "ddenly",
+    "er"
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": true,
+   "octave": 0,
+   "lyrics": [
+    "",
+    "y"
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 0,
+   "dot": true,
+   "octave": 0,
+   "lyrics": [
+    "goes",
+    "hour"
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "a",
+    "has"
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 0,
+   "dot": true,
+   "octave": -1,
+   "lyrics": [
+    "way",
+    "come"
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "some",
+    "to"
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 0,
+   "dot": false,
+   "octave": -1,
+   "lyrics": [
+    "how",
+    "this"
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "One",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "step",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "clo",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "ser",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "I",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "have",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": true,
+   "octave": 0,
+   "lyrics": [
+    "died",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "eve",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "ryday",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": true,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "wai",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "ting",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "for",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "you",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "Darling,",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": true,
+   "octave": 0,
+   "lyrics": [
+    "don't",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "be",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "afraid",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": true,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "I",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "have",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "loved",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "you",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "for",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "a",
+    ""
+   ]
+  },
+  {
+   "d": 4,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "thou",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 4,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "sand",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 0,
+   "dot": false,
+   "octave": -1,
+   "lyrics": [
+    "years",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 0,
+   "dot": false,
+   "octave": -1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": -1,
+   "lyrics": [
+    "I",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "love",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "you",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "for",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "a",
+    ""
+   ]
+  },
+  {
+   "d": 4,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "thou",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "sand",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 0,
+   "dot": false,
+   "octave": -1,
+   "lyrics": [
+    "more",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 0,
+   "dot": false,
+   "octave": -1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    "more"
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    "And"
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    "All"
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    "along"
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": true,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    "I"
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    "believed"
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": true,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    "I"
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    "would"
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    "find"
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    "you"
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    "Time"
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    "has"
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    "brought"
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    "your"
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "heart",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "to",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": true,
+   "octave": 0,
+   "lyrics": [
+    "me",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "I",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "have",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "loved",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "you",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "for",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "a",
+    ""
+   ]
+  },
+  {
+   "d": 4,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "thou",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 4,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "sand",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 0,
+   "dot": false,
+   "octave": -1,
+   "lyrics": [
+    "years",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 0,
+   "dot": false,
+   "octave": -1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": -1,
+   "lyrics": [
+    "I",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "love",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "you",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "for",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "a",
+    ""
+   ]
+  },
+  {
+   "d": 4,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "thou",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "sand",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    "more"
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "（间奏14小节）",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    "One"
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    "step"
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    "clo"
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "ser",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "One",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "step",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "clo",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 0,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "ser",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 0,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "I",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "have",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": true,
+   "octave": 0,
+   "lyrics": [
+    "died",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "eve",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "ryday",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": true,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "wai",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "ting",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "for",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "you",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "Darling,",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": true,
+   "octave": 0,
+   "lyrics": [
+    "don't",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "be",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "a",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": true,
+   "octave": 0,
+   "lyrics": [
+    "fraid",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "I",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "have",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "loved",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "you",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "for",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "a",
+    ""
+   ]
+  },
+  {
+   "d": 4,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "thou",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 4,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "sand",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 0,
+   "dot": false,
+   "octave": -1,
+   "lyrics": [
+    "years",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 0,
+   "dot": false,
+   "octave": -1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": -1,
+   "lyrics": [
+    "I",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "love",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "you",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "for",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "a",
+    ""
+   ]
+  },
+  {
+   "d": 4,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "thou",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "sand",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "more",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "And",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "more",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  }
+ ],
+ "slurs": [
+  {
+   "from": 9,
+   "to": 10
+  },
+  {
+   "from": 24,
+   "to": 25
+  },
+  {
+   "from": 100,
+   "to": 101
+  },
+  {
+   "from": 110,
+   "to": 111
+  },
+  {
+   "from": 114,
+   "to": 115
+  },
+  {
+   "from": 159,
+   "to": 160
+  },
+  {
+   "from": 162,
+   "to": 163
+  },
+  {
+   "from": 272,
+   "to": 273
+  },
+  {
+   "from": 282,
+   "to": 283
+  }
+ ],
+ "//slurs": "连音弧（圆滑线）：{from,to}=音符下标区间。判据：某音带词、下一个音不带词且音高改变（一个音节拖到另一音高）。"
+}

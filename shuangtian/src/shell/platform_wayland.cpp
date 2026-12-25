@@ -1374,7 +1374,9 @@ auto WaylandBackend::create_xdg_window(const WindowOptions& options) -> Status {
       ST_LOG_WARN("wayland: 未能取得 toplevel decoration 对象（可能仍会显示服务端标题栏）");
     }
   }
-  if (!options.title.empty()) set_title(options.title);
+  // 空标题回落成中性文字（单一来源 `k_title_fallback`）——
+  // 旧写法是“空就不设”，于是 Wayland 下窗口名完全空白。
+  set_title(options.title.empty() ? std::string_view(k_title_fallback) : options.title);
   // ## 先 roundtrip 一次把 `configure_bounds` 拿回来（2026-11-29 实测定论）
   //
   // 为什么必须在这里：`configure_bounds` 是**工作区的唯一信源**（Wayland 下没有

@@ -95,7 +95,7 @@ shuangtian/
 ├── src/<层>/*.cpp        # 实现（与头同名优先）
 │   └── **/platform_*.cpp # 平台/系统 API 单点封装（禁令受控例外）
 ├── tests/<层>_<模块>_test.cpp
- ├── apps/{gallery,gbcode,louyue,caiyun,xiangqi}/  # 应用：组件面 / 编辑器面 / 光栅面 / 动效面 / 纯 XML+JS 面（见根 README「应用」节）
+ ├── apps/{gallery,gbcode,louyue,caiyun,xiangqi,jianmu,jianpu,…}/  # 应用：组件面 / 编辑器面 / 光栅面 / 动效面 / 纯 XML+JS 面 / 三维面 / 曲谱面（见根 README「应用」节）
 ├── third_party/<name>/   # 外部依赖源码（直接内联、随仓库分发）：quickjs-ng、
 │                         # batterycenter/embed、sqlite（amalgamation 源码内置）、three、webview2；
 │                         # 来源/许可/校验和见 SOURCES.md 与 CHECKSUMS.sha256
@@ -6836,6 +6836,68 @@ class Compositor {                                  // UI 图层 → GPU 合成
 
 ### 4.9 pkg（stpm）
 见 §7。
+
+### 4.9b media（音频：编解码 / 合成 / 播放）
+
+音频此前是框架的**硬缺口**：任何"要出声"的应用（曲谱播放、提示音、语音合成播放、
+游戏音效）只能自己写平台分支，直接违反 §10 第 1 条（系统头只能出现在 `platform_*`），
+实际后果是"想出声的应用都是单平台"。这三层按职责切开：
+
+| 层 | 头文件 | 职责 | 是否碰设备 |
+|---|---|---|---|
+| 编解码 | `st/codec/wav.hpp` | PCM ⇄ WAV 字节（Int16/Int24/Float32，平面缓冲） | 否（纯计算） |
+| 合成 | `st/media/synth.hpp` | 音符 → PCM（音色 / ADSR 包络 / 节拍器 / 软限幅） | 否（纯计算，可单测） |
+| 播放 | `st/media/audio_output.hpp` | 把一段 PCM 送到声卡（`winmm` / `aplay` / `afplay`） | 是 |
+
+#### 4.9b.1 为什么合成与播放必须分开
+
+音乐的全部复杂度（音色、包络、混响、调度）都在合成层，而播放器只做"搬运"。
+这样换来三件事：音频可以**离线**生成（导出视频音轨、预渲染、波形图）；可以**单测**
+（给一段音符断言峰值/时长/静音窗口，见 `tests/media_synth_test.cpp`）；
+**试听与导出走同一条合成路径**（否则"试听和成品不一样"是必然的）。
+
+#### 4.9b.2 播放后端：运行时探测，缺失如实降级
+
+| 平台 | 首选 | 回退 |
+|---|---|---|
+| Windows | `winmm` 的 `waveOut*`（经 `LoadLibrary` **可选加载**） | 无（`available()==false`） |
+| Linux | 外部命令 `aplay` / `paplay` / `ffplay`（子进程喂 stdin） | 无 |
+| macOS | 外部命令 `afplay` | 无 |
+
+**Linux 不用 ALSA/PulseAudio 直连**的理由与 `platform_tls_openssl` / X11 同源：目标机
+常常有运行库而无 `-dev` 头（容器里的最小安装就是），编译期依赖会让"连无头都编不出来"。
+取舍与 `st::ext::VideoDecoder` 对 ffmpeg 的选择一致：**能出声**远比低延迟重要，
+低延迟需求将来可以补一个真正的 ALSA 后端（接口面已隔离）。
+
+Windows 走 `LoadLibrary("winmm.dll")` 而不静态链接：没有音频设备的服务器上，
+静态依赖会在**模块加载期**就失败，而这里要的是"探测不到就降级"。
+
+#### 4.9b.3 量化规则（三条会听出差别的约定）
+
+- `[-1,1]` 映射到整型量程的**正半区**，越界**夹取**（回绕会变成反相爆音）；
+- 取整用四舍五入（截断引入半 LSB 的系统性直流偏移）；
+- 浮动格式**原样写**（不夹取：母带处理要保持过冲信息）。
+
+### 4.9c ext：视频编码（`st/ext/video_encoder.hpp`）
+
+与 `VideoDecoder` 走相反方向，取舍也相反：
+
+| | `VideoDecoder` | `VideoEncoder` |
+|---|---|---|
+| 用途 | 素材查看与预处理（抽帧、读元信息） | 出片（帧序列 → mp4） |
+| 形态 | 每帧一次进程（换取"任何一帧失败不影响下一帧"） | **一条常驻管道**（换取吞吐） |
+
+绕开 PNG 中转直送原始 RGBA 到 ffmpeg stdin：省掉 zlib 压缩（1080p 约 40~60ms/帧）、
+写盘、以及 ffmpeg 再读回来解码。实测（裁云 450 帧）总时长差 3~4 倍。
+
+三条实测得来的硬约束（都写在实现里）：
+
+1. **`merge_stderr` 必须开，且要有后台线程抽干 stderr**——ffmpeg 的日志量不小，
+   stderr 管道写满后 ffmpeg 会阻塞在写日志上，连带不再消费 stdin，
+   调用方的 `write_frame` 就**永久阻塞**（实测导出到 849 帧整条链卡死）。
+2. **`finish()` 必须先 `close_write()` 再 `finish()`**，否则 ffmpeg 一直等输入。
+3. **宽高必须为偶数**：h264 的 4:2:0 色度子采样要求；为奇数时 ffmpeg 会自己裁掉
+   一行/列，输出尺寸与调用方以为的不一致（字幕/叠加层会错位）——所以在这里直接拒绝。
 
 ### 4.10 net（TCP / HTTP / WS / TLS）
 

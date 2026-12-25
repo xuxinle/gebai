@@ -6,7 +6,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <tuple>
 
 #include "st/math/geometry.hpp"
@@ -18,6 +20,48 @@ struct Color {
   std::uint8_t g{0};
   std::uint8_t b{0};
   std::uint8_t a{255};
+
+  constexpr Color() noexcept = default;
+  /// 三通道（不透明）——`Color{0, 0, 0}` 即纯黑。
+  constexpr Color(std::uint8_t red, std::uint8_t green, std::uint8_t blue,
+                  std::uint8_t alpha = 255) noexcept
+      : r(red), g(green), b(blue), a(alpha) {}
+
+  /// **整数字面量**构造：`Color{0xFF0000}` = 红、`Color{0x00FF00FF}` = 不透明绿。
+  ///
+  /// 为何提供它：写代码/写脚本时最自然的色值写法就是十六进制字面量，
+  /// 而原来只能写 `Color{255, 0, 0}`——三个十进制数字既不好读也易错。
+  ///
+  /// 格式判据与 `from_hex` 一致（按**数值大小**猜）：
+  ///   · `> 0xFFFFFF` → `0xRRGGBBAA`
+  ///   · 否则 → `0xRRGGBB`（不透明）
+  ///
+  /// ⚠ 带前导零的 `RRGGBBAA` 会被当成 RGB（如 `0x0000008C` 想要黑 55%，
+  /// 实际得到纯蓝）——要表达“高位为 0 且带 alpha”的色值请用 `from_rgba_hex`
+  /// 或字符串写法 `"#0000008c"`。
+  ///
+  /// 不用 `explicit`：`Color c = 0xFF0000;` 是外围代码的常见写法，
+  /// 而且**与三通道构造不构成重载冲突**（`uint32_t` 字面量不会隐式拆成三个 uint8_t）。
+  /// 但 `int` 字面量（如 `0xFF0000` 未加 U 后缀）也会匹配它——这是想要的。
+  constexpr Color(std::uint32_t value) noexcept  // NOLINT(google-explicit-constructor)
+      : r(static_cast<std::uint8_t>((value > 0xFFFFFFU ? (value >> 24U) : (value >> 16U)) & 0xFFU)),
+        g(static_cast<std::uint8_t>((value > 0xFFFFFFU ? (value >> 16U) : (value >> 8U)) & 0xFFU)),
+        b(static_cast<std::uint8_t>((value > 0xFFFFFFU ? (value >> 8U) : value) & 0xFFU)),
+        a(static_cast<std::uint8_t>(value > 0xFFFFFFU ? (value & 0xFFU) : 0xFFU)) {}
+
+  /// **字符串**构造：`Color{"#ff0000"}` / `Color{"#ff000080"}`。
+  ///
+  /// 为何需要它：从配置/JSON/脚本里读出来的色值天然就是字符串；
+  /// 没有这个构造每个调用点都得先 `parse` 再判空，写法冗长且容易忘判。
+  ///
+  /// 解析失败**不抛异常**（颜色不是会崩的东西）：退回**不透明黑**。
+  /// 需要区分“解析失败”时用 `try_parse`。
+  ///
+  /// 支持：`#rgb` / `#rgba` / `#rrggbb` / `#rrggbbaa`（`#` 可省）。
+  explicit Color(std::string_view css) noexcept : Color(try_parse(css).value_or(Color{})) {}
+
+  /// 解析色值字符串；格式不对返回 `nullopt`。
+  [[nodiscard]] static auto try_parse(std::string_view css) noexcept -> std::optional<Color>;
 
   friend constexpr auto operator==(Color lhs, Color rhs) noexcept -> bool {
     return lhs.r == rhs.r && lhs.g == rhs.g && lhs.b == rhs.b && lhs.a == rhs.a;
@@ -138,8 +182,7 @@ struct Color {
     return (static_cast<std::uint32_t>(r) << 24U) | (static_cast<std::uint32_t>(g) << 16U) |
            (static_cast<std::uint32_t>(b) << 8U) | static_cast<std::uint32_t>(a);
   }
-  [[nodiscard]] auto to_css() const -> std::string;
-  /// 与白色/黑色按**比例**调亮调暗（交互态 hover/active 用）。
+  [[nodiscard]] auto to_css() const -> std::string;  /// 与白色/黑色按**比例**调亮调暗（交互态 hover/active 用）。
   ///
   /// ⚠ 比例语义有个隐含缺陷：色值越接近满值，同样比例的实际变化越小;
   /// 到 `255` 时调亮恒为 0。需要“肯定看得见的一点点亮”时用 `offset_lightness`。

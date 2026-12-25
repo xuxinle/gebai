@@ -86,3 +86,52 @@ ST_TEST(color_relative_luminance_is_ordered) {
   ST_CHECK(mid < white);
 }
 
+ST_TEST(color_can_be_built_from_integer_literal) {
+  // 写代码时最自然的写法：直接给十六进制字面量。
+  //
+  // 判据与 `from_hex` 一致（按数值大小猜格式），所以这两条也在钉“猜”的边界：
+  const Color red = 0xFF0000U;
+  ST_CHECK(same(red, Color{255, 0, 0, 255}));
+  ST_CHECK(red.a == 255U);  // 6 位 → 不透明
+
+  // 8 位形式：**数值必须大于 0xFFFFFF** 才会被当成 RRGGBBAA。
+  //
+  // `0x00FF0080` 的值是 16711808 < 0xFFFFFF，于是被当成 6 位 RGB 解析
+  // （这在 `from_hex` 的注释里就记着这个陷阱）。要表达带 alpha 的绿，
+  // 就得用一个数值上真的像 8 位的值（高位不为 0）。
+  const Color green_half = 0x10FF0080U;
+  ST_CHECK(same(green_half, Color{0x10, 255, 0, 0x80}));
+
+  // 0 / 255 两个端点不能出错
+  ST_CHECK(same(Color{0U}, Color{0, 0, 0, 255}));
+  ST_CHECK(same(Color{0xFFFFFFU}, Color{255, 255, 255, 255}));
+}
+
+ST_TEST(color_can_be_built_from_string_like_css) {
+  // 字符串构造：`Color{"#ff0000"}`。这条是“从配置/JSON 读色值”的主路径。
+  ST_CHECK(same(Color{"#ff0000"}, Color{255, 0, 0, 255}));
+  ST_CHECK(same(Color{"#FF0000"}, Color{255, 0, 0, 255}));  // 大小写不限
+  ST_CHECK(same(Color{"ff0000"}, Color{255, 0, 0, 255}));    // `#` 可省
+  ST_CHECK(same(Color{"#f00"}, Color{255, 0, 0, 255}));      // 短写要展开
+  ST_CHECK(same(Color{"#10ff0080"}, Color{0x10, 255, 0, 0x80}));
+  ST_CHECK(same(Color{"#0f08"}, Color{0, 255, 0, 0x88}));
+  // 前后空白要能吃掉（配置文件里带空格很常见）
+  ST_CHECK(same(Color{"  #123456  "}, Color{0x12, 0x34, 0x56, 255}));
+
+  // 格式错：构造退黑，`try_parse` 明确给 nullopt
+  ST_CHECK(same(Color{"not-a-color"}, Color{0, 0, 0, 255}));
+  ST_CHECK(!Color::try_parse("rgb(1,2,3)").has_value());
+  ST_CHECK(!Color::try_parse("#12345").has_value());   // 5 位：既不是 3/4 也不是 6/8
+  ST_CHECK(!Color::try_parse("#gggggg").has_value());  // 非十六进制字符
+  ST_CHECK(!Color::try_parse("").has_value());
+}
+
+ST_TEST(color_integer_and_string_constructors_agree) {
+  // 两条新路径与老路径必须给出同一个结果（否则“换个写法颜色就变了”）。
+  const Color from_int = 0x1E90FFU;
+  const Color from_str{"#1e90ff"};
+  const Color from_hex = Color::from_hex(0x1E90FFU);
+  ST_CHECK(same(from_int, from_hex));
+  ST_CHECK(same(from_str, from_hex));
+}
+

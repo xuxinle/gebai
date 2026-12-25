@@ -14,6 +14,7 @@
     "core",
     "math",
     "codec",
+    "media",
     "geom",
     "raster",
     "text",
@@ -36,6 +37,7 @@
     "src/core/*.cpp",
     "src/math/*.cpp",
     "src/codec/*.cpp",
+    "src/media/*.cpp",
     "src/raster/*.cpp",
     "src/geom/*.cpp",
     "src/text/*.cpp",
@@ -114,7 +116,11 @@
   "tests": [
     "tests/*_test.cpp",
     "apps/gbcode/git_refs.cpp",
-    "apps/gbcode/syntax_boost.cpp"
+    "apps/gbcode/syntax_boost.cpp",
+    "apps/jianpu/tests/*_test.cpp",
+    "apps/jianpu/src/score.cpp",
+    "apps/jianpu/src/score_view.cpp",
+    "apps/jianpu/src/player.cpp"
   ],
   "//tests": "用例源 + 应用侧纯数据层的**独立编译单元**。\n\n为何显式列 `apps/gbcode/*.cpp`：`gbcode_branches_test` 要直接测 git_refs 的分类纯函数、\n`gbcode_syntax_refresher_test` 要直接测 syntax_boost 的节流逻辑，而它们都在\nexecutable 目标的 sources 里（测试只收 library 目标），不列就不被编进来——\n症状是链接期一片 `undefined symbol: gbcode::...`。\n\n\n⚠ 不能把 `git_service.cpp` 列进来：它已被 gbcode 目标编译，且它要的子进程/写操作\n不适合在测试二进制里跑。",
   "flags": [
@@ -146,11 +152,15 @@
         "tools/**",
         "tests/**",
         "**/slow_content.cpp",
-        "apps/st_desktop/main.cpp"
+        "apps/st_desktop/main.cpp",
+        "apps/*/tools/**",
+        "apps/*/tests/**"
       ],
       "L3": [
         "src/net/platform_tls_openssl.cpp",
-        "tests/shard_parity_test.cpp"
+        "tests/shard_parity_test.cpp",
+        "apps/*/tools/**",
+        "apps/*/tests/**"
       ],
       "//probe": "量测探针（tools/*_probe.cpp）是**一次性量尺**、不是交付物：用 std::printf 输出数字、直接 include 系统头拿 ABI。它们不进任何 target 产物、不被应用包含，按 CONVENTIONS §8 做成片豁免。",
       "//probe_window": "窗口层探针（2026-11-01，量 OS 窗口而非画布）：① L8 —— 窗口过程只能靠进程级状态回填当前被测方案；② L12 —— 误报：探针自有的像素取值器名叫 `Shot::at(x,y)`，接收者不是容器；③ L17 —— 直接 Win32 的 `HRESULT`/`DWORD`/`long` ABI，转定宽只是为 printf。同属「一次性量尺」口径。",
@@ -163,30 +173,41 @@
       ],
       "L17": [
         "tools/window_shadow_*_probe.cpp",
-        "tools/present_layered_cost_probe.cpp"
+        "tools/present_layered_cost_probe.cpp",
+        "apps/*/tools/**"
       ],
       "L7": [
         "tools/**",
-        "tests/**"
+        "tests/**",
+        "apps/*/tools/**",
+        "apps/*/tests/**"
       ],
       "L6": [
         "tools/*_probe.cpp",
-        "tools/blit_cost_compare.cpp"
+        "tools/blit_cost_compare.cpp",
+        "apps/*/tools/*_probe.cpp"
       ],
       "//L18": "存量输出已各有落盘通道，L18 只拦新增裸打印：stpm（CLI 交互输出镜像落盘 cli_log）、tests（测试输出进分片日志）、apps（应用入口错误经宿主 stderr 捕获）——迁移到 ST_LOG 是增量过程，存量先登记豁免。",
       "L18": [
         "tools/**",
         "tests/**",
-        "apps/**"
+        "apps/**",
+        "apps/*/tools/**",
+        "apps/*/tests/**"
       ],
       "//tools_tests": "tools/**（独立工具/探针：C 转换、printf、系统头是参考实现的正常写法）与 tests/**（测试要测平台边界/写怪异字符串）是**登记性豁免**——lint 是 src（框架库）的严格门禁，这两区按工具/测试代码放宽。",
       "L2": [
         "tools/**",
-        "tests/**"
+        "tests/**",
+        "apps/*/tools/**",
+        "apps/*/tests/**"
       ],
       "L15": [
-        "tests/**"
-      ]
+        "tests/**",
+        "apps/*/tools/**",
+        "apps/*/tests/**"
+      ],
+      "//apps_tools_tests": "应用目录下的 tools/ 与 tests/ 与框架同名区**同口径**豁免：探针是一次性量尺（printf 出数字、直接 include 系统头拿 ABI），用例要测边界写法；两者都不进任何 target 产物。这条在 `apps/jianpu` 迁为内置工程后才需要——独立工程时期它们不在扫描区。"
     }
   },
   "//system_libs": "本机（非交叉）链接用的库。注意与 `toolchains.<名>.system_libs` 的分工：后者在**交叉编译**时**整体接管**（见 `resolve_system_libraries`），本机构建根本不看它。所以 Win32 相关的系统库（dbghelp 供崩溃调用栈符号化）两处都要写。",
@@ -2909,6 +2930,16 @@
         "src/pkg/*"
       ]
     },
+    "video_encoder_probe": {
+      "kind": "executable",
+      "sources": [
+        "tools/video_encoder_probe.cpp"
+      ],
+      "exclude_sources": [
+        "src/pkg/*"
+      ],
+      "//note": "VideoEncoder 独立探针：确认「连续写帧不阻塞」。曲谱应用里导出到一半卡死时用它分清是编码器还是应用侧时序问题"
+    },
     "gradient_fill_probe": {
       "kind": "executable",
       "sources": [
@@ -3039,6 +3070,54 @@
         "src/pkg/*"
       ],
       "//note": "HTML → 霜天 XML 的端到端出图：真 HTML 进（标题/列表/表格样/代码块/按钮/输入/行内混排）、真像素出（PNG）。单测钉不住\"看起来对不对\"——属性全对而画面空的形态只能出图。判据：墨量>0、纵向覆盖>1/3 屏、元素数>=25、严格模式建树报告干净"
+    },
+    "jianpu": {
+      "kind": "executable",
+      "sources": [
+        "apps/jianpu/src/*.cpp"
+      ],
+      "exclude_sources": [
+        "src/pkg/*"
+      ],
+      "//note": "动态简谱：曲谱数据 → 谱行排版 → 播放时间轴 → 出声 → 导出 mp4。\n分层见 `apps/jianpu/src/score.hpp` 头注（数据/几何/时间三层分离，混在一起会出现\n「高亮画在别的音上」）；资源接入见 `st/app/app_icon.hpp`。",
+      "//system": "gui = 桌面子系统（Subsystem=2）：双击不弹控制台。\n带命令行参数时仍能从 cmd 跑（入口的 startup_configure_console 接管父控制台）。",
+      "system": "gui",
+      "//icon": "exe 文件图标（资源管理器/任务栏/快捷方式看到的 RT_GROUP_ICON）。\n与下面那份 PNG 不是同一个东西：exe 图标由 PE 资源决定，任务栏图标由窗口 WM_SETICON 决定。",
+      "icon": "apps/jianpu/assets/jianpu.ico",
+      "//embed": "图标两件套 + 曲谱数据：\n· PNG → 窗口/任务栏图标（系统 API 只收位图，尺寸由系统给 16/32/48）\n· SVG → 自绘标题栏的品牌标记（200% DPI 下要重新光栅化，位图会糊）\n· score.json → 内置的演示曲谱（单文件分发时磁盘上没有它）",
+      "embed": [
+        "apps/jianpu/assets/jianpu-icon.png",
+        "apps/jianpu/assets/jianpu-logo.svg",
+        "apps/jianpu/assets/score.json"
+      ],
+      "include_dirs": [
+        "apps/jianpu/src",
+        "apps/jianpu/assets"
+      ]
+    },
+    "jianpu_layout_probe": {
+      "kind": "executable",
+      "sources": [
+        "apps/jianpu/tools/layout_probe.cpp",
+        "apps/jianpu/src/score.cpp",
+        "apps/jianpu/src/score_view.cpp"
+      ],
+      "include_dirs": [
+        "apps/jianpu/src"
+      ],
+      "//note": "谱面排版量尺：静态渲染成 PNG + 打印每行几何（格距/右缘/行数）。\n改排版参数时用它量，不靠肉眼比截图。"
+    },
+    "jianpu_audio_probe": {
+      "kind": "executable",
+      "sources": [
+        "apps/jianpu/tools/audio_probe.cpp",
+        "apps/jianpu/src/score.cpp",
+        "apps/jianpu/src/player.cpp"
+      ],
+      "include_dirs": [
+        "apps/jianpu/src"
+      ],
+      "//note": "音频质量量尺：把“音色/长音稳不稳/音量起伏”拆成可量的数字（频谱质心/跳变/抖动/attack/响度比）。"
     }
   },
   "dependencies": {

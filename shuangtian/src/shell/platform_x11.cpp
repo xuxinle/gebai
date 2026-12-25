@@ -985,9 +985,13 @@ class X11Backend final : public Backend {
     }
     app_id_ = options.app_id;
     x.set_class_hint(display_, window_, make_class_hint());
-    x.store_name(display_, window_, options.title.empty() ? "霜天应用" : options.title.c_str());
+    // 回落文字取框架的单一定义（原先这里是自己写的一份字面量，
+    // 与 Win32 侧不同步就会让同一个应用在两个平台上窗口名不同）。
+    const std::string fallback_title(k_title_fallback);
+    x.store_name(display_, window_,
+                 options.title.empty() ? fallback_title.c_str() : options.title.c_str());
     set_wm_protocols();
-    if (!options.title.empty()) set_net_wm_name(options.title);
+    set_net_wm_name(options.title.empty() ? std::string_view(fallback_title) : options.title);
     set_net_wm_pid();
 
     // 绘制面：与 headless / win32 **同一套选型逻辑**（`auto` = 实测更快的那条）

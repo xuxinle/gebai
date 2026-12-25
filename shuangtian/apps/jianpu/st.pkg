@@ -1,0 +1,22 @@
+{
+  "name": "jianpu",
+  "version": "0.1.0",
+  "kind": "executable",
+  "//note": "内置工程清单：与独立工程相比**必须删掉 `framework.path`**。\n留着它，工具链会把这个目录当成*另一个框架根*去找目标（症状是\n「目标不存在」或构建到一半找不到框架源）——内置应用的源在框架树里，框架就是它自己。\n可执行目标、图标、嵌入资源统一在仓库根 `st.pkg` 的 `targets.jianpu` 登记（与 gedou 等同构）。",
+  "sources": [],
+  "//tests": "`st test` 展开的用例 glob（与框架测试共用同一套 runner 与退出码）",
+  "tests": [
+    "tests/*_test.cpp"
+  ],
+  "//include_dirs": "`src` 让 tests/ 与 tools/ 里的探针能 `#include \"score.hpp\"`",
+  "include_dirs": [
+    "src",
+    "assets"
+  ],
+  "//dependencies": "空数组 = 跟随根清单的模块集（本应用要用 codec/wav、media/*、ext/video_encoder，\n它们已在根 `st.pkg` 的 modules 里登记）",
+  "dependencies": {
+    "modules": [],
+    "source": [],
+    "system": []
+  }
+}

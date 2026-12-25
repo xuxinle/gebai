@@ -911,6 +911,37 @@ st::app::icon::apply_brand(frame->title_bar(), "x-logo");   // 首帧前
 | **量“修好了没”不能比整块区域的像素**〔取证〕 | 把卡片圆角 14↔0 截同一区域比像素，得到 **103 个差异像素**，差点据此断言“没修好” | 那 103 个全在**卡片自己的角落**（圆角 vs 直角的背景本就不同），跟标签毫无关系。正确判据：**只比会被裁的东西**——胶囊左缘轮廓（逐行一致 = 没被裁）或图标墨迹集合 | 同上；`qa/measure_tabs.py` 的量法说明 |
 | **“内缩避让”与“输出区”要分开**〔观感〕 | 给标签栏加避让后，顺手把整块终端往内缩——文字/光标/命中会整体偏 | 避让只作用于**顶到圆角的那条带**（标签栏），内容区该贴边就贴边。回归要有**反向护栏**断言“输出区不跟着让” | `tests/ui_terminal_panel_test.cpp` 的 `terminal_output_area_is_not_inset` |
 
+## 场景 35：让界面自己「持续动起来」（播放器 / 进度条 / 导出进度）
+
+> **总判据：先问「这一帧是谁拉起来的」。静态界面在霜天里**零帧**——
+> 没有唤醒点、没有损坏区、没有续帧请求时，`on_time_advance` 根本不会被调用。**
+
+| 坑〔场景〕 | 现象 | 真因 / 判据 | 出处 |
+|---|---|---|---|
+| **在 `on_time_advance` 里登记唤醒点 = 自锁**〔动画〕 | 点播放毫无反应：`invoke` 返回 `handled=true`、回调确实执行、声音也出来了，**但界面一帧都不动**；`metrics.frames` 停在 2 | `UiRoot::advance_time_driven_states` 在 `wake_at_ < 0 && !followup_ && !phase_pending` 时**直接 return**，所以"在这个回调里登记下一个唤醒点"永远等不到下一次调用。正确通路是 `request_animation()`（绘制期声明"我还在动" → 帧末滚成 `followup_` → 下一帧被拉起）+ `request_wake_at(t+dt)` 兜住"某帧走了空帧路径没人重新声明"的断链 | `src/ui/core/ui_root.cpp` 的 `advance_time_driven_states`；`jianpu` 应用（独立工程）的 `ScoreView::set_animating` |
+| **续帧开关只在帧回调里设置**〔动画〕 | 同上，但更隐蔽：`set_animating` 本身写对了，却在 `on_time_advance` 里根据 `playing` 赋值——而那个回调只在"已经在动"时才跑 | 续帧开关必须在**用户动作那一刻**（按钮回调里）就置上，并且**立即 `mark_dirty()`**；否则第一帧永远等不到，第二帧也就无从谈起 | 同上；`ScoreView::set_animating` 的注释 |
+| **`request_animation()` 写在 `on_time_advance` 里**〔动画〕 | 动画能走一两帧就停 | `UiRoot::collect_animation_requests` 在**绘制之后**运行，它只看元素当时置位的标记。帧首置位会在"消费-重立"协议里被吃掉一半，而且没有"下一帧真的会被拉起"的保证。**声明点必须是绘制期（`paint_content`）** | 同上；`element.hpp` 的 `flush_pending_phase` 说明 |
+| **后台任务只靠"界面自己续帧搬结果"**〔并发〕 | 导出/批处理进度停在一百多帧，而后台线程其实正常干完了（产物完整落盘） | 界面续帧链一旦断掉（任何一帧走了空帧路径），进度就再也不更新。**正解：把界面更新作为任务投回主线程**（`Tasks::post_ui`）——它的积压在每帧 `tick()` 开头无条件泵一次（`tasks.pump()`），不依赖"上一帧有没有人物脏" | `src/app/app.cpp` 的 `tasks.pump()`；`jianpu` 应用的导出回调 |
+| **离屏渲染时忘了 `mark_dirty_all()`**〔离屏〕 | 导出的 mp4 **帧数/时长/音轨全对，画面却纯白**；只有抽帧看图才发现 | `UiRoot::paint_frame` 从第二帧起会走**增量路径**（只重绘损坏区）。而离屏时画布是刚 `clear()` 过的全新内容，损坏区之外**没有任何人重画** ⇒ 逐帧变白。实证：帧 0 非白像素 38308，帧 120 起恒为 0。每帧重绘前必须 `root.mark_dirty_all()` | `jianpu` 应用的 `video_export.cpp`；回归见该文件的首帧非空断言 |
+| **信了诊断字段自己的结论**〔取证〕 | GPU 下两个应用（gallery 与另一个）`metrics.renderer_note` 恒报「待上屏」，据此把排查引向 swapchain / 驱动 / DWM；而应用内 `capture` 截图明明正常 | `PlatformPresenter::note()` 靠 `present_count_` 判「已上屏/待上屏」，而 `present()` 里**从未自增**它 ⇒ 真的上过屏也报待上屏。教训：**诊断字段本身也会坏**，它不报错、只让你得出错误结论；一旦它的结论与你另一条通道（截图）冲突，先怀疑字段而不是先怀疑渲染。回归用静态判据钉住（无头环境进不去 present 路径）：`tests/gpu_present_note_test.cpp`（含逆向验证） |
+| **用 `content_bounds()` 判断"画出来了没"**〔取证〕 | 断言"画面非空"恒成立，空白视频也能过 | 背景色本身就是非零像素，`content_bounds()` 给出的是**整块画布**。判据要自己统计"非背景像素"（如非白像素计数），或直接抽帧落 PNG 给人看 | 同上（导出首帧的 `nonwhite` 诊断写法） |
+
+## 场景 36：给内置应用补图标 / 标题栏（把独立工程迁进框架）
+
+> **总判据：图标与标题栏各有「两份素材」与「三条时序约定」，缺一条就静默不生效——
+> 不报错、不崩溃，只是画面上少一块（或显示成另一个名字）。**
+
+| 坑〔场景〕 | 现象 | 真因 / 判据 | 出处 |
+|---|---|---|---|
+| **`AppOptions::title` 默认非空，废掉全仓的惯用写法**〔标题〕 | 应用自己的标题栏写着「动态简谱 · Jianpu」，而任务栏/Alt+Tab/窗口列表里全是「霜天应用」。**代码看上去完全正确**：每个应用都写了 `if (app_options.title.empty()) app_options.title = "我的应用";` | 默认值是 `"霜天应用"`（非空）⇒ 那个空判**永远不成立**。一个默认值把一整类写法废掉，且不产生任何错误。已改为默认空串 + 后端统一回落（`shell::k_title_fallback`）。回归：`tests/app_title_default_test.cpp`（含逆向验证） | `include/st/app/app.hpp` 的 `title` 注释；`include/st/shell/shell.hpp` 的 `k_title_fallback` |
+| **品牌 SVG 按 64px 尺度画，缩到 18px 糊成色块**〔图标〕 | 标题栏左侧只有一团蓝色，看不出图形；换成窗口/任务栏那个 256px PNG 也一样 | 标题栏品牌标记只有约 **18px**。家族约定是 **24×24 viewBox、纯填充无描边**（见 `tools/make_brand_svgs.py`）；按 64px 尺度画的 `stroke` 缩下去宽度不可控、糊成一团。判据：每根笔画 ≥ 2.4 单位宽（≈1.8px @18px），且用 `path`/`rect` 填充而非 `stroke` | `apps/jianpu/assets/jianpu-logo.svg` 的文件头；对照 `apps/xiangqi/assets/xiangqi-logo.svg` |
+| **多尺寸 `.ico` 只做出一档**〔图标〕 | `Image.open(ico).info['sizes']` 只有 `{(16,16)}`——资源管理器/任务栏各种尺寸下都糊 | Pillow 的 `save(..., sizes=[...], append_images=frames)` **只在首帧上缩放**，逐帧图会被忽略。正确写法：`master.save(ico, format='ICO', sizes=[(16,16),...,(256,256)])`（让它自己缩放） | `apps/jianpu/assets/jianpu.ico` 的生成方式 |
+| **迁进框架后 `b::embed<>` 的键全变了**〔构建〕 | 编译期 `static_assert: [b::embed<>] No such file or directory` | 嵌入键是**相对仓库根的完整路径**（生成器按清单 `embed` 条目原样作键）。独立工程时期写 `"assets/score.json"`，内置后必须写 `"apps/jianpu/assets/score.json"`。**生成物目录能直接查出键名**：`build/dev/embed/<target>/src/*.cpp` 的文件名就是键 | `build/dev/embed/<target>/include/battery/embed.hpp` 的 `if constexpr (identifier == "...")` |
+| **`sources` 指向应用根，而源在 `src/` 子目录**〔构建〕 | `undefined symbol: WinMain`（GUI 子系统）——看起来像入口问题，其实是**一个编译单元都没编进去** | `apps/<名>/*.cpp` 只匹配根目录；源在 `src/` 时必须写 `apps/<名>/src/*.cpp`（与 `apps/cefu` 同构）。这条本仓已记载过同类形状，但只在**小工程**上触发 | `st.pkg` 的 `targets.jianpu.sources`；`src/pkg/build.cpp` 的 `direct_units` 注释 |
+| **内置应用的测试读不到数据文件**〔测试〕 | 用例编译通过、运行时报“读不到 assets/score.json” | `st test` 的工作目录是**框架根**（不是应用目录）。独立工程时期写的 `assets/score.json` 要改成 `apps/<名>/assets/score.json`。同类问题还有 `#include "score.hpp"` → 需 `#include "../src/score.hpp"`（测试二进制没有应用的 `include_dirs`） | `apps/jianpu/tests/*_test.cpp` 的头注 |
+| **应用用例不被根 runner 收集**〔测试〕 | 从应用目录 `st test` 报 `st/core/error.hpp: No such file`；从仓库根 `st test <名>` 报“过滤未命中” | 内置应用的用例要在**根 `st.pkg` 的 `tests` 数组**里登记（`tests/*_test.cpp` 只覆盖框架自己那批），且要一并列出它依赖的应用源（如 `apps/jianpu/src/score.cpp`），否则链接期缺符号 | `st.pkg` 的 `tests` 段 |
+| **`std::thread(...).detach()`**〔并发〕 | lint L9 直接失败 | 应用里的后台导出用 `tasks->run_async(...)`（`std::jthread`，RAII join）。detach 的线程在退出时还在写界面状态——崩溃堆栈会指到无关处 | `apps/jianpu/src/main.cpp` 的导出回调 |
+
 ## 怎么用这份速查
 
 **开工前**：扫一眼你**当前场景**那一节（30 秒）。

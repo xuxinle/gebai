@@ -4017,6 +4017,12 @@ class D3dPresenter final : public Presenter {
       return unexpected(ErrorCode::Io, std::format("Present 失败（0x{:08X}）",
                                                    static_cast<unsigned>(result)));
     }
+    // 只有真上了屏才计数。`note()` 靠它区分「已上屏 / 待上屏」——那是
+    // 「屏幕黑但应用内截图正常」时**唯一的自辩证据**（两者走不同的提交路径：
+    // `present()` 要自己 `submit_deferred_locked()`，`ensure_readback()` 自己会提交）。
+    // 实测（2026-12-25，曲谱应用与 gallery 两个应用）：这个字段原先**从未自增**，
+    // 于是 `renderer_note` 恒为“待上屏”——真的上过屏也报待上屏，诊断价值归零。
+    ++present_count_;
     return ok();
   }
 

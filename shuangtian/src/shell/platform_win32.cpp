@@ -687,7 +687,11 @@ class Win32Backend final : public Backend {
       need_adjust = false;
     }
     if (need_adjust) ::AdjustWindowRectEx(&rect, style, FALSE, 0);
-    const std::wstring title = to_wide(options.title);
+    // 空标题回落成中性文字（单一来源 `k_title_fallback`）：
+    // `AppOptions::title` 的默认值已改为空串，好让应用的
+    // `if (title.empty()) title = "..."` 真能生效（见那里的完整说明）。
+    const std::wstring title =
+        to_wide(options.title.empty() ? std::string(k_title_fallback) : options.title);
 
     window_ = ::CreateWindowExW(0, kWindowClass, title.c_str(), style, CW_USEDEFAULT, CW_USEDEFAULT,
                                 rect.right - rect.left, rect.bottom - rect.top, nullptr, nullptr,
