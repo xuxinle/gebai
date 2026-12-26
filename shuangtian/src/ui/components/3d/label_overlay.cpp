@@ -18,7 +18,6 @@
 namespace st::ui {
 namespace {
 
-constexpr float kPi = 3.14159265358979323846F;
 
 /// 投影结果。
 struct ScreenPoint {

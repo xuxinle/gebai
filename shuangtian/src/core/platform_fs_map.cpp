@@ -6,6 +6,28 @@
 
 #include "st/core/fs_map.hpp"
 
+#if defined(__wasi__)
+// WASI（WebAssembly）：没有真正的 `mmap`（`-D_WASI_EMULATED_MMAN` 的模拟也只有
+// malloc+read 的壳，且需要额外的链接库）。而这一层的契约只是「可选的加载加速」——
+// 调用方（fs::read_mapped / 字体加载）**本来就有 read_bytes 回退路径**。
+// 所以这里直接返回 Io 让调用方走回退：如实报无能，不假装映射成功。
+
+namespace st::fs {
+
+auto open_file_mapping(std::string_view path) -> Result<MappedView> {
+  return unexpected(ErrorCode::Io,
+                    std::string("WASI 无 mmap，请用 read_bytes 回退: ").append(path));
+}
+
+void close_file_mapping(MappedView& view) noexcept {
+  view.data = nullptr;
+  view.size = 0;
+  view.handle = nullptr;
+  view.handle_extra = nullptr;
+}
+
+#else   // !defined(__wasi__)
+
 #if defined(_WIN32)
 // `windows.h` 默认把 `min`/`max` 定义成宏，会**静默破坏**所有 `std::min`/`std::max`/
 // `std::numeric_limits<T>::max()` 调用点——必须在包含前压住（口径同本仓其它 platform_*）。
@@ -135,6 +157,8 @@ void close_file_mapping(MappedView& view) noexcept {
   view.handle_extra = nullptr;
 }
 
-#endif
+#endif  // defined(_WIN32)
+
+#endif  // defined(__wasi__)
 
 }  // namespace st::fs

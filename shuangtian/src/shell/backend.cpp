@@ -490,6 +490,12 @@ auto create_backend(std::string_view name) -> Result<std::unique_ptr<Backend>> {
   if (requested == "headless") {
     return std::unique_ptr<Backend>(std::make_unique<HeadlessBackend>());
   }
+#if defined(__wasi__)
+  // WASI（WebAssembly）：没有窗口系统（`platform_x11.cpp` / `platform_wayland.cpp` /
+  // `platform_win32.cpp` 在 wasm 下整文件不参与编译）。非 headless 后端一律如实报无能。
+  return unexpected(ErrorCode::Unsupported,
+                    std::format("WASI 无窗口后端（只能用 headless）：{}", requested));
+#else
   if (requested == "x11") {
 #if defined(_WIN32)
     return unexpected(ErrorCode::Unsupported, "x11 后端仅在 POSIX 宿主可用");
@@ -514,6 +520,7 @@ auto create_backend(std::string_view name) -> Result<std::unique_ptr<Backend>> {
     return unexpected(ErrorCode::Unsupported, "win32 后端仅在 Windows 宿主可用");
 #endif
   }
+#endif  // defined(__wasi__)
   return unexpected(ErrorCode::Invalid, std::format("未知后端: {}", requested));
 }
 

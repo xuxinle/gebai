@@ -38,6 +38,55 @@
 #include <string>
 #include <thread>
 
+#if defined(__wasi__)
+// WASI（WebAssembly）：没有多进程、没有 `sockaddr_un`、没有 `poll`/监听套接字。
+// 单实例是「桌面应用的第二次启动」的需求，wasm 模块由宿主自己装——没有这个语境。
+// 按“不可用时如实返回”的契约：`acquire` 返回 `Unsupported`（调用方降级为不守门），
+// `notify_existing` 返回 false，激活计数恒 0。
+
+namespace st::platform {
+
+auto SingleInstance::acquire(std::string_view /*key*/) -> Result<SingleInstance> {
+  return unexpected(ErrorCode::Unsupported, "WASI 无进程间单实例机制");
+}
+
+auto SingleInstance::notify_existing(std::string_view /*key*/) -> bool { return false; }
+
+SingleInstance::~SingleInstance() { release(); }
+
+auto SingleInstance::take_activate_requests() -> std::uint32_t { return 0; }
+
+void SingleInstance::release() noexcept {
+  handle_ = nullptr;
+  signal_ = nullptr;
+  stop_ = nullptr;
+}
+
+SingleInstance::SingleInstance(SingleInstance&& other) noexcept
+    : handle_(other.handle_), signal_(other.signal_), stop_(other.stop_),
+      key_(std::move(other.key_)) {
+  other.handle_ = nullptr;
+  other.signal_ = nullptr;
+  other.stop_ = nullptr;
+}
+
+auto SingleInstance::operator=(SingleInstance&& other) noexcept -> SingleInstance& {
+  if (this == &other) return *this;
+  release();
+  handle_ = other.handle_;
+  signal_ = other.signal_;
+  stop_ = other.stop_;
+  key_ = std::move(other.key_);
+  other.handle_ = nullptr;
+  other.signal_ = nullptr;
+  other.stop_ = nullptr;
+  return *this;
+}
+
+}  // namespace st::platform
+
+#else   // !defined(__wasi__)
+
 #if defined(_WIN32)
 #include <windows.h>
 #else
@@ -361,3 +410,5 @@ auto SingleInstance::operator=(SingleInstance&& other) noexcept -> SingleInstanc
 }
 
 }  // namespace st::platform
+
+#endif  // defined(__wasi__)

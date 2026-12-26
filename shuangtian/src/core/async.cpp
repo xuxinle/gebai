@@ -36,10 +36,16 @@ Tasks::Tasks(std::size_t pool_threads) {
   // 上限 8：池面向「短任务吞吐」，超过核数收益递减而调度开销上升
   //（与原 dsl 私有池同口径——那是实测结论，不是拍脑袋）。
   count = std::clamp(count, std::size_t{1}, std::size_t{8});
+#if defined(__wasi__)
+  // WASI 非 threads 目标：不能起工作线程。`submit` / `run_async` 已在头里改成
+  // “当前线程直接执行”，这里不起线程（`pool_size()` 已在头里恒为 1）。
+  (void)count;
+#else
   workers_.reserve(count);
   for (std::size_t index = 0; index < count; ++index) {
     workers_.emplace_back([this](std::stop_token token) { pool_loop(token); });
   }
+#endif
 }
 
 Tasks::~Tasks() {

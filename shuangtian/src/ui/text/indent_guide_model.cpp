@@ -12,6 +12,7 @@
 #include "st/ui/text/indent_guide_model.hpp"
 
 #include <algorithm>
+#include <cmath>  // std::abs（libc++ 不会从别的头间接带入；libstdc++ 靠传递包含会漏报）
 #include <cstddef>
 #include <optional>
 

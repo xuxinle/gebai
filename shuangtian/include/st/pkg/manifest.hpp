@@ -73,6 +73,21 @@ struct TargetSpec {
   std::string kind{"executable"};
   std::vector<std::string> sources{};
   std::vector<std::string> flags{};
+  /// **目标级链接标志**（只给链接器，不进编译命令行）。
+  ///
+  /// ## 为何不能与 `flags` 共用
+  ///
+  /// `flags` 是「编译 + 链接都传」（它会被追加到每个单元的 `extra_flags`，
+  /// 也就是每个 `.cpp` 的编译命令行）。而有些开关**只对链接有意义**，
+  /// 写进编译命令行会被编译器当成未知选项而报错：典型是 wasm 的
+  /// `-mexec-model=reactor`（驱动只接受它当链接期选项，编译期带它会被当成无用参数）。
+  ///
+  /// ## 首个用例（2026-12-26）
+  ///
+  /// wasm 的浏览器可加载形态：`-mexec-model=reactor` + 导出 C ABI 函数（无 `_start`），
+  /// 让 JS 直接 `WebAssembly.instantiate` 后调导出函数——不需要 WASI 的 `wasi.start`。
+  /// 这个旗标必须只在链接期传（wasm32-wasip1-clang++ 收它当链接期选项）。
+  std::vector<std::string> link_flags{};
   /// **随本目标分发的共享库插件**（目标名列表）。
   ///
   /// 构建本目标（仅 `executable`）时，会先把这些 `kind = "shared"` 的目标建出来，

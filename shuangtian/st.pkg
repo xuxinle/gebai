@@ -301,9 +301,164 @@
         "-Wno-unused-lambda-capture"
       ],
       "executable_suffix": ".exe"
+    },
+    "wasm": {
+      "//": "WASI（WebAssembly）目标：用 wasi-sdk 的 wasm32-wasip1-clang++ 交叉编译成 .wasm 模块。",
+      "//path": "wasi-sdk 35 解在本机 program/wasi-sdk（bin/wasm32-wasip1-clang++.exe 自带 sysroot 与 libc++）",
+      "//platform": "platform=wasi：build.cpp 把它当作「无桌面、无 socket、无子进程、单线程」的目标——\n链接期不追加 -rdynamic / -static-libstdc++，且产物后缀为 .wasm。",
+      "compiler": "C:/Users/Administrator/program/wasi-sdk/bin/wasm32-wasip1-clang++.exe",
+      "c_compiler": "C:/Users/Administrator/program/wasi-sdk/bin/wasm32-wasip1-clang.exe",
+      "platform": "wasi",
+      "//system_libs": "wasi-sdk 自带 libc/libc++ 的链接（驱动自己处理），不需要额外系统库。",
+      "system_libs": [],
+      "//suppressions": "wasi-sdk 的 libc++ 头在 -Wpedantic 下会报扩展告警（与 clang 那条同出）；\n-maybe-uninitialized 之类 GCC 专有旗标由 strip_foreign_flags 处理。",
+      "suppressions": [
+        "-Wno-language-extension-token",
+        "-Wno-old-style-cast",
+        "-Wno-double-promotion",
+        "-Wno-unneeded-internal-declaration",
+        "-Wno-unused-lambda-capture",
+        "-Wno-c2y-extensions",
+        "-Wno-sign-conversion"
+      ],
+      "//sign-conversion": "wasi-sdk 的 libc++ 头与 vendored quickjs.h 在 -Wconversion 下大量报签转警告（libstdc++ 那侧不报）；\n它们都是第三方头、不是我们的代码——与 clang 工具链已有的 #suppressions 同口径。",
+      "//c2y": "-Wno-c2y-extensions：component_registry.hpp 的 ST_UI_COMPONENT_IMPL 用 __COUNTER__ 生成自动注册变量名，clang 23 把它标为 C2y 扩展（-Wpedantic 下升成 -Werror）；libstdc++ 那侧不报。",
+      "//extra_flags": "WASI 的 libc++ 默认无 EH 运行时（libc++abi 不链 -> 任何 throw 都链接失败）。\n框架自身禁 throw（CONVENTIONS R10），但 std::vector 的异常边界仍需编译器生成——\n所以**不加 -fno-exceptions**（那会让 25 处 try/catch 编不过），保持默认：\n异常语法可用、真的 throw 会在链接期被 wasm-ld 拦下（相当于隐式 -fno-exceptions 行为）。",
+      "extra_flags": [],
+      "executable_suffix": ".wasm"
     }
   },
-  "targets": {
+    "targets": {
+    "wasm_draw_probe": {
+      "kind": "executable",
+      "sources": [
+        "tools/wasm_draw_probe.cpp"
+      ],
+      "//note": "WASI 端到端探针：软光栅器画一帧 -> PNG 写 stdout。用于验证 wasm 档「能编过」之外的「能真跑」。",
+      "//libraries": "不链 st_core（那是桌面库目标）；wasm 档直接编 min(library_sources) 的一个子集。",
+      "include_sources": [
+        "src/core/*.cpp",
+        "src/math/*.cpp",
+        "src/codec/*.cpp",
+        "src/raster/*.cpp",
+        "src/perf/*.cpp"
+      ],
+      "//exclude_sources": "wasm 不编这些：窗口/控件层（无窗口系统）、pkg（跑编译器）、python（setjmp）、shell 平台后端。",
+      "//include_third_party_sources": "不需要任何第三方（wasm 探针只用自研 raster/codec）。语义是白名单：空数组=不过滤（仍然全编）；给一个永不命中的模式=全滤掉（该分支只在非空时生效）。",
+      "include_third_party_sources": ["third_party/__wasm_none__/*"],
+      "defines": [
+        "ST_NO_WEBVIEW=1",
+        "ST_NO_SCRIPT=1",
+        "ST_NO_THREE=1"
+      ]
+    },
+    "wasm_draw_abi": {
+      "kind": "executable",
+      "sources": [
+        "tools/wasm_draw_abi.cpp"
+      ],
+      "//note": "wasm 的**浏览器可加载形态**（reactor 模块）：无 _start，导出 C ABI（st_render_card / st_encode_png ...）。\nJS 直接 WebAssembly.instantiate 后调导出函数，不需要 WASI 宿主循环。",
+      "//libraries": "同上：wasm 档直接编 min(library_sources) 的一个子集（不链 st_core）。",
+      "include_sources": [
+        "src/core/*.cpp",
+        "src/math/*.cpp",
+        "src/codec/*.cpp",
+        "src/raster/*.cpp",
+        "src/perf/*.cpp"
+      ],
+      "include_third_party_sources": ["third_party/__wasm_none__/*"],
+      "link_flags": ["-mexec-model=reactor"],
+      "defines": [
+        "ST_NO_WEBVIEW=1",
+        "ST_NO_SCRIPT=1",
+        "ST_NO_THREE=1"
+      ]
+    },
+    "wasm_simd_check": {
+      "kind": "executable",
+      "sources": [
+        "tools/wasm_simd_check.cpp"
+      ],
+      "//note": "wasm SIMD128 快路径的**在 wasm 里跑**的自验探针：与独立标量参考逐像素对比（simd.hpp 的全部整行原语）。\\n宿主上的 st test simd_ 编不到 #if ST_SIMD_WASM 分支（x86 上是 SSE2/AVX2），所以必须真在 wasm 里跑才行。",
+      "include_sources": [
+        "src/core/*.cpp",
+        "src/math/*.cpp",
+        "src/codec/*.cpp",
+        "src/raster/*.cpp",
+        "src/perf/*.cpp"
+      ],
+      "include_third_party_sources": ["third_party/__wasm_none__/*"],
+      "defines": [
+        "ST_NO_WEBVIEW=1",
+        "ST_NO_SCRIPT=1",
+        "ST_NO_THREE=1"
+      ]
+    },
+    "wasm_ui_probe": {
+      "kind": "executable",
+      "sources": [
+        "tools/wasm_ui_probe.cpp"
+      ],
+      "//note": "wasm UI 渲染探针：在 wasm 里建真实 UiRoot 组件树（Panel/Text/Button/Divider）并渲染成 PNG。\\n证明的是 UiRoot::layout -> UiRoot::paint 这条与窗口模式同一条渲染链在 wasm 里跑通。\\n字体端口为空（NullTextPort）——文本度量 0，不画字；真字体渲染是下一步。",
+      "include_sources": [
+        "src/core/*.cpp",
+        "src/math/*.cpp",
+        "src/codec/*.cpp",
+        "src/raster/*.cpp",
+        "src/perf/*.cpp",
+        "src/text/*.cpp",
+        "src/ui/*.cpp",
+        "src/ui/core/*.cpp",
+        "src/ui/style/*.cpp",
+        "src/ui/text/*.cpp",
+        "src/ui/graphics/*.cpp",
+        "src/ui/dsl/*.cpp",
+        "src/ui/components/*/*.cpp"
+      ],
+      "//include_third_party_sources": "无第三方（wasm UI 探针只用自研层）。",
+      "include_third_party_sources": ["third_party/__wasm_none__/*"],
+      "//embed": "目标级嵌入 Inter 字体：embed 触发会生成本目标的 battery/embed.hpp 并把 include 目录下发给本目标单元（不写 embed 就没有 battery/embed.hpp 可 include）。",
+      "embed": [
+        "assets/fonts/Inter-Regular.ttf"
+      ],
+      "defines": [
+        "ST_NO_WEBVIEW=1",
+        "ST_NO_SCRIPT=1",
+        "ST_NO_THREE=1"
+      ]
+    },
+    "wasm_ui_abi": {
+      "kind": "executable",
+      "sources": [
+        "tools/wasm_ui_abi.cpp"
+      ],
+      "//note": "wasm UI 的**浏览器可加载形态**（reactor）：UiRoot 组件树 + 事件桥（st_ui_init / st_ui_pointer_move|down|up / st_ui_encode_png）。",
+      "include_sources": [
+        "src/core/*.cpp",
+        "src/math/*.cpp",
+        "src/codec/*.cpp",
+        "src/raster/*.cpp",
+        "src/perf/*.cpp",
+        "src/text/*.cpp",
+        "src/ui/*.cpp",
+        "src/ui/core/*.cpp",
+        "src/ui/style/*.cpp",
+        "src/ui/text/*.cpp",
+        "src/ui/graphics/*.cpp",
+        "src/ui/dsl/*.cpp",
+        "src/ui/components/*/*.cpp"
+      ],
+      "include_third_party_sources": ["third_party/__wasm_none__/*"],
+      "embed": [
+        "assets/fonts/Inter-Regular.ttf"
+      ],
+      "link_flags": ["-mexec-model=reactor"],
+      "defines": [
+        "ST_NO_WEBVIEW=1",
+        "ST_NO_SCRIPT=1",
+        "ST_NO_THREE=1"
+      ]
+    },
     "all": {
       "kind": "group",
       "libraries": [

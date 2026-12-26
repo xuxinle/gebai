@@ -114,9 +114,6 @@ class Popover : public Element {
   /// 内容测量出的尺寸（`measure` 填、`arrange` 用——两者必须同一轮，
   /// 否则面板会按上一帧的内容大小定位）。
   math::Size panel_content_size_{};
-  /// 本次按放是否始于“面板外”（= 正在关闭）。见 `popover.cpp` 的 `on_event`：
-  /// 它让同一手势的 `MouseUp`/`Click` 也被本元素吃掉，不会漏给下层控件。
-  bool outside_press_{false};
   /// 内容容器（拥有；不走 `add_child`，所以不会被外部按子元素顺序改到）。
   Element* content_{nullptr};
   /// 是否已经 `arrange` 过一次（首帧前 `panel_` 为空，命中要如实返回未命中）。

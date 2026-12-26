@@ -62,12 +62,16 @@ std::vector<std::uint32_t> make_row(std::size_t count, std::uint32_t seed_pixel)
 }  // namespace
 
 ST_TEST(simd_backend_reports_actual_capability) {
-  // backend() 必须返回已知档位之一；MSVC x64 上至少是 sse2。
+  // backend() 必须返回已知档位之一；MSVC x64 上至少是 sse2；wasm+SIMD128 上是 wasm-simd128。
   const std::string_view name = st::raster::simd::backend();
-  const bool known = name == "avx2" || name == "sse2" || name == "neon" || name == "scalar";
+  const bool known = name == "avx2" || name == "sse2" || name == "neon" || name == "scalar" ||
+                     name == "wasm-simd128";
   ST_CHECK(known);
 #if defined(_M_X64) || defined(__x86_64__)
   ST_CHECK(name == "avx2" || name == "sse2");
+#endif
+#if defined(__wasm_simd128__)
+  ST_CHECK(name == "wasm-simd128");
 #endif
 }
 

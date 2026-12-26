@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <filesystem>  // `make_import_library` 里的 `namespace fs = std::filesystem;`（libstdc++ 靠传递包含会漏报，libc++ 报错）
 #include <functional>
 #include <map>
 #include <semaphore>
@@ -1625,8 +1626,17 @@ const PchContext* pch_ptr = pch.has_value() ? &*pch : nullptr;
     // 为什么不给全工程开：`-mavx2` 会改变全局代码生成与 ABI 假设，且 CPUID 门控在运行时
     // 才发生——编译期全局开关会牺牲老 CPU 兼容性；只在运行时按能力分派的文件里启用，
     // 其他单元保持默认（SSE2 基线）。
+    //
+    // ⚠ WASI（wasm32）**没有 `-mavx2`**（那是 x86 指令集选项，wasm 目标上驱动直接报
+    // `unsupported option '-mavx2'`）。wasm 侧的 SIMD 快路径走 **wasm SIMD128**（
+    // `-msimd128`）；它与 AVX2 一样属于“文件级开启”（只给 simd.cpp，不给全工程），
+    // 否则可能影响其它单元的代码生成（向量化/对齐假设）。
     if (!is_c && unit.source.contains("simd.cpp")) {
-      chosen.emplace_back("-mavx2");
+      if (toolchain.platform == "wasi") {
+        chosen.emplace_back("-msimd128");
+      } else {
+        chosen.emplace_back("-mavx2");
+      }
     }
     // 目标级额外标志（`TargetSpec::flags`）——追加在最后，可覆盖前面的同名开关。
     if (!unit.extra_flags.empty()) {
@@ -3204,6 +3214,11 @@ auto verify_capability_sources(const Manifest& framework_manifest,
   }
   // 目标三元组：链接侧必须与编译侧**同一个**（否则拿 A 目标的运行库链 B 目标的对象）
   for (const auto& item : toolchain.target_args()) args.push_back(item);
+  // 目标级**链接专属**标志（`TargetSpec::link_flags`）：只给链接器，不进编译命令行。
+  // 首个用家是 wasm 的 `-mexec-model=reactor`（只接受于链接期）。
+  if (link_target != nullptr) {
+    for (const auto& flag : link_target->link_flags) args.push_back(flag);
+  }
 
   // —— 共享库（kind = "shared"）——
   //
@@ -3850,6 +3865,11 @@ auto deps_entry_matches(std::string_view path, std::uint64_t recorded_hash) -> b
     }
   }
   material.append("\n~system=").append(spec != nullptr ? spec->system : std::string{});
+  // 目标级链接标志也决定产物字节（如 `-mexec-model=reactor` 改的是整个模块形态）：
+  // 不纳入指纹的话，改 link_flags 后“链接已跳过” → 产物还是旧形态。
+  if (spec != nullptr) {
+    for (const auto& flag : spec->link_flags) material.append("\n~link=").append(flag);
+  }
   if (spec != nullptr && !spec->icon.empty()) {
     const std::string icon_path = (options.root.empty() ? std::string{"."} : options.root) + "/" +
                                   spec->icon;
@@ -4744,7 +4764,13 @@ auto build(const Manifest& manifest, const BuildOptions& options) -> Result<Buil
   // 后者来自本清单的 `sources`。
   const bool framework_library_permitted =
       !options.no_framework_library &&
-      std::string_view{fs::read_env("ST_NO_FRAMEWORK_LIB").value_or("")} != "1";
+      std::string_view{fs::read_env("ST_NO_FRAMEWORK_LIB").value_or("")} != "1" &&
+      // WASI（WebAssembly）目标**不走框架库预构建**：
+      // 那个预构建的键、PCH 全局缓存与归档格式都是按宿主机平台（.a / g++.exe）建立的口径，
+      // 而 wasm 的库源集合（白名单裁到 core+math+codec+raster+perf）与那套共享归档的
+      // 成员集不同。让 wasm 走它自己的源级编译路径（与框架库无关、结果也不同目录
+      // build/dev-wasm/）才不会把两种盘子的成员掉到同一个归档里。
+      toolchain->platform != "wasi";
   // ⚠ **不能用 `framework_sources` 判断**：那个集合在**这条之后**才赋值
   // （它是下面“若走退路才填”的产物）。真正的判据是“本清单自己有库源”——
   // 那才是“本仓即框架”的含义。踩过一次：先用 `!framework_sources.empty()` 判，
@@ -5639,7 +5665,7 @@ if (target->kind == "group") {
   auto linked = link(manifest, options, units, output, *flags, *toolchain, {}, &target_units,
                      framework_archives);
   if (!linked) return forward_error(linked.error());
-  if (options.strip_debug && target->kind != "library") {
+  if (options.strip_debug && target->kind != "library" && toolchain->platform != "wasi") {
     // 分离调试信息（默认；`--no-strip` 关）。失败**不算构建失败**——产物已经能跑，
     // 只是胖了点（分离是交付体验项，不是正确性项）。
     // 静态库不分离：`objcopy --only-keep-debug` 对归档是逐成员的，语义与“产出一份
@@ -5648,6 +5674,10 @@ if (target->kind == "group") {
     //
     // 共享库**要**分离：它是一个独立的交付产物（随 exe 一起分发），
     // 带着完整 DWARF 会让 `.dll` 大好几倍——而语法插件这种纯数据表根本不需要调试信息。
+    //
+    // WASI（.wasm）**跳过**：宿主路径下的 objcopy（MinGW/GNU binutils）不认 wasm 格式，
+    // 必报 `file format not recognized`——每次都白跑一次并刷一条 warn。
+    // wasm 的调试信息由源映射/`--strip-debug` 之类工具管，不在这条路上。
     if (auto stripped = separate_debug_info(output, toolchain->compiler_path,
                                             toolchain->executable_suffix, options.verbose);
         !stripped) {

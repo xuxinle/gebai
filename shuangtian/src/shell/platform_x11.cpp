@@ -44,7 +44,7 @@
 //   - 原生子窗口嵌入（`XReparentWindow`）：与应用层 WebView 强耦合，见 BACKLOG。
 //   三者都不影响"界面能起、能被控制通道驱动、能截图验证"这条主线。
 
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(__wasi__)
 
 #include <algorithm>
 #include <array>
@@ -759,7 +759,7 @@ constexpr int kZPixmap{2};
 
 #endif  // !defined(_WIN32)
 
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(__wasi__)
 
 namespace st::shell {
 namespace {

@@ -131,7 +131,11 @@ auto open_file(const FileOptions& options) -> bool {
       return false;
     }
     // 续写已有文件时把当前大小算上，滚动阈值才准。
-    if (const auto size = fs::file_size(file.path); size.has_value()) file.written = *size;
+    if (const auto size = fs::file_size(file.path); size.has_value()) {
+      // `file_size` 返回 uint64；`written` 是 size_t（wasm32 上 32 位，直接赋值会被
+      // clang 的 -Wshorten-64-to-32 报错）。日志文件不可能超 4GiB，截断到 size_t 安全。
+      file.written = static_cast<std::size_t>(*size);
+    }
   }
   if (listener_id == 0) listener_id = add_listener(on_log);
   return true;

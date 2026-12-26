@@ -2,6 +2,21 @@
 // 系统头只出现在 `platform_*` 里）。
 #include "st/core/memory.hpp"
 
+#if defined(__wasi__)
+// WASI（WebAssembly）：没有 `getrusage`，WASI 也没有 rusage 的 `ru_minflt`/`ru_maxrss`
+// （用 `-D_WASI_EMULATED_PROCESS_CLOCKS` 也只能让头里出现一个空壳 rusage，字段还是没）。
+// 三个函数的契约本就是「读不到返回 0 / has_stats()=false」——如实报无能，不编造数字。
+
+namespace st::memory {
+
+auto page_fault_count() -> std::uint64_t { return 0; }
+auto working_set_bytes() -> std::uint64_t { return 0; }
+auto has_stats() noexcept -> bool { return false; }
+
+}  // namespace st::memory
+
+#else   // !defined(__wasi__)
+
 #if defined(_WIN32)
 // `windows.h` 默认把 `min`/`max` 定义成宏，会静默破坏 `std::min`/`std::max`
 // （报错文本是"C2589 非法标记"，离真正原因很远）。必须在包含前关掉。
@@ -76,3 +91,5 @@ auto has_stats() noexcept -> bool {
 }
 
 }  // namespace st::memory
+
+#endif  // defined(__wasi__)

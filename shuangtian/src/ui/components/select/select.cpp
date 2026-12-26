@@ -28,9 +28,7 @@ namespace {
 
 
 // —— 几何常量（颜色/间距/圆角/字号一律取自 `context.theme` 的 token）——
-constexpr float k_row_height = 32.0f;      // 选项行高
 constexpr float k_chevron_size = 16.0f;    // 右侧下三角盒尺寸
-constexpr float k_check_size = 14.0f;      // 选中行对勾盒尺寸
 constexpr float k_min_control_width = 160.0f;
 
 /// 选项显示文本（`label` 空则回落到 `value`）。

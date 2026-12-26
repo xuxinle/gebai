@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>霜天 UI in WebAssembly</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #14161b; color: #e6e9ef;
+    font: 14px/1.5 system-ui, "Segoe UI", sans-serif; }
+  main { display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 14px; min-height: 100%; padding: 24px; box-sizing: border-box; }
+  h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: .02em; }
+  canvas { display: block; width: 520px; height: 320px; border-radius: 10px;
+    box-shadow: 0 12px 32px rgba(0,0,0,.45); cursor: default; touch-action: none; }
+  #status { font-size: 12.5px; color: #8b93a5; font-variant-numeric: tabular-nums; }
+  button#snap { font: inherit; font-size: 12.5px; color: #dfe4ee; background: #232733;
+    border: 1px solid #353b4a; border-radius: 7px; padding: 5px 12px; cursor: pointer; }
+  button#snap:hover { background: #2b3040; }
+</style>
+</head>
+<body>
+<main>
+  <h1>霜天 UI in WebAssembly — UiRoot / layout / paint / events</h1>
+  <canvas id="view" width="520" height="320"></canvas>
+  <div id="status">加载中…</div>
+  <button id="snap" type="button">保存当前帧 PNG</button>
+</main>
+
+<script type="module">
+import { loadUITree } from './wasm_ui_glue.js';
+
+const canvas = document.getElementById('view');
+const statusLine = document.getElementById('status');
+const ctx = canvas.getContext('2d');
+
+const st = await loadUITree('./wasm_ui_abi.wasm');
+const W = canvas.width;
+const H = canvas.height;
+
+// 初始化：建组件树 + 画第一帧（返回 RGBA 指针）
+st.init(W, H);
+let frame = st.framePixels();
+ctx.putImageData(new ImageData(new Uint8ClampedArray(frame.pixels), frame.width, frame.height), 0, 0);
+statusLine.textContent = `${W}×${H} · 点击按钮试试 · clicks=${st.clicks()}`;
+
+/** 事件桥：DOM 鼠标坐标 → wasm 逻辑坐标 → UiRoot::dispatch → 重画一帧。 */
+function flush() {
+  const area = canvas.getBoundingClientRect();
+  const scaleX = W / area.width;
+  const scaleY = H / area.height;
+  const f = st.framePixels();
+  ctx.putImageData(new ImageData(new Uint8ClampedArray(f.pixels), f.width, f.height), 0, 0);
+  statusLine.textContent = `${W}×${H} · hover=${st.hovered() || '-'} · clicks=${st.clicks()}`;
+}
+
+function local(event) {
+  const area = canvas.getBoundingClientRect();
+  return {
+    x: (event.clientX - area.left) * (W / area.width),
+    y: (event.clientY - area.top) * (H / area.height),
+  };
+}
+
+canvas.addEventListener('pointermove', (e) => {
+  const { x, y } = local(e);
+  st.pointerMove(x, y);
+  flush();
+});
+
+canvas.addEventListener('pointerdown', (e) => {
+  canvas.setPointerCapture(e.pointerId);
+  const { x, y } = local(e);
+  st.pointerDown(x, y);
+  flush();
+});
+
+canvas.addEventListener('pointerup', (e) => {
+  const { x, y } = local(e);
+  st.pointerUp(x, y);
+  flush();
+});
+
+document.getElementById('snap').addEventListener('click', () => {
+  const bytes = st.encodePng(6);
+  if (!bytes) return;
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'shuangtian-ui-wasm.png';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+});
+
+// 供 headless 验证读：window.__st 暴露一份状态快照（无副作用）
+window.__st = { st, W, H, flush };
+</script>
+</body>
+</html>

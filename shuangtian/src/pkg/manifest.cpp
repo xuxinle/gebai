@@ -70,6 +70,8 @@ inline constexpr std::array<std::string_view, 24> known_keys{
   }
   target.sources = json_get_string_array(json, "sources");
   target.flags = json_get_string_array(json, "flags");
+  // 目标级链接标志（只给链接器）：见 `TargetSpec::link_flags` 的注释。
+  target.link_flags = json_get_string_array(json, "link_flags");
   target.plugins = json_get_string_array(json, "plugins");
   target.exclude_sources = json_get_string_array(json, "exclude_sources");
   target.include_sources = json_get_string_array(json, "include_sources");
@@ -559,6 +561,7 @@ auto Manifest::to_json() const -> st::Json {
     entry["kind"] = target.kind;
     entry["sources"] = to_array(target.sources);
     if (!target.flags.empty()) entry["flags"] = to_array(target.flags);
+    if (!target.link_flags.empty()) entry["link_flags"] = to_array(target.link_flags);
     if (!target.exclude_sources.empty()) entry["exclude_sources"] = to_array(target.exclude_sources);
     if (!target.include_sources.empty()) entry["include_sources"] = to_array(target.include_sources);
     if (!target.include_third_party_sources.empty()) {

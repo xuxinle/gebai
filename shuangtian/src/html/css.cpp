@@ -147,7 +147,10 @@ namespace {
     if (open == std::string::npos || close == std::string::npos || close <= open) {
       return std::nullopt;
     }
-    const std::string_view body = lower.substr(open + 1, close - open - 1);
+    // ⚠ `lower.substr(...)` 返回的是**临时 `std::string`**（不是 view），存成 string_view
+    // 到下一行就悬空了（clang -Wdangling-gsl 拓出）。改成 view(lower).substr，
+    // 指向的是 lower 自己的内存。
+    const std::string_view body = std::string_view{lower}.substr(open + 1, close - open - 1);
     std::vector<float> channel;
     std::size_t index = 0;
     while (index < body.size()) {
@@ -1105,7 +1108,9 @@ void StyleResolver::apply_declaration(Style& style, std::string_view property,
         style.has_background = color->a != 0U;
         return;
       }
-      if (const std::string_view lower = lower_ascii(word);
+      // `lower_ascii` 返回 `std::string`（临时）——直接绑成 string_view 会悬空（-Wdangling-gsl）；
+      // 存成 string 再比。
+      if (const std::string lower = lower_ascii(word);
           lower.rfind("url(", 0) == 0 || lower == "none") {
         return;
       }

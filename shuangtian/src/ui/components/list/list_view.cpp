@@ -19,9 +19,7 @@ using components_internal::text_port_of;
 namespace {
 
 
-constexpr float kTextInset{14.0f};  ///< 文本左边距 = space_md(12) + 指示条留白
 /// 图标槽宽（图标 16 + 间距 4）。固定值而非按图标量：见 `ListItem::icon()` 的说明。
-constexpr float kIconSlot{20.0f};
 
 }  // namespace
 

@@ -2,7 +2,7 @@
 
 **哪份文档答哪个问题、它还跟不跟着代码变、读它多少成本。**
 
-> 这份地图是**入口**：除了它自己，`docs/` 下**全部 59 份** `.md` 都在下表里。
+> 这份地图是**入口**：除了它自己，`docs/` 下**全部 60 份** `.md` 都在下表里。
 > 完整性由测试 `docs_map_covers_every_file` 保证——**新增文档忘了登记会立刻红**，
 > 而不是等半年后有人发现地图不准（本文件曾长期只收了 26 份）。
 
@@ -53,6 +53,7 @@
 | 把霜天当通用 C++ 库用 | `AS_LIBRARY.md` | 详读 |
 | 知道模块怎么分层、有哪些已知违规 | `STRUCTURE.md` | 速查 |
 | 知道有哪些示例、怎么跑全量 e2e | `APPS_E2E.md` | 速查 |
+| **把霜天编到 WebAssembly（WASI）** | `wasm.md`（工具链/怎么跑/改了什么/实测/缺口） | 速查 |
 
 ### 我要画东西
 
@@ -137,6 +138,7 @@
 | [`eevee_vs_cycles.md`](eevee_vs_cycles.md) | **EEVEE 与 Cycles 的算法分界**：屏幕空间 GI vs 全场景光传输（画面外光源 34.4 vs 2.5 级实测）、有偏/无偏的收敛证据、霜天内核最像谁、对标该选哪个 | 速查 | 活 |
 | [`jianmu.md`](jianmu.md) | **jianmu 应用**：three.js 实时预览器（热重载 + 轨道相机 + 拾取高亮）、操作表、图标三条链路、控制通道驱动、e2e 验收 | 速查 | 活 |
 | [`cross_platform.md`](cross_platform.md) | 跨平台会怎么错、提交前逐条自查什么（含 §8 Linux 真桌面验证与平台行为差异表）| 速查 | 活 |
+| [`wasm.md`](wasm.md) | **WebAssembly（WASI preview1）目标**：怎么编/怎么跑、`__wasi__` 平台分支改了什么、链接期 `__cxa_throw` 的解法、实测（软光栅器出 PNG）、缺口 | 速查 | 活 |
 | [`LINUX_DESKTOP_ADAPTATION_20261124.md`](LINUX_DESKTOP_ADAPTATION_20261124.md) | **Linux 真机适配轮**：五个真缺陷（X11 参数顺序 / 错误处理器偏移 / 首帧不上屏 / 双缓冲丢底图）+ X11 能力补齐（图标·剪贴板·光标·工作区·置底）+ GNOME 自动最大化时序 + 三个真机验证工具（含三处逆向验证）| 详读 | 活 |
 | [`LINUX_WAYLAND_DEFECTS_20261129.md`](LINUX_WAYLAND_DEFECTS_20261129.md) | **Linux 适配第二轮（Wayland 协议层 + 运行时 DPI）**：十二个真缺陷（`st` 自举编不过 / CLI 不认 `--x=y` / 缺 `set_buffer_scale` 致界面被放大一倍 / `set_window_geometry` 传物理坐标 / 建窗未锁尺寸 / `configure_bounds` 被丢弃 / 无头把自身当工作区 / 验证工具三个假红 / **运行时 DPI 四条：`wl_output.scale` 只记不用·分数缩放未 bind·X11 未订根属性·应用层缓存不跟**）+ 三后端尺寸语义对齐实测表 + 含逆向验证的 DPI 工具 | 详读 | 活·**接口** |
 | [`LINUX_BACKEND_PARITY_20261129.md`](LINUX_BACKEND_PARITY_20261129.md) | **Linux 后端对齐 Win32（DPI / 指针 / 窗口控制 / 应用图标）**：DPI 拆成**两条语义相反的路径**（`set_device_scale` = 页内缩放【物理不变·视野变小】 vs `apply_system_scale` = 系统缩放【逻辑不变·物理变大】）+ **应用内档位不与系统缩放叠加** + Wayland 三尺寸推导（`buffer = surface × K`，不含 zoom）+ 光标主题化（libXcursor）+ `show_early` 等启动能力补齐 + **应用图标三件套**（X11 补 `install_desktop_entry` + `WM_CLASS` 跟 app_id + 桌面入口默认安装）+ DPI 并入主题弹窗（松手才生效）+ 修复 `Canvas::blur_region` 单缓冲自污染（弹层竖条纹）+ **全部 10 个应用逐个适配图标**（补 app_id + 修 `EmbeddedFile::str()` 按 C 字符串截断）+ 三个验证工具（`linux_backend_parity_check` 20 项、`linux_dpi_popup_check` 16 项、`linux_app_icons_check` 10 应用×3 项，均含逆向验证）| 详读 | 活·**接口** |

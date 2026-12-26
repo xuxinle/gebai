@@ -21,6 +21,31 @@
 #include <string_view>
 #include <vector>
 
+#if defined(__wasi__)
+
+// ── WASI（WebAssembly）：没有信号、没有 `execinfo.h`、没有 `dladdr`。──
+//
+// 崩溃处理器在 wasm 上无处可安（WASI 没有 `signal()` 语义；`traps` 由宿主接），
+// 但**接口必须能链**（`ST_MAIN`、`app.cpp` 都会调它们）——所以这四个函数留下
+// “如实报无能”的空实现：与「无桌面回退 headless」同一姿态，不假装成功。
+//
+// 真正能看到崩溃的渠道是宿主（Node/浏览器的 wasm 陷阱栈）；wasm 上不强开这条线。
+
+namespace st {
+
+void set_crash_extra_provider(std::string (*provider)()) { (void)provider; }
+void install_crash_handler() {}
+auto crash_report_path() -> std::string { return {}; }
+auto set_crash_report_path(std::string path) -> bool {
+  (void)path;
+  return false;
+}
+auto finalize_crash_report() -> bool { return false; }
+
+}  // namespace st
+
+#else   // !defined(__wasi__)
+
 #if defined(_WIN32)
 // `windows.h` 默认把 `min`/`max` 定义成宏，会静默破坏 `std::min`/`std::max`/`std::numeric_limits<T>::max()`
 // 的调用点（实测报 C2589“非法标记”，与真正原因相隔很远）。必须在包含前关掉。
@@ -545,3 +570,5 @@ auto st::finalize_crash_report() -> bool {
   crash_report_target.clear();
   return true;
 }
+
+#endif  // defined(__wasi__)

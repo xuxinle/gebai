@@ -9,6 +9,20 @@
 
 #include "pkg_internal.hpp"
 
+#if defined(__wasi__)
+// WASI preview1：没有 socket（同 `platform_net.cpp`），`st fetch --http` 不能工作。
+// 如实报 `Unsupported`：调用方（fetch）本来就有离线/本地目录路径。
+
+namespace st::pkg::detail {
+
+auto http_get(std::string_view /*url*/, const HttpOptions& /*options*/) -> Result<HttpResponse> {
+  return unexpected(ErrorCode::Unsupported, "WASI 无 socket：HTTP 下载不可用（请用本地目录源）");
+}
+
+}  // namespace st::pkg::detail
+
+#else   // !defined(__wasi__)
+
 #if defined(_WIN32)
 // `winsock2.h` 会被 `windows.h` 带上，而后者默认把 `min`/`max` 定义成宏（
 // 实测本文件第 519 行的 `std::min` 因此报 C2589“非法标记”）。必须在包含前关掉。
@@ -616,3 +630,5 @@ auto http_get(std::string_view url, const HttpOptions& options) -> Result<HttpRe
 }
 
 }  // namespace st::pkg::detail
+
+#endif  // defined(__wasi__)

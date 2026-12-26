@@ -29,6 +29,44 @@
 #include <utility>
 #include <vector>
 
+#if defined(__wasi__)
+// WASI（WebAssembly）：没有子进程、没有 PTY（无 fork/exec/openpty）。
+// `supported()` 如实返回 false（调用方按既有约定回落管道行模式），
+// 其余接口全部空实现：`open` 失败（`valid()` 保持 false）、`read` 返回 0、
+// `write` 返回 0、`wait` 返回 -1。
+
+namespace st::process {
+
+struct PtySession::Impl {};
+
+PtySession::PtySession() = default;
+PtySession::~PtySession() = default;
+PtySession::PtySession(PtySession&&) noexcept = default;
+auto PtySession::operator=(PtySession&&) noexcept -> PtySession& = default;
+
+auto PtySession::supported() -> bool { return false; }
+
+void PtySession::open(const std::string& /*program*/, const std::vector<std::string>& /*argv*/,
+                      const std::string& /*cwd*/, PtySize /*size*/) {
+  error_ = "WASI 无伪终端（无子进程）";
+}
+
+auto PtySession::read(char* /*buffer*/, std::size_t /*capacity*/) -> std::size_t { return 0; }
+auto PtySession::write(const char* /*data*/, std::size_t /*length*/) -> std::size_t { return 0; }
+void PtySession::resize(PtySize /*size*/) {}
+auto PtySession::interrupt_foreground() -> bool { return false; }
+auto PtySession::wait() -> int { return -1; }
+void PtySession::terminate() {}
+auto PtySession::valid() const noexcept -> bool { return false; }
+auto PtySession::error() const -> std::string { return error_; }
+auto PtySession::exited() const noexcept -> bool { return false; }
+auto PtySession::exit_code() const noexcept -> int { return -1; }
+auto PtySession::pid() const noexcept -> std::uint64_t { return 0; }
+
+}  // namespace st::process
+
+#else   // !defined(__wasi__)
+
 #if defined(_WIN32)
 #include <windows.h>
 #include <tlhelp32.h>
@@ -689,3 +727,5 @@ auto PtySession::exit_code() const noexcept -> int {
 }
 
 }  // namespace st::process
+
+#endif  // defined(__wasi__)

@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="utf-8">
+  <title>霜天 wasm · canvas 演示</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #14161b; color: #cfd6e2;
+      font: 14px/1.5 system-ui, "Segoe UI", sans-serif; }
+    main { display: grid; place-items: center; height: 100%; gap: 12px; }
+    canvas { border-radius: 12px; box-shadow: 0 12px 40px rgba(0, 0, 0, .45); }
+    #status { opacity: .65; font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body>
+<main>
+  <canvas id="stage" width="640" height="400"></canvas>
+  <div id="status">加载 wasm…</div>
+</main>
+<script type="module">
+  import { loadShuangtian } from './wasm_canvas.js';
+
+  const status = document.getElementById('status');
+  const canvas = document.getElementById('stage');
+  try {
+    const st = await loadShuangtian('../build/dev-wasm/bin/wasm_draw_abi.wasm');
+    const size = st.drawTo(canvas, 640, 400);
+    const png = st.encodePng(6);
+    // 让自动化能断言（headless 截图 / 控制通道都读得到）
+    window.__shuangtian = { ready: true, width: size.width, height: size.height, pngBytes: png ? png.length : 0 };
+    status.textContent = `霜天 soft raster in wasm · ${size.width}×${size.height} · PNG ${png ? png.length : 0} 字节`;
+  } catch (error) {
+    window.__shuangtian = { ready: false, error: String(error) };
+    status.textContent = '失败：' + error;
+    console.error(error);
+  }
+</script>
+</body>
+</html>

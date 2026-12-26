@@ -32,6 +32,19 @@
 #define ST_SIMD_AVX2 0
 #endif
 
+// WASM SIMD128（固定宽度 128 位 = 4×u32 / 8×u16 / 16×u8）：指令集是 wasm 核心的一部分，
+// 无需运行时检测（build 时 `-msimd128` 开则必然可用；未开时 `__wasm_simd128__` 未定义）。
+//
+// ⚠ 不用 `#if defined(__wasm__)` 做开关，而用 `__wasm_simd128__`：
+// 不开 `-msimd128` 时 `wasm_simd128.h` 里的内建函数无法编译（builtin 不可用）。
+// 与 x86 的 `ST_SIMD_X86`（编译期降级）同哲学：没打开就把这条路降到 scalar。
+#if defined(__wasm_simd128__)
+#include <wasm_simd128.h>
+#define ST_SIMD_WASM 1
+#else
+#define ST_SIMD_WASM 0
+#endif
+
 namespace st::raster::simd {
 namespace {
 
@@ -97,6 +110,37 @@ namespace {
 #endif
 }
 #endif
+
+#if ST_SIMD_WASM
+/// wasm SIMD128 版每通道 `(v * a + 127) / 255`（八路 16 位并行）。
+///
+/// ## 为何不能用 x86 的公式 `mulhi(t, 0x8081) >> 7`
+///
+/// wasm SIMD 没有 `mulhi_epu16`（`i16x8_mul` 只给低 16 位）。所以改用另一个
+/// **穷举验证过**的精确等价式：`floor(t / 255) == (t + 1 + (t >> 8)) >> 8`
+/// （对 t ∈ [0, 65152] 零误差——穷举范围就是 t = v·a + 127 的取值域，
+/// 见 docs/wasm.md §4.2 的验证记录）。
+///
+/// ⚠ 不能写成 `(t + (t >> 8)) >> 8`：那个值在 65536 个输入里有 128 个 off-by-one
+/// （本文件上方的 x86 注释记的正是那个坑，所以这里不能“看图写话”地顺手简化）。
+[[nodiscard]] inline auto scale_255_wasm(v128_t value, v128_t alpha) noexcept -> v128_t {
+  const v128_t rounded = wasm_i16x8_add(wasm_i16x8_mul(value, alpha), wasm_u16x8_splat(127));
+  const v128_t plus_one =
+      wasm_i16x8_add(wasm_i16x8_add(rounded, wasm_u16x8_splat(1)), wasm_u16x8_shr(rounded, 8));
+  return wasm_u16x8_shr(plus_one, 8);
+}
+
+/// 把常量预乘色拆成低字节 / 高字节各一份的 16 位 lane（与 x86 的 low_lanes/high_lanes 同形）。
+[[nodiscard]] inline auto low_lanes_wasm(std::uint32_t premultiplied) noexcept -> v128_t {
+  return wasm_v128_and(wasm_i32x4_splat(static_cast<std::int32_t>(premultiplied)),
+                       wasm_u16x8_splat(0x00FF));
+}
+
+[[nodiscard]] inline auto high_lanes_wasm(std::uint32_t premultiplied) noexcept -> v128_t {
+  return wasm_v128_and(wasm_u16x8_shr(wasm_i32x4_splat(static_cast<std::int32_t>(premultiplied)), 8),
+                       wasm_u16x8_splat(0x00FF));
+}
+#endif  // ST_SIMD_WASM
 
 [[nodiscard]] constexpr auto channel(std::uint32_t pixel, unsigned shift) noexcept
     -> std::uint32_t {
@@ -177,6 +221,8 @@ auto backend() noexcept -> const char* {
 #endif
 #if ST_SIMD_X86
   return "sse2";
+#elif ST_SIMD_WASM
+  return "wasm-simd128";
 #elif defined(__ARM_NEON)
   return "neon";
 #else
@@ -210,6 +256,13 @@ void fill_row(std::uint32_t* dst, std::size_t count, std::uint32_t premultiplied
   std::size_t index = 0;
   for (; index + 4 <= count; index += 4) {
     _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + index), value);
+  }
+  for (; index < count; ++index) dst[index] = premultiplied;
+#elif ST_SIMD_WASM
+  const v128_t value = wasm_i32x4_splat(static_cast<std::int32_t>(premultiplied));
+  std::size_t index = 0;
+  for (; index + 4 <= count; index += 4) {
+    wasm_v128_store(dst + index, value);
   }
   for (; index < count; ++index) dst[index] = premultiplied;
 #else
@@ -273,6 +326,29 @@ void blend_row(std::uint32_t* dst, std::size_t count, std::uint32_t premultiplie
     const __m128i merged =
         _mm_or_si128(out_low, _mm_slli_epi16(_mm_and_si128(out_high, _mm_set1_epi16(0x00FF)), 8));
     _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + index), merged);
+  }
+  for (; index < count; ++index) dst[index] = blend_scalar(dst[index], premultiplied, alpha);
+#elif ST_SIMD_WASM
+  // 与 SSE2 分支逐句同构（128 位 4×u32 → 8 个 16 位 lane），只是内建函数叫法不同。
+  const v128_t alpha_vector = wasm_u16x8_splat(static_cast<std::uint16_t>(alpha));
+  const v128_t inverse_vector = wasm_u16x8_splat(static_cast<std::uint16_t>(255U - source_alpha));
+  const v128_t source_low = low_lanes_wasm(premultiplied);
+  const v128_t source_high = high_lanes_wasm(premultiplied);
+  const v128_t scaled_low = scale_255_wasm(source_low, alpha_vector);
+  const v128_t scaled_high = scale_255_wasm(source_high, alpha_vector);
+  std::size_t index = 0;
+  for (; index + 4 <= count; index += 4) {
+    const v128_t destination = wasm_v128_load(dst + index);
+    const v128_t destination_low = wasm_v128_and(destination, wasm_u16x8_splat(0x00FF));
+    const v128_t destination_high =
+        wasm_v128_and(wasm_u16x8_shr(destination, 8), wasm_u16x8_splat(0x00FF));
+    const v128_t out_low =
+        wasm_i16x8_add(scaled_low, scale_255_wasm(destination_low, inverse_vector));
+    const v128_t out_high =
+        wasm_i16x8_add(scaled_high, scale_255_wasm(destination_high, inverse_vector));
+    const v128_t merged = wasm_v128_or(
+        out_low, wasm_i16x8_shl(wasm_v128_and(out_high, wasm_u16x8_splat(0x00FF)), 8));
+    wasm_v128_store(dst + index, merged);
   }
   for (; index < count; ++index) dst[index] = blend_scalar(dst[index], premultiplied, alpha);
 #else
@@ -362,6 +438,28 @@ void over_row(std::uint32_t* dst, const std::uint32_t* src, std::size_t count) n
     _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + index), merged);
   }
   for (; index < count; ++index) dst[index] = over_scalar(dst[index], src[index]);
+#elif ST_SIMD_WASM
+  const v128_t low_mask = wasm_u16x8_splat(0x00FF);
+  const v128_t alpha_mask = wasm_i32x4_splat(0x000000FF);
+  const v128_t full = wasm_i32x4_splat(255);
+  std::size_t index = 0;
+  for (; index + 4 <= count; index += 4) {
+    const v128_t source = wasm_v128_load(src + index);
+    const v128_t destination = wasm_v128_load(dst + index);
+    const v128_t inverse32 = wasm_i32x4_sub(full, wasm_v128_and(source, alpha_mask));
+    const v128_t inverse =
+        wasm_v128_and(wasm_v128_or(inverse32, wasm_i32x4_shl(inverse32, 16)), low_mask);
+    const v128_t source_low = wasm_v128_and(source, low_mask);
+    const v128_t source_high = wasm_v128_and(wasm_u16x8_shr(source, 8), low_mask);
+    const v128_t destination_low = wasm_v128_and(destination, low_mask);
+    const v128_t destination_high = wasm_v128_and(wasm_u16x8_shr(destination, 8), low_mask);
+    const v128_t out_low = wasm_i16x8_add(source_low, scale_255_wasm(destination_low, inverse));
+    const v128_t out_high = wasm_i16x8_add(source_high, scale_255_wasm(destination_high, inverse));
+    const v128_t merged =
+        wasm_v128_or(out_low, wasm_i16x8_shl(wasm_v128_and(out_high, low_mask), 8));
+    wasm_v128_store(dst + index, merged);
+  }
+  for (; index < count; ++index) dst[index] = over_scalar(dst[index], src[index]);
 #else
   for (std::size_t index = 0; index < count; ++index) dst[index] = over_scalar(dst[index], src[index]);
 #endif
@@ -392,6 +490,15 @@ void convert_rgba_to_xrgb_row(std::uint32_t* dst, const std::uint32_t* src,
     const __m128i value = _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + index));
     const __m128i shifted = _mm_srli_epi32(value, 8);
     _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + index), _mm_or_si128(shifted, alpha_bits));
+  }
+  for (; index < count; ++index) dst[index] = ((src[index] >> 8U) & 0x00FFFFFFU) | 0xFF000000U;
+#elif ST_SIMD_WASM
+  const v128_t alpha_bits = wasm_i32x4_splat(static_cast<std::int32_t>(0xFF000000U));
+  std::size_t index = 0;
+  for (; index + 4 <= count; index += 4) {
+    const v128_t value = wasm_v128_load(src + index);
+    const v128_t shifted = wasm_u32x4_shr(value, 8);
+    wasm_v128_store(dst + index, wasm_v128_or(shifted, alpha_bits));
   }
   for (; index < count; ++index) dst[index] = ((src[index] >> 8U) & 0x00FFFFFFU) | 0xFF000000U;
 #else
@@ -444,6 +551,17 @@ void rotate_bgra_row(std::uint32_t* dst, const std::uint32_t* src, std::size_t c
     const __m128i a =
         _mm_shuffle_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(src + index)), shuffle);
     _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + index), a);
+  }
+  for (; index < count; ++index) dst[index] = (src[index] >> 8U) | (src[index] << 24U);
+#elif ST_SIMD_WASM
+  // wasm 的 `i8x16_swizzle` 只在一个 v128 内取字节（没有跨两个 v128 的 shuffle）——
+  // 但每个 32 位 pixel 的字节重排只需在自身内部移动，所以单个 swizzle 就够：
+  // （与 x86 的 `_mm_shuffle_epi8` 同一个字节掩码语义）
+  const v128_t shuffle = wasm_i8x16_const(1, 2, 3, 0, 5, 6, 7, 4, 9, 10, 11, 8, 13, 14, 15, 12);
+  std::size_t index = 0;
+  for (; index + 4 <= count; index += 4) {
+    const v128_t a = wasm_i8x16_swizzle(wasm_v128_load(src + index), shuffle);
+    wasm_v128_store(dst + index, a);
   }
   for (; index < count; ++index) dst[index] = (src[index] >> 8U) | (src[index] << 24U);
 #else
@@ -555,6 +673,41 @@ void tint_over_row(std::uint32_t* dst, const std::uint32_t* mask, std::size_t co
     const __m128i result = _mm_adds_epu16(
         tinted, _mm_or_si128(d_lo_scaled, _mm_slli_epi16(d_hi_scaled, 8)));
     _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + index), result);
+  }
+  for (; index < count; ++index) {
+    const auto a = static_cast<std::uint32_t>(mask[index] & 0xFFU);
+    if (a == 0U) continue;
+    dst[index] = tint_over_scalar(dst[index], premul_color, a);
+  }
+#elif ST_SIMD_WASM
+  // ⚠ 必须用 **无符号** 饱和加 `u16x8_add_sat`（与 SSE2 的 `_mm_adds_epu16` 同语义）。
+  // `i16x8_add_sat` 是有符号饱和：高字节 lane 的值 `hi << 8` = 65280 在 int16 里是负数，
+  // 会被全饱和到 32767（0x7FFF）——实测就是 tint_over_row 断言在 wasm 上大红的原因。
+  // 另外 wasm 没有非饱和的 `u16x8_add`（只有 add_sat），而“结果 ≤ 255”的预乘不变量
+  // 保证饱和根本不触发。
+  const v128_t low_mask = wasm_u16x8_splat(0x00FF);
+  const v128_t color_v = wasm_i32x4_splat(static_cast<std::int32_t>(premul_color));
+  std::size_t index = 0;
+  for (; index + 4 <= count; index += 4) {
+    const v128_t m = wasm_v128_load(mask + index);
+    const v128_t alpha = wasm_v128_and(m, low_mask);
+    const v128_t color_lo = wasm_v128_and(color_v, low_mask);
+    const v128_t color_hi = wasm_v128_and(wasm_u16x8_shr(color_v, 8), low_mask);
+    const v128_t lo = scale_255_wasm(color_lo, alpha);
+    const v128_t hi = scale_255_wasm(color_hi, alpha);
+    const v128_t tinted = wasm_v128_or(lo, wasm_i16x8_shl(hi, 8));
+    // src_a = tinted 的 alpha（color.a × mask.a / 255；见 SSE2 分支说明）
+    const v128_t src_alpha =
+        scale_255_wasm(wasm_u16x8_splat(static_cast<std::uint16_t>(premul_color & 0xFFU)), alpha);
+    const v128_t dst_v = wasm_v128_load(dst + index);
+    const v128_t inv = wasm_i16x8_sub(wasm_u16x8_splat(255), src_alpha);
+    const v128_t d_lo = wasm_v128_and(dst_v, low_mask);
+    const v128_t d_hi = wasm_v128_and(wasm_u16x8_shr(dst_v, 8), low_mask);
+    const v128_t d_lo_scaled = scale_255_wasm(d_lo, inv);
+    const v128_t d_hi_scaled = scale_255_wasm(d_hi, inv);
+    const v128_t result = wasm_u16x8_add_sat(
+        tinted, wasm_v128_or(d_lo_scaled, wasm_i16x8_shl(d_hi_scaled, 8)));
+    wasm_v128_store(dst + index, result);
   }
   for (; index < count; ++index) {
     const auto a = static_cast<std::uint32_t>(mask[index] & 0xFFU);

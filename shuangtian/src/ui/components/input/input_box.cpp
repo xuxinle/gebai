@@ -42,7 +42,6 @@ constexpr float k_dropdown_icon_size = 14.0f;
 constexpr float k_reveal_slot_width = 26.0f;
 /// 切换按钮的图标边长（与 `k_dropdown_icon_size` 同级：同排的两个小图标）
 constexpr float k_reveal_icon_size = 15.0f;
-constexpr float k_textarea_default_lines = 4.0f;
 
 [[nodiscard]] constexpr auto is_continuation(char value) noexcept -> bool {
   return (static_cast<std::uint8_t>(value) & 0xC0) == 0x80;

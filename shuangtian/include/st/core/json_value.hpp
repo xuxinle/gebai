@@ -159,31 +159,49 @@ class Json {
 
   /// null（`Json{}` 也是 null——要空对象写 `Json::object()`）。
   Json() noexcept = default;
-  Json(std::nullptr_t) noexcept {}  // NOLINT(*-explicit-constructor)：null 天然可隐式
+  // ⚠ 下面这些**非 `= default` 的构造只声明、定义放在 `JsonMember` 之后**：
+  //
+  // `Json` 持有 `std::vector<JsonMember>`，而 `JsonMember` 在类体内还是不完整类型。
+  // 类体内一旦内联定义构造/带静态局部的函数，libc++（wasi-sdk / clang 自带那份，**严格
+  // 按标准**）就要实例化 `vector<JsonMember>` 的析构（构造可能抛时要清已构造的成员），
+  // 于是报 `arithmetic on a pointer to an incomplete type 'st::JsonMember'`——
+  // 而 libstdc++（GCC）对此更宽，类体内嵌写也能过。
+  // 实测：wasi-sdk 35 / libc++ 23 / clang 23，仅内联一个 `Json(bool)` 就连锁报错；
+  // 全挪到 `JsonMember` 完整之后，两族标准库都通过。
+  Json(std::nullptr_t) noexcept;  // NOLINT(*-explicit-constructor)：null 天然可隐式
 
-  Json(bool value) noexcept : kind_(json_detail::Kind::Boolean), boolean_(value) {}
+  Json(bool value) noexcept;
   // 整型重载必须覆盖**每一个宽度**：漏一个就会让 `Json(42)` 在 int64/double 之间
   // 走歧义或误选 double。
   //
   // ⚠ 用**定宽类型**而不是 `long`/`long long`（L17）：`long` 在 LP64 是 64 位、
   // LLP64 是 32 位，两个平台上的重载集应当完全一致——写成 `long long` 会让
   // `Json(0L)` 在 Linux 上命中 `std::int64_t` 重载、在 Windows 上命中 `std::int32_t`。
-  Json(int value) noexcept : kind_(json_detail::Kind::Integer), scalar_{.integer_ = value} {}
-  Json(std::int64_t value) noexcept
-      : kind_(json_detail::Kind::Integer), scalar_{.integer_ = value} {}
-  Json(unsigned int value) noexcept
-      : kind_(json_detail::Kind::Unsigned), scalar_{.unsigned_ = value} {}
-  Json(std::uint64_t value) noexcept
-      : kind_(json_detail::Kind::Unsigned), scalar_{.unsigned_ = value} {}
-  Json(double value) noexcept : kind_(json_detail::Kind::Float), scalar_{.number_ = value} {}
-  Json(float value) noexcept : kind_(json_detail::Kind::Float), scalar_{.number_ = value} {}
-  Json(const char* value) : kind_(json_detail::Kind::String), text_(value == nullptr ? "" : value) {}
-  Json(std::string value) : kind_(json_detail::Kind::String), text_(std::move(value)) {}
+  Json(int value) noexcept;
+  Json(std::int64_t value) noexcept;
+  Json(unsigned int value) noexcept;
+  Json(std::uint64_t value) noexcept;
+#if !defined(__LP64__) && !defined(_LP64)
+  // 32 位 `long` 平台（LLP64 Windows / wasm32）：`long` 与 `unsigned long` 是**独立类型**
+  // （32 位，既不是 `int` 也不是 `int64_t`），而 `std::size_t` 在 wasm32 上就是
+  // `unsigned long`（lp32 数据模型）。不列这两个重载时 `value["n"] = size_t{}`
+  // 会在 int/unsigned/int64_t/uint64_t 四个候选之间**二义**：
+  // 实测 wasi-sdk 报 `use of overloaded operator '=' is ambiguous`（st_c.cpp:679）。
+  // LP64（Linux/macOS 64 位）上 `long` == `int64_t`，重载集已覆盖，不得重复声明。
+  // lint-allow: L17 wasm32（LP32）上 `long` 是独立于 int/int64_t 的第三种整数类型，
+  // 必须重载否则 size_t 赋值二义；这里的 `long` 就是「目标平台 size_t 的底层类型」本身。
+  Json(long value) noexcept;  // lint-allow: L17 LP32—size_t 底层就是 unsigned long
+  Json(unsigned long value) noexcept;  // lint-allow: L17 LP32—size_t 底层就是 unsigned long
+#endif
+  Json(double value) noexcept;
+  Json(float value) noexcept;
+  Json(const char* value);
+  Json(std::string value);
   // `std::string_view` 与 `std::string` 只能留一个：两者同时存在时，
   // `Json{{"k", true}}`（旧库的"造对象"写法）会同时匹配 `string(const char*, size_t)`
   // 与 `string_view(const char*)`，变成**二义调用**。而 `string_view` 又是必须的
   // （大量调用点传 `std::string_view`），所以删掉 `std::string` 重载（它会隐式转成 view）。
-  Json(std::string_view value) : kind_(json_detail::Kind::String), text_(value) {}
+  Json(std::string_view value);
 
   /// 由 `std::vector<std::string>` 造字符串数组。
   ///
@@ -210,10 +228,10 @@ class Json {
   /// 为何需要它：`json_child` / `operator[] const` 都得“返回一个引用但键不存在”，
   /// 而且这两个现在是头文件里的 `inline` 函数（见下方注），不能去 `.cpp` 里要单例。
   /// 函数内 `static` 在 C++ 里天然是**进程内唯一**（不需要 inline 变量），可直接用。
-  [[nodiscard]] static auto null_node() noexcept -> const Json& {
-    static const Json instance;
-    return instance;
-  }
+  ///
+  /// 定义在类外（`JsonMember` 完整之后）：与上面构造同一理由——带静态局部的
+  /// 内联函数会实例化 `vector<JsonMember>` 的析构，libc++ 在此处要求元素类型完整。
+  [[nodiscard]] static auto null_node() noexcept -> const Json&;
   /// 由键值对列表造对象（**保序**，按给定顺序插入）：`Json::object({{"k", 1}, {"z", 2}})`。
   ///
   /// 这是旧库 `Json{{...}}` 那类写法的替代：花括号构造已经取消（它会静默把对象变成数组），
@@ -536,6 +554,41 @@ struct JsonMember {
 };
 
 // ── Json 中必须看到完整 `JsonMember` 的成员（定义放在这里而不是类体内）────────
+//
+// 构造与 `null_node()` 也在这里定义（libc++ 按标准要求 `vector<JsonMember>` 的元素完整——
+// 见类内构造区的说明）。对 libstdc++ 而言这两种写法完全等价（仍是头内内联）。
+
+inline Json::Json(std::nullptr_t) noexcept {}  // NOLINT(*-explicit-constructor)
+
+inline Json::Json(bool value) noexcept : kind_(json_detail::Kind::Boolean), boolean_(value) {}
+
+inline Json::Json(int value) noexcept
+    : kind_(json_detail::Kind::Integer), scalar_{.integer_ = value} {}
+inline Json::Json(std::int64_t value) noexcept
+    : kind_(json_detail::Kind::Integer), scalar_{.integer_ = value} {}
+inline Json::Json(unsigned int value) noexcept
+    : kind_(json_detail::Kind::Unsigned), scalar_{.unsigned_ = value} {}
+inline Json::Json(std::uint64_t value) noexcept
+    : kind_(json_detail::Kind::Unsigned), scalar_{.unsigned_ = value} {}
+#if !defined(__LP64__) && !defined(_LP64)
+inline Json::Json(long value) noexcept  // lint-allow: L17 LP32—size_t 底层就是 unsigned long
+    : kind_(json_detail::Kind::Integer), scalar_{.integer_ = static_cast<std::int64_t>(value)} {}
+inline Json::Json(unsigned long value) noexcept  // lint-allow: L17 LP32—size_t 底层就是 unsigned long
+    : kind_(json_detail::Kind::Unsigned),
+      scalar_{.unsigned_ = static_cast<std::uint64_t>(value)} {}  // lint-allow: L8 成员初始化器（非全局状态，误报）
+#endif
+inline Json::Json(double value) noexcept
+    : kind_(json_detail::Kind::Float), scalar_{.number_ = value} {}
+inline Json::Json(float value) noexcept : kind_(json_detail::Kind::Float), scalar_{.number_ = value} {}
+inline Json::Json(const char* value)
+    : kind_(json_detail::Kind::String), text_(value == nullptr ? "" : value) {}
+inline Json::Json(std::string value) : kind_(json_detail::Kind::String), text_(std::move(value)) {}
+inline Json::Json(std::string_view value) : kind_(json_detail::Kind::String), text_(value) {}
+
+inline auto Json::null_node() noexcept -> const Json& {
+  static const Json instance;
+  return instance;
+}
 
 inline auto Json::find(std::string_view key) const noexcept -> const Json* {
   if (kind_ != json_detail::Kind::Object) return nullptr;

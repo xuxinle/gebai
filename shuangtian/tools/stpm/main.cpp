@@ -753,6 +753,36 @@ auto command_run(const Arguments& arguments) -> int {
   }
   st::log::out("运行: {}\n", stats->artifact);
   std::fflush(stdout);
+  // ## wasm 产物：走 WASI 宿主运行（而不是直接 exec）
+  //
+  // `.wasm` 不是宿主的可执行格式（`runs_on_host` 为 false 会直接拒跑），但 WASI 模块
+  // 可由 Node 的 preview1 实现起起来（实测 Node 20.17 可用：`--experimental-wasi-unstable-preview1`）。
+  // 这里把着点放在**后缀判据**上（而不是另开一个命令）：`st run --toolchain=wasm <目标>`
+  // 就要能跑——否则 wasm 的“编完还能跑”链路中间缺一环，使用者得自己去找 runner。
+  if (stats->artifact.size() > 5 &&
+      stats->artifact.compare(stats->artifact.size() - 5, 5, ".wasm") == 0) {
+    const auto node = st::process::which("node");
+    if (!node) {
+      std::fprintf(stderr, "错误: 未找到 node（跑 WASI 模块需要 Node 20+ 的 WASI preview1）\n");
+      return 1;
+    }
+    const std::string runner = st::fs::join(manifest->directory, "tools/wasm_run.mjs");
+    if (!st::fs::is_regular_file(runner)) {
+      std::fprintf(stderr, "错误: 找不到 wasm 运行器: %s\n", runner.c_str());
+      return 1;
+    }
+    std::vector<std::string> node_args{"--experimental-wasi-unstable-preview1", runner,
+                                        stats->artifact};
+    node_args.insert(node_args.end(), app_args.begin(), app_args.end());
+    st::process::Options wasi_options;
+    wasi_options.capture_output = false;
+    auto wasi_result = st::process::run(*node, node_args, wasi_options);
+    if (!wasi_result) {
+      std::fprintf(stderr, "错误: %s\n", wasi_result.error().to_string().c_str());
+      return 1;
+    }
+    return wasi_result->exit_code;
+  }
   // 交叉产物仅在与宿主平台不同时拒绝执行（目标==宿主则照常跑，见 BuildStats.runs_on_host）
   if (!stats->runs_on_host) {
     std::fprintf(stderr, "错误: 交叉编译产物无法在宿主执行: %s（请在目标平台运行）\n",

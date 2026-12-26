@@ -5,6 +5,93 @@
 #include <format>
 #include <optional>
 
+#if defined(__wasi__)
+// WASI preview1：**没有 socket**（要 WASI preview2 的 sockets 接口，且要宿主授权）。
+// 协议面全部保留、行为如实报无能（`Unsupported` 而不是假装连上了）：
+// 跟「无桌面回退 headless」同一姿态。用到 TCP 的模块（控制通道 server、
+// pkg/platform_http）在 wasm 上应照常启动不了这些功能，而不是编译失败。
+
+namespace st::net {
+namespace {
+
+[[nodiscard]] auto wasi_unavailable() -> Status {
+  return unexpected(ErrorCode::Unsupported, "WASI 无 socket（需要 WASI preview2 sockets / 宿主提供）");
+}
+
+}  // namespace
+
+TcpStream::~TcpStream() = default;
+TcpStream::TcpStream(TcpStream&& other) noexcept : handle_(other.handle_) { other.handle_ = -1; }
+auto TcpStream::operator=(TcpStream&& other) noexcept -> TcpStream& {
+  if (this != &other) { handle_ = other.handle_; other.handle_ = -1; }
+  return *this;
+}
+void TcpStream::close() noexcept { handle_ = -1; }
+
+auto TcpStream::write_all(std::span<const std::uint8_t> data) -> Status {
+  (void)data;
+  return wasi_unavailable();
+}
+auto TcpStream::write_text(std::string_view text) -> Status { (void)text; return wasi_unavailable(); }
+auto TcpStream::read_some(std::span<std::uint8_t> buffer) -> Result<std::size_t> {
+  (void)buffer;
+  return unexpected(ErrorCode::Unsupported, "WASI 无 socket");
+}
+auto TcpStream::read_some_nonblocking(std::span<std::uint8_t> buffer) -> Result<std::size_t> {
+  (void)buffer;
+  return unexpected(ErrorCode::Unsupported, "WASI 无 socket");
+}
+auto TcpStream::read_exact(std::span<std::uint8_t> buffer) -> Status { (void)buffer; return wasi_unavailable(); }
+auto TcpStream::wait_readable(int timeout_ms) -> Result<bool> {
+  (void)timeout_ms;
+  return unexpected(ErrorCode::Unsupported, "WASI 无 socket");
+}
+void TcpStream::set_nonblocking(bool enabled) { (void)enabled; }
+void TcpStream::set_no_delay(bool enabled) { (void)enabled; }
+auto TcpStream::peer_address() const -> std::string { return {}; }
+
+TcpListener::~TcpListener() = default;
+TcpListener::TcpListener(TcpListener&& other) noexcept
+    : handle_(other.handle_), port_(other.port_), host_(std::move(other.host_)) {
+  other.handle_ = -1;
+}
+auto TcpListener::operator=(TcpListener&& other) noexcept -> TcpListener& {
+  if (this != &other) {
+    handle_ = other.handle_;
+    port_ = other.port_;
+    host_ = std::move(other.host_);
+    other.handle_ = -1;
+  }
+  return *this;
+}
+void TcpListener::close() noexcept { handle_ = -1; }
+
+auto TcpListener::bind(std::string_view host, std::uint16_t port, int backlog) -> Result<TcpListener> {
+  (void)host; (void)port; (void)backlog;
+  return unexpected(ErrorCode::Unsupported, "WASI 无 socket：监听不可用");
+}
+auto TcpListener::accept() -> Result<TcpStream> {
+  return unexpected(ErrorCode::Unsupported, "WASI 无 socket：accept 不可用");
+}
+auto TcpListener::accept_for(int timeout_ms) -> Result<std::optional<TcpStream>> {
+  (void)timeout_ms;
+  return unexpected(ErrorCode::Unsupported, "WASI 无 socket：accept 不可用");
+}
+auto TcpListener::wait_readable(int timeout_ms) -> Result<bool> {
+  (void)timeout_ms;
+  return unexpected(ErrorCode::Unsupported, "WASI 无 socket");
+}
+void TcpListener::set_nonblocking(bool enabled) { (void)enabled; }
+
+auto connect_tcp(std::string_view host, std::uint16_t port, int timeout_ms) -> Result<TcpStream> {
+  (void)host; (void)port; (void)timeout_ms;
+  return unexpected(ErrorCode::Unsupported, "WASI 无 socket：connect 不可用");
+}
+
+}  // namespace st::net
+
+#else   // !defined(__wasi__)
+
 #if defined(_WIN32)
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -429,3 +516,5 @@ auto connect_tcp(std::string_view host, std::uint16_t port, int timeout_ms) -> R
 }
 
 }  // namespace st::net
+
+#endif  // defined(__wasi__)

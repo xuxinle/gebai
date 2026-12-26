@@ -449,11 +449,9 @@ template <typename Asset>
 }
 
 /// 亚像素光栅化的水平采样倍数（每个物理像素 3 个子像素：R/G/B）。
-inline constexpr int kSubpixelColumns = 3;
 
 /// 亚像素 scratch 的宽度上限（防荒诞字号把内存吃光；超出则该字形退回灰度——
 /// 位图的 `format` 字段会随之写成 Grayscale，所以混合端不会按 3 通道去读）。
-inline constexpr int kMaxSubpixelWidth = 4096;
 
 /// Skia 的 `SK_MAX_SIZE_FOR_LCDTEXT`（`SkScalerContext.cpp:1159`）：超过该**物理字号**
 /// 就不再走亚像素。Skia 注释原文："Beyond this size, LCD doesn't appreciably improve

@@ -152,7 +152,11 @@ auto parse_cube(std::istream& in, const std::string& path) -> std::optional<LutT
     st::log::err("[agx] {} 的 DOMAIN 不是 [0,1]，本实现不支持\n", path);
     return std::nullopt;
   }
-  const std::size_t expect = static_cast<std::size_t>(size) * size * size * 3U;
+  // `size` 是源码里的 `int`（>0，上文已校）；wasm32 上 `size_t` 只有 32 位，
+  // 表达式 `size_t * int * int` 在 clang 会报 -Wsign-conversion（int→size_t）。
+  // 统一转成 size_t 再做乘法（三个分量均先窄化，无符号溢出不可能）。
+  const std::size_t lut_size = static_cast<std::size_t>(size);
+  const std::size_t expect = lut_size * lut_size * lut_size * 3U;
   if (values.size() != expect) {
     st::log::err("[agx] {} 数据量不符：期望 {} 个 float，实得 {}\n", path, expect,
                  values.size());

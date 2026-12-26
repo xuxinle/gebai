@@ -28,20 +28,7 @@ namespace {
 // —— 尺度常量（颜色一律取自主题 token，此处只有几何与动效常量）——
 constexpr float k_cursor_width = 2.0f;
 constexpr float k_cursor_radius = 1.0f;
-constexpr float k_icon_slot_width = 18.0f;
-/// 前置图标绘制尺寸（比槽位小一点，四周留白；与 `IconView` 的 18 保持同一光学尺度）
-constexpr float k_icon_size = 16.0f;
 constexpr float k_input_min_width = 160.0f;
-/// 输入框内嵌下拉按钮的槽宽（逻辑 px）：桂格图标 + 两侧留白。
-/// 未启用下拉时这个宽度**不占**（`inner_box` 不扣它）。
-constexpr float k_dropdown_slot_width = 26.0f;
-/// 下拉按钮里的桂格图标边长（比 `k_icon_size` 小一点：它在本就窄的槽里）
-constexpr float k_dropdown_icon_size = 14.0f;
-/// 密码态「显示/隐藏」按钮的槽宽（逻辑 px）。与下拉槽同一尺度：
-/// 两者都是“输入框内右侧的小按钮”，槽宽不一致会让它们看着像两套体系。
-constexpr float k_reveal_slot_width = 26.0f;
-/// 切换按钮的图标边长（与 `k_dropdown_icon_size` 同级：同排的两个小图标）
-constexpr float k_reveal_icon_size = 15.0f;
 constexpr float k_textarea_default_lines = 4.0f;
 
 [[nodiscard]] constexpr auto is_continuation(char value) noexcept -> bool {

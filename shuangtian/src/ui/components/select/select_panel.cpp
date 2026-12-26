@@ -31,7 +31,6 @@ namespace {
 constexpr float k_row_height = 32.0f;      // 选项行高
 constexpr float k_chevron_size = 16.0f;    // 右侧下三角盒尺寸
 constexpr float k_check_size = 14.0f;      // 选中行对勾盒尺寸
-constexpr float k_min_control_width = 160.0f;
 
 /// 选项显示文本（`label` 空则回落到 `value`）。
 [[nodiscard]] auto shown_label(const SelectOption& option) -> std::string_view {

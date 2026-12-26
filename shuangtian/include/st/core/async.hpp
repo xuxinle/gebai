@@ -98,6 +98,13 @@ class Tasks {
     auto future = task->get_future();
     {
       std::lock_guard<std::mutex> lock(async_mutex_);
+#if defined(__wasi__)
+      // WASI 非 threads 目标：**不能起线程**（`std::jthread` 构造会 system_error）。
+      // 降级：同步在当前线程执行（调用方未变，但任务立即完成）。
+      (*task)();
+      block->finished.store(true, std::memory_order_release);
+      asyncs_.push_back(block);
+#else
       // jthread 的线程体持有 block 的共享引用：先起线程再存句柄是安全的
       //（block 总是活到线程退出——引用计数保证）。
       block->thread = std::jthread([task, block] {
@@ -105,6 +112,7 @@ class Tasks {
         block->finished.store(true, std::memory_order_release);
       });
       asyncs_.push_back(block);   // 登记以便析构时统一 join（不 detach）
+#endif
     }
     return {std::move(future), AsyncHandle(block)};
   }
@@ -115,7 +123,11 @@ class Tasks {
     using R = std::invoke_result_t<Fn>;
     auto task = std::make_shared<std::packaged_task<R()>>(std::forward<Fn>(fn));
     auto future = task->get_future();
+#if defined(__wasi__)
+    (*task)();  // WASI 非 threads：当前线程直接执行（同 ThreadPool::submit）
+#else
     enqueue_pool([task] { (*task)(); });
+#endif
     return future;
   }
 
@@ -150,7 +162,13 @@ class Tasks {
   /// 执行全部积压的 UI 回调（主线程调用；`Application::tick` 调）。
   auto pump() -> std::size_t;
 
-  [[nodiscard]] auto pool_size() const noexcept -> std::size_t { return workers_.size(); }
+  [[nodiscard]] auto pool_size() const noexcept -> std::size_t {
+#if defined(__wasi__)
+    return 1;
+#else
+    return workers_.size();
+#endif
+  }
   /// 池队列长度（诊断/背压观测；不含正在执行的）。
   [[nodiscard]] auto queued() const noexcept -> std::size_t;
 

@@ -25,10 +25,6 @@ namespace {
 
 // —— 几何常量（颜色/间距/字号一律取自 `context.theme` 的 token，此处只留几何与动效常量）——
 constexpr float k_box_size = 18.0f;         // 复选框/单选框指示器边长
-constexpr float k_box_radius_max = 5.0f;    // 指示器圆角上限（`min(radius_sm, 5)`）
-constexpr float k_check_stroke = 2.0f;      // 对勾线宽
-constexpr float k_ring_stroke = 2.0f;       // 单选框外圈线宽（选中态加粗）
-constexpr float k_radio_dot_radius = 4.5f;  // 单选框内点半径
 constexpr float k_track_width = 40.0f;      // 开关轨道宽
 constexpr float k_track_height = 22.0f;     // 开关轨道高
 constexpr float k_knob_size = 20.0f;        // 开关滑块直径

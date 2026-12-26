@@ -27,13 +27,6 @@ namespace {
 constexpr float k_box_size = 18.0f;         // 复选框/单选框指示器边长
 constexpr float k_box_radius_max = 5.0f;    // 指示器圆角上限（`min(radius_sm, 5)`）
 constexpr float k_check_stroke = 2.0f;      // 对勾线宽
-constexpr float k_ring_stroke = 2.0f;       // 单选框外圈线宽（选中态加粗）
-constexpr float k_radio_dot_radius = 4.5f;  // 单选框内点半径
-constexpr float k_track_width = 40.0f;      // 开关轨道宽
-constexpr float k_track_height = 22.0f;     // 开关轨道高
-constexpr float k_knob_size = 20.0f;        // 开关滑块直径
-constexpr float k_knob_inset = 1.0f;        // 滑块外缘与轨道内缘的留白
-constexpr float k_glow_alpha = 0.24f;       // 按压时指示器的柔光（primary 派生）
 
 /// 缓出曲线已上提到 `st::ui::ease_out(theme, t)`（主题令牌驱动）。
 /// 原先这里是私有实现，而 `tabs.cpp` 另写了一份——两份只要有一处被调成

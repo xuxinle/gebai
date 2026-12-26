@@ -1198,7 +1198,9 @@ auto FileDialog::invoke_action(std::string_view action, std::string_view argumen
     if (!parsed.has_value()) return false;
     const auto crumb_list = crumbs();
     if (*parsed >= crumb_list.size()) return false;
-    set_directory(crumb_list[*parsed].second);
+    // `*parsed` 是 uint64（`parse_u64`）；wasm32 上 `size_t` 是 32 位 →
+    // clang 报 -Wshorten-64-to-32。上面的范围检查已保证它 < size()，显式窄化安全。
+    set_directory(crumb_list[static_cast<std::size_t>(*parsed)].second);
     return true;
   }
   if (action == "goto_place" || action == "place") {
@@ -1207,7 +1209,7 @@ auto FileDialog::invoke_action(std::string_view action, std::string_view argumen
     if (!parsed.has_value()) return false;
     const std::vector<Place> shown = places();
     if (*parsed >= shown.size()) return false;
-    set_directory(shown[*parsed].path);
+    set_directory(shown[static_cast<std::size_t>(*parsed)].path);
     return true;
   }
   return Element::invoke_action(action, argument);

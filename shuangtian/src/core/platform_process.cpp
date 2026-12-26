@@ -23,6 +23,64 @@
 #include "st/core/time.hpp"
 #include "process_env.hpp"   // merge_environment：子进程 env 覆盖语义的单一事实源（BACKLOG 315）
 
+#if defined(__wasi__)
+// WASI（WebAssembly）：**没有子进程**（无 fork/exec/spawn）。
+// 全部公开接口保留（框架的 code 大面积调用它们，比如 `which()` 的探测），
+// 行为如实报无能：`run`/`which`/`executable_path` 失败，`spawn_detached` 返回 0，
+// `StreamHandle` 空实现。
+// 这是「无桌面回退 headless」同一姿态：功能不可用，但编译与链接得通。
+// （整个文件到这里为止，后面 Windows/POSIX 两块都不参与 wasm 编译。）
+
+namespace st::process {
+
+struct StreamHandle::Impl {};
+
+StreamHandle::StreamHandle() = default;
+StreamHandle::~StreamHandle() = default;
+StreamHandle::StreamHandle(StreamHandle&&) noexcept = default;
+auto StreamHandle::operator=(StreamHandle&&) noexcept -> StreamHandle& = default;
+
+void StreamHandle::open(std::string_view /*program*/, const std::vector<std::string>& /*args*/,
+                        std::string_view /*cwd*/, bool /*merge_stderr*/,
+                        const std::map<std::string, std::string>& /*env*/) {
+  error_ = "WASI 无子进程：StreamHandle 不可用";
+}
+
+auto StreamHandle::read_line(std::string& /*out*/) -> bool { return false; }
+
+auto StreamHandle::read_some(char* /*buffer*/, std::size_t /*capacity*/) -> std::size_t { return 0; }
+
+auto StreamHandle::write(std::string_view /*data*/) -> bool { return false; }
+void StreamHandle::close_write() {}
+auto StreamHandle::can_write() const noexcept -> bool { return false; }
+auto StreamHandle::finish() -> int { return -1; }
+void StreamHandle::terminate() {}
+auto StreamHandle::valid() const noexcept -> bool { return false; }
+auto StreamHandle::process_id() const noexcept -> std::uint64_t { return 0; }
+auto StreamHandle::still_running() -> bool { return false; }
+auto StreamHandle::error() const -> std::string_view { return error_; }
+
+auto spawn_detached(const std::string& /*program*/) -> std::uint64_t { return 0; }
+auto spawn_detached(const std::string& /*program*/, const std::vector<std::string>& /*args*/,
+                    std::string_view /*workdir*/) -> std::uint64_t { return 0; }
+
+auto run(std::string_view /*program*/, const std::vector<std::string>& /*args*/,
+         const Options& /*options*/) -> Result<RunResult> {
+  return unexpected(ErrorCode::Unsupported, "WASI 无子进程：run 不可用");
+}
+
+auto which(std::string_view /*program*/) -> std::optional<std::string> { return std::nullopt; }
+
+auto executable_path() -> Result<std::string> {
+  return unexpected(ErrorCode::Unsupported, "WASI 无 /proc/self/exe（无自启动路径概念）");
+}
+
+auto current_id() -> std::uint64_t { return 0; }
+
+}  // namespace st::process
+
+#else   // !defined(__wasi__)
+
 #if defined(_WIN32)
 // `windows.h` 默认把 `min`/`max` 定义成宏，会**静默破坏**所有 `std::min`/`std::max`/
 // `std::numeric_limits<T>::max()` 调用点（报错文本是“C2589 非法标记”，离真正原因很远）。
@@ -1074,3 +1132,5 @@ auto current_id() -> std::uint64_t {
 }
 
 }  // namespace st::process
+
+#endif  // defined(__wasi__)

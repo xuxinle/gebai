@@ -13,6 +13,22 @@
 
 #include "st/core/platform.hpp"
 
+#if defined(__wasi__)
+// WASI（WebAssembly）：没有桌面环境、没有子进程、没有 `xdg-open`。
+// 同无桌面服务器一样如实返回 false（而不是假装启动成功），调用方按既有约定降级。
+// 不能走下面那条 POSIX 分支：那些是 `<sys/wait.h>`/`fork`/`execvp`，WASI 一个都没有。
+
+namespace st::platform {
+
+auto open_external(std::string_view url) -> bool {
+  (void)url;
+  return false;
+}
+
+}  // namespace st::platform
+
+#else
+
 #if defined(_WIN32)
 #define NOMINMAX 1
 #include <windows.h>
@@ -90,3 +106,5 @@ auto open_external(std::string_view url) -> bool {
 }
 
 }  // namespace st::platform
+
+#endif  // defined(__wasi__)

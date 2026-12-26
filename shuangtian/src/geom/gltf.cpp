@@ -231,7 +231,10 @@ struct DocContext {
                                   offset + length, buffer.size());
       return texture;
     }
-    bytes.assign(buffer.begin() + offset, buffer.begin() + offset + length);
+    // `offset`/`length` 是 Json 读出的 int64；wasm32 上 `difference_type` 是 32 位 long
+    // → clang 报 -Wshorten-64-to-32。上面的越界检查已保证两者在 buffer 范围内。
+    bytes.assign(buffer.begin() + static_cast<std::ptrdiff_t>(offset),
+                 buffer.begin() + static_cast<std::ptrdiff_t>(offset + length));
     texture.source = std::format("bufferView {}", view_index);
   } else if (const Json* uri = json_find(image, "uri"); uri != nullptr && uri->is_string()) {
     const std::string value = uri->get<std::string>();

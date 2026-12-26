@@ -36,7 +36,7 @@
 //   - 分数缩放（`wp_fractional_scale_v1`）→ 未实现，用 `wl_output.scale` 的整数倍。
 //   三者都不影响"界面能起、能被控制通道驱动、能截图验证"这条主线。
 
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(__wasi__)
 
 #include <algorithm>
 #include <chrono>

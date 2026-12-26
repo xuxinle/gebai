@@ -1639,8 +1639,9 @@ class SoftwareScene final : public Scene3D {
   float occlusion_radius_{0.5f};
   /// 半球采样数（确定性黄金角螺旋；越大越平滑也越慢）。
   static constexpr int kOcclusionSamples{16};
-  /// 射线起点偏移：避开自相交（否则每个像素都撞到自己所在三角形）。
-  static constexpr float kOcclusionBias{0.01f};
+  // `kOcclusionBias` 已删：AO 改走共享内核 `pbr_ambient_occlusion` 后它零引用，
+  // 本仓不养死代码（且 clang 对未引用的 static constexpr 成员发 -Wunused-const-variable，
+  // wasm 档的 -Werror 会当场把它抓出来）。
   /// 缓存格尺寸相对于 `radius` 的倍数。
   ///
   /// 为何是 0.5：AO 随距离的变化尺度就是 `radius` 本身，所以半个半径的

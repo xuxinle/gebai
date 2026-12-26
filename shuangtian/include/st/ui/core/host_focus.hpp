@@ -32,7 +32,7 @@ namespace st::ui {
 
 class Element;
 class WebViewPort;
-struct Theme;
+class Theme;  // 前向声明与定义（st/ui/style/theme.hpp: `class Theme`）一致；写成 struct 会被 clang 报 -Wmismatched-tags
 
 /// 叠加层排布形态（`HostFocus::host_add_overlay` 与 `UiRoot::add_overlay` 共用）。
 ///
@@ -178,10 +178,14 @@ class HostFocus {
   virtual auto host_set_device_scale([[maybe_unused]] float scale) -> bool { return false; }
 
   /// 挂一个浮层（模态对话框/菜单/主题选择器用）。返回 false = 无宿主/不支持。
-  virtual auto host_add_overlay(std::unique_ptr<Element> /*overlay*/,
-                                OverlayLayout /*layout*/) -> bool {
-    return false;
-  }
+  ///
+  /// ⚠ **定义在 .cpp 里而不能在类体内联**（`src/ui/core/host_focus.cpp`）：
+  /// 形参是 `std::unique_ptr<Element>`，而本头只前向声明了 `Element`。类体内联函数体
+  /// 会让每个包含本头的 TU 在**此处**实例化 `unique_ptr<Element>` 的析构（`delete` 要求
+  /// `Element` 完整），于是几十个还没看到 `Element` 定义的头全部编译失败。
+  /// libstdc++ 对此宽容，libc++（wasi-sdk / clang 自带那个）严格报
+  /// `invalid application of 'sizeof' to an incomplete type 'st::ui::Element'`。
+  virtual auto host_add_overlay(std::unique_ptr<Element> overlay, OverlayLayout layout) -> bool;
   /// 摘一个浮层（对应用户点击遮罩/Esc 关闭）。返回 false = 无宿主/不在场。
   virtual auto host_remove_overlay(Element* /*overlay*/) -> bool { return false; }
 
