@@ -1594,17 +1594,27 @@ void Canvas::fill_rect(math::Rect rect, const Paint& paint, float radius, DrawOp
         // 中带：直角矩形 → 解析覆盖率整行快路。
         // （与旧的“三带拆分”同一条路：`Path::add_rect` + `rasterize_path_runs`，
         //  已由 `fill_round_rect_split_matches_path_rasterization` 零容差钉住）
-        push_clip_rect(math::Rect{rect.x, mid_top, rect.width, mid_bottom - mid_top});
+        //
+        // ⚠ 这里的 `rect`/`path` 已是**物理像素**（本函数开头已乘过 `scale_`），
+        // 裁剪必须用物理口径（`push_clip_rect_physical`）：调 `push_clip_rect`
+        // 会在 DPI≠1 时再乘一次 `scale_`，裁剪区整块移到画布外、交集为空，
+        // 于是**大圆角矩形（超几何贴图上限 256×256）的底色整块丢**——
+        // 实测：DPI 1.5 下 750×136 的下拉面板底色全无，只剩描边与文字。
+        push_clip_rect_physical(math::IntRect{area.x, static_cast<int>(mid_top), area.width,
+                                              static_cast<int>(mid_bottom - mid_top)});
         Path mid_path;
         mid_path.add_rect(math::Rect{rect.x, mid_top, rect.width, mid_bottom - mid_top});
         rasterize_path_runs(mid_path, paint, options);
         pop_clip();
         // 上带：完整圆角路径，裁剪 [rect.y, mid_top)
-        push_clip_rect(math::Rect{rect.x, rect.y, rect.width, mid_top - rect.y});
+        push_clip_rect_physical(math::IntRect{area.x, area.y, area.width,
+                                              static_cast<int>(mid_top) - area.y});
         rasterize_path_runs(path, paint, options);
         pop_clip();
         // 下带：完整圆角路径，裁剪 [mid_bottom, rect.bottom())
-        push_clip_rect(math::Rect{rect.x, mid_bottom, rect.width, rect.bottom() - mid_bottom});
+        push_clip_rect_physical(math::IntRect{
+            area.x, static_cast<int>(mid_bottom), area.width,
+            area.bottom() - static_cast<int>(mid_bottom)});
         rasterize_path_runs(path, paint, options);
         pop_clip();
         return;
@@ -2633,6 +2643,14 @@ auto Canvas::blur_region(math::Rect rect, float radius) -> bool {
     }
   }
   return true;
+}
+
+void Canvas::push_clip_rect_physical(math::IntRect rect) {
+  ClipFrame frame = current_clip();
+  frame.rect = frame.rect.intersect(rect);
+  frame.mask_origin_x = frame.rect.x;
+  frame.mask_origin_y = frame.rect.y;
+  clip_stack_.push_back(frame);
 }
 
 void Canvas::push_clip_rect(math::Rect rect) {

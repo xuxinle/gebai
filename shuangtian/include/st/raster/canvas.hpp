@@ -287,6 +287,10 @@ class Canvas final : public Surface {
   [[nodiscard]] auto effective_alpha(int x, int y, float coverage) const noexcept -> float;
   void blend_span(int y, int x_begin, int x_end, math::Color color, float opacity, BlendMode mode);
   [[nodiscard]] auto current_clip() const noexcept -> const ClipFrame&;
+  /// 矩形裁剪（**物理像素入参**，不再乘 `device_scale`）——`fill_rect` 的圆角三带拆分
+  /// 已经持有物理坐标（函数开头乘过一次 `scale_`），再走 `push_clip_rect`（逻辑口径）
+  /// 会被再缩一次：在 DPI≠1 时裁剪区整块落在画布外（与已算的 `rect` 交集为空）。
+  void push_clip_rect_physical(math::IntRect rect);
   /// 取（或生成并缓存）阴影遮罩。
   ///
   /// 阴影形状 + 模糊结果**只取决于几何参数**（宽/高/圆角/模糊半径/偏移），与画布内容、

@@ -73,6 +73,38 @@ struct EquivResult {
 
 }  // namespace
 
+// —— ③.5 DPI≠1 时大圆角矩形（超几何贴图上限 256×256）的底色不得丢 ——
+//
+// 缺陷现场（2026-12-25，下拉面板）：`fill_rect(radius>0)` 在面积超几何贴图上上限
+// （256×256）后走「三带拆分」，而三带的裁剪调了逻辑口径的 `push_clip_rect`
+// ——那时 `rect` 已乘过 `device_scale`（物理坐标），再乘一次 → 裁剪区整块落在画布外
+// → 交集为空 → **底色整块丢**（描边与文字走 `fill_path` 不受影响）。
+// 实测：DPI 1.5 下 750×136 的下拉面板只剩文字与边框，背景透明。
+//
+// 现有等价用例全是 scale=1.0，所以一直没拦到。这条钉住 DPI≠1 下的“填充物存在”。
+ST_TEST(fill_large_round_rect_keeps_paint_at_non_unit_dpi) {
+  using st::math::Color;
+  using st::math::Rect;
+  // 750×136 @1.5 = 1125×204 → 229500 物理像素（> 256×256=65536）→ 走三带拆分。
+  const Rect box{40.0f, 30.0f, 750.0f, 136.0f};
+  const float radius = 10.0f;
+  for (const float scale : {1.0f, 1.25f, 1.5f, 2.0f}) {
+    st::raster::Canvas canvas = st::raster::Canvas::for_logical_size(900, 300, scale);
+    canvas.clear(Color::rgba(0, 0, 0, 0));
+    canvas.fill_rect(box, st::raster::Paint::solid(Color::rgb(21, 21, 26)), radius);
+    // 中心点必须填上（物理像素坐标 = 逻辑 × scale）。
+    const int cx = static_cast<int>((box.x + box.width * 0.5f) * scale);
+    const int cy = static_cast<int>((box.y + box.height * 0.5f) * scale);
+    ST_CHECK(canvas.pixel_at(cx, cy).a == 255U);
+    ST_CHECK(canvas.pixel_at(cx, cy).r == 21);
+    // 中带上下沿之外（但仍在矩形内）也必须是实底（三带各自都要生效）。
+    ST_CHECK(canvas.pixel_at(static_cast<int>(80 * scale), static_cast<int>(40 * scale)).a == 255U);
+    ST_CHECK(canvas.pixel_at(static_cast<int>(80 * scale), static_cast<int>(150 * scale)).a == 255U);
+    // 矩形外（远右）不得被填到（裁剪不能丢得过头）。
+    ST_CHECK(canvas.pixel_at(static_cast<int>(880 * scale), cy).a == 0U);
+  }
+}
+
 // —— ① 未闭合子路径按填充语义隐式闭合 ——
 ST_TEST(fill_closes_open_subpath_implicitly) {
   // 一个"开口"的三角形（缺最后一条边）：填充必须补上闭合边，面积等于闭合三角形
