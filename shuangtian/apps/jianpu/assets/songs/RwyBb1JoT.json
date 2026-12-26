@@ -1,0 +1,4483 @@
+{
+ "title": "小幸运",
+ "subtitle": "电影《我的少女时代》主题曲",
+ "composer": "JerryC",
+ "arranger": "上善若水 制谱",
+ "source": "https://www.kuaiyuepu.com/jianpu/RwyBb1JoT.html",
+ "tag": "12孔SG陶笛bB调指法,12孔AC陶笛bB调指法",
+ "keynote": "1=F",
+ "timeSignature": [
+  4,
+  4
+ ],
+ "bpm": 80,
+ "systems": 10,
+ "measures": [
+  {
+   "system": 0,
+   "beats": 4.0,
+   "first_note": 0,
+   "count": 8
+  },
+  {
+   "system": 0,
+   "beats": 4.0,
+   "first_note": 8,
+   "count": 6
+  },
+  {
+   "system": 0,
+   "beats": 4.0,
+   "first_note": 14,
+   "count": 8
+  },
+  {
+   "system": 0,
+   "beats": 4.0,
+   "first_note": 22,
+   "count": 6
+  },
+  {
+   "system": 0,
+   "beats": 4.0,
+   "first_note": 28,
+   "count": 8
+  },
+  {
+   "system": 0,
+   "beats": 4.0,
+   "first_note": 36,
+   "count": 7
+  },
+  {
+   "system": 1,
+   "beats": 4.0,
+   "first_note": 43,
+   "count": 8
+  },
+  {
+   "system": 1,
+   "beats": 4.0,
+   "first_note": 51,
+   "count": 4
+  },
+  {
+   "system": 1,
+   "beats": 4.0,
+   "first_note": 55,
+   "count": 8
+  },
+  {
+   "system": 1,
+   "beats": 4.0,
+   "first_note": 63,
+   "count": 6
+  },
+  {
+   "system": 1,
+   "beats": 4.0,
+   "first_note": 69,
+   "count": 8
+  },
+  {
+   "system": 1,
+   "beats": 4.0,
+   "first_note": 77,
+   "count": 5
+  },
+  {
+   "system": 2,
+   "beats": 4.0,
+   "first_note": 82,
+   "count": 8
+  },
+  {
+   "system": 2,
+   "beats": 4.0,
+   "first_note": 90,
+   "count": 8
+  },
+  {
+   "system": 2,
+   "beats": 4.0,
+   "first_note": 98,
+   "count": 7
+  },
+  {
+   "system": 2,
+   "beats": 4.0,
+   "first_note": 105,
+   "count": 7
+  },
+  {
+   "system": 2,
+   "beats": 4.0,
+   "first_note": 112,
+   "count": 8,
+   "repeat_from": 16
+  },
+  {
+   "system": 3,
+   "beats": 4.0,
+   "first_note": 120,
+   "count": 7
+  },
+  {
+   "system": 3,
+   "beats": 4.0,
+   "first_note": 127,
+   "count": 8
+  },
+  {
+   "system": 3,
+   "beats": 4.0,
+   "first_note": 135,
+   "count": 6
+  },
+  {
+   "system": 3,
+   "beats": 4.0,
+   "first_note": 141,
+   "count": 6
+  },
+  {
+   "system": 3,
+   "beats": 4.0,
+   "first_note": 147,
+   "count": 9
+  },
+  {
+   "system": 4,
+   "beats": 4.0,
+   "first_note": 156,
+   "count": 7
+  },
+  {
+   "system": 4,
+   "beats": 4.0,
+   "first_note": 163,
+   "count": 7
+  },
+  {
+   "system": 4,
+   "beats": 4.0,
+   "first_note": 170,
+   "count": 8
+  },
+  {
+   "system": 4,
+   "beats": 4.0,
+   "first_note": 178,
+   "count": 9
+  },
+  {
+   "system": 4,
+   "beats": 4.0,
+   "first_note": 187,
+   "count": 8
+  },
+  {
+   "system": 5,
+   "beats": 4.0,
+   "first_note": 195,
+   "count": 9
+  },
+  {
+   "system": 5,
+   "beats": 4.0,
+   "first_note": 204,
+   "count": 8
+  },
+  {
+   "system": 5,
+   "beats": 4.0,
+   "first_note": 212,
+   "count": 8
+  },
+  {
+   "system": 5,
+   "beats": 4.0,
+   "first_note": 220,
+   "count": 8
+  },
+  {
+   "system": 5,
+   "beats": 4.0,
+   "first_note": 228,
+   "count": 8
+  },
+  {
+   "system": 6,
+   "beats": 4.0,
+   "first_note": 236,
+   "count": 8
+  },
+  {
+   "system": 6,
+   "beats": 4.0,
+   "first_note": 244,
+   "count": 9
+  },
+  {
+   "system": 6,
+   "beats": 4.0,
+   "first_note": 253,
+   "count": 8
+  },
+  {
+   "system": 6,
+   "beats": 4.0,
+   "first_note": 261,
+   "count": 9
+  },
+  {
+   "system": 6,
+   "beats": 4.0,
+   "first_note": 270,
+   "count": 8
+  },
+  {
+   "system": 7,
+   "beats": 4.0,
+   "first_note": 278,
+   "count": 8,
+   "ending_number": 1,
+   "first_ending_from": 37
+  },
+  {
+   "system": 7,
+   "beats": 4.0,
+   "first_note": 286,
+   "count": 6,
+   "ending_number": 1
+  },
+  {
+   "system": 7,
+   "beats": 4.0,
+   "first_note": 292,
+   "count": 6,
+   "ending_number": 1
+  },
+  {
+   "system": 7,
+   "beats": 4.0,
+   "first_note": 298,
+   "count": 4,
+   "ending_number": 1
+  },
+  {
+   "system": 7,
+   "beats": 4.0,
+   "first_note": 302,
+   "count": 9,
+   "ending_number": 1
+  },
+  {
+   "system": 7,
+   "beats": 4.0,
+   "first_note": 311,
+   "count": 6,
+   "ending_number": 1
+  },
+  {
+   "system": 8,
+   "beats": 4.0,
+   "first_note": 317,
+   "count": 9,
+   "ending_number": 1
+  },
+  {
+   "system": 8,
+   "beats": 4.0,
+   "first_note": 326,
+   "count": 5,
+   "ending_number": 1
+  },
+  {
+   "system": 8,
+   "beats": 4.0,
+   "first_note": 331,
+   "count": 9,
+   "ending_number": 1
+  },
+  {
+   "system": 8,
+   "beats": 4.0,
+   "first_note": 340,
+   "count": 8,
+   "ending_number": 1
+  },
+  {
+   "system": 8,
+   "beats": 4.0,
+   "first_note": 348,
+   "count": 7,
+   "ending_number": 1
+  },
+  {
+   "system": 9,
+   "beats": 4.0,
+   "first_note": 355,
+   "count": 7,
+   "repeat_to": 16,
+   "ending_number": 1,
+   "first_ending_end": 48
+  },
+  {
+   "system": 9,
+   "beats": 4.0,
+   "first_note": 362,
+   "count": 8
+  },
+  {
+   "system": 9,
+   "beats": 4.0,
+   "first_note": 370,
+   "count": 7
+  },
+  {
+   "system": 9,
+   "beats": 4.0,
+   "first_note": 377,
+   "count": 4
+  },
+  {
+   "system": 9,
+   "beats": 3.0,
+   "first_note": 381,
+   "count": 6
+  },
+  {
+   "system": 9,
+   "beats": 4.0,
+   "first_note": 387,
+   "count": 4
+  }
+ ],
+ "slurs": [
+  {
+   "from": 11,
+   "to": 12
+  },
+  {
+   "from": 25,
+   "to": 26
+  },
+  {
+   "from": 39,
+   "to": 40
+  },
+  {
+   "from": 42,
+   "to": 43
+  },
+  {
+   "from": 46,
+   "to": 47
+  },
+  {
+   "from": 48,
+   "to": 49
+  },
+  {
+   "from": 50,
+   "to": 51
+  },
+  {
+   "from": 66,
+   "to": 67
+  },
+  {
+   "from": 79,
+   "to": 80
+  },
+  {
+   "from": 97,
+   "to": 98
+  },
+  {
+   "from": 101,
+   "to": 102
+  },
+  {
+   "from": 104,
+   "to": 105
+  },
+  {
+   "from": 109,
+   "to": 110
+  },
+  {
+   "from": 117,
+   "to": 118
+  },
+  {
+   "from": 119,
+   "to": 120
+  },
+  {
+   "from": 124,
+   "to": 125
+  },
+  {
+   "from": 129,
+   "to": 130
+  },
+  {
+   "from": 132,
+   "to": 133
+  },
+  {
+   "from": 134,
+   "to": 135
+  },
+  {
+   "from": 143,
+   "to": 144
+  },
+  {
+   "from": 146,
+   "to": 147
+  },
+  {
+   "from": 151,
+   "to": 152
+  },
+  {
+   "from": 162,
+   "to": 163
+  },
+  {
+   "from": 167,
+   "to": 168
+  },
+  {
+   "from": 173,
+   "to": 174
+  },
+  {
+   "from": 182,
+   "to": 183
+  },
+  {
+   "from": 190,
+   "to": 191
+  },
+  {
+   "from": 199,
+   "to": 200
+  },
+  {
+   "from": 206,
+   "to": 207
+  },
+  {
+   "from": 214,
+   "to": 215
+  },
+  {
+   "from": 222,
+   "to": 223
+  },
+  {
+   "from": 229,
+   "to": 230
+  },
+  {
+   "from": 231,
+   "to": 232
+  },
+  {
+   "from": 233,
+   "to": 234
+  },
+  {
+   "from": 239,
+   "to": 240
+  },
+  {
+   "from": 248,
+   "to": 249
+  },
+  {
+   "from": 256,
+   "to": 257
+  },
+  {
+   "from": 265,
+   "to": 266
+  },
+  {
+   "from": 272,
+   "to": 273
+  },
+  {
+   "from": 280,
+   "to": 281
+  },
+  {
+   "from": 288,
+   "to": 289
+  },
+  {
+   "from": 306,
+   "to": 307
+  },
+  {
+   "from": 314,
+   "to": 315
+  },
+  {
+   "from": 321,
+   "to": 322
+  },
+  {
+   "from": 328,
+   "to": 329
+  },
+  {
+   "from": 335,
+   "to": 336
+  },
+  {
+   "from": 347,
+   "to": 348
+  },
+  {
+   "from": 351,
+   "to": 352
+  },
+  {
+   "from": 354,
+   "to": 355
+  },
+  {
+   "from": 359,
+   "to": 360
+  },
+  {
+   "from": 364,
+   "to": 365
+  },
+  {
+   "from": 372,
+   "to": 373
+  },
+  {
+   "from": 376,
+   "to": 377
+  }
+ ],
+ "notes": [
+  {
+   "d": 0,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "我",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "听",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "见",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "雨",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "滴",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "落",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "在",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "青",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "青",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "草",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "地",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "我",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "听",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "见",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "远",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "方",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "下",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "课",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "钟",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "声",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "响",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "起",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "可",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "是",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "我",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "没",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "有",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "听",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "见",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "你",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "的",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "声",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "音",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "认",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "真",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "呼",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "唤",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "我",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "姓",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "名",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "爱",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "上",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "你",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "的",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "时",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "候",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "还",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "不",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "懂",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "感",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "情",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "离",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "别",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "了",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "才",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "觉",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "得",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "刻",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "骨",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "铭",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "心",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "为",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "什",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "么",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "没",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "有",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "发",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "现",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "遇",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "见",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "了",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "你",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "是",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "生",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "命",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "最",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "好",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "的",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 0,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "事",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "情",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "也",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "许",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "当",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "时",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "忙",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "着",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "微",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "笑",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "和",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "哭",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "泣",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 0,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "忙",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "着",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 2,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "追",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "逐",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "天",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "空",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "中",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "的",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "流",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "星",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": true,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "人",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "理",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "所",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "当",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "然",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "的",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "忘",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "记",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "是",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "谁",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "风",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 2,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "里",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "雨",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "里",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "一",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "直",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "默",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "默",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "守",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "护",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "在",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 0,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "原",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "地",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 0,
+   "dot": true,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "原",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "来",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "你",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "是",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "我",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "最",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "想",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "留",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "住",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "的",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "幸",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "运",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "原",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "来",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "我",
+    ""
+   ]
+  },
+  {
+   "d": 4,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "们",
+    ""
+   ]
+  },
+  {
+   "d": 4,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "和",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "爱",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "情",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "曾",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "经",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "靠",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "得",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "那",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "么",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "近",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "那",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "为",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "我",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "对",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "抗",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "世",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "界",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "的",
+    ""
+   ]
+  },
+  {
+   "d": 4,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "决",
+    ""
+   ]
+  },
+  {
+   "d": 4,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "定",
+    ""
+   ]
+  },
+  {
+   "d": 4,
+   "beams": 0,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "那",
+    ""
+   ]
+  },
+  {
+   "d": 4,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "陪",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "我",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "淋",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "的",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "雨",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "一",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "幕",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "幕",
+    ""
+   ]
+  },
+  {
+   "d": 4,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "都",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "是",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "你",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 0,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "一",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "尘",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "不",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "染",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "的",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "真",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "心",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "与",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "你",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "相",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "遇",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "好",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "幸",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "运",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "可",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "我",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "已",
+    ""
+   ]
+  },
+  {
+   "d": 4,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "失",
+    ""
+   ]
+  },
+  {
+   "d": 4,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "去",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "为",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "你",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "泪",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "流",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "满",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "面",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "的",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "权",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "利",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "但",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "愿",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "在",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "我",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "看",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "不",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "到",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "的",
+    ""
+   ]
+  },
+  {
+   "d": 4,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "天",
+    ""
+   ]
+  },
+  {
+   "d": 4,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "际",
+    ""
+   ]
+  },
+  {
+   "d": 4,
+   "beams": 0,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "你",
+    ""
+   ]
+  },
+  {
+   "d": 4,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "张",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "开",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "了",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "双",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "翼",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 4,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "遇",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "见",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "你",
+    ""
+   ]
+  },
+  {
+   "d": 4,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "的",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "注",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "定",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 0,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "她",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "会",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "有",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "多",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 0,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "幸",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "运",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "青",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "春",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 2,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "是",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 2,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "段",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "跌",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "跌",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "撞",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "撞",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "的",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "旅",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "行",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "拥",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "有",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 2,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "着",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 2,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "后",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "知",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "后",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "觉",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "的",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "美",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "丽",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "来",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "不",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 2,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "及",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 2,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "感",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "谢",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "是",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "你",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "给",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "我",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "勇",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "气",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "让",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "我",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "能",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 6,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "做",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "回",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "我",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 0,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "自",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "己",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "也",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "许",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "当",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 7,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "时",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "了",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "双",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "翼",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 0,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 4,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "遇",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "见",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "你",
+    ""
+   ]
+  },
+  {
+   "d": 4,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "的",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "注",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 2,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "定",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 0,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "喔",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "喔",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 0,
+   "beams": 1,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "她",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "会",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "有",
+    ""
+   ]
+  },
+  {
+   "d": 3,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "多",
+    ""
+   ]
+  },
+  {
+   "d": 2,
+   "beams": 1,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "幸",
+    ""
+   ]
+  },
+  {
+   "d": 1,
+   "beams": 0,
+   "dot": false,
+   "octave": 1,
+   "lyrics": [
+    "运",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  }
+ ]
+}

@@ -151,13 +151,13 @@ ST_TEST(jianpu_timeline_is_monotonic_and_matches_bpm) {
 }
 
 ST_TEST(jianpu_lines_follow_the_original_score_layout) {
-  // 原谱是 11 个系统（排版行）。按行号切分必须得到 11 行，
+  // 原谱是 12 个系统（排版行）。按行号切分必须得到 12 行，
   // 而不是"每 8 小节一行"那种机械切分（那会把乐句从中间劈开）。
   const auto loaded = load_score();
   ST_REQUIRE(loaded.has_value());
   const auto& score = *loaded;
   const auto lines = score.lines();
-  ST_CHECK(lines.size() == 11U);
+  ST_CHECK(lines.size() == 12U);
   // 每行的小节数之和 = 总小节数（不丢不重）。
   std::size_t counted = 0;
   for (const auto& line : lines) counted += line.measure_count;
@@ -169,15 +169,53 @@ ST_TEST(jianpu_lines_follow_the_original_score_layout) {
 }
 
 ST_TEST(jianpu_validate_reports_known_irregular_measures) {
-  // 这份曲谱有三处间奏/反复造成的空小节（原谱本身如此）。
-  // `validate` 必须**如实报出来**，而不是静默当作正常——
-  // 用户看到提示才能判断"是谱子本来如此"还是"我解析错了"。
+  // 这份曲谱有一处弱起小节（原谱本身如此）：`validate` 必须如实报出来，
+  // 不是静默当作正常；而且「处数」与「文案」同口——`validate_issue_count()`
+  // 必须给出真实处数（1），不是把文案字符串的长度当数量。
   const auto loaded = load_score();
   ST_REQUIRE(loaded.has_value());
   const auto& score = *loaded;
   const auto problems = score.validate();
   ST_CHECK(!problems.empty());
   ST_CHECK(problems.find("小节") != std::string::npos);
+  ST_CHECK(score.validate_issue_count() == 1U);
+  ST_CHECK(score.validate_issue_count() < problems.size());
+}
+
+ST_TEST(jianpu_builtin_song_library_loads_and_switches) {
+  // 内置曲谱库（A Thousand Years + songs/*.json）全部能载入，关键事实各不相同，
+  // 且每一首的拍号/音符/小节/行号都能相互印证（小节数 = 行号切分的行数之和）。
+  struct Entry {
+    const char* path;
+    std::size_t notes;
+    std::size_t measures;
+    int beats;
+  };
+  constexpr Entry kLibrary[] = {
+      {"apps/jianpu/assets/songs/qyiBa1mPa.json", 161U, 36U, 4},
+      {"apps/jianpu/assets/songs/LmiNa1aQm.json", 128U, 49U, 2},
+      {"apps/jianpu/assets/songs/LT7Ab1MQR.json", 309U, 59U, 4},
+      {"apps/jianpu/assets/songs/ojcJb1POh.json", 214U, 35U, 4},
+      {"apps/jianpu/assets/songs/bdkKa1IPy.json", 134U, 32U, 4},
+      {"apps/jianpu/assets/songs/8hxIa1C6k.json", 76U, 16U, 4},
+      {"apps/jianpu/assets/songs/KCyua1xti.json", 246U, 62U, 3},
+      {"apps/jianpu/assets/songs/RwyBb1JoT.json", 391U, 54U, 4},
+  };
+  for (const auto& entry : kLibrary) {
+    const auto loaded = jianpu::Score::load(entry.path);
+    ST_REQUIRE(loaded.has_value());
+    ST_CHECK(loaded->note_count() == entry.notes);
+    ST_CHECK(loaded->measures().size() == entry.measures);
+    ST_CHECK(loaded->meta().beats_per_measure == entry.beats);
+    std::size_t counted = 0;
+    for (const auto& line : loaded->lines()) counted += line.measure_count;
+    ST_CHECK(counted == entry.measures);
+    ST_CHECK(loaded->meta().bpm > 1.0);
+  }
+  // 沧海一声笑明确标注了 bpm 120，与默认 72 不同（切曲时 BPM 必须跟着曲谱走）。
+  const auto cangsheng = jianpu::Score::load("apps/jianpu/assets/songs/bdkKa1IPy.json");
+  ST_REQUIRE(cangsheng.has_value());
+  ST_CHECK(cangsheng->meta().bpm == 120.0);
 }
 
 ST_TEST(jianpu_empty_score_is_rejected_not_silently_empty) {

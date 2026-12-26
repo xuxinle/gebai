@@ -11,7 +11,7 @@
   4
  ],
  "bpm": 72,
- "systems": 11,
+ "systems": 12,
  "measures": [
   {
    "system": 0,
@@ -68,7 +68,7 @@
    "count": 3
   },
   {
-   "system": 0,
+   "system": 1,
    "beats": 3.0,
    "first_note": 27,
    "count": 3
@@ -116,13 +116,13 @@
    "count": 3
   },
   {
-   "system": 1,
+   "system": 2,
    "beats": 3.0,
    "first_note": 51,
    "count": 3
   },
   {
-   "system": 1,
+   "system": 2,
    "beats": 3.0,
    "first_note": 54,
    "count": 3
@@ -170,19 +170,19 @@
    "count": 3
   },
   {
-   "system": 2,
+   "system": 3,
    "beats": 3.0,
    "first_note": 78,
    "count": 3
   },
   {
-   "system": 2,
+   "system": 3,
    "beats": 3.0,
    "first_note": 81,
    "count": 3
   },
   {
-   "system": 2,
+   "system": 3,
    "beats": 3.0,
    "first_note": 84,
    "count": 3
@@ -224,19 +224,19 @@
    "count": 4
   },
   {
-   "system": 3,
+   "system": 4,
    "beats": 3.0,
    "first_note": 106,
    "count": 4
   },
   {
-   "system": 3,
+   "system": 4,
    "beats": 3.0,
    "first_note": 110,
    "count": 3
   },
   {
-   "system": 3,
+   "system": 4,
    "beats": 3.0,
    "first_note": 113,
    "count": 3
@@ -272,271 +272,315 @@
    "count": 4
   },
   {
-   "system": 4,
+   "system": 5,
    "beats": 3.0,
    "first_note": 135,
    "count": 4
   },
   {
-   "system": 4,
+   "system": 5,
    "beats": 3.0,
    "first_note": 139,
    "count": 3
   },
   {
-   "system": 4,
+   "system": 5,
    "beats": 3.0,
    "first_note": 142,
    "count": 3
   },
   {
-   "system": 4,
+   "system": 5,
    "beats": 3.0,
    "first_note": 145,
-   "count": 3
+   "count": 3,
+   "ending_number": 1,
+   "first_ending_from": 46
   },
   {
-   "system": 4,
+   "system": 5,
    "beats": 3.0,
    "first_note": 148,
-   "count": 3
+   "count": 3,
+   "ending_number": 1
   },
   {
    "system": 5,
    "beats": 0.0,
    "first_note": 151,
-   "count": 0
+   "count": 0,
+   "ending_number": 1
   },
   {
    "system": 5,
    "beats": 0.0,
    "first_note": 151,
-   "count": 0
+   "count": 0,
+   "ending_number": 1,
+   "first_ending_end": 49
   },
   {
    "system": 5,
    "beats": 3.0,
    "first_note": 151,
-   "count": 3
+   "count": 3,
+   "ending_number": 2
   },
   {
    "system": 5,
    "beats": 3.0,
    "first_note": 154,
-   "count": 4
+   "count": 4,
+   "ending_number": 2
   },
   {
    "system": 5,
    "beats": 3.0,
    "first_note": 158,
-   "count": 3
+   "count": 3,
+   "ending_number": 2
   },
   {
-   "system": 5,
+   "system": 6,
    "beats": 3.0,
    "first_note": 161,
-   "count": 3
+   "count": 3,
+   "ending_number": 2
   },
   {
-   "system": 5,
+   "system": 6,
    "beats": 3.0,
    "first_note": 164,
-   "count": 4
+   "count": 4,
+   "ending_number": 2
   },
   {
-   "system": 5,
+   "system": 6,
    "beats": 3.0,
    "first_note": 168,
-   "count": 4
+   "count": 4,
+   "ending_number": 2
   },
   {
-   "system": 5,
+   "system": 6,
    "beats": 3.0,
    "first_note": 172,
-   "count": 4
+   "count": 4,
+   "ending_number": 2
   },
   {
    "system": 6,
    "beats": 3.0,
    "first_note": 176,
-   "count": 3
+   "count": 3,
+   "ending_number": 2
   },
   {
    "system": 6,
    "beats": 3.0,
    "first_note": 179,
-   "count": 4
+   "count": 4,
+   "ending_number": 2
   },
   {
    "system": 6,
    "beats": 3.0,
    "first_note": 183,
-   "count": 5
+   "count": 5,
+   "ending_number": 2
   },
   {
-   "system": 6,
+   "system": 7,
    "beats": 3.0,
    "first_note": 188,
-   "count": 3
+   "count": 3,
+   "ending_number": 2
   },
   {
-   "system": 6,
+   "system": 7,
    "beats": 3.0,
    "first_note": 191,
-   "count": 3
+   "count": 3,
+   "ending_number": 2
   },
   {
-   "system": 6,
+   "system": 7,
    "beats": 3.0,
    "first_note": 194,
-   "count": 4
+   "count": 4,
+   "ending_number": 2
   },
   {
-   "system": 6,
+   "system": 7,
    "beats": 3.0,
    "first_note": 198,
-   "count": 4
+   "count": 4,
+   "ending_number": 2
   },
   {
-   "system": 6,
+   "system": 7,
    "beats": 3.0,
    "first_note": 202,
-   "count": 3
+   "count": 3,
+   "ending_number": 2
   },
   {
-   "system": 6,
+   "system": 7,
    "beats": 3.0,
    "first_note": 205,
-   "count": 3
+   "count": 3,
+   "ending_number": 2
   },
   {
    "system": 7,
    "beats": 3.0,
    "first_note": 208,
-   "count": 3
+   "count": 3,
+   "ending_number": 2
   },
   {
    "system": 7,
    "beats": 3.0,
    "first_note": 211,
-   "count": 3
+   "count": 3,
+   "ending_number": 2
   },
   {
    "system": 7,
    "beats": 3.0,
    "first_note": 214,
-   "count": 3
+   "count": 3,
+   "ending_number": 2
   },
   {
-   "system": 7,
+   "system": 8,
    "beats": 3.0,
    "first_note": 217,
-   "count": 3
+   "count": 3,
+   "ending_number": 2
   },
   {
-   "system": 7,
+   "system": 8,
    "beats": 3.0,
    "first_note": 220,
-   "count": 3
+   "count": 3,
+   "ending_number": 2
   },
   {
-   "system": 7,
+   "system": 8,
    "beats": 3.0,
    "first_note": 223,
-   "count": 3
+   "count": 3,
+   "ending_number": 2
   },
   {
-   "system": 7,
+   "system": 8,
    "beats": 0.0,
    "first_note": 226,
-   "count": 0
+   "count": 0,
+   "ending_number": 2
   },
   {
-   "system": 7,
+   "system": 8,
    "beats": 3.0,
    "first_note": 226,
-   "count": 3
+   "count": 3,
+   "ending_number": 2
   },
   {
-   "system": 7,
+   "system": 8,
    "beats": 3.0,
    "first_note": 229,
-   "count": 3
+   "count": 3,
+   "ending_number": 2
   },
   {
-   "system": 7,
+   "system": 8,
    "beats": 3.0,
    "first_note": 232,
-   "count": 3
+   "count": 3,
+   "ending_number": 2
   },
   {
-   "system": 7,
+   "system": 8,
    "beats": 3.0,
    "first_note": 235,
-   "count": 3
+   "count": 3,
+   "ending_number": 2
   },
   {
    "system": 8,
    "beats": 3.0,
    "first_note": 238,
-   "count": 3
+   "count": 3,
+   "ending_number": 2
   },
   {
    "system": 8,
    "beats": 3.0,
    "first_note": 241,
-   "count": 3
+   "count": 3,
+   "ending_number": 2
   },
   {
-   "system": 8,
+   "system": 9,
    "beats": 3.0,
    "first_note": 244,
-   "count": 3
+   "count": 3,
+   "ending_number": 2
   },
   {
-   "system": 8,
+   "system": 9,
    "beats": 3.0,
    "first_note": 247,
-   "count": 3
+   "count": 3,
+   "ending_number": 2
   },
   {
-   "system": 8,
+   "system": 9,
    "beats": 3.0,
    "first_note": 250,
-   "count": 3
+   "count": 3,
+   "ending_number": 2
   },
   {
-   "system": 8,
+   "system": 9,
    "beats": 3.0,
    "first_note": 253,
-   "count": 3
+   "count": 3,
+   "ending_number": 2
   },
   {
-   "system": 8,
+   "system": 9,
    "beats": 3.0,
    "first_note": 256,
-   "count": 3
+   "count": 3,
+   "ending_number": 2
   },
   {
-   "system": 8,
+   "system": 9,
    "beats": 3.0,
    "first_note": 259,
-   "count": 3
+   "count": 3,
+   "ending_number": 2
   },
   {
-   "system": 8,
+   "system": 9,
    "beats": 3.0,
    "first_note": 262,
-   "count": 3
+   "count": 3,
+   "ending_number": 2
   },
   {
-   "system": 8,
+   "system": 9,
    "beats": 3.0,
    "first_note": 265,
-   "count": 3
+   "count": 3,
+   "ending_number": 2,
+   "repeat_to": 0
   },
   {
-   "system": 8,
+   "system": 9,
    "beats": 3.0,
    "first_note": 268,
    "count": 3,
@@ -549,43 +593,43 @@
    "count": 3
   },
   {
-   "system": 9,
+   "system": 10,
    "beats": 3.0,
    "first_note": 274,
    "count": 4
   },
   {
-   "system": 9,
+   "system": 10,
    "beats": 3.0,
    "first_note": 278,
    "count": 4
   },
   {
-   "system": 9,
+   "system": 10,
    "beats": 3.0,
    "first_note": 282,
    "count": 3
   },
   {
-   "system": 9,
+   "system": 10,
    "beats": 3.0,
    "first_note": 285,
    "count": 3
   },
   {
-   "system": 9,
+   "system": 10,
    "beats": 3.0,
    "first_note": 288,
    "count": 4
   },
   {
-   "system": 9,
+   "system": 10,
    "beats": 3.0,
    "first_note": 292,
    "count": 5
   },
   {
-   "system": 9,
+   "system": 10,
    "beats": 3.0,
    "first_note": 297,
    "count": 3
@@ -597,65 +641,200 @@
    "count": 3
   },
   {
-   "system": 10,
+   "system": 11,
    "beats": 3.0,
    "first_note": 303,
    "count": 4
   },
   {
-   "system": 10,
+   "system": 11,
    "beats": 2.5,
    "first_note": 307,
    "count": 4
   },
   {
-   "system": 10,
+   "system": 11,
    "beats": 3.0,
    "first_note": 311,
    "count": 3
   },
   {
-   "system": 10,
+   "system": 11,
    "beats": 3.0,
    "first_note": 314,
    "count": 3
   },
   {
-   "system": 10,
+   "system": 11,
    "beats": 3.0,
    "first_note": 317,
-   "count": 3
+   "count": 3,
+   "ending_number": 1,
+   "first_ending_from": 101
   },
   {
-   "system": 10,
+   "system": 11,
    "beats": 3.0,
    "first_note": 320,
    "count": 4,
-   "first_ending_from": 102,
-   "ending_number": 1
+   "ending_number": 1,
+   "first_ending_end": 102
   },
   {
-   "system": 10,
+   "system": 11,
    "beats": 3.0,
    "first_note": 324,
    "count": 3,
-   "ending_number": 1
+   "ending_number": 2
   },
   {
-   "system": 10,
+   "system": 11,
    "beats": 3.0,
    "first_note": 327,
    "count": 3,
-   "first_ending_end": 104,
-   "ending_number": 1
+   "ending_number": 2
   },
   {
-   "system": 10,
+   "system": 11,
    "beats": 3.0,
    "first_note": 330,
    "count": 3,
-   "repeat_to": 87,
-   "ending_number": 2
+   "ending_number": 2,
+   "repeat_to": 87
+  }
+ ],
+ "slurs": [
+  {
+   "from": 24,
+   "to": 25
+  },
+  {
+   "from": 67,
+   "to": 68
+  },
+  {
+   "from": 70,
+   "to": 71
+  },
+  {
+   "from": 84,
+   "to": 87
+  },
+  {
+   "from": 105,
+   "to": 106
+  },
+  {
+   "from": 107,
+   "to": 108
+  },
+  {
+   "from": 119,
+   "to": 120
+  },
+  {
+   "from": 125,
+   "to": 128
+  },
+  {
+   "from": 130,
+   "to": 131
+  },
+  {
+   "from": 145,
+   "to": 148
+  },
+  {
+   "from": 151,
+   "to": 154
+  },
+  {
+   "from": 167,
+   "to": 168
+  },
+  {
+   "from": 169,
+   "to": 170
+  },
+  {
+   "from": 182,
+   "to": 183
+  },
+  {
+   "from": 188,
+   "to": 191
+  },
+  {
+   "from": 193,
+   "to": 194
+  },
+  {
+   "from": 208,
+   "to": 211
+  },
+  {
+   "from": 211,
+   "to": 214
+  },
+  {
+   "from": 214,
+   "to": 217
+  },
+  {
+   "from": 217,
+   "to": 220
+  },
+  {
+   "from": 220,
+   "to": 223
+  },
+  {
+   "from": 232,
+   "to": 235
+  },
+  {
+   "from": 238,
+   "to": 241
+  },
+  {
+   "from": 256,
+   "to": 259
+  },
+  {
+   "from": 262,
+   "to": 265
+  },
+  {
+   "from": 277,
+   "to": 278
+  },
+  {
+   "from": 279,
+   "to": 280
+  },
+  {
+   "from": 291,
+   "to": 292
+  },
+  {
+   "from": 297,
+   "to": 300
+  },
+  {
+   "from": 302,
+   "to": 303
+  },
+  {
+   "from": 317,
+   "to": 320
+  },
+  {
+   "from": 324,
+   "to": 327
+  },
+  {
+   "from": 327,
+   "to": 330
   }
  ],
  "notes": [
@@ -2175,8 +2354,8 @@
    "dot": false,
    "octave": 0,
    "lyrics": [
-    "",
-    "more"
+    "more",
+    ""
    ]
   },
   {
@@ -2235,8 +2414,8 @@
    "dot": false,
    "octave": 0,
    "lyrics": [
-    "",
-    "And"
+    "And",
+    ""
    ]
   },
   {
@@ -2245,8 +2424,8 @@
    "dot": false,
    "octave": 0,
    "lyrics": [
-    "",
-    "All"
+    "All",
+    ""
    ]
   },
   {
@@ -2255,8 +2434,8 @@
    "dot": false,
    "octave": 0,
    "lyrics": [
-    "",
-    "along"
+    "along",
+    ""
    ]
   },
   {
@@ -2275,8 +2454,8 @@
    "dot": false,
    "octave": 0,
    "lyrics": [
-    "",
-    "I"
+    "I",
+    ""
    ]
   },
   {
@@ -2285,8 +2464,8 @@
    "dot": false,
    "octave": 0,
    "lyrics": [
-    "",
-    "believed"
+    "believed",
+    ""
    ]
   },
   {
@@ -2305,8 +2484,8 @@
    "dot": false,
    "octave": 0,
    "lyrics": [
-    "",
-    "I"
+    "I",
+    ""
    ]
   },
   {
@@ -2325,8 +2504,8 @@
    "dot": false,
    "octave": 0,
    "lyrics": [
-    "",
-    "would"
+    "would",
+    ""
    ]
   },
   {
@@ -2335,8 +2514,8 @@
    "dot": false,
    "octave": 0,
    "lyrics": [
-    "",
-    "find"
+    "find",
+    ""
    ]
   },
   {
@@ -2355,8 +2534,8 @@
    "dot": false,
    "octave": 0,
    "lyrics": [
-    "",
-    "you"
+    "you",
+    ""
    ]
   },
   {
@@ -2385,8 +2564,8 @@
    "dot": false,
    "octave": 0,
    "lyrics": [
-    "",
-    "Time"
+    "Time",
+    ""
    ]
   },
   {
@@ -2395,8 +2574,8 @@
    "dot": false,
    "octave": 0,
    "lyrics": [
-    "",
-    "has"
+    "has",
+    ""
    ]
   },
   {
@@ -2405,8 +2584,8 @@
    "dot": false,
    "octave": 0,
    "lyrics": [
-    "",
-    "brought"
+    "brought",
+    ""
    ]
   },
   {
@@ -2415,8 +2594,8 @@
    "dot": false,
    "octave": 0,
    "lyrics": [
-    "",
-    "your"
+    "your",
+    ""
    ]
   },
   {
@@ -2745,37 +2924,7 @@
    "dot": false,
    "octave": 0,
    "lyrics": [
-    "",
-    "more"
-   ]
-  },
-  {
-   "d": -1,
-   "beams": 0,
-   "dot": false,
-   "octave": 0,
-   "lyrics": [
-    "",
-    ""
-   ]
-  },
-  {
-   "d": -1,
-   "beams": 0,
-   "dot": false,
-   "octave": 0,
-   "lyrics": [
-    "",
-    ""
-   ]
-  },
-  {
-   "d": 5,
-   "beams": 0,
-   "dot": false,
-   "octave": 0,
-   "lyrics": [
-    "",
+    "more",
     ""
    ]
   },
@@ -2915,7 +3064,37 @@
    "dot": false,
    "octave": 0,
    "lyrics": [
-    "（间奏14小节）",
+    "",
+    ""
+   ]
+  },
+  {
+   "d": 5,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
+    ""
+   ]
+  },
+  {
+   "d": -1,
+   "beams": 0,
+   "dot": false,
+   "octave": 0,
+   "lyrics": [
+    "",
     ""
    ]
   },
@@ -2925,8 +3104,8 @@
    "dot": false,
    "octave": 0,
    "lyrics": [
-    "",
-    "One"
+    "One",
+    ""
    ]
   },
   {
@@ -2955,8 +3134,8 @@
    "dot": false,
    "octave": 0,
    "lyrics": [
-    "",
-    "step"
+    "step",
+    ""
    ]
   },
   {
@@ -2985,8 +3164,8 @@
    "dot": false,
    "octave": 0,
    "lyrics": [
-    "",
-    "clo"
+    "clo",
+    ""
    ]
   },
   {
@@ -3989,44 +4168,5 @@
     ""
    ]
   }
- ],
- "slurs": [
-  {
-   "from": 9,
-   "to": 10
-  },
-  {
-   "from": 24,
-   "to": 25
-  },
-  {
-   "from": 100,
-   "to": 101
-  },
-  {
-   "from": 110,
-   "to": 111
-  },
-  {
-   "from": 114,
-   "to": 115
-  },
-  {
-   "from": 159,
-   "to": 160
-  },
-  {
-   "from": 162,
-   "to": 163
-  },
-  {
-   "from": 272,
-   "to": 273
-  },
-  {
-   "from": 282,
-   "to": 283
-  }
- ],
- "//slurs": "连音弧（圆滑线）：{from,to}=音符下标区间。判据：某音带词、下一个音不带词且音高改变（一个音节拖到另一音高）。"
+ ]
 }

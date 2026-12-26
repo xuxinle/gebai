@@ -444,6 +444,22 @@ auto Score::performance_measure_order() const -> std::vector<std::size_t> {
   return order;
 }
 
+auto Score::validate_issue_count() const -> std::size_t {
+  std::size_t reported = 0;
+  for (std::size_t i = 0; i < measures_.size(); ++i) {
+    const auto& measure = measures_[i];
+    if (measure.count == 0) continue;
+    double beats = 0.0;
+    for (std::size_t n = measure.first; n < measure.first + measure.count && n < notes_.size(); ++n) {
+      beats += notes_[n].beats();
+    }
+    if (std::abs(beats - static_cast<double>(meta_.beats_per_measure)) > 0.01) {
+      ++reported;
+    }
+  }
+  return reported;
+}
+
 auto Score::validate() const -> std::string {
   if (notes_.empty()) return "曲谱为空";
   if (meta_.beats_per_measure <= 0) return "拍号分子非法";

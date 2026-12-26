@@ -5,6 +5,7 @@
 #include <format>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 
@@ -28,6 +29,7 @@
 #include "st/ui/components/input/segmented_control.hpp"
 #include "st/ui/components/input/slider.hpp"
 #include "st/ui/components/scroll/scroll_view.hpp"
+#include "st/ui/components/select/select_box.hpp"
 #include "st/ui/components/toggle/switch.hpp"
 #include "st/ui/components/layout/title_bar.hpp"
 #include "st/ui/components/layout/window_frame.hpp"
@@ -43,9 +45,48 @@ constexpr float kSidebarWidth = 268.0f;
   return std::format("{:d}:{:02d}", total / 60, total % 60);
 }
 
+/// 内置曲谱目录（顺序即下拉列表顺序；第 0 首是默认载入的 A Thousand Years）。
+/// `asset` 是**相对仓库根的完整路径**（生成器按清单里的 embed 条目原样作键）。
+struct SongDef {
+  const char* asset;
+  const char* label;
+};
+
+constexpr SongDef kSongs[] = {
+    {"apps/jianpu/assets/score.json", "A Thousand Years"},
+    {"apps/jianpu/assets/songs/qyiBa1mPa.json", "天空之城"},
+    {"apps/jianpu/assets/songs/LmiNa1aQm.json", "女儿情"},
+    {"apps/jianpu/assets/songs/LT7Ab1MQR.json", "大鱼"},
+    {"apps/jianpu/assets/songs/ojcJb1POh.json", "故乡的原风景"},
+    {"apps/jianpu/assets/songs/bdkKa1IPy.json", "沧海一声笑"},
+    {"apps/jianpu/assets/songs/8hxIa1C6k.json", "送别"},
+    {"apps/jianpu/assets/songs/S4Ypa1VGW.json", "青花瓷"},
+    {"apps/jianpu/assets/songs/KCyua1xti.json", "Always With Me"},
+    {"apps/jianpu/assets/songs/RwyBb1JoT.json", "小幸运"},
+};
+
+constexpr int kSongCount = static_cast<int>(sizeof(kSongs) / sizeof(kSongs[0]));
+
+/// 按目录下标取编译期嵌入的曲谱文本（`b::embed<键>()` 的键须是字面量，所以是 switch）。
+[[nodiscard]] auto song_text(int index) -> std::string {
+  switch (index) {
+    case 0: return b::embed<"apps/jianpu/assets/score.json">().str();
+    case 1: return b::embed<"apps/jianpu/assets/songs/qyiBa1mPa.json">().str();
+    case 2: return b::embed<"apps/jianpu/assets/songs/LmiNa1aQm.json">().str();
+    case 3: return b::embed<"apps/jianpu/assets/songs/LT7Ab1MQR.json">().str();
+    case 4: return b::embed<"apps/jianpu/assets/songs/ojcJb1POh.json">().str();
+    case 5: return b::embed<"apps/jianpu/assets/songs/bdkKa1IPy.json">().str();
+    case 6: return b::embed<"apps/jianpu/assets/songs/8hxIa1C6k.json">().str();
+    case 7: return b::embed<"apps/jianpu/assets/songs/S4Ypa1VGW.json">().str();
+    case 8: return b::embed<"apps/jianpu/assets/songs/KCyua1xti.json">().str();
+    case 9: return b::embed<"apps/jianpu/assets/songs/RwyBb1JoT.json">().str();
+    default: return {};
+  }
+}
+
 /// 界面的全部可变状态（一个结构体；驱动元素每帧读它）。
 struct AppState {
-  /// 构建期缓存下来的控件句柄（按钮回调与每帧同步都要用）。
+  /// 构建期缓存下来的控件句柄（按钮回调与每帧同步要用）。
   struct Handles {
     ScoreView* score_view{nullptr};
     st::ui::Text* position_text{nullptr};
@@ -54,6 +95,9 @@ struct AppState {
     st::ui::Text* transpose_label{nullptr};
     st::ui::Text* volume_label{nullptr};
     st::ui::ProgressBar* progress{nullptr};
+    st::ui::Slider* bpm_slider{nullptr};
+    st::ui::Text* score_info{nullptr};
+    st::ui::TitleBar* title_bar{nullptr};
     /// 播放按钮（它的文字随播放/暂停切换）。
     ///
     /// 为何要拿句柄而不是在回调里拿 `button`：按钮已经 move 进工具栏，
@@ -66,6 +110,8 @@ struct AppState {
   Score score{};
   Player player{};
   std::string status{"就绪"};
+  /// 当前曲谱在 `kSongs` 里的下标。
+  int song_index{0};
 
   // 导出（工作线程只写原子量与自己的字符串，主循环搬到界面）
   std::atomic<bool> exporting{false};
@@ -79,34 +125,54 @@ struct AppState {
   std::shared_ptr<Handles> handles{std::make_shared<Handles>()};
 };
 
-/// 载入内置曲谱（编译期嵌入）。
-void reset_score_from_embed(AppState& state) {
-  // 嵌入键是**相对仓库根的完整路径**（生成器按清单里的 embed 条目原样作键），
-  // 不是写出目录的相对路径。独立工程时期这里是 "assets/score.json"，
-  // 迁为内置后整个前缀都变了——不改就是编译期 static_assert（No such file）。
-  const auto raw = b::embed<"apps/jianpu/assets/score.json">();
-  const std::string_view text(raw.data(), raw.length());
-  const auto loaded = Score::from_json(text);
+/// 把当前曲谱的元信息写进侧栏信息块与标题栏。
+void sync_song_texts(AppState& state) {
+  if (state.handles->score_info != nullptr) {
+    const auto& meta = state.score.meta();
+    const auto text = std::format("{}\n{} · {}\n{}", meta.title, meta.keynote, meta.tag,
+                                  meta.arranger);
+    if (state.handles->score_info->content() != text) {
+      state.handles->score_info->set_content(text);
+    }
+  }
+  if (state.handles->title_bar != nullptr) {
+    const auto& meta = state.score.meta();
+    if (state.handles->title_bar->title() != meta.title) {
+      state.handles->title_bar->set_title(meta.title);
+    }
+  }
+}
+
+/// 载入内置曲谱 `index`（编译期嵌入）：换谱、重置播放器与谱面视图、刷同步的控件。
+void load_song(AppState& state, int index) {
+  if (index < 0 || index >= kSongCount) return;
+  const auto loaded = Score::from_json(song_text(index));
   if (!loaded) {
     state.status = std::format("内置曲谱载入失败：{}", loaded.error().message);
     return;
   }
+  state.song_index = index;
   state.score = *loaded;
+  state.player.stop();
   state.player.set_score(state.score);
-  const auto problems = state.score.validate();
-  // 校验提示**不直接倒到界面**：它是给制谱者看的（“第 49 小节 0 拍（应为 3）”），
-  // 而普通用户看到的应当是一句可用的话。
-  //
-  // 实测代价：之前直接把整串校验结果塞进状态栏，状态栏被撑成一行小字，
-  // 用户看到的是“拍数提示：第 49 小节 0 拍…”——这是**内部校验术语**，不是用户体验。
-  // 校验结果仍保留在 `problems` 里（导出/日志可查），只是不往界面上塞。
-  state.status = problems.empty()
-                     ? std::format("已载入 {} 个音 · {} 小节", state.score.note_count(),
-                                   state.score.measures().size())
-                     : std::format("已载入 {} 个音 · {} 小节（{} 处拍数待校）",
-                                   state.score.note_count(), state.score.measures().size(),
-                                   problems.size());
+  if (state.handles->score_view != nullptr) state.handles->score_view->set_score(state.score);
+  // BPM 跟着曲谱走（`set_score` 已把播放参数对齐到本曲的建议速度）。
+  if (state.handles->bpm_slider != nullptr) {
+    state.handles->bpm_slider->set_value(
+        static_cast<float>((state.player.options().bpm - 40.0) / 200.0), false);
+  }
+  sync_song_texts(state);
+  const auto issues = state.score.validate_issue_count();
+  state.status = issues == 0
+                     ? std::format("已载入 {} · {} 个音 · {} 小节", state.score.meta().title,
+                                   state.score.note_count(), state.score.measures().size())
+                     : std::format("已载入 {} · {} 个音 · {} 小节（{} 处拍数待校）",
+                                   state.score.meta().title, state.score.note_count(),
+                                   state.score.measures().size(), issues);
 }
+
+/// 载入默认曲谱（第 0 首：A Thousand Years）。
+void reset_score_from_embed(AppState& state) { load_song(state, 0); }
 
 /// 根据播放器状态写按钮文字（“文字 = 当前状态”的唯一出口）。
 ///
@@ -137,6 +203,24 @@ void flush_texts(AppState& state) {
                                   format_time(state.player.total_seconds()));
     if (state.handles->position_text->content() != line) {
       state.handles->position_text->set_content(line);
+    }
+  }
+  // 这三个标签也必须在事件回调里**立即**同步：静态界面（未播放）不走帧，
+  // 只靠 `Driver::on_time_advance` 的话，切曲后界面会停在旧曲的 BPM/移调/音量。
+  if (state.handles->bpm_label != nullptr) {
+    const auto line = std::format("速度 {:.0f} BPM", state.player.options().bpm);
+    if (state.handles->bpm_label->content() != line) state.handles->bpm_label->set_content(line);
+  }
+  if (state.handles->transpose_label != nullptr) {
+    const auto line = std::format("移调 {:+d} 半音", state.player.options().transpose);
+    if (state.handles->transpose_label->content() != line) {
+      state.handles->transpose_label->set_content(line);
+    }
+  }
+  if (state.handles->volume_label != nullptr) {
+    const auto line = std::format("音量 {:.0f}%", state.player.options().volume * 100.0f);
+    if (state.handles->volume_label->content() != line) {
+      state.handles->volume_label->set_content(line);
     }
   }
 }
@@ -439,6 +523,36 @@ auto run_app(int argc, char** argv) -> int {
   auto heading = std::make_unique<st::ui::Heading>("播放参数", 3);
   sidebar->add_child(std::move(heading));
 
+  // 曲谱选择（下拉）：切歌时停播、重谱面、重对齐 BPM 与侧栏信息。
+  {
+    auto label = std::make_unique<st::ui::Text>("曲谱");
+    sidebar->add_child(std::move(label));
+    auto select = std::make_unique<st::ui::Select>();
+    select->set_id("song-select");
+    select->style().width = kSidebarWidth - 28.0f;
+    select->set_placeholder("选择曲谱…");
+    for (int i = 0; i < kSongCount; ++i) {
+      select->add_option(std::to_string(i), kSongs[i].label);
+    }
+    select->set_selected_index(static_cast<std::size_t>(state->song_index));
+    // 面板是叠加层：挂到 UiRoot 上（不占内容布局、事件优先命中）。
+    select->overlay_host = [&app](std::unique_ptr<st::ui::Element> panel) {
+      app.root().add_overlay(std::move(panel), st::ui::OverlayLayout::FillViewport);
+    };
+    select->overlay_remove = [&app](st::ui::Element* panel) { app.root().remove_overlay(panel); };
+    select->on_change = [state](std::string_view value) {
+      int index = 0;
+      try {
+        index = std::stoi(std::string(value));
+      } catch (...) {
+        index = 0;
+      }
+      load_song(*state, index);
+      flush_texts(*state);
+    };
+    sidebar->add_child(std::move(select));
+  }
+
   {
     auto label = std::make_unique<st::ui::Text>(
         std::format("速度 {:.0f} BPM", state->player.options().bpm));
@@ -448,10 +562,12 @@ auto run_app(int argc, char** argv) -> int {
     auto slider = std::make_unique<st::ui::Slider>(
         static_cast<float>((state->player.options().bpm - 40.0) / 200.0));
     slider->set_id("bpm-slider");
+    handles->bpm_slider = slider.get();
     slider->on_change = [state](float value) {
       const double bpm = 40.0 + static_cast<double>(std::clamp(value, 0.0f, 1.0f)) * 200.0;
       state->player.set_bpm(bpm);
       state->status = std::format("速度 {:.0f} BPM", bpm);
+      flush_texts(*state);
     };
     sidebar->add_child(std::move(slider));
   }
@@ -486,6 +602,7 @@ auto run_app(int argc, char** argv) -> int {
           static_cast<int>(std::lround((std::clamp(value, 0.0f, 1.0f) - 0.5f) * 24.0f));
       state->player.set_transpose(semitones);
       state->status = std::format("移调 {:+d} 半音", semitones);
+      flush_texts(*state);
     };
     sidebar->add_child(std::move(slider));
   }
@@ -501,6 +618,7 @@ auto run_app(int argc, char** argv) -> int {
     slider->on_change = [state](float value) {
       state->player.set_volume(value);
       state->status = std::format("音量 {:.0f}%", value * 100.0f);
+      flush_texts(*state);
     };
     sidebar->add_child(std::move(slider));
   }
@@ -552,6 +670,7 @@ auto run_app(int argc, char** argv) -> int {
         std::format("{}\n{} · {}\n{}", state->score.meta().title, state->score.meta().keynote,
                     state->score.meta().tag, state->score.meta().arranger));
     info->set_id("score-info");
+    handles->score_info = info.get();
     sidebar->add_child(std::move(info));
   }
   body->add_child(std::move(sidebar));
@@ -593,12 +712,9 @@ auto run_app(int argc, char** argv) -> int {
     // 查不到就静默不画）。
     st::app::icon::apply_brand(title_bar, "jianpu-logo");
     title_bar->set_brand("动态简谱");
-    // **不再 set_title**：品牌槽已经写着应用名，`title` 再写一遍就是
-    // 标题栏里出现两次同一个词（实测：“动态简谱 动态简谱 · Jianpu”）。
-    //
-    // 语义上两者本就不是一回事：`brand` = 应用身份（恒不变），
-    // `title` = **当前打开的是什么**（文件名/谱名）。无打开对象时留空——
-    // 留空不是“忘了写”，而是“确实没有当前文档可显示”。
+    // 标题槽写当前曲谱名（随切歌刷新：`sync_song_texts`）。
+    title_bar->set_title(state->score.meta().title);
+    handles->title_bar = title_bar;
   }
   if (frame->content() != nullptr) frame->content()->add_child(std::move(driver));
 

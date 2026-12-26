@@ -3084,11 +3084,12 @@
       "system": "gui",
       "//icon": "exe 文件图标（资源管理器/任务栏/快捷方式看到的 RT_GROUP_ICON）。\n与下面那份 PNG 不是同一个东西：exe 图标由 PE 资源决定，任务栏图标由窗口 WM_SETICON 决定。",
       "icon": "apps/jianpu/assets/jianpu.ico",
-      "//embed": "图标两件套 + 曲谱数据：\n· PNG → 窗口/任务栏图标（系统 API 只收位图，尺寸由系统给 16/32/48）\n· SVG → 自绘标题栏的品牌标记（200% DPI 下要重新光栅化，位图会糊）\n· score.json → 内置的演示曲谱（单文件分发时磁盘上没有它）",
+      "//embed": "图标两件套 + 曲谱数据：\n· PNG → 窗口/任务栏图标（系统 API 只收位图，尺寸由系统给 16/32/48）\n· SVG → 自绘标题栏的品牌标记（200% DPI 下要重新光栅化，位图会糊）\n· score.json + songs/*.json → 内置曲谱库（单文件分发时磁盘上没有它们）",
       "embed": [
         "apps/jianpu/assets/jianpu-icon.png",
         "apps/jianpu/assets/jianpu-logo.svg",
-        "apps/jianpu/assets/score.json"
+        "apps/jianpu/assets/score.json",
+        "apps/jianpu/assets/songs/*.json"
       ],
       "include_dirs": [
         "apps/jianpu/src",
