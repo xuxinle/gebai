@@ -389,12 +389,13 @@
 }
 [data-theme="cny"] .msg.assistant:hover .bubble {
   border-color: rgba(232, 163, 61, 0.5);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(232, 163, 61, 0.2) inset;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
 }
 
-/* user 气泡：面额色渐变，右下小圆角 */
+/* user 气泡：面额色渐变，右下小圆角（background-origin 与 border 成对，防渐变在边框带上泄露异色） */
 [data-theme="cny"] .msg.user .bubble {
   background: var(--user-grad);
+  background-origin: border-box;
   color: var(--on-accent);
   border: 1px solid rgba(245, 196, 83, 0.4);
   border-radius: var(--radius-msg) var(--radius-msg) 6px var(--radius-msg);
@@ -439,12 +440,11 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 4px 8px;
-  box-shadow: 0 0 0 1px rgba(232, 163, 61, 0.04) inset;
   transition: all var(--transition);
 }
 [data-theme="cny"] .composer-row:focus-within {
   border-color: var(--gold);
-  box-shadow: 0 0 0 1px var(--gold), 0 0 12px rgba(232, 163, 61, 0.2);
+  box-shadow: 0 0 12px rgba(232, 163, 61, 0.2);
 }
 [data-theme="cny"] #attach-btn { color: var(--text-muted); border-radius: var(--radius-sm); }
 [data-theme="cny"] #attach-btn:hover {
@@ -458,6 +458,7 @@
 /* 发送按钮：面额色渐变 */
 [data-theme="cny"] #send {
   background: var(--user-grad);
+  background-origin: border-box;
   color: var(--on-accent);
   border: 1px solid rgba(245, 196, 83, 0.5);
   border-radius: 50%;

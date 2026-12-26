@@ -218,6 +218,7 @@
 }
 [data-theme="ink"] .msg.user .bubble {
   background: var(--user-grad);
+  background-origin: border-box;
   color: #f2ede1;
   border: 1px solid #1f1c18;
   border-radius: var(--radius-msg);

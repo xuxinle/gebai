@@ -53,7 +53,7 @@
 
   /* 玻璃：极强模糊 + 饱和度提升 */
   --glass: blur(28px) saturate(1.8);
-  --msg-shadow: 0 4px 24px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+  --msg-shadow: 0 4px 24px rgba(0, 0, 0, 0.35);
 
   /* 字体：极致精致的 system-ui 堆栈 */
   --font-ui: "Inter", "SF Pro Display", -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI Variable", "PingFang SC", "Microsoft YaHei", sans-serif;
@@ -215,12 +215,15 @@
 }
 [data-theme="aether"] .msg.assistant:hover .bubble {
   border-color: rgba(6, 182, 212, 0.3);
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(6, 182, 212, 0.2) inset, 0 0 20px rgba(6, 182, 212, 0.1);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.4), 0 0 20px rgba(6, 182, 212, 0.1);
 }
 
-/* user 气泡：极光渐变（去掉双层扫光动画 —— 单一渐变 + 静态光晕足够） */
+/* user 气泡：极光渐变（去掉双层扫光动画 —— 单一渐变 + 静态光晕足够）
+   background-origin: border-box 必须与 border 成对：渐变默认按 padding-box 定位却铺满 border-box，
+   到圆角处会被拉伸重采样——左右两端各泄露一段异色边 */
 [data-theme="aether"] .msg.user .bubble {
   background: linear-gradient(135deg, #06b6d4 0%, #8b5cf6 50%, #ec4899 100%);
+  background-origin: border-box;
   color: #fff;
   border: 1px solid rgba(255, 255, 255, 0.15);
   box-shadow: 0 4px 18px rgba(139, 92, 246, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.1) inset;
@@ -235,7 +238,7 @@
   border-left: 2px solid #22d3ee;
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(34, 211, 238, 0.1) inset;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.3);
 }
 [data-theme="aether"] .msg.tool .bubble .tool-head { color: #22d3ee; text-shadow: 0 0 8px rgba(34, 211, 238, 0.4); }
 [data-theme="aether"] .msg.tool .bubble .tool-out summary {
@@ -276,11 +279,12 @@
   border-radius: 24px;
   padding: 6px 8px;
   transition: all var(--transition);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
 }
+/* 聚焦：border 一条轮廓 + 外扩 3px 软光晕（不叠 inset 1px 硬环：同一条圆角弧上两条线显双层） */
 [data-theme="aether"] .composer-row:focus-within {
   border-color: rgba(6, 182, 212, 0.4);
-  box-shadow: 0 0 0 3px rgba(6, 182, 212, 0.12), 0 0 0 1px rgba(6, 182, 212, 0.3) inset;
+  box-shadow: 0 0 0 3px rgba(6, 182, 212, 0.12), 0 4px 16px rgba(0, 0, 0, 0.25);
 }
 [data-theme="aether"] #attach-btn { color: var(--text-muted); }
 [data-theme="aether"] #attach-btn:hover {
@@ -293,9 +297,10 @@
 /* 发送按钮：极光渐变（去掉背景扫光动画 —— hover 放大 + 静态渐变已足够） */
 [data-theme="aether"] #send {
   background: linear-gradient(135deg, #06b6d4 0%, #8b5cf6 50%, #ec4899 100%);
+  background-origin: border-box;
   color: #fff;
   border: 1px solid rgba(255, 255, 255, 0.15);
-  box-shadow: 0 4px 14px rgba(6, 182, 212, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.1) inset;
+  box-shadow: 0 4px 14px rgba(6, 182, 212, 0.4);
   transition: all var(--transition);
 }
 [data-theme="aether"] #send:hover {

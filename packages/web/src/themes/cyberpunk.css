@@ -316,14 +316,15 @@
 }
 [data-theme="cyberpunk"] .msg.assistant:hover .bubble {
   border-color: var(--accent-2);
-  box-shadow: 0 0 16px rgba(0, 240, 255, 0.2), 0 0 0 1px var(--accent-2) inset;
+  box-shadow: 0 0 16px rgba(0, 240, 255, 0.2);
 }
 
-/* user 气泡：粉紫渐变 + 强辉光 */
+/* user 气泡：粉紫渐变 + 强辉光（描边取半透明白：单色描边会在渐变另一端跳色） */
 [data-theme="cyberpunk"] .msg.user .bubble {
   background: var(--user-grad);
+  background-origin: border-box;
   color: #fff;
-  border: 1px solid var(--accent);
+  border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: 0;
   box-shadow: 0 0 16px rgba(255, 45, 120, 0.4);
   clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
@@ -374,7 +375,7 @@
 }
 [data-theme="cyberpunk"] .composer-row:focus-within {
   border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent), 0 0 16px rgba(255, 45, 120, 0.3);
+  box-shadow: 0 0 16px rgba(255, 45, 120, 0.3);
 }
 [data-theme="cyberpunk"] #attach-btn { color: var(--text-muted); border-radius: 0; border: 1px solid var(--border); }
 [data-theme="cyberpunk"] #attach-btn:hover { background: rgba(0, 240, 255, 0.1); border-color: var(--accent-2); color: var(--accent-2); }
@@ -383,6 +384,7 @@
 
 [data-theme="cyberpunk"] #send {
   background: var(--user-grad);
+  background-origin: border-box;
   color: #fff;
   border: 1px solid var(--accent);
   border-radius: 0;

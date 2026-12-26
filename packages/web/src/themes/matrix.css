@@ -46,7 +46,7 @@
   --shadow-md: 0 0 12px rgba(0, 255, 65, 0.2), 0 0 0 1px rgba(0, 255, 65, 0.3) inset;
   --shadow-pop: 0 0 24px rgba(0, 255, 65, 0.3), 0 0 0 1px rgba(0, 255, 65, 0.4) inset, 0 4px 24px rgba(0, 0, 0, 0.8);
   --shadow-glow: 0 0 8px rgba(0, 255, 65, 0.6), 0 0 16px rgba(0, 255, 65, 0.3);
-  --msg-shadow: 0 0 0 1px rgba(0, 255, 65, 0.3) inset, 0 0 12px rgba(0, 255, 65, 0.08);
+  --msg-shadow: 0 0 12px rgba(0, 255, 65, 0.08);
 
   /* 玻璃：终端感不需要玻璃（关掉） */
   --glass: none;
@@ -328,7 +328,7 @@
    消息气泡 — 终端窗口
    ============================================================ */
 
-/* assistant 气泡：黑底 + 实线绿边 + [ASSISTANT] 角标 */
+/* assistant 气泡：黑底 + 实线绿边 + [ASSISTANT] 角标（阴影走 --msg-shadow：只外发光，不再叠 1px inset 环） */
 [data-theme="matrix"] .msg.assistant .bubble {
   background: var(--bg-elev);
   border: 1px solid var(--border-strong);
@@ -355,7 +355,7 @@
 }
 [data-theme="matrix"] .msg.assistant:hover .bubble {
   border-color: var(--accent);
-  box-shadow: 0 0 16px rgba(0, 255, 65, 0.25), 0 0 0 1px var(--accent) inset;
+  box-shadow: 0 0 16px rgba(0, 255, 65, 0.25);
 }
 
 /* user 气泡：实心绿底 + 黑字 + [YOU] 角标 */
@@ -504,7 +504,7 @@
 }
 [data-theme="matrix"] .composer-row:focus-within {
   border-color: var(--accent-hover);
-  box-shadow: 0 0 0 1px var(--accent), 0 0 16px rgba(0, 255, 65, 0.4);
+  box-shadow: 0 0 16px rgba(0, 255, 65, 0.4);
   animation: none;
 }
 [data-theme="matrix"] #attach-btn {

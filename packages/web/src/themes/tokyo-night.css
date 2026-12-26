@@ -310,14 +310,17 @@ background: rgba(31, 32, 48, 0.75) !important;
 }
 [data-theme="tokyo-night"] .msg.assistant:hover .bubble {
   border-color: var(--accent-2);
-  box-shadow: 0 0 16px rgba(187, 154, 247, 0.2), 0 0 0 1px var(--accent-2) inset;
+  box-shadow: 0 0 16px rgba(187, 154, 247, 0.2);
 }
 
-/* user 气泡：紫蓝粉渐变 */
+/* user 气泡：紫蓝粉渐变
+   描边取半透明白（不是单色蓝）：单色描边在渐变端点处会跳色——右端粉底上贴一条蓝线、
+   左端蓝底上贴一条蓝线，两边只剩一边对得上 */
 [data-theme="tokyo-night"] .msg.user .bubble {
   background: var(--user-grad);
+  background-origin: border-box;
   color: #fff;
-  border: 1px solid rgba(122, 162, 247, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: var(--radius-msg);
   box-shadow: 0 0 12px rgba(187, 154, 247, 0.3);
 }
@@ -365,7 +368,7 @@ background: rgba(31, 32, 48, 0.75) !important;
 }
 [data-theme="tokyo-night"] .composer-row:focus-within {
   border-color: var(--accent-2);
-  box-shadow: 0 0 0 1px var(--accent-2), 0 0 12px rgba(187, 154, 247, 0.3);
+  box-shadow: 0 0 12px rgba(187, 154, 247, 0.3);
 }
 [data-theme="tokyo-night"] #attach-btn { color: var(--text-muted); border-radius: var(--radius-sm); }
 [data-theme="tokyo-night"] #attach-btn:hover { background: rgba(122, 162, 247, 0.1); color: var(--accent); }
@@ -374,6 +377,7 @@ background: rgba(31, 32, 48, 0.75) !important;
 
 [data-theme="tokyo-night"] #send {
   background: var(--user-grad);
+  background-origin: border-box;
   color: #fff;
   border: 1px solid rgba(122, 162, 247, 0.5);
   border-radius: var(--radius-sm);

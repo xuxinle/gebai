@@ -370,14 +370,15 @@ background: rgba(26, 10, 46, 0.7) !important;
 }
 [data-theme="synthwave"] .msg.assistant:hover .bubble {
   border-color: var(--accent-2);
-  box-shadow: 0 0 16px rgba(0, 212, 255, 0.2), 0 0 0 1px var(--accent-2) inset;
+  box-shadow: 0 0 16px rgba(0, 212, 255, 0.2);
 }
 
-/* user 气泡：粉紫蓝渐变 + 强光晕 */
+/* user 气泡：粉紫蓝渐变 + 强光晕（描边取半透明白：单色描边会在渐变另一端跳色） */
 [data-theme="synthwave"] .msg.user .bubble {
   background: var(--user-grad);
+  background-origin: border-box;
   color: #fff;
-  border: 1px solid var(--accent);
+  border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: var(--radius-msg);
   box-shadow: 0 0 16px rgba(255, 110, 199, 0.4);
 }
@@ -426,7 +427,7 @@ background: rgba(26, 10, 46, 0.7) !important;
 }
 [data-theme="synthwave"] .composer-row:focus-within {
   border-color: var(--accent-2);
-  box-shadow: 0 0 0 3px rgba(0, 212, 255, 0.15), 0 0 16px rgba(0, 212, 255, 0.3);
+  box-shadow: 0 0 16px rgba(0, 212, 255, 0.3);
 }
 [data-theme="synthwave"] #attach-btn { color: var(--text-muted); border-radius: var(--radius-sm); }
 [data-theme="synthwave"] #attach-btn:hover { background: rgba(0, 212, 255, 0.1); color: var(--accent-2); }
@@ -435,6 +436,7 @@ background: rgba(26, 10, 46, 0.7) !important;
 
 [data-theme="synthwave"] #send {
   background: var(--user-grad);
+  background-origin: border-box;
   color: #fff;
   border: 1px solid var(--accent);
   border-radius: var(--radius-md);

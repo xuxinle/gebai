@@ -275,12 +275,13 @@
 }
 [data-theme="qinhan"] .msg.assistant:hover .bubble {
   border-color: rgba(var(--jin-rgb), 0.55);
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(var(--jin-rgb), 0.18) inset, inset 0 0 0 1px rgba(var(--zhu-rgb), 0.24);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(var(--zhu-rgb), 0.24);
 }
 
 /* user 气泡：朱红鎏金渐变 + 金缘内衬，右下小圆角 */
 [data-theme="qinhan"] .msg.user .bubble {
   background: var(--user-grad);
+  background-origin: border-box;
   color: var(--on-accent);
   border: 1px solid rgba(var(--jin-rgb), 0.45);
   border-radius: var(--radius-msg) var(--radius-msg) 3px var(--radius-msg);
@@ -321,12 +322,12 @@
   border: 1px solid rgba(var(--jin-rgb), 0.4);
   border-radius: var(--radius-md);
   padding: 4px 8px;
-  box-shadow: inset 0 0 0 1px rgba(var(--zhu-rgb), 0.16), 0 2px 10px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
   transition: all var(--transition);
 }
 [data-theme="qinhan"] .composer-row:focus-within {
   border-color: var(--gold);
-  box-shadow: 0 0 0 1px var(--gold), 0 0 14px rgba(var(--jin-rgb), 0.2), inset 0 0 0 1px rgba(var(--zhu-rgb), 0.16);
+  box-shadow: 0 0 14px rgba(var(--jin-rgb), 0.2), 0 2px 10px rgba(0, 0, 0, 0.3);
 }
 [data-theme="qinhan"] #attach-btn { color: var(--text-muted); border-radius: var(--radius-sm); }
 [data-theme="qinhan"] #attach-btn:hover {
@@ -340,6 +341,7 @@
 /* 发送按钮：朱红鎏金渐变圆钮 */
 [data-theme="qinhan"] #send {
   background: var(--user-grad);
+  background-origin: border-box;
   color: var(--on-accent);
   border: 1px solid rgba(var(--jin-rgb), 0.5);
   border-radius: 50%;

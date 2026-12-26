@@ -226,11 +226,14 @@
   background: var(--panel-bg);
   backdrop-filter: var(--glass);
   -webkit-backdrop-filter: var(--glass);
+  border-color: transparent; /* 常态零边框（聚焦态仅光晕） */
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 8px 28px rgba(0, 0, 0, 0.3);
 }
+/* 聚焦：只留外扩的 accent 光晕。不叠 inset 顶高光——3px 光晕与 1px 内高光在同一条圆角弧上
+   各画一条线，拐角处显出双层「描边」（亮带夹暗缝） */
 [data-theme="acrylic"] .composer-row:focus-within {
   border-color: transparent;
-  box-shadow: 0 0 0 3px var(--accent-soft), inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 10px 30px rgba(0, 0, 0, 0.34);
+  box-shadow: 0 0 0 3px var(--accent-soft), 0 10px 30px rgba(0, 0, 0, 0.34);
 }
 /* 助手正文：极淡卡片化——与背景只差一层，不打断阅读，但能看出「这一段是一块」 */
 [data-theme="acrylic"] .msg.assistant .bubble {
@@ -264,9 +267,12 @@
 /* 用户气泡：冷蓝紫渐变 + 顶高光（白字对最浅停靠 6.4:1）
    注意：文字不取 --on-accent——它是给 accent 色块用的深墨色（acrylic 强调色偏亮），
    而用户气泡是自定义的深蓝紫渐变，两块不能共用同一个前景色 */
+/* background-origin: border-box 必须与 border 成对：渐变默认按 padding-box 定位却铺满 border-box，
+   到圆角处会被「拉伸重采样」——左右两端各泄露一段异色边（渐变终点的色被拉成直条） */
 [data-theme="acrylic"] .msg.user .bubble {
   padding: 10px 14px;
   background: var(--user-grad);
+  background-origin: border-box;
   color: #f5f6ff;
   border: 1px solid rgba(160, 176, 255, 0.24);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 6px 20px rgba(60, 72, 150, 0.22);
@@ -350,11 +356,8 @@
 [data-theme="acrylic"] #new-session:disabled { opacity: 0.5; }
 
 /* ============================================================
-   细节打磨：输入条零边框、搜索框 hover 反馈、浮动按钮提亮
+   细节打磨：搜索框 hover 反馈、浮动按钮提亮
    ============================================================ */
-[data-theme="acrylic"] .composer-row {
-  border-color: transparent; /* 常态零边框（聚焦态仅光晕） */
-}
 [data-theme="acrylic"] #session-search:hover {
   background: var(--field-bg-hover);
 }
@@ -623,7 +626,7 @@
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8), 0 8px 24px rgba(40, 44, 90, 0.1);
 }
 [data-theme="acrylic"][data-acrylic-lt="light"] .composer-row:focus-within {
-  box-shadow: 0 0 0 3px var(--accent-soft), inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 10px 28px rgba(40, 44, 90, 0.14);
+  box-shadow: 0 0 0 3px var(--accent-soft), 0 10px 28px rgba(40, 44, 90, 0.14);
 }
 [data-theme="acrylic"][data-acrylic-lt="light"] .markdown pre {
   background: rgba(255, 255, 255, 0.72);

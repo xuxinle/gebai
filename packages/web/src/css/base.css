@@ -95,7 +95,7 @@
   --shadow-md: 0 6px 24px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.04) inset, 0 0 24px rgba(59, 130, 246, 0.08);
   --shadow-pop: 0 12px 40px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.06) inset, 0 0 36px rgba(59, 130, 246, 0.14);
   --glass: none;
-  --msg-shadow: 0 2px 6px rgba(0, 0, 0, 0.32), 0 0 0 1px rgba(255, 255, 255, 0.03) inset;
+  --msg-shadow: 0 2px 6px rgba(0, 0, 0, 0.32);
 
   /* 字体与布局 */
   --font-ui: "Inter", system-ui, -apple-system, "Segoe UI Variable", "PingFang SC", "Microsoft YaHei", sans-serif;
