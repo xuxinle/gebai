@@ -201,4 +201,23 @@ describe("空状态标语的对比度契约：不靠降不透明度，「淡」�
       }
     }
   })
+
+  test("acrylic 的标语光晕锤定 .es-slogan::before（不挂 .empty-state::before），且尺寸用 em + 视口封顶", () => {
+    /**
+     * 光晕挂在 .empty-state（视口高的 flex 盒）上用百分比定位，会随视口高大跨度偏移：
+     * 实测 3840×2160 时光心比文字中心高 114px、1280×900 高 13px；
+     * 且固定 720px 宽在手机上折行时会横向溢出。故：锤定到 .es-slogan、尺寸用 em 并加 vw 封顶。
+     */
+    const css = readFileSync(join(THEMES_DIR, "acrylic.css"), "utf8")
+    const es = /\[data-theme="acrylic"\] \.empty-state::before\s*\{([^}]*)\}/.exec(css)
+    expect(es, "光晕不得再挂 .empty-state::before（会随视口高偏移）").toBeNull()
+    const m = /\[data-theme="acrylic"\] \.empty-state \.es-slogan::before\s*\{([^}]*)\}/.exec(css)
+    expect(m, "acrylic 缺 .empty-state .es-slogan::before（标语光晕）规则").not.toBeNull()
+    const body = m![1]!
+    expect(body, "光晕宽度应用 em（跟标语字号）").toMatch(/width:\s*min\([^)]*em/)
+    expect(body, "光晕宽度需带视口封顶（窄屏折行时不横向溢出）").toMatch(/width:\s*min\([^)]*vw/)
+    expect(body, "光晕需带 z-index: -1（落在文字之后）").toMatch(/z-index:\s*-1/)
+    // isolation：z-index: -1 的子层需父层建立层叠上下文，否则会跑到空状态背景之下
+    expect(css, ".empty-state 需 isolation: isolate（给光晕 z-index:-1 建层叠上下文）").toMatch(/\[data-theme="acrylic"\] \.empty-state\s*\{[^}]*isolation:\s*isolate/)
+  })
 })

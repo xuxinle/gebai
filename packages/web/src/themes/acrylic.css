@@ -386,19 +386,25 @@
    ============================================================ */
 [data-theme="acrylic"] .empty-state {
   position: relative;
+  isolation: isolate; /* 给标语光晕（z-index: -1）建立层叠上下文：落在空状态背景之上、文字之下 */
 }
-/* 标语背后的一团淡蓝紫辉光：只给屏幕中心一点“光”，不抢文字 */
-[data-theme="acrylic"] .empty-state::before {
+/* 标语背后的一团淡蓝紫辉光：只给标语一点“光”，不抢文字。
+   锚定在 .es-slogan 而不是 .empty-state——后者是视口高的 flex 盒，用百分比定位会随视口高大跨度偏移
+   （实测 3840×2160 时光心比文字中心高 114px，1280×900 高 13px）；尺寸用 em（跟标语字号）而非固定 px */
+[data-theme="acrylic"] .empty-state .es-slogan::before {
   content: "";
   position: absolute;
   left: 50%;
-  top: 42%;
-  width: 720px;
-  height: 340px;
+  /* 标语盒高还包含 ::after 分隔线（margin 22 + 1px）+ 下方间距；扣掉半条分隔线高，光心才对得上文字块中线 */
+  top: calc(50% - 0.25em);
+  /* 尺寸用 em（跟标语字号）并加 vw 封顶：窄屏（手机）下标语会折行，定宽 15.65em 会横向溢出视野 */
+  width: min(15.65em, 96vw);
+  height: min(7.4em, 44vw);
   transform: translate(-50%, -50%);
+  z-index: -1;
   pointer-events: none;
   background: radial-gradient(ellipse at center, rgba(139, 154, 255, 0.16), rgba(139, 154, 255, 0.05) 38%, transparent 68%);
-  filter: blur(12px);
+  filter: blur(0.26em);
 }
 [data-theme="acrylic"] .empty-state .es-slogan {
   position: relative;
@@ -443,7 +449,7 @@
   -webkit-text-fill-color: transparent;
   color: transparent;
 }
-[data-theme="acrylic"][data-acrylic-lt="light"] .empty-state::before {
+[data-theme="acrylic"][data-acrylic-lt="light"] .empty-state .es-slogan::before {
   background: radial-gradient(ellipse at center, rgba(85, 102, 238, 0.09), rgba(85, 102, 238, 0.03) 40%, transparent 68%);
 }
 [data-theme="acrylic"][data-acrylic-lt="light"] .empty-state .es-slogan::after {
