@@ -453,6 +453,10 @@ describe("后台会话 DOM 维护与无缝切换", () => {
     expect(hub).toContain("hideEmptyState()")
     // 判据取容器里有无消息节点（不读 chunks：快速路径下可能未就绪）
     expect(hub).toContain('querySelector(".msg")')
+    // 标语文字走 BRAND_SLOGAN（服务端 GEBAI_SLOGAN → window.__GEBAI_SLOGAN__），不得写死默认串
+    // （写死则环境变量自定义不生效，且两处默认文字会漂移）
+    expect(s).toContain('el("div", "es-slogan", BRAND_SLOGAN)')
+    expect(s).not.toContain('el("div", "es-slogan", "歌未竟 东方白")')
   })
 
   test("随会话变化的 UI 不得在切换路径里散落手写（漏项根因）", () => {

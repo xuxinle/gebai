@@ -245,6 +245,8 @@ export function registerStaticRoutes(rc: RouteCtx): void {
     const style = isUiStyle(d.config.uiStyle, UI_STYLES) ? d.config.uiStyle : "acrylic"
     // 浏览器页面标题（GEBAI_TITLE）：未设置则不注入任何东西（前端内置默认「歌白」保持不动）
     const title = d.config.title || ""
+    // 空白页标语（GEBAI_SLOGAN）：未设置则不注入（前端内置默认「歌未竟 东方白」保持不动）
+    const slogan = d.config.slogan || ""
     /** 标题入 HTML 属性上下文（<title> 标签内）的实体转义。 */
     const escapeHtml = (s: string): string =>
       s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
@@ -274,6 +276,11 @@ export function registerStaticRoutes(rc: RouteCtx): void {
         // ② 运行时标题（前端 updateTitle 读取）：JSON 入 <script>，`<` 转义为 \u003c 防
         //    标题含 </script> 时截断页面（JSON.stringify 不转义 <，需手动补）
         injected += `<script>window.__GEBAI_TITLE__=${JSON.stringify(title).replace(/</g, "\\u003c")}</script>`
+      }
+      if (slogan) {
+        // 空白页标语（前端 sessions.ts 的 emptyStateNode 读取）：与 title 同口径——JSON 入 <script>
+        // 并转义 `<`，防标语含 </script> 时截断页面
+        injected += `<script>window.__GEBAI_SLOGAN__=${JSON.stringify(slogan).replace(/</g, "\\u003c")}</script>`
       }
       // 开发模式热刷新（--reload）：监听 /__gebai_hot，收到 reload 或连接断开（服务端重启）即刷新页面
       if (d.config.devReload) {

@@ -257,3 +257,20 @@ describe("loadConfig 模式与密钥解析", () => {
     }
   })
 })
+
+describe("GEBAI_SLOGAN：空白页标语（与 GEBAI_TITLE 同口径：trim + 空白视为未设）", () => {
+  test("未设/空白 → undefined；设值 → trim 后保留", () => {
+    const saved = process.env
+    try {
+      process.env = { ...saved }
+      process.env.GEBAI_SLOGAN = "" // 置空串（而非 delete）防 loadDotEnv 从宿主 .env 回填
+      expect(loadConfig().slogan).toBeUndefined()
+      process.env.GEBAI_SLOGAN = "   "
+      expect(loadConfig().slogan).toBeUndefined()
+      process.env.GEBAI_SLOGAN = "  天不生我 剑来  "
+      expect(loadConfig().slogan).toBe("天不生我 剑来")
+    } finally {
+      process.env = saved
+    }
+  })
+})

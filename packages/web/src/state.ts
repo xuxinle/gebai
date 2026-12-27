@@ -379,6 +379,10 @@ export const headerCtxEl = document.getElementById("header-ctx")
  *  不拼接会话名；标题栏居中会话标题跟随当前会话。 */
 const BRAND_TITLE = ((window as { __GEBAI_TITLE__?: string }).__GEBAI_TITLE__ || "歌白").trim() || "歌白"
 
+/** 空白页标语：服务端注入的全局定制（GEBAI_SLOGAN → window.__GEBAI_SLOGAN__），缺省「歌未竟 东方白」；
+ *  空白值视为未定制（与 config 侧 trim-空-undefined 同口径）。 */
+export const BRAND_SLOGAN = ((window as { __GEBAI_SLOGAN__?: string }).__GEBAI_SLOGAN__ || "歌未竟 东方白").trim() || "歌未竟 东方白"
+
 export function updateTitle() {
   document.title = BRAND_TITLE
   if (headerTitleEl) headerTitleEl.textContent = currentSession ? currentSession.name : ""

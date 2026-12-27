@@ -172,6 +172,55 @@ describe("页面标题注入（GEBAI_TITLE）", () => {
   })
 })
 
+describe("空白页标语注入（GEBAI_SLOGAN）", () => {
+  function writeIndexPlain(dir: string): void {
+    writeFileSync(join(dir, "index.html"), `<html><head><title>歌白</title></head><body>page</body></html>`, "utf8")
+  }
+
+  test("设置后注入 window.__GEBAI_SLOGAN__（/ 与 /files 两个入口都注）", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gebai-static-slogan-"))
+    try {
+      writeIndexPlain(dir)
+      writeFileSync(join(dir, "files.html"), `<html><head><title>文件工作台 · 歌白</title></head><body>f</body></html>`, "utf8")
+      const app = createApp(makeDeps({ webDist: dir, devReload: false, slogan: "天不生我 剑来" }))
+
+      const html = await (await app.request("/")).text()
+      expect(html).toContain('window.__GEBAI_SLOGAN__="天不生我 剑来"')
+      const files = await (await app.request("/files")).text()
+      expect(files).toContain('window.__GEBAI_SLOGAN__="天不生我 剑来"')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("含 </script> 的标语不截断页面（`<` 转义为 \\u003c，可完整解析回原串）", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gebai-static-slogan-esc-"))
+    try {
+      writeIndexPlain(dir)
+      const raw = `a<b>&"c</script>`
+      const app = createApp(makeDeps({ webDist: dir, devReload: false, slogan: raw }))
+      const html = await (await app.request("/")).text()
+      expect(html).not.toContain("c</script>")
+      const m = /<script>window\.__GEBAI_SLOGAN__=(.*?)<\/script>/.exec(html)
+      expect(m && JSON.parse(m[1]!)).toBe(raw)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("未设置时不注入（前端内置默认「歌未竟 东方白」保持不动）", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gebai-static-slogan-off-"))
+    try {
+      writeIndexPlain(dir)
+      const app = createApp(makeDeps({ webDist: dir, devReload: false }))
+      const html = await (await app.request("/")).text()
+      expect(html).not.toContain("__GEBAI_SLOGAN__")
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
 describe("语法 wasm 静态回源（/vendor/tree-sitter/lang）", () => {
   /** 空 webDist（这些字节不来自 web 产物，而是服务端内嵌语法集）。 */
   const app = () => {

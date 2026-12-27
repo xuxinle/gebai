@@ -30,6 +30,7 @@ import {
   sidebarToggle,
   todoState,
   updateTitle,
+  BRAND_SLOGAN,
   saveDraft,
   getDraft,
   clearDraft,
@@ -1414,7 +1415,7 @@ let emptyStateEl: HTMLElement | null = null
 function emptyStateNode(): HTMLElement {
   if (emptyStateEl) return emptyStateEl
   const node = el("div", "empty-state")
-  node.append(el("div", "es-slogan", "歌未竟 东方白"))
+  node.append(el("div", "es-slogan", BRAND_SLOGAN))
   const tips = el("div", "es-suggestions")
   renderShortcutButtons(tips)
   node.appendChild(tips)

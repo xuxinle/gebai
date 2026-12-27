@@ -95,6 +95,9 @@ export interface ServerConfig {
   /** 浏览器页面标题（GEBAI_TITLE）：设置则注入前端（window.__GEBAI_TITLE__ + 替换入口 HTML 的 <title>，
    *  见 routes/static.ts）；未设置走前端内置默认「歌白」。运行时 updateTitle 同源读取，两者一致。 */
   title?: string
+  /** 空白页标语（`GEBAI_SLOGAN`）：设置则注入前端（`window.__GEBAI_SLOGAN__`，见 routes/static.ts）；
+   *  未设置走前端内置默认「歌未竟 东方白」。仅影响空白页标语，不影响页面标题与品牌文字。 */
+  slogan?: string
   /** 简略模式**全局默认值**（`GEBAI_UI_COMPACT`）：`true` 时新浏览器默认开启（注入
    *  `window.__GEBAI_UI_COMPACT__`）——消息流只留正式助手消息与用户交互内容，折叠工具卡/推理/
    *  子会话过程（见 web/compact-mode.ts）。用户在前端切换过即以其本地选择为准（显式 on/off 两种都落盘）。 */
@@ -439,6 +442,7 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     subAgentsDisable: trim.subAgents.disable,
       uiStyle: env("GEBAI_UI_STYLE", "acrylic"),
   title: env("GEBAI_TITLE").trim() || undefined,
+  slogan: env("GEBAI_SLOGAN").trim() || undefined,
   uiCompact: bool("GEBAI_UI_COMPACT", false),
     logLevel: env("GEBAI_LOG_LEVEL", "info") as ServerConfig["logLevel"],
     toolEnable: trim.tools.enable,

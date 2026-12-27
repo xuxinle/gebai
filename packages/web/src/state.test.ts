@@ -82,7 +82,7 @@ afterAll(() => {
 // headerCtxEl 经导入断言（bun test 全仓单进程共享模块缓存：state.ts 可能已被更早的测试文件以其
 // mock 的 document 先加载，模块级 DOM 引用固定为那份数据集——断言必须落在模块实际持有的元素上）
 // updateTitle 回归组在此导入（标志空 = 未定制）；定制组见文件末尾的二次动态 import。
-const { pendingTools, pendingToolsKey, clearPendingTools, setCurrentSession, getCurrentSession, isDraftView, lastSessionId, setConn, setMaxCtxTokens, headerCtxEl, runs, syncConnThinking, filesPreview, updateTitle } = await import("./state")
+const { pendingTools, pendingToolsKey, clearPendingTools, setCurrentSession, getCurrentSession, isDraftView, lastSessionId, setConn, setMaxCtxTokens, headerCtxEl, runs, syncConnThinking, filesPreview, updateTitle, BRAND_SLOGAN } = await import("./state")
 
 function entry(sessionId: string, _toolCallId: string) {
   return { wrapper: base as unknown as HTMLElement, body: base as unknown as HTMLElement, session: sessionId, kind: "tool" as const, name: "sh" }
@@ -214,6 +214,27 @@ describe("浏览器 tab 标题（GEBAI_TITLE → window.__GEBAI_TITLE__，模块
       expect(doc.title).toBe("歌白")
     } finally {
       delete (window as unknown as { __GEBAI_TITLE__?: string }).__GEBAI_TITLE__
+    }
+  })
+})
+
+describe("空白页标语（GEBAI_SLOGAN → window.__GEBAI_SLOGAN__，模块加载期固化）", () => {
+  test("未注入时回归默认「歌未竟 东方白」", () => {
+    expect(BRAND_SLOGAN).toBe("歌未竟 东方白")
+  })
+
+  test("注入自定义标语时用定制值（空白注入回落默认，与 config 侧 trim-空-undefined 同口径）", async () => {
+    // 同 title 组：换标志须 query-bust 动态 import 重建模块级常量（说明符经变量拼出，避开 TS2307）
+    const bust = (q: string) => import(/* @vite-ignore */ "./state?" + q) as Promise<typeof import("./state")>
+    ;(window as unknown as { __GEBAI_SLOGAN__?: string }).__GEBAI_SLOGAN__ = "  天不生我 剑来  "
+    try {
+      const mod = await bust("slogan")
+      expect(mod.BRAND_SLOGAN).toBe("天不生我 剑来")
+      ;(window as unknown as { __GEBAI_SLOGAN__?: string }).__GEBAI_SLOGAN__ = "   "
+      const mod2 = await bust("slogan-blank")
+      expect(mod2.BRAND_SLOGAN).toBe("歌未竟 东方白")
+    } finally {
+      delete (window as unknown as { __GEBAI_SLOGAN__?: string }).__GEBAI_SLOGAN__
     }
   })
 })
