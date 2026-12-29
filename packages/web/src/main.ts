@@ -27,6 +27,7 @@ import { bindTasks } from "./tasks"
 import { bindGroups, setGroupSessionOpener, syncGroupJoinCodes } from "./groups"
 import { bindSubSessions } from "./subsessions"
 import { bindFilesSplit } from "./files-split"
+import { bindSidebarResize } from "./sidebar-resize"
 import { loadLocalEnv } from "./env-local"
 import { applyWebConfig, awaitCustomBoot, urlPromptAllowed } from "./boot-config"
 import { runUrlPromptFromLocation } from "./url-prompt"
@@ -401,6 +402,7 @@ bindShortcutSheet() // 轮盘「快捷键」按钮 → 由键位表生成的快�
   })
   bindSubSessions() // 标题栏「子会话」按钮 → 子会话观察面板（消息流里只留一行入口）
   bindFilesSplit() // 文件工作台入口：主按钮 = 分屏并列，副按钮 = 全屏打开文件工作台（见 files-split.ts）
+  bindSidebarResize() // 会话列表宽度可拖（右缘拖条 / 双击复位 / 键盘微调，见 sidebar-resize.ts）
   restoreToken()
   // 工具卡片元数据（titleParams/args 模式，须先于历史消息渲染就绪）与外部身份兑换（同源集成，本地无令牌
   // 且服务端启用时用 URL 参数/宿主 localStorage 的登录态兑换令牌）互不依赖：并行发起，缩短首屏初始化串行链。

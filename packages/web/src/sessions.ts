@@ -883,6 +883,24 @@ function toggleGroupHeader(key: GroupKey, forceSelect = false): void {
   rerenderSessionList() // 纯 UI 重渲染（折叠态）：不发请求
 }
 
+/** 置顶图标（内联 SVG，路径取自 Google Material Icons 的 `push_pin`，Apache-2.0）：
+ *  颜色走 currentColor，因此随主题、随当前会话（`li.active`）与选中态一起变。
+ *  用现成的标准图形而不是自绘：12px 下自绘的细颈/斜杆会糊成墨点，Material 这版靠宽顶帽
+ *  与短颈占满像素格，小尺寸里仍然读得出「图钉」；形状与列表里其它图标同属一套几何语言。 */
+function pinIcon(): SVGSVGElement {
+  const NS = "http://www.w3.org/2000/svg"
+  const svg = document.createElementNS(NS, "svg")
+  svg.setAttribute("viewBox", "0 0 24 24")
+  svg.setAttribute("width", "12")
+  svg.setAttribute("height", "12")
+  svg.setAttribute("fill", "currentColor")
+  svg.setAttribute("aria-hidden", "true")
+  const path = document.createElementNS(NS, "path")
+  path.setAttribute("d", "M16 9V4h1c.55 0 1-.45 1-1s-.45-1-1-1H7c-.55 0-1 .45-1 1s.45 1 1 1h1v5c0 1.66-1.34 3-3 3v2h5.97v7l1 1 1-1v-7H19v-2c-1.66 0-3-1.34-3-3z")
+  svg.appendChild(path)
+  return svg
+}
+
 /** 会话行渲染（组折叠时仅被折叠的组不调用；搜索态平铺调用，groupKey 为空）。
  *  无行内按钮：右键菜单（多选/重命名/删除）+ 双击重命名。
  *  @param localWaiting 本页待决卡计数（整批一次算好）；省略时现算——列表重建时由调用方传入，
@@ -913,7 +931,15 @@ function appendSessionLi(s: SessionInfo, groupKey = "", localWaiting?: Map<strin
     li.append(tag)
   }
   // 置顶标识（独立于 .session-name，不受重命名内联编辑替换影响；session-ico 为隐藏的 💬 占位）
-  if (s.pinned) li.append(el("span", "session-pin", "📌"))
+  // 图标用内联 SVG 而非 📌 emoji：emoji 由系统字体渲染，颜色固定、不跟主题（暗底上发亮蓝），
+  // 尺寸也随平台字体变——换肤主题里它就是一块跳出来的杂色。SVG 用 currentColor，颜色由
+  // CSS 的 `color` 决定（见 base.css 的 .session-pin），随主题与「当前会话/选中」态一起变
+  if (s.pinned) {
+    const pin = el("span", "session-pin")
+    pin.title = "已置顶"
+    pin.appendChild(pinIcon())
+    li.append(pin)
+  }
   // 运行态角标：后台会话也在跑/在等人（快照 runtime 基线 + 事件增量）——不标出则「哪个会话在等我」无从看出
   const mark = runMarkOf(s.id, localWaiting)
   if (mark) {

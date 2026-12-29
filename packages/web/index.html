@@ -172,6 +172,9 @@
           <button id="logout-btn" class="icon-btn" data-tip="登出" aria-label="登出" hidden><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z"/></svg></button>
         </div>
       </aside>
+      <!-- 会话列表宽度拖条：贴在侧栏右缘（跨越分界线两侧 ±3px 好抓），拖动改写 --sidebar-w；
+           双击回到缺省宽度（见 sidebar-resize.ts）。窄屏抽屉态由 CSS 隐去，不参与拖动 -->
+      <div id="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="拖动调整会话列表宽度（双击复位）" tabindex="0"></div>
       <!-- 会话抽屉遮罩：窄屏抽屉展开时点击收起（宽屏不显示，见 base.css .sidebar-backdrop） -->
       <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
       <main>

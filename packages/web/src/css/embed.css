@@ -23,8 +23,11 @@
 }
 
 /* ---------- 收起会话侧栏 ---------- */
+/* `!important`：会话列表宽度可拖后，用户拖过的宽度是**内联变量**（`:root` 的 style 属性，
+   特异性高于任何选择器）——不带 !important 时嵌入方要收起侧栏、而页面又把内联宽度写了回去，
+   侧栏会原地重新出现（列轨已换成单轨，aside 变成溢出）。这条优先级必须高于内联值 */
 :root[data-embed-sidebar="none"] {
-  --sidebar-w: 0px;
+  --sidebar-w: 0px !important;
 }
 /* 列轨换成单轨：aside 不在流里，header（`1 / -1` 覆盖整行）与 main 各占该行 */
 :root[data-embed-sidebar="none"] #app {

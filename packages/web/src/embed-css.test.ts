@@ -35,8 +35,10 @@ describe("embed.css 布局契约（隐藏一侧必须同时换轨道）", () => 
     expect(rows).not.toMatch(/grid-template-rows:\s*0\s/)
   })
 
-  test("收起侧栏：aside 不显示 + 列轨换成单轨 + --sidebar-w 归零", () => {
-    expect(rules(':root[data-embed-sidebar="none"]')).toContain("--sidebar-w: 0px")
+  test("收起侧栏：aside 不显示 + 列轨换成单轨 + --sidebar-w 归零（!important 压过内联宽度）", () => {
+    // `!important` 不是风格偏好：会话列表宽度可拖后，用户拖过的宽度写成 :root 的内联变量（特异性最高），
+    // 不带 !important 的归零会被它盖掉——嵌入方收起侧栏时侧栏会原地重新出现
+    expect(rules(':root[data-embed-sidebar="none"]')).toContain("--sidebar-w: 0px !important")
     expect(rules(':root[data-embed-sidebar="none"] #app > aside')).toContain("display: none")
     const cols = rules(':root[data-embed-sidebar="none"] #app')
     expect(cols).toContain("grid-template-columns: 1fr")

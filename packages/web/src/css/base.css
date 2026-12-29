@@ -303,6 +303,50 @@ aside {
   gap: 10px;
   transition: transform var(--transition);
 }
+/* 会话列表宽度拖条：骑在侧栏右缘的分界线上（跨出去 ±3px 才好抓），拖动改写 --sidebar-w。
+   定位用 fixed + 左缘锚 `var(--sidebar-w)`：宽度只有这一个真相，侧栏 折叠/嵌入归零/主题外边距
+   都不需要拖条自己再算一遍。z-index 高于内容层（主题给 main 的 1）、低于标题栏（30）——
+   它从标题栏下方开始，两者不重叠，但也不能盖住顶栏。 */
+#sidebar-resizer {
+  position: fixed;
+  top: var(--header-h);
+  bottom: 0;
+  left: var(--sidebar-w);
+  width: 6px;
+  /* 向左只压住分界线本身（1px 的 border-right），不盖到列表的滚动条上——否则想把滚动条拖一下就变成了拖宽度 */
+  transform: translateX(-1px);
+  z-index: 5;
+  cursor: col-resize;
+  touch-action: none; /* 触屏上不让浏览器把这次按下当成滚动手势接管 */
+}
+/* 可见的那条线：静止不画（分界线由 aside 的 border-right 画），hover/拖动/键盘聚焦时才亮 */
+#sidebar-resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 1px;
+  width: 1px;
+  background: transparent;
+  transition: background 0.15s, width 0.15s;
+}
+#sidebar-resizer:hover::after,
+#sidebar-resizer.dragging::after,
+#sidebar-resizer:focus-visible::after {
+  width: 2px;
+  background: var(--accent);
+}
+#sidebar-resizer:focus-visible { outline: none; }
+/* 拖动中：光标保持 col-resize（指针跑到会话区上也不会变成文本光标），并禁掉文字选中 */
+body.sidebar-resizing { cursor: col-resize; user-select: none; }
+/* 以下四种形态下没有可拖的分界：侧栏折叠（桌面）、窄屏抽屉（fixed 层、宽度取 78vw 上限）、
+   嵌入态收起侧栏、文件工作台分屏/全屏（aside 本身不显示） */
+body.sidebar-collapsed #sidebar-resizer,
+body.files-split #sidebar-resizer,
+body.files-split-solo #sidebar-resizer,
+:root[data-embed-sidebar="none"] #sidebar-resizer {
+  display: none;
+}
 .session-top { display: flex; gap: 8px; flex: none; }
 /* 搜索框容器（放大镜图标 + 输入框）：图标绝对定位，输入框左侧留白 */
 .session-search-wrap { position: relative; flex: 1; min-width: 0; }
@@ -449,8 +493,11 @@ aside {
   place-content: center;
   transition: background var(--transition), border-color var(--transition), opacity var(--transition);
 }
-/* 会话行选中按钮（多选勾选，自绘非原生外观）：默认隐藏，进入多选（批量）模式后常驻 */
+/* 会话行选中按钮（多选勾选，自绘非原生外观）：非批量模式下**完全不占位**（display: none）——
+   只是透明的话那 15px 宽度 + 8px 间距会变成每行右侧一条永远用不上的死区（列表宽度本就紧张）。
+   进入多选（批量）模式后由下面的规则重新显示，行宽随之让出这一段。 */
 .session-check {
+  display: none;
   flex: none;
   appearance: none;
   -webkit-appearance: none;
@@ -461,15 +508,11 @@ aside {
   background: var(--bg-inset);
   color: var(--on-accent);
   cursor: pointer;
-  display: grid;
   place-content: center;
   transition: background var(--transition), border-color var(--transition), opacity var(--transition);
-  opacity: 0;
-  pointer-events: none;
 }
 #session-list.batch-mode .session-check {
-  opacity: 1;
-  pointer-events: auto;
+  display: grid;
 }
 .session-check:hover { border-color: var(--accent); }
 .session-check:checked {
@@ -484,8 +527,24 @@ aside {
 /* 会话图标：冗余（每个会话前面都是同一个 💬，无辨识度）—— 直接隐藏，节省空间 */
 .session-ico { display: none; }
 #session-list li.active .session-ico { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent-text); }
-/* 会话置顶标识（📌 行首）：字号收敛不抢名称焦点 */
-.session-pin { flex: none; font-size: 11px; opacity: .9; }
+/* 会话置顶标识（行首图钉，内联 SVG）：颜色走 currentColor——默认取 `--text-muted`（与行内其它
+   次级信息同级，不抢名称焦点），当前会话/选中行升到 `--accent-text`（跟主题主色的**文字版**，
+   对比度已按主题调过），hover 时再提亮一档。尺寸由 SVG 自身 width/height 决定（12px），
+   这里只管布局与颜色——不再用 emoji（emoji 颜色由系统字体决定，任何换肤主题里都不跟。 */
+.session-pin {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
+  transition: color var(--transition);
+}
+#session-list li.active .session-pin,
+#session-list li.selected .session-pin {
+  color: var(--accent-text);
+}
+#session-list li:hover .session-pin { color: var(--text); }
+#session-list li.active:hover .session-pin,
+#session-list li.selected:hover .session-pin { color: var(--accent-hover); }
 /* 会话运行态角标（服务端 runtime 快照 + 事件增量）：运行中为圆点、等待用户输入为沙漏——
    后台会话同样标出，不必切过去才知道在跑/在等人 */
 .session-run { flex: none; font-size: 9px; line-height: 1; color: var(--text-faint); }
@@ -760,6 +819,9 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; backg
 }
 @media (max-width: 860px) {
   #app { grid-template-columns: 1fr; }
+  /* 窄屏没有可拖的分界：侧栏是滑出抽屉（宽度取 min(--sidebar-w, 78vw)），
+     拖条跟壳外的空白一样无处可拖——隐去，避免它在抽屉边缘变成一撮奇怪的拾取区 */
+  #sidebar-resizer { display: none; }
   /* 窄屏回到 44px：下方触摸目标规则把 .icon-btn 抬到 min-height 44px，行高必须跟上，
      否则按钮比标题栏还高、上下溢出（桌面 40px 档仅适用于鼠标/指针精确的环境） */
   :root { --header-h: 44px; }
