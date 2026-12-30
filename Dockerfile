@@ -151,6 +151,8 @@ COPY packages/web/package.json packages/web/
 COPY packages/agents/package.json packages/agents/
 COPY packages/sdk/package.json packages/sdk/
 COPY packages/desktop/package.json packages/desktop/
+COPY packages/channels/package.json packages/channels/
+COPY packages/persona/package.json packages/persona/
 # lockfile 格式随 bun 版本演进：若构建机的 lockfile 比镜像内 bun 新（"Unknown lockfile version"），
 # 退回按 package.json 解析并告警（否则构建卡在依赖层，且报错与代码无关）；其它 frozen 失败照旧中断，
 # 不掩盖真实依赖冲突。要严格锁版本，让 BUN_IMAGE 与 lockfile 生成版本一致。

@@ -1402,6 +1402,45 @@ function openSessionMenu(e: { clientX: number; clientY: number }, s: SessionInfo
   })
 }
 
+/* ---------- 会话侧栏显隐（单一入口）---------- */
+
+/** 窄屏阈值：≤此宽度侧栏是滑出抽屉（`.open` 控制 transform），否则是网格列（折叠靠 body 类）。 */
+const SIDEBAR_NARROW = "(max-width: 860px)"
+const narrowScreen = () => window.matchMedia(SIDEBAR_NARROW).matches
+/** 桌面态折叠状态的持久化键（用户拖手收过就记着）。 */
+const SIDEBAR_KEY = "gebai.ui.sidebarCollapsed"
+
+/** 窄屏抽屉开合：`aside.open` 控 transform，遮罩同进同出。 */
+function setDrawerOpen(open: boolean): void {
+  aside.classList.toggle("open", open)
+  sidebarBackdropEl.hidden = !open
+}
+
+/** 当前侧栏是否可见（两种形态合一个语义）。 */
+export function isSidebarVisible(): boolean {
+  return narrowScreen() ? aside.classList.contains("open") : !document.body.classList.contains("sidebar-collapsed")
+}
+
+/** 设置侧栏显隐——**两种形态的唯一实现**，界面按钮与嵌入桥命令都走它。
+ *
+ * 为何不能只调 CSS 变量：侧栏按视口宽度是两套完全不同的机制——
+ * - 桌面态（>860px）：侧栏是 `#app` 网格的第一列，开合是 `body.sidebar-collapsed`（`--sidebar-w` 归零）；
+ * - 窄屏（≤860px）：侧栏是 `position:fixed` 的滑出抽屉，开合是 `.open` 类（transform 滑入/滑出），
+ *   此时 `--sidebar-w` 只管抽屉宽度，改成 0 或删掉嵌入属性都不会让它消失/出现。
+ * 嵌入宿主的面板通常只有几百像素宽（必然落窄屏），只碰 CSS 变量时按钮永远打不开列表。 */
+export function setSidebarVisible(visible: boolean): void {
+  if (narrowScreen()) {
+    setDrawerOpen(visible)
+    return
+  }
+  document.body.classList.toggle("sidebar-collapsed", !visible)
+  try {
+    localStorage.setItem(SIDEBAR_KEY, visible ? "" : "1")
+  } catch {
+    /* 存储不可用忽略 */
+  }
+}
+
 /* ---------- 空状态 ---------- */
 
 let searchQuery = ""
@@ -1722,32 +1761,15 @@ export function bindSessionActions() {
   }
   newSessionBtn.onclick = newSessionView
   // 整栏折叠：桌面端（>860px）折叠隐藏侧栏（主区占满，状态持久化）；窄屏保持滑动抽屉行为
-  const SIDEBAR_KEY = "gebai.ui.sidebarCollapsed"
-  const narrowScreen = () => window.matchMedia("(max-width: 860px)").matches
   try {
     if (localStorage.getItem(SIDEBAR_KEY) === "1" && !narrowScreen()) document.body.classList.add("sidebar-collapsed")
   } catch {
     /* 存储不可用忽略 */
   }
   // 切换会话列表显隐：桌面端折叠/展开整栏，窄屏切换滑动抽屉
-  const toggleSidebar = () => {
-    if (narrowScreen()) {
-      setDrawerOpen(!aside.classList.contains("open"))
-    } else {
-      const collapsed = document.body.classList.toggle("sidebar-collapsed")
-      try {
-        localStorage.setItem(SIDEBAR_KEY, collapsed ? "1" : "")
-      } catch {
-        /* ignore */
-      }
-    }
-  }
+  const toggleSidebar = () => setSidebarVisible(!isSidebarVisible())
   // 窄屏抽屉：展开时铺遮罩（点遮罩收起），收起时卸遮罩——遮罩挡住主区，
   // 否则抽屉展开后点主区仍会命中下面的消息流/输入框
-  const setDrawerOpen = (open: boolean) => {
-    aside.classList.toggle("open", open)
-    sidebarBackdropEl.hidden = !open
-  }
   sidebarBackdropEl.onclick = () => setDrawerOpen(false)
   sidebarToggle.onclick = toggleSidebar
   // 窗口拉宽到桌面态：抽屉态（含遮罩）自动解除，避免桌面下残留一个固定定位的侧栏

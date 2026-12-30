@@ -18,7 +18,7 @@ import { autosize, syncSendButton } from "./composer"
 import { toast } from "./ui"
 import { isTheme, setTheme } from "./theme-core"
 import { applyCompactMode, getCompactModeSetting, setCompactFallback, setCompactModeSetting } from "./compact-mode"
-import { enterSessionView, loadMessages, refreshSessions } from "./sessions"
+import { enterSessionView, loadMessages, refreshSessions, setSidebarVisible } from "./sessions"
 import { createSessionWithDraftModel } from "./model-picker"
 import { settleApproval } from "./approvals"
 import { settleInteractionCard } from "./messages"
@@ -78,7 +78,13 @@ export function embedOptions(): EmbedOptions | null {
   return options
 }
 
-/** 把外观选项落到根元素（幂等；运行时切换外观也走这里）。 */
+/** 把外观选项落到根元素（幂等；运行时切换外观也走这里）。
+ *
+ * 侧栏除了写根元素属性（`data-embed-sidebar` 只管 `--sidebar-w`）外，还必须调
+ * `setSidebarVisible` 落到真实机制上：窄屏（≤860px）侧栏是 `position:fixed` 的滑出抽屉，
+ * 开关靠 `.open` 类而非网格列宽。嵌入面板通常只有几百像素宽（必然窄屏），
+ * 只写属性等于什么都没做——宿主侧表现为「点了没用」。
+ */
 export function applyEmbedChrome(opts: EmbedOptions): void {
   const attrs = embedChromeAttrs(opts)
   const root = document.documentElement
@@ -86,6 +92,7 @@ export function applyEmbedChrome(opts: EmbedOptions): void {
   else delete root.dataset.embedHeader
   if (attrs.sidebar) root.dataset.embedSidebar = attrs.sidebar
   else delete root.dataset.embedSidebar
+  if (opts.enabled) setSidebarVisible(opts.sidebar)
   // 简略模式默认值（优先级最低）：只设默认，用户显式选择与全局默认都压过它；
   // 设完必须重应用一次——否则根元素标记还停在早先的值（表现：gb_compact=full 也进简略模式）
   setCompactFallback(opts.enabled && opts.compact ? "on" : null)
