@@ -179,9 +179,15 @@ function syncSessionScopedUi(): void {
   refreshSubSessions() // 标题栏子会话按钮与面板（按当前会话过滤/角标）
   // 空白页：它挂在宿主 #messages 上（草稿页形态），而宿主是容器栈——切到
   // 有内容的会话时不清就会与 pane 并存（上方多出一条空白区）。
-  // 判据用「活动 pane 里是否已有消息」而不是「有无 pane」：打开一个空会话仍需显示空白页。
-  // 不读 chunks——快速路径下它可能尚未就绪；直接看容器里有无消息节点最可靠。
-  if (activePane()?.container.querySelector(".msg")) hideEmptyState()
+  //
+  // 判据取「容器里有没有真实消息」＝ `.msg` 但排除 `#compact-status`。
+  // 那个节点是简略模式的「正在做什么」气泡（`.msg.assistant.compact-status`），
+  // 它恒定存在于消息容器（hidden、零高），却与普通消息同形——直接数 `.msg` 会把它
+  // 当成有消息，于是简略模式下的空会话/草稿页欢迎页被错清掉（现象：嵌入态面板中间一片空白；
+  // 嵌入默认开简略模式，所以只有嵌入宿主碰得到）。
+  // 不能改用 `.vz-block`：那只包历史窗口块，实时消息（用户刚发的/正在流的）直接挂在 pane 上。
+  // 不读 chunks——快速路径下它可能尚未就绪；直接看容器里的消息节点最可靠。
+  if (activePane()?.container.querySelector(".msg:not(.compact-status)")) hideEmptyState()
 }
 
 /**

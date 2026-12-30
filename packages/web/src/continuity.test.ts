@@ -451,12 +451,29 @@ describe("后台会话 DOM 维护与无缝切换", () => {
     // 有内容的会话必须清掉宿主上的空白页（否则与 pane 并存）
     const hub = s.slice(s.indexOf("function syncSessionScopedUi("), s.indexOf("export async function loadMessages"))
     expect(hub).toContain("hideEmptyState()")
-    // 判据取容器里有无消息节点（不读 chunks：快速路径下可能未就绪）
-    expect(hub).toContain('querySelector(".msg")')
+    // 判据取容器里有无消息，但必须排除 `#compact-status`（不读 chunks：快速路径下可能未就绪）。
+    // 那个节点是简略模式的「正在做什么」气泡（`.msg.assistant.compact-status`），恒定存在且零高，
+    // 拿裸 `.msg` 判空会把它当成有消息，把简略模式下空会话/草稿页的欢迎页错清掉
+    // （现象：嵌入态面板中间一片空白——嵌入默认开简略模式）。
+    // 也不能改用 `.vz-block`：那只包历史窗口块，实时消息直接挂在 pane 上。
+    expect(hub).toContain('querySelector(".msg:not(.compact-status)")')
+    expect(hub).not.toContain('querySelector(".msg")')
     // 标语文字走 BRAND_SLOGAN（服务端 GEBAI_SLOGAN → window.__GEBAI_SLOGAN__），不得写死默认串
     // （写死则环境变量自定义不生效，且两处默认文字会漂移）
     expect(s).toContain('el("div", "es-slogan", BRAND_SLOGAN)')
     expect(s).not.toContain('el("div", "es-slogan", "歌未竟 东方白")')
+  })
+
+  test("简略模式的「正在做什么」气泡不得被当成消息（否则空会话欢迎页一片空白）", () => {
+    // 嵌入态默认开简略模式（gb_compact 缺省 on），`#compact-status` 恒定存在于消息容器
+    // 的尾部活动区，且与普通消息同形（`.msg.assistant > .msg-body > .bubble`）。
+    // 任何拿 `.msg` 判「有没有消息」的地方都会把它算进去。
+    const status = src("compact-status.ts")
+    expect(status).toContain('el("div", "msg assistant compact-status")')
+    // 因此判空必须排除它，但其余 `.msg`（含直接挂在 pane 上的实时消息）都要算作有内容
+    const s = src("sessions.ts")
+    const hub = s.slice(s.indexOf("function syncSessionScopedUi("), s.indexOf("export async function loadMessages"))
+    expect(hub).toContain('querySelector(".msg:not(.compact-status)")')
   })
 
   test("随会话变化的 UI 不得在切换路径里散落手写（漏项根因）", () => {
