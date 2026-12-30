@@ -70,13 +70,25 @@ void HtmlView::set_html(std::string html) {
   resolver_->resolve_tree(document_.root);
   // 文档底色：取 `<body>`（没有就 `<html>`）的背景色；都没有则白。
   // 理由见 `document_background_` 的说明：网页文字按白底设计。
+  //
+  // ⚠ **必须向下找一层**（实测缺陷）：浏览器导出的富文本几乎都是
+  // `<html><body>…</body></html>`——只扫根的直接孩子就只看得到 `html` 标签，
+  // 而底色写在 `body` 上，于是 `<body style="background: #31353a">` 被当成“没设底色”，
+  // 回退成白底。而作者的文字色是白的（按深底设计）⇒ **整段白底白字，看不见**。
+  // 优先级：`body` > `html` > 白（与浏览器的 canvas 取色同序）。
+  //
+  // 取 `<body>` 时要用 `child()` 而不是遍历 `children` 判 tag：文档根永远是**合成的**
+  // `#document`（`<html>` 也是它的孩子），所以 `body` 既可能是根的直属孩子（不写 `<html>`），
+  // 也可能是 `html` 的孩子（浏览器导出的形态）。两条都要试。
   document_background_ = math::Color{255, 255, 255, 255};
-  for (const html::Node& child : document_.root.children) {
-    if (child.kind != html::NodeKind::Element) continue;
-    if (child.tag != "body" && child.tag != "html") continue;
-    const html::Style& body_style = resolver_->style_of(&child);
-    if (body_style.has_background && body_style.background.a != 0U) {
-      document_background_ = body_style.background;
+  const html::Node* html_node = document_.root.child("html");
+  const html::Node* body_node = document_.root.child("body");
+  if (body_node == nullptr && html_node != nullptr) body_node = html_node->child("body");
+  for (const html::Node* host : {body_node, html_node}) {
+    if (host == nullptr) continue;
+    const html::Style& host_style = resolver_->style_of(host);
+    if (host_style.has_background && host_style.background.a != 0U) {
+      document_background_ = host_style.background;
       break;
     }
   }

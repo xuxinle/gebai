@@ -2597,9 +2597,31 @@ auto Server::Impl::handle_clipboard([[maybe_unused]] Client& client, [[maybe_unu
     if (!written) return unexpected(ErrorCode::Unsupported, "该后端的剪贴板不可写图片");
     return result;
   }
+  if (action == "rich_text") {
+    // 读剪贴板的**富文本轨**（`kind` + `content`）。
+    //
+    // 为何需要这个入口：`set_clipboard_rich_text` 现在会同时写**富文本与纯文本
+    // 两份格式**（为了适应两类粘贴方）。要验证“两份都在”，必须能分别读回两条轨——
+    // 只看 `get`（文本轨）无法区分“富文本也写了”与“只写了纯文本”。
+    //
+    // 同时回 `plain`：那是**纯文本轨**的内容，与 `content` 并列给出，
+    // 于是“富文本是原文、纯文本是剔过标签的可见文本”这件事可以在一次调用里断言。
+    if (!host.root().clipboard_rich_available()) {
+      return unexpected(ErrorCode::Unsupported, "该后端没有接上富文本读侧");
+    }
+    const auto rich = host.root().host_clipboard_rich_text();
+    result["plain"] = host.root().host_clipboard_text();
+    result["available"] = !rich.first.empty();
+    if (rich.first.empty()) {
+      return unexpected(ErrorCode::Unsupported, "剪贴板里没有富文本");
+    }
+    result["kind"] = rich.first;
+    result["content"] = rich.second;
+    return result;
+  }
   return unexpected(ErrorCode::Invalid,
-                    std::format("clipboard 的 action 只接受 get / set / text / image / set_image，"
-                                "收到「{}」",
+                    std::format("clipboard 的 action 只接受 get / set / text / image / set_image / "
+                                "rich_text，收到「{}」",
                                 action));
 }
 

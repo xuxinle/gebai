@@ -2372,6 +2372,17 @@ auto Application::start() -> Status {
         [backend_ptr](std::span<const std::uint8_t> png) -> bool {
           return backend_ptr->set_clipboard_image_png(png).has_value();
         });
+    // 富文本读侧（控制通道 `clipboard action=rich_text` 与回归断言用）：
+    // 与图片侧同一姿态——读失败/没有都降级为“空 pair”。
+    //
+    // 为何需要它：`set_clipboard_rich_text` 会**同时写富文本与纯文本两份格式**
+    //（为了适应两类粘贴方）。要验证“两份都在”，必须能分别读回两条轨——
+    // 只看文本轨区分不了“富文本也写了”与“只写了纯文本”。
+    root_.set_clipboard_rich_provider([backend_ptr]() -> std::pair<std::string, std::string> {
+      auto rich = backend_ptr->clipboard_rich_text();
+      if (!rich) return {};
+      return {rich->kind, rich->content};
+    });
 
     // 运行时显示缩放（DPI）：标题栏主题弹窗底部的“显示缩放”区经 `host_set_device_scale`
     // 走到这里。

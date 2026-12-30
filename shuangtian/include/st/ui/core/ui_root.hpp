@@ -353,6 +353,27 @@ class UiRoot : public HostFocus {
     return clipboard_image_provider_ != nullptr;
   }
 
+  // ── 剪贴板富文本（读侧）──
+  //
+  // 与图片侧同一套 provider 手法。为何需要它：`set_clipboard_rich_text` 会
+  // **同时写富文本与纯文本两份格式**（为了适应两类粘贴方），而要验证
+  // “两份都在”就必须能分别读回两条轨——只看文本轨区分不了
+  // “富文本也写了”与“只写了纯文本”。
+  //
+  // 返回 `(kind, content)`：`kind` 空 = 没有富文本（与图片侧“空 vector”同姿态：
+  // 失败/没有 都降级为“没拿到”，具体原因由后端侧上报）。
+  [[nodiscard]] auto host_clipboard_rich_text() -> std::pair<std::string, std::string> {
+    return clipboard_rich_provider_ ? clipboard_rich_provider_()
+                                    : std::pair<std::string, std::string>{};
+  }
+  void set_clipboard_rich_provider(
+      std::function<std::pair<std::string, std::string>()> provider) {
+    clipboard_rich_provider_ = std::move(provider);
+  }
+  [[nodiscard]] auto clipboard_rich_available() const noexcept -> bool {
+    return clipboard_rich_provider_ != nullptr;
+  }
+
   // ── 原生子窗口嵌入：转给 provider（`Application` 装的）──
   //
   // 与剪贴板同一手法：`UiRoot` 不认识 `shell::Backend`，只持三个
@@ -954,6 +975,8 @@ class UiRoot : public HostFocus {
   /// 剪贴板**图片**读/写 provider（空 = 无图能力；见 `host_clipboard_image_png`）。
   std::function<std::vector<std::uint8_t>()> clipboard_image_provider_{};
   std::function<bool(std::span<const std::uint8_t>)> clipboard_image_write_provider_{};
+  /// 剪贴板**富文本**读 provider（空 = 无此能力；见 `host_clipboard_rich_text`）。
+  std::function<std::pair<std::string, std::string>()> clipboard_rich_provider_{};
   /// 运行时显示缩放 provider（`set_device_scale_providers` 装入；空 = 该能力不可用）。
   std::function<bool()> scale_supported_{};
   std::function<float()> scale_getter_{};

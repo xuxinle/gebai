@@ -34,13 +34,37 @@ namespace {
   return out;
 }
 
+/// 按空白切词，但**括号内不切**（函数式取值必须保持完整）。
+///
+/// 为何必须看括号（实测缺陷）：`rgb(49, 53, 58)` / `translate(10px, 20px)`
+/// 都是**一个**取值，而按空白硬切会把它拆成 `rgb(49,` `53,` `58)` 三段——
+/// 每段单独解析都失败（缺 `)`），于是整条声明静默作废。
+///
+/// 后果按属性不同而不同，都很隐蔽：
+/// - `background-color: rgb(49, 53, 58)` → 底色没设上，**白底上白字整段看不见**
+///   （从浏览器复制来的富文本几乎全带空格，所以这条踩得最频繁）；
+/// - `border-left: 4px solid rgb(...)` → 边框颜色丢失；
+/// - `transform: translate(10px, 20px)` → 位移解析成 0。
+///
+/// 全是“写对了但不生效”这一类，没有报错可循，只能靠这条不变式。
 [[nodiscard]] auto split_ws_into_words(std::string_view text) -> std::vector<std::string> {
   std::vector<std::string> words;
   std::size_t index = 0;
   while (index < text.size()) {
     while (index < text.size() && is_space(text[index])) ++index;
     const std::size_t begin = index;
-    while (index < text.size() && !is_space(text[index])) ++index;
+    int depth = 0;
+    while (index < text.size()) {
+      const char ch = text[index];
+      if (ch == '(') {
+        ++depth;
+      } else if (ch == ')') {
+        if (depth > 0) --depth;
+      } else if (depth == 0 && is_space(ch)) {
+        break;
+      }
+      ++index;
+    }
     if (index > begin) words.emplace_back(text.substr(begin, index - begin));
   }
   return words;

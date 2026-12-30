@@ -576,9 +576,138 @@ ST_TEST(html_view_inline_piece_is_not_truncated) {
   ST_CHECK(painted);
 }
 
+/// **`rgb()` 带空格的取值必须解析成功**（浏览器导出的富文本几乎全是这种写法）。
+///
+/// ## 为何必须有这条（它抓的是一个“写对了但不生效”的真缺陷）
+///
+/// 声明取值按空白切词，而 `rgb(49, 53, 58)` 本身**含空白**：切完成后每段都缺 `)`，
+/// 于是 `parse_color` 全部失败。后果按属性不同而不同，都很隐蔽：
+/// - 行内底色丢失 ⇒ 深色背景上的白字**整段看不见**（复制网页文本时最常见）；
+/// - `border-left: 4px solid rgb(...)` ⇒ 边框颜色丢失；
+/// - `transform: translate(10px, 20px)` ⇒ 位移是 0。
+///
+/// 这三条同根（切词不看括号），所以分三层守：样式解析、行内片段、内联底色。
+ST_TEST(html_css_color_with_spaces_parses) {
+  // ① 样式解析：行内 `background-color` 带空格也要拿到颜色。
+  //
+  // ⚠ raw string 用 `html` 分隔前缀：普通 `R"(…)"` 遇到内容里的 `)"`（如 `rgb(49, 53, 58)">`）
+  // 会破断——事件就发生在首版写这条用例的时候：编译报 “missing terminating \" character”。
+  const auto doc = st::html::parse(
+      R"html(<span style="color: rgb(255, 255, 255); background-color: rgb(49, 53, 58)">x</span>)html");
+  const st::html::Node* span = find_child(doc.root, "span");
+  ST_REQUIRE(span != nullptr);
+  st::html::StyleResolver resolver(st::html::StyleSheet{}, st::html::StyleResolver::initial_style());
+  resolver.resolve_tree(doc.root);
+  const st::html::Style& style = resolver.style_of(span);
+  ST_CHECK_EQ(static_cast<int>(style.color.r), 255);
+  ST_CHECK_EQ(static_cast<int>(style.color.g), 255);
+  ST_CHECK_EQ(static_cast<int>(style.color.b), 255);
+  ST_CHECK(style.has_background);
+  ST_CHECK_EQ(static_cast<int>(style.background.r), 49);
+  ST_CHECK_EQ(static_cast<int>(style.background.g), 53);
+  ST_CHECK_EQ(static_cast<int>(style.background.b), 58);
+
+  // ② 排版 + 绘制：那一行的行内底色必须真画出来（深色块）。
+  //
+  // 为何用像素而不是行结构：`RowSnapshot` 只暴露几何与文本（不暴露背景），
+  // 而“白字压在白底上”恰恰是**属性全对、只有像素错**的典型形态。
+  st::ui::Theme theme = st::ui::Theme::light();
+  FixedAdvanceTextPort port;
+  st::ui::RenderContext context{theme, &port, 0.0};
+  st::ui::HtmlView view(
+      R"html(<span style="color: rgb(255, 255, 255); background-color: rgb(49, 53, 58)">可见</span>)html");
+  view.set_padding(0.0f);
+  view.apply_theme(theme);
+  view.measure(context, st::ui::Constraints{});
+  view.arrange(context, st::math::Rect{0.0f, 0.0f, 400.0f, view.measured_size().height});
+  st::raster::Canvas canvas(400, static_cast<int>(std::max(view.measured_size().height, 30.0f)));
+  canvas.clear(theme.colors().surface);
+  view.paint(context, canvas);
+  bool saw_inline_background = false;
+  for (int y = 0; y < canvas.physical_height() && !saw_inline_background; ++y) {
+    for (int x = 0; x < canvas.physical_width(); ++x) {
+      const auto px = canvas.pixel_at(x, y);
+      if (px.r == 49 && px.g == 53 && px.b == 58) {
+        saw_inline_background = true;
+        break;
+      }
+    }
+  }
+  ST_CHECK(saw_inline_background);
+
+  // ③ 边框简写里的颜色：不能被空白切成三段而丢掉（顺带守住 `border-left` 那条老回归）。
+  const auto sheet = st::html::StyleSheet::parse(".b { border-left: 4px solid rgb(37, 99, 235); }");
+  const auto doc2 = st::html::parse(R"(<div class="b">y</div>)");
+  const st::html::Node* div = find_child(doc2.root, "div");
+  ST_REQUIRE(div != nullptr);
+  st::html::StyleResolver resolver2(sheet, st::html::StyleResolver::initial_style());
+  resolver2.resolve_tree(doc2.root);
+  const st::html::Style& box = resolver2.style_of(div);
+  ST_CHECK_NEAR(box.border_width, 4.0f, 0.01f);
+  ST_CHECK_EQ(static_cast<int>(box.border_color.r), 37);
+  ST_CHECK_EQ(static_cast<int>(box.border_color.g), 99);
+  ST_CHECK_EQ(static_cast<int>(box.border_color.b), 235);
+}
+
+/// **文档底色要能从 `<html><body>` 里取到**（浏览器导出的形态）。
+///
+/// ## 为何必须有这条
+///
+/// 底色写在 `<body>` 上时，只看“根的直接孩子”会漏掉它（`<html>` 那一层挡在中间），
+/// 于是回退成白底；而作者的文字色是按深底写的（白）⇒ **整段白底白字**。
+/// 这个现象在属性面上完全看不出来（`rules`/`lines` 都对），只能从像素或文档底色看。
+ST_TEST(html_view_document_background_reads_body_under_html) {
+  st::ui::Theme theme = st::ui::Theme::light();
+  FixedAdvanceTextPort port;
+  st::ui::RenderContext context{theme, &port, 0.0};
+
+    st::ui::HtmlView view(
+      R"html(<html><head><title>t</title></head><body style="background-color: rgb(49, 53, 58)"><p>x</p></body></html>)html");
+
+  // 先钉住**树形**：`body` 必须是 `html` 的孩子。
+  //
+  // 为何单钉这一条（它抓的是另一层真因）：若解析器没把 `<head>` 自动闭合，
+  // `<body>` 会挂到 `head` 下面——那时“向下找 body”的写法就全落空，
+  // 而现象（白底白字）与“没读 body 的样式”完全一样，很容易改错层。
+  {
+    const auto doc = st::html::parse(
+        R"html(<html><head><title>t</title></head><body style="background-color: rgb(49, 53, 58)"><p>x</p></body></html>)html");
+    const st::html::Node* html_node = doc.root.child("html");
+    ST_REQUIRE(html_node != nullptr);
+    ST_CHECK(html_node->child("body") != nullptr);
+  }
+
+  view.set_padding(0.0f);
+  view.apply_theme(theme);
+  view.measure(context, st::ui::Constraints{});
+  // ⚠ 几何要给**非零高度**：这一份内容只有一行短文本，`measured_size().height` 实测是 0，
+  // 直接拿它 arrange 就是“零高画布上什么都不画”（首版就是这么写的，测出来 dark=0）。
+  const float height = std::max(view.measured_size().height, 40.0f);
+  view.arrange(context, st::math::Rect{0.0f, 0.0f, 400.0f, height});
+
+
+  st::raster::Canvas canvas(400, static_cast<int>(height));
+  canvas.clear(theme.colors().surface);
+  view.paint(context, canvas);
+  // 扫一块（跳过圆角边缘与文字区）：必须出现 `<body>` 那个深色。
+  //
+  // 为何不取单个像素：文档底色填的是**圆角矩形**，左上角 (3,3) 落在圆角之外
+  //（那里是宿主背景的浅色）——首版就是这么写的，测出来的是“圆角之外”的颜色。
+  bool saw_body_background = false;
+  for (int y = 0; y < canvas.physical_height() && !saw_body_background; ++y) {
+    for (int x = 0; x < canvas.physical_width(); ++x) {
+      const auto px = canvas.pixel_at(x, y);
+      if (px.r == 49 && px.g == 53 && px.b == 58) {
+        saw_body_background = true;
+        break;
+      }
+    }
+  }
+  ST_CHECK(saw_body_background);
+}
+
 /// 属性面：`html` 往返、`rules`/`lines` 可读、未知属性拒绝。
-ST_TEST(html_view_property_surface) {
-  st::ui::HtmlView view;
+ST_TEST(html_view_property_surface) {  st::ui::HtmlView view;
   ST_CHECK(view.set_property("html", "<p>hi</p>"));
   ST_CHECK_EQ(view.get_property("html").value_or(""), std::string{"<p>hi</p>"});
   ST_CHECK(view.get_property("lines").has_value());

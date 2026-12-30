@@ -582,4 +582,125 @@ auto clean_style_text(std::string_view source) -> std::string {
   return out;
 }
 
+namespace {
+
+/// 这些标签本身就是**外框**，它们的文字不属于文档内容。
+[[nodiscard]] auto is_non_content_tag(std::string_view tag) noexcept -> bool {
+  return tag == "script" || tag == "style" || tag == "head" || tag == "noscript" ||
+         tag == "template" || tag == "meta" || tag == "link" || tag == "title";
+}
+
+/// 块级边界：进出这两种标签时要换行（否则整篇会挤成一行）。
+[[nodiscard]] auto is_block_tag(std::string_view tag) noexcept -> bool {
+  static constexpr std::string_view kBlocks[] = {
+      "address", "article", "aside", "blockquote",  "body",   "caption", "dd",     "div",
+      "dl",      "dt",      "fieldset", "figcaption", "figure", "footer",  "form",    "h1",
+      "h2",      "h3",      "h4",       "h5",         "h6",     "header",  "hr",      "html",
+      "li",      "main",    "nav",      "ol",         "p",      "pre",     "section", "table",
+      "tbody",   "td",      "tfoot",    "th",         "thead",  "tr",      "ul"};
+  for (const std::string_view block : kBlocks) {
+    if (tag == block) return true;
+  }
+  return false;
+}
+
+/// 追加一段文本，**合并空白**并且不在行首留空格。
+///
+/// `preserve` = `<pre>` 里：原样保留（缩进在那里是有意义的）。
+void append_text(std::string& out, std::string_view text, bool preserve) {
+  if (preserve) {
+    out.append(text);
+    return;
+  }
+  for (std::size_t index = 0; index < text.size();) {
+    const auto lead = static_cast<unsigned char>(text[index]);
+    // `&nbsp;` 解出来的是 **U+00A0 非断行空格**：视觉上与空格一样，但它是
+    // 另一个码点——直接粘到输入框时看起来正常、搜“中文 空格”却搜不到。
+    // 转纯文本时统一归成普通空格（U+00A0 = C2 A0）。
+    if (lead == 0xC2U && index + 1 < text.size() &&
+        static_cast<unsigned char>(text[index + 1]) == 0xA0U) {
+      if (!out.empty() && out.back() != ' ' && out.back() != '\n') out.push_back(' ');
+      index += 2;
+      continue;
+    }
+    const char ch = text[index];
+    ++index;
+    const bool space = ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == '\f';
+    if (!space) {
+      out.push_back(ch);
+      continue;
+    }
+    // 连续空白压成一个空格；行首不要空格（否则会看到 ` > 引用块` 这种缩进）。
+    if (out.empty() || out.back() == ' ' || out.back() == '\n') continue;
+    out.push_back(' ');
+  }
+}
+
+/// 换行（连续换行压成一个，首尾不产生空行）。
+void append_break(std::string& out) {
+  while (!out.empty() && out.back() == ' ') out.pop_back();
+  if (out.empty() || out.back() == '\n') return;
+  out.push_back('\n');
+}
+
+void walk(const Node& node, std::string& out, bool preserve) {
+  switch (node.kind) {
+    case NodeKind::Text:
+      append_text(out, node.text, preserve);
+      return;
+    case NodeKind::Element:
+      break;
+  }
+  if (is_non_content_tag(node.tag)) return;
+  const bool now_preserve = preserve || node.tag == "pre";
+  if (node.tag == "br") {
+    append_break(out);
+    return;
+  }
+  // `img` 的 `alt` 是它的“文字内容”：没有它，一份全是图的页面转出来是空白。
+  if (node.tag == "img") {
+    if (const auto alt = node.attr("alt"); alt.has_value() && !alt->empty()) {
+      append_text(out, *alt, now_preserve);
+      // 补齐一个词边界：`<img>` 是**行内替身**，它与后面的文字之间在原文里
+      // 往往隔着空格，而解析阶段的空白折叠会把它吃掉（实测：
+      // `<p>图：<img alt="示意图"> 完</p>` 的树里 img 后直接就是“完”）。
+      // 多出来的尾部空格会在收尾时被除去，不会在行末留下痕迹。
+      append_text(out, " ", now_preserve);
+    }
+    return;
+  }
+  const bool block = is_block_tag(node.tag);
+  if (block) append_break(out);
+  // 列表项：`<li>` 转纯文本时补一个圆点（否则整篇分不清哪几行是条目）。
+  //
+  // 判据只看“`<li>` 是否为块级”——不要用 `out.back() == '\n'` 判（首个 `<li>` 时
+  // `out` 还是空的，那样会把它漏掉，实测得 `甲\n- 乙`）。
+  if (node.tag == "li") out.append("- ");
+  for (const Node& child : node.children) walk(child, out, now_preserve);
+  if (block) append_break(out);
+}
+
+}  // namespace
+
+auto html_to_plain(std::string_view source) -> std::string {
+  // 先解析再遍历：字符串扫描版会漏掉注释里的尖括号、`<script>` 里的 `<`、
+  // 未闭合标签等（都是从网页复制时最常见的几种）。
+  const Document document = parse(source);
+  std::string out;
+  out.reserve(source.size() / 2);
+  for (const Node& child : document.root.children) walk(child, out, false);
+  // 收尾：去行尾空白与首尾空行（保持一致、可直接粘进输入框）。
+  std::string trimmed;
+  trimmed.reserve(out.size());
+  for (const char ch : out) {
+    if (ch == '\n') {
+      while (!trimmed.empty() && trimmed.back() == ' ') trimmed.pop_back();
+      if (trimmed.empty() || trimmed.back() == '\n') continue;
+    }
+    trimmed.push_back(ch);
+  }
+  while (!trimmed.empty() && (trimmed.back() == ' ' || trimmed.back() == '\n')) trimmed.pop_back();
+  return trimmed;
+}
+
 }  // namespace st::html

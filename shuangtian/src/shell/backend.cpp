@@ -14,6 +14,7 @@
 #include "st/core/string.hpp"
 #include "st/core/time.hpp"
 #include "st/codec/image.hpp"
+#include "st/html/dom.hpp"
 #include "st/raster/canvas.hpp"
 #include "st/raster/gpu.hpp"
 #include "backend_util.hpp"
@@ -94,9 +95,11 @@ class HeadlessBackend final : public Backend {
     return clipboard_;
   }
 
-    [[nodiscard]] auto set_clipboard_text(std::string_view text) -> Status override {
+  [[nodiscard]] auto set_clipboard_text(std::string_view text) -> Status override {
     clipboard_ = std::string(text);
     clipboard_image_.clear();   // 文本与图互斥（见 `clipboard_image_png` 的说明）
+    rich_kind_.clear();         // 与富文本也互斥（同一“当前内容”口径）
+    rich_content_.clear();
     return ok();
   }
 
@@ -123,10 +126,55 @@ class HeadlessBackend final : public Backend {
     }
     clipboard_image_.assign(png.begin(), png.end());
     clipboard_.clear();   // 见上面“互斥”的说明
+    rich_kind_.clear();
+    rich_content_.clear();
     return ok();
   }
 
   [[nodiscard]] auto supports_clipboard_image() const noexcept -> bool override { return true; }
+
+  // ── 剪贴板富文本（与 win32 同一姿态，带纯文本伴生格式）──
+  //
+  // ## 为何无头也要实现它
+  //
+  // 它这里是**唯一能验证“同时上两种格式”这条语义的地方**：真机上你只能看
+  // “粘到记事本里有没有字”，而要断言“两份格式都在、且纯文本那份是剔过标签的”，
+  // 必须有能读回两个轨的通道。控制通道的 `clipboard` 方法就是那个通道。
+  //
+  // ## 互斥规则
+  //
+  // 与文本/图片同一口径：真剪贴板一次只有一个“当前内容”。所以写富文本时清掉
+  // 文本/图片轨，反之亦然——`clipboard_text()` 返回的必须是**粘贴方实际
+  // 会拿到的那份纯文本**（即富文本的可见文本），而不是上一次的旧文本。
+  [[nodiscard]] auto clipboard_rich_text() -> Result<RichText> override {
+    if (rich_kind_.empty()) {
+      return unexpected(ErrorCode::Unsupported, "剪贴板里没有富文本");
+    }
+    RichText out;
+    out.kind = rich_kind_;
+    out.content = rich_content_;
+    return out;
+  }
+
+  [[nodiscard]] auto set_clipboard_rich_text(std::string_view kind,
+                                             std::string_view content) -> Status override {
+    const bool is_html = kind == "html";
+    const bool is_rtf = kind == "rtf";
+    if (!is_html && !is_rtf) {
+      return unexpected(ErrorCode::Invalid, std::format("不认识的富文本类型「{}」", kind));
+    }
+    rich_kind_ = std::string(kind);
+    rich_content_ = std::string(content);
+    clipboard_image_.clear();
+    // **同时存一份纯文本伴生格式**（与 win32 实现同口径）：
+    // 只认文本的目标（记事本/终端/普通输入框）拿到的就是它。
+    clipboard_ = is_html ? st::html::html_to_plain(content) : std::string(content);
+    return ok();
+  }
+
+  [[nodiscard]] auto clipboard_capabilities() const noexcept -> std::uint32_t override {
+    return 1U | 2U | 8U;   // 文本 / 图片 / 富文本（无文件列表）
+  }
 
   // ── 全局热键（2026-12-01 补齐，进程内模拟）──
   //
@@ -333,6 +381,9 @@ class HeadlessBackend final : public Backend {
   std::string clipboard_{};
   /// 进程内剪贴板图片（PNG 字节；空 = 没有；与 `clipboard_` 互斥）。
   std::vector<std::uint8_t> clipboard_image_{};
+  /// 进程内富文本（`kind` 空 = 没有；与文本/图片互斥）。
+  std::string rich_kind_{};
+  std::string rich_content_{};
   /// 已注册的全局热键（id → 键名；无头不区分修饰键，模拟注入只用 id）。
   std::map<int, std::string> hotkeys_{};
   /// 被按下（模拟注入）的热键 id。

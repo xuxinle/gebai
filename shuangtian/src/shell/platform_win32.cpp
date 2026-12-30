@@ -47,6 +47,7 @@
 #include "st/core/log.hpp"
 #include "st/codec/image.hpp"
 #include "st/codec/png.hpp"
+#include "st/html/dom.hpp"
 #include "st/raster/canvas.hpp"
 #include "st/raster/gpu.hpp"
 #include "st/raster/simd.hpp"
@@ -60,6 +61,153 @@
 
 namespace st::shell {
 namespace {
+
+/// RTF → 纯文本：去掉控制字与分组符号，只留可读内容。
+///
+/// 框架没有 RTF 解析器（那要一张控制字表 + 字体/颜色表），而这里只需要
+/// “粘到普通输入框时能看懂”。所以按 RTF 的语法骨架做一个**保守剔除**：
+/// - `\word` 控制字（连同它可能带的参数）连同**后面的一个空格**一起丢掉；
+/// - `{\*…}` 目标组（`\*` 开头的可忽略组）整段跳过；
+/// - `\'hh` 十六进制字节按 GBK/UTF-8 单字节处理（中文 RTF 常见，解不对也比
+///   把 `\'d6\'d0` 原样贴出去好）；
+/// - 分组花括号与 `\par`/`\line` 转成换行。
+///
+/// 不追求完整解码：目标是“能看懂”，而不是“与 Word 逐字一致”（与 `html_to_plain`
+/// 同一姿态：它也不做完整 HTML 解码）。
+[[nodiscard]] auto rtf_to_plain(std::string_view rtf) -> std::string {
+  std::string out;
+  out.reserve(rtf.size() / 2);
+  const auto is_alpha = [](char ch) {
+    return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
+  };
+  const auto is_digit = [](char ch) { return ch >= '0' && ch <= '9'; };
+  const auto hex_value = [](char ch) -> int {
+    if (ch >= '0' && ch <= '9') return ch - '0';
+    if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+    if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+    return -1;
+  };
+  // `\*` 目标组需要在嵌套里跳过：用栈记“当前这几层里有没有可忽略组”。
+  std::vector<bool> skip_stack;
+  bool skipping = false;
+  for (std::size_t index = 0; index < rtf.size();) {
+    const char ch = rtf[index];
+    if (ch == '{') {
+      skip_stack.push_back(skipping);
+      // `{\*` = 可忽略目标组（`\*` 后紧跟控制字）。
+      if (!skipping && index + 2 < rtf.size() && rtf[index + 1] == '\\' &&
+          rtf[index + 2] == '*') {
+        skipping = true;
+      }
+      ++index;
+      continue;
+    }
+    if (ch == '}') {
+      if (!skip_stack.empty()) {
+        const bool previous = skip_stack.back();
+        skip_stack.pop_back();
+        skipping = previous;
+      }
+      ++index;
+      continue;
+    }
+    if (ch == '\\') {
+      std::size_t cursor = index + 1;
+      if (cursor >= rtf.size()) break;
+      const char symbol = rtf[cursor];
+      // `\'hh`：一个字节
+      if (symbol == '\'') {
+        if (cursor + 2 < rtf.size()) {
+          const int high = hex_value(rtf[cursor + 1]);
+          const int low = hex_value(rtf[cursor + 2]);
+          if (high >= 0 && low >= 0 && !skipping) {
+            out.push_back(static_cast<char>(high * 16 + low));
+          }
+          cursor += 3;
+        }
+        index = cursor;
+        continue;
+      }
+      // `\\` `\{` `\}`：转义的字面字符
+      if (symbol == '\\' || symbol == '{' || symbol == '}') {
+        if (!skipping) out.push_back(symbol);
+        index = cursor + 1;
+        continue;
+      }
+      // `\word`：控制字 + 可选参数
+      if (is_alpha(symbol)) {
+        const std::size_t begin = cursor;
+        while (cursor < rtf.size() && is_alpha(rtf[cursor])) ++cursor;
+        const std::string_view word = rtf.substr(begin, cursor - begin);
+        std::int32_t parameter = 0;
+        bool has_parameter = false;
+        bool negative = false;
+        if (cursor < rtf.size() && rtf[cursor] == '-') {
+          negative = true;
+          ++cursor;
+        }
+        while (cursor < rtf.size() && is_digit(rtf[cursor])) {
+          parameter = parameter * 10 + (rtf[cursor] - '0');
+          has_parameter = true;
+          ++cursor;
+        }
+        if (negative) parameter = -parameter;
+        // 控制字后面的**一个**空格是分隔符，不属于正文。
+        if (cursor < rtf.size() && rtf[cursor] == ' ') ++cursor;
+        if (!skipping) {
+          if (word == "par" || word == "line" || word == "row") {
+            out.push_back('\n');
+          } else if (word == "tab") {
+            out.push_back('\t');
+          } else if (word == "u" && has_parameter && parameter > 0) {
+            // `\uNNNN?`：Unicode 码点（UTF-16 单元，后面那个 `?` 是给不支持者的坑）
+            const auto code = static_cast<char32_t>(parameter);
+            if (code < 0x80) {
+              out.push_back(static_cast<char>(code));
+            } else if (code < 0x800) {
+              out.push_back(static_cast<char>(0xC0 | (code >> 6)));
+              out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+            } else {
+              out.push_back(static_cast<char>(0xE0 | (code >> 12)));
+              out.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
+              out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+            }
+            // 跳过替代字符 `?`（RTF 规范要求 `\uN` 后面跟一个 ASCII 替代）。
+            if (cursor < rtf.size() && rtf[cursor] == '?') ++cursor;
+          }
+          // 其余控制字（字体/颜色/排版命令）一律不产出字符。
+        }
+        index = cursor;
+        continue;
+      }
+      // `\` 后跟其它符号（如 `\~`）：丢掉符号本身。
+      ++index;
+      continue;
+    }
+    if (ch == '\r' || ch == '\n') {   // RTF 的换行只是排版空白
+      ++index;
+      continue;
+    }
+    if (!skipping) out.push_back(ch);
+    ++index;
+  }
+  // 收尾：压掉多余空白（RTF 的源码换行不应变成正文的多行）。
+  std::string trimmed;
+  trimmed.reserve(out.size());
+  bool last_space = true;
+  for (const char ch : out) {
+    const bool space = ch == ' ' || ch == '\t';
+    if (space) {
+      if (!last_space && !trimmed.empty() && trimmed.back() != '\n') trimmed.push_back(' ');
+      last_space = true;
+      continue;
+    }
+    last_space = ch == '\n';
+    trimmed.push_back(ch);
+  }
+  while (!trimmed.empty() && (trimmed.back() == ' ' || trimmed.back() == '\n')) trimmed.pop_back();
+  return trimmed;
+}
 
 constexpr wchar_t kWindowClass[] = L"ShuangtianWindow";
 
@@ -2414,6 +2562,17 @@ class Win32Backend final : public Backend {
     if (!is_html && !is_rtf) {
       return unexpected(ErrorCode::Invalid, std::format("不认识的富文本类型「{}」", kind));
     }
+    // ## 同时上两种格式：富文本 + 纯文本（用户口径：“要适应粘贴方的普通问题和富文本”）
+    //
+    // 只上 `CF_HTML`/`CF_RTF` 一个格式的后果不是“格式少了一点”，而是
+    // **粘到只认文本的目标（记事本/终端/普通输入框）时一个字都粘不到**——
+    // 那些程序找不到自己认识的格式，于是什么也不做。而多上一份
+    // `CF_UNICODETEXT` 之后，两种目标各自取自己认识的那一份：Word 拿格式、
+    // 记事本拿文字——这正是 Windows 剪贴板的原生机制，不需要探测目标窗口。
+    //
+    // 优先用调用方给的纯文本（它可能比机械剔标签更准），没给才自己算。
+    const std::string plain = is_html ? st::html::html_to_plain(content)
+                                      : rtf_to_plain(content);
     // `CF_HTML` 回写时必须**重建头部**：偏移量是按字节算的绝对值，
     // 直接拼一个 `<html>` 进去会让接收方按错的偏移切片。
     std::string payload;
@@ -2447,26 +2606,35 @@ class Win32Backend final : public Backend {
       ::CloseClipboard();
       return unexpected(ErrorCode::Io, "注册剪贴板格式失败");
     }
-    HGLOBAL memory = ::GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, payload.size() + 1);
-    if (memory == nullptr) {
-      ::CloseClipboard();
-      return unexpected(ErrorCode::Io, "为剪贴板分配内存失败");
-    }
-    if (void* target = ::GlobalLock(memory); target != nullptr) {
-      std::memcpy(target, payload.data(), payload.size());
-      static_cast<char*>(target)[payload.size()] = '\0';
-      ::GlobalUnlock(memory);
-      if (::SetClipboardData(format, memory) == nullptr) {
+    // 两个格式各占一块内存，**所有权在 SetClipboardData 成功后才交给系统**；
+    // 失败时要自己释放。
+    const auto put = [](UINT clipboard_format, const void* data, std::size_t bytes) -> bool {
+      HGLOBAL memory = ::GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, bytes);
+      if (memory == nullptr) return false;
+      void* target = ::GlobalLock(memory);
+      if (target == nullptr) {
         (void)::GlobalFree(memory);
-        ::CloseClipboard();
-        return unexpected(ErrorCode::Io, "设置剪贴板富文本失败");
+        return false;
       }
-    } else {
-      (void)::GlobalFree(memory);
-      ::CloseClipboard();
-      return unexpected(ErrorCode::Io, "锁定剪贴板内存失败");
-    }
+      std::memcpy(target, data, bytes);
+      ::GlobalUnlock(memory);
+      if (::SetClipboardData(clipboard_format, memory) == nullptr) {
+        (void)::GlobalFree(memory);
+        return false;
+      }
+      return true;
+    };
+    // ① 富文本本体（+1 是给尾部 `\0`，接收方有时按 C 串读）
+    const bool rich_ok = put(format, payload.data(), payload.size() + 1);
+    // ② 纯文本伴生格式：**与富文本无关地尝试**——它失败不应把已经写进去的富文本
+    //   弄丢（只说明这个目标用纯文本时拿不到内容，而它本来就可能不支持富文本）。
+    const std::wstring wide = to_wide(plain);
+    const bool plain_ok =
+        !plain.empty() &&
+        put(CF_UNICODETEXT, wide.c_str(), (wide.size() + 1) * sizeof(wchar_t));
     ::CloseClipboard();
+    if (!rich_ok) return unexpected(ErrorCode::Io, "设置剪贴板富文本失败");
+    (void)plain_ok;
     return ok();
   }
 
