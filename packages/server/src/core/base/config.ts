@@ -152,6 +152,19 @@ export interface ServerConfig {
   externalAuthSecret?: string
   /** 外部身份扩展点：HTTP 回调验证 URL（GEBAI_EXTERNAL_AUTH_URL，与 GEBAI_EXTERNAL_AUTH_SECRET 互斥）。 */
   externalAuthUrl?: string
+  /** 外部身份扩展点：明文 http 回调的放行范围（GEBAI_EXTERNAL_AUTH_ALLOW_HTTP）。
+   *  缺省只放行回环地址；`private` 放行 RFC1918 私有网段与 IPv6 ULA，或逗号分隔的主机名/IP
+   * （可带端口）精确放行，两者可组合。内网部署只能明文 http 时用它显式承担信任。 */
+  externalAuthAllowHttp?: string
+  /** 外部身份扩展点：从业务系统的身份响应里取用户名的点分路径（GEBAI_EXTERNAL_AUTH_NAME_PATH）。
+   *  **配了就切到 userinfo 协议**：用凭证去问已有的身份接口，按此路径取身份（逗号分隔、按序取首个
+   *  非空，支持嵌套与数组下标：`data.userNo`、`result.identity.staffId`）。
+   *  与 GEBAI_EXTERNAL_AUTH_AUTH_HEADER 配合，可适配任意「Bearer 换用户信息」类接口。
+   *  不配则维持原有 json 回调协议。 */
+  externalAuthNamePath?: string[]
+  /** userinfo 协议：凭证放到哪个头（GEBAI_EXTERNAL_AUTH_AUTH_HEADER）。
+   *  `<credential>` 占位符替换为实际凭证；缺省 `Bearer <credential>`。 */
+  externalAuthAuthHeader?: string
   /** 外部身份扩展点：外部用户名不存在时自动创建 GEBAI 用户（默认 true；false 时仅允许已存在用户）。 */
   externalAuthAutocreate: boolean
   /** 外部身份扩展点：Web UI 同源直读宿主 localStorage 的凭证 key（可选，不设则仅支持 URL 参数注入）。 */
@@ -477,6 +490,15 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     taskNotifyFeishu: env("GEBAI_TASK_NOTIFY_FEISHU").trim() || undefined,
     externalAuthSecret: env("GEBAI_EXTERNAL_AUTH_SECRET") || undefined,
     externalAuthUrl: env("GEBAI_EXTERNAL_AUTH_URL") || undefined,
+    externalAuthAllowHttp: env("GEBAI_EXTERNAL_AUTH_ALLOW_HTTP").trim() || undefined,
+    externalAuthNamePath: (() => {
+      const list = env("GEBAI_EXTERNAL_AUTH_NAME_PATH")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+      return list.length ? list : undefined
+    })(),
+    externalAuthAuthHeader: env("GEBAI_EXTERNAL_AUTH_AUTH_HEADER").trim() || undefined,
     externalAuthAutocreate: bool("GEBAI_EXTERNAL_AUTH_AUTOCREATE", true),
     externalAuthStorageKey: env("GEBAI_EXTERNAL_AUTH_STORAGE_KEY") || undefined,
     credentialSources: env("GEBAI_CREDENTIAL_SOURCES").trim() || undefined,
