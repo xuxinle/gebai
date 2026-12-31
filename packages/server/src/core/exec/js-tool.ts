@@ -27,7 +27,7 @@ import { randomUUID } from "node:crypto"
 import { rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { DynamicToolDef, Tool, ToolContext } from "../base/types"
-import { isSensitive } from "../session/env"
+import { isSensitiveForScript } from "../session/env"
 import { scanJsReadOnly } from "../security/safety"
 import type { ContentBlock, SubSessionArchive } from "@gebai/sdk"
 import { isBinaryMode } from "../base/config"
@@ -350,7 +350,7 @@ export function scriptChildEnv(ctx: ToolContext): Record<string, string> {
   }
   const filtered =
     ctx.sandboxed || ctx.safeMode === true
-      ? Object.fromEntries(Object.entries(mergedEnv).filter(([k]) => !isSensitive(k)))
+      ? Object.fromEntries(Object.entries(mergedEnv).filter(([k]) => !isSensitiveForScript(k)))
       : mergedEnv
   // 脚本子进程的最终口径（withScriptEnvDefaults）在最后一步：PATH 类键归一为大写 `PATH`（上游合并
   // 进来的是 `Path`，而 spawn 按裸命令名解析只认大写 `PATH`——缺了会落到 WindowsApps 的别名存根，

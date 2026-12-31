@@ -3,6 +3,7 @@ import { promisify } from "node:util"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import type { UserInfo, UserPatch } from "@gebai/sdk"
+import { hardenPath, mkdirPrivate } from "./core/security/modes"
 
 const scrypt = promisify(scryptCb) as (password: string | Buffer, salt: string | Buffer, keylen: number) => Promise<Buffer>
 
@@ -87,8 +88,10 @@ export class AuthService {
   }
 
   private async writeRegistry(reg: Record<string, AuthUser>): Promise<void> {
-    await mkdir(join(this.home, "users"), { recursive: true })
+    // 口令哈希（salt+hash 可离线爆破）：目录 0700、文件 0600，且进程 umask 已经（服务模式）收为 0077
+    mkdirPrivate(join(this.home, "users"))
     await writeFile(this.registryPath, JSON.stringify(reg, null, 2))
+    hardenPath(this.registryPath, "file")
   }
 
   private async hashPassword(password: string, salt: string): Promise<string> {
@@ -125,6 +128,8 @@ export class AuthService {
     try {
       await mkdir(dirname(this.tokensPath), { recursive: true })
       await writeFile(this.tokensPath, JSON.stringify(Object.fromEntries(this.tokens), null, 2))
+      // 令牌是明文 bearer（持有即身份，7 天有效）：文件必须 0600，不能留默认 0644 给同机其它主体
+      hardenPath(this.tokensPath, "file")
     } catch {
       /* 写失败静默：令牌仍存内存，仅重启丢失 */
     }

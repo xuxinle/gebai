@@ -7,7 +7,7 @@ import { dirname, join, relative, resolve } from "node:path"
 import { sessionPath } from "../base/paths"
 import { resolveInSandbox, stripTmpPrefix } from "../base/paths"
 import { which } from "../exec/which"
-import { isSensitive } from "../session/env"
+import { isSensitiveForScript } from "../session/env"
 import { withScriptEnvDefaults } from "../support/child-env"
 import { log } from "@gebai/sdk/node"
 
@@ -437,7 +437,7 @@ export class Sandbox {
       // 敏感配置仅限进程内工具（feishu 等）经 ToolContext.env 使用。豁免用户（本地操作者本人）不剔除。
       const merged = { ...process.env, ...opts.env }
       const stripSensitive = this.opts.enabled && (opts.user == null || !this.isExempt(opts.user))
-      const filtered = stripSensitive ? Object.fromEntries(Object.entries(merged).filter(([k]) => !isSensitive(k))) : merged
+      const filtered = stripSensitive ? Object.fromEntries(Object.entries(merged).filter(([k]) => !isSensitiveForScript(k))) : merged
       // 脚本运行根收敛（服务模式）：HOME/TEMP/XDG 指向会话内目录——后于任务 env 合并，环境收敛优先
       // PATH 归一 + 编码默认值（withScriptEnvDefaults）：① 合并进来的 PATH 键在 Windows 上是 `Path`，
       // 而 spawn 解析裸命令名（含下面 `command(killAll)` 与后台任务的 `taskkill`）只认大写 `PATH`——
@@ -578,7 +578,7 @@ export class Sandbox {
     }
     const merged = { ...process.env, ...opts.env }
     const stripSensitive = this.opts.enabled && (opts.user == null || !this.isExempt(opts.user))
-    const filtered = stripSensitive ? Object.fromEntries(Object.entries(merged).filter(([k]) => !isSensitive(k))) : merged
+    const filtered = stripSensitive ? Object.fromEntries(Object.entries(merged).filter(([k]) => !isSensitiveForScript(k))) : merged
     const env = withScriptEnvDefaults({ ...filtered, ...this.scriptEnv(opts.user, opts.sessionId) })
     const isWin = process.platform === "win32"
     const basePlan = isWin ? winShellPlan(cmd) : posixShellPlan(cmd)

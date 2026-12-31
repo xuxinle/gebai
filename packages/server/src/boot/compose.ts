@@ -15,6 +15,7 @@ import { GroupStore } from "../core/session/groups"
 import { ToolRegistry } from "../core/base/registry"
 import { createGlobalTools } from "../core/tools"
 import { Sandbox } from "../core/security/sandbox"
+import { hardenPath, hardenTree, hardenUmask } from "../core/security/modes"
 import { EnvManager, applyEmbeddedEnvDefaults, cleanupLegacyUserEnv } from "../core/session/env"
 import { EMBEDDED_ENV_DEFAULTS } from "../core/session/env-embedded.generated"
 import { EventBus } from "../core/base/event-bus"
@@ -401,6 +402,18 @@ export async function composeServer(overrides: Partial<Parameters<typeof loadCon
   // （安全配置错误在启动期暴露，而非运行期出事后追溯）。
   const conflict = isolationConfigConflict(config)
   if (conflict) throw new Error(conflict)
+  // 数据面权限收口（服务模式）：`users/` 与凭证文件跑 0700/0600 + 进程 umask 0077。
+  // 为何必须在启动期做而不只靠写入路径：目录隔离靠路径校验，而 sh/py/js 是任意代码执行通道、
+  // 天然绕过校验——脚本能读到什么只由**文件系统权限**决定。本地模式不动（操作者本人机器）。
+  if (config.auth === "server") {
+    hardenUmask()
+    const usersDir = join(config.gebaiHome, "users")
+    const hardened = hardenTree(usersDir)
+    hardenPath(join(config.gebaiHome, "auth-tokens.json"), "file")
+    if (hardened.dirs || hardened.files) {
+      log.info(`[gebai] 数据面权限收口：${hardened.dirs} 目录 0700 / ${hardened.files} 文件 0600`)
+    }
+  }
   const sandbox = new Sandbox({
     home: config.gebaiHome,
     enabled: config.sandbox === "on" || (config.sandbox === "auto" && config.auth === "server"),

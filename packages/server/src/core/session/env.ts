@@ -10,11 +10,26 @@ import { MODEL_CONFIG_ENV } from "../llm/llm"
 const SENSITIVE_RE =
   /(^|_)(PASSWORD|PASSWD|PASSPHRASE|SECRET|SECRETS|TOKEN|TOKENS|KEY|KEYS|KEY_ID|CREDENTIAL|CREDENTIALS|CRED|AUTH|PAT|HASH|APIKEY|DSN|CONNECTION_STRING|DATABASE_URL)$/i
 
+/** 只凭 `KEY` 结尾就判敏感会**误伤模型凭据**（`GEBAI_LLM_API_KEY` 被剔除后脚本里
+ *  `openai`/`anthropic` 等 SDK 读不到 key，自建脚本调用模型全线失败）——模型接入信息
+ *  本就要下发给应用代码使用，因此显式豁免。豁免只影响「是否从脚本环境剔除」，
+ *  不影响对外展示时的掩码（对外掩码仍由 `isSensitive` 决定）。 */
+const RUNTIME_DELIVERED = new Set([
+  "GEBAI_LLM_API_KEY",
+  "GEBAI_VISION_API_KEY",
+  "OPENAI_API_KEY",
+])
+
 /** 名字看不出敏感、值内却含密钥的结构化配置（整串脱敏）。 */
 const SENSITIVE_WHOLE = new Set(["GEBAI_LLM_MODELS"])
 
 export function isSensitive(name: string): boolean {
   return SENSITIVE_WHOLE.has(name) || SENSITIVE_RE.test(name)
+}
+
+/** 是否应从**脚本子进程环境**剔除：敏感，且不属于运行期必须下发的模型凭据。 */
+export function isSensitiveForScript(name: string): boolean {
+  return isSensitive(name) && !RUNTIME_DELIVERED.has(name.toUpperCase())
 }
 
 export function mask(value: string): string {
