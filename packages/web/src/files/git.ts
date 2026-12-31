@@ -22,6 +22,7 @@ import { ALL_REFS, buildRefGroups } from "./git-refs"
 import { COL_MIN_COMMIT, COL_MIN_REFS_FLOOR, clampColWidth, toolbarMinWidth } from "./git-cols"
 import { openHistoryEditDialog } from "./history-edit"
 import { fingerprint, listFingerprint, logFingerprint } from "./refresh-guard"
+import { branchEmptyText, filterBranches, localNameOf, remoteCheckoutHint } from "./branch-filter"
 import { shouldSkipRepaint, type RefsTab } from "./refs-tab"
 
 /** 外部可跳转的引用视图（三栏并排常显，故不含「变更」——工作区改动是左栏工具窗的职责）。 */
@@ -118,6 +119,7 @@ const OP_LABELS: Record<string, string> = {
   remote: "远程配置",
   checkout: "检出",
   init: "初始化仓库",
+  "checkout-remote": "检出远程分支",
   stage: "暂存更改",
   unstage: "取消暂存",
   discard: "放弃更改",
@@ -427,16 +429,30 @@ let refsTabsKey = ""
  * 自动刷新时它会被反复调到：内容没变（同一个 tab）就不碰 DOM。
  */
 function renderRefsTabs(): void {
-  if (refsTab === refsTabsKey) return
-  refsTabsKey = refsTab
+  /* 小切换的构成进指纹：可用项变化时必须重画（否则能力位变了、栏还停在旧状态）。
+     **注意两个量不同源**：
+      · 「远程」栏**是否列出**看 `writable()`——增/删/改 URL 都是写操作，只读时这一栏只剩一个刷新按钮；
+      · 栏内的**动作按钮组**才看 `remoteEnabled()`（抓取/拉取/推送需要网络）。
+     以前指纹用 `remoteEnabled()` 而筛选用 `writable()`，两者不同源：
+     `GEBAI_GIT_REMOTE=false + writable=true` 时筛选结果变了、指纹却没变，栏可能停在旧状态。
+     指纹取实际参与筛选的那个量。注意“只读不列远程栏”不等于“远程关闭不列”：
+     后者仍列出（还能看地址），只是不渲染动作按钮。 */
+  const tabsKey = `${refsTab}|${hooks.writable() ? 1 : 0}`
+  if (tabsKey === refsTabsKey) return
+  refsTabsKey = tabsKey
   clear(refsTabsHost)
-    const labels: Record<string, string> = { branches: "分支", tags: "标签", stash: "储存", remotes: "远程" }
-    for (const k of ["branches", "tags", "stash", "remotes"] as const) {
-      const b = h("button", { class: `fw-git-refs-tab${refsTab === k ? " active" : ""}`, text: labels[k] })
-      b.onclick = () => {
-        refsTab = k
-        renderRefsTabs()
-        void refresh()
+  const labels: Record<string, string> = { branches: "分支", tags: "标签", stash: "储存", remotes: "远程" }
+  // 远程管理（增/删/改 URL）全是写操作：不可写时这一栏只能看个地址，而地址在分支栏的
+  // 拉取按钮 tooltip 与「更多」里都有——不列出来。
+  const available = (["branches", "tags", "stash", "remotes"] as const).filter((k) => k !== "remotes" || hooks.writable())
+  // 当前 tab 因能力位变化而不可用时收回到「分支」（否则容器里会是一个永远画不出来的视图）
+  if (!available.includes(refsTab as never)) refsTab = "branches"
+  for (const k of available) {
+    const b = h("button", { class: `fw-git-refs-tab${refsTab === k ? " active" : ""}`, text: labels[k] })
+    b.onclick = () => {
+      refsTab = k
+      renderRefsTabs()
+      void refresh()
       }
       refsTabsHost.appendChild(b)
     }
@@ -634,7 +650,11 @@ logDateBtn.onclick = (e) => {
   }
 
   /** 上次绘制的日志范围选择器 / 过滤芯片指纹（头部的两个小部件也不该在无变化时重建）。 */
-  let logRefKey = ""
+  /* 初值必须是「不可能等于任何真实范围」的哨兵：默认范围是 `ALL_REFS`（空串），
+     若初值也写 `""`，那次渲染会因 `logBranch === logRefKey` 直接 return——表现为
+     **日志栏头部的范围选择器整个不出现**（要等用户先点过某个分支再清掉才出现）。
+     实测踩到：分支栏改造后截图发现日志栏头只剩标题与过滤框。 */
+  let logRefKey = "\u0000未绘制"
   let logChipsKey = ""
 
   /** 选择器外观：范围名 + 展开箭头；限定在某个引用上时附一键回到全部分支。 */
@@ -1013,32 +1033,36 @@ logDateBtn.onclick = (e) => {
       }
       row.oncontextmenu = (e) => {
         e.preventDefault()
+        // 写能力位：只读部署里读类动作照旧（查看/比较/复制/过滤），写类动作**不进菜单**——
+        // 「检出分离 HEAD / 拣选 / 回滚 / 重置 / 编辑历史 / 打标签 / 建分支」在只读下只会得到 403。
+        const writeOn = hooks.writable()
         showMenu(e.clientX, e.clientY, [
           { label: "查看变更文件", icon: "diff", onClick: () => void openCommit(c) },
           { label: "此提交 ↔ 工作区（之后改了什么）", icon: "edit", onClick: () => hooks.openCompare({ from: c.hash, to: "WORKTREE" }) },
           { label: "此提交 ↔ 暂存区", icon: "archive", onClick: () => hooks.openCompare({ from: c.hash, to: "INDEX" }) },
           { label: "与当前 HEAD 比较", icon: "sync", onClick: () => hooks.openCompare({ from: c.hash, to: "HEAD" }) },
           { separator: true },
-          { label: "检出此提交（分离 HEAD）", icon: "check", disabled: !hooks.writable(), onClick: () => void confirmer("检出提交", `检出 ${c.short}？将进入分离 HEAD 状态。`, () => op("checkout", { ref: c.hash, detach: true }, "已检出提交")) },
+          ...(writeOn
+            ? [{ label: "检出此提交（分离 HEAD）", icon: "check", onClick: () => void confirmer("检出提交", `检出 ${c.short}？将进入分离 HEAD 状态。`, () => op("checkout", { ref: c.hash, detach: true }, "已检出提交")) }]
+            : []),
           { label: `只看 ${c.author} 的提交`, icon: "search", onClick: () => { logFilterAuthor = c.author; void loadLog(true) } },
           { label: "按此提交 ID 过滤", icon: "git", onClick: () => { logFilterRev = c.hash; logFilterText = ""; logSearch.value = c.hash; syncSearchClear(); void loadLog(true) } },
           { separator: true },
           { label: "复制提交哈希", icon: "copy", onClick: () => void navigator.clipboard.writeText(c.hash).then(() => toast("已复制哈希", "success")) },
           { label: "复制提交信息", icon: "copy", onClick: () => void navigator.clipboard.writeText(c.subject).then(() => toast("已复制", "success")) },
-          { separator: true },
-          { label: "拣选到当前分支（cherry-pick）", icon: "diff", disabled: !hooks.writable(), onClick: () => void confirmer("拣选提交", `将 ${c.short} 拣选到当前分支？`, () => op("cherry-pick", { ref: c.hash }, "已拣选")) },
-          { label: "回滚此提交（revert）", icon: "undo", disabled: !hooks.writable(), onClick: () => void confirmer("回滚提交", `将创建一个反向提交以撤销 ${c.short}？`, () => op("revert", { ref: c.hash }, "已回滚")) },
-          { label: "重置到此提交…", icon: "warning", danger: true, disabled: !hooks.writable(), onClick: () => void resetTo(c) },
-          { separator: true },
-          {
-            label: "编辑历史（从这条之后改写）…",
-            icon: "history",
-            disabled: !hooks.writable(),
-            onClick: () => void openHistoryEdit(c),
-          },
-          { separator: true },
-          { label: "在此提交打标签…", icon: "tag", onClick: () => void createTag(c.hash) },
-          { label: "新建分支…", icon: "branch", onClick: () => void createBranch(c.hash) },
+          ...(writeOn
+            ? [
+                { separator: true },
+                { label: "拣选到当前分支（cherry-pick）", icon: "diff", onClick: () => void confirmer("拣选提交", `将 ${c.short} 拣选到当前分支？`, () => op("cherry-pick", { ref: c.hash }, "已拣选")) },
+                { label: "回滚此提交（revert）", icon: "undo", onClick: () => void confirmer("回滚提交", `将创建一个反向提交以撤销 ${c.short}？`, () => op("revert", { ref: c.hash }, "已回滚")) },
+                { label: "重置到此提交…", icon: "warning", danger: true, onClick: () => resetTo(c) },
+                { separator: true },
+                { label: "编辑历史（从这条之后改写）…", icon: "history", onClick: () => void openHistoryEdit(c) },
+                { separator: true },
+                { label: "在此提交打标签…", icon: "tag", onClick: () => void createTag(c.hash) },
+                { label: "新建分支…", icon: "branch", onClick: () => void createBranch(c.hash) },
+              ]
+            : []),
         ])
       }
       logList.appendChild(row)
@@ -1278,6 +1302,27 @@ logDateBtn.onclick = (e) => {
 
   let branchesLoading = false
   let branchesError = ""
+  /* ------------------------------ 分支栏：过滤框与工具条 ------------------------------
+   * 工具条与过滤框是**常驻元素**（在面板挂载时创建一次，见本文件后段），不随每次刷新重建。
+   *
+   * 为什么不能每次渲染重建：过滤输入框重建 = 正在打字时它被换掉——焦点丢失、光标回到开头、
+   * 后一个字符落到 body 上（用户看到的是“输入框失灵”）。日志栏的过滤框早就按这个事实改过一次
+   * （见 loadLog 上方那条注释），分支栏现在收分支数容易上百（大小仓库都是），必须能搜。
+   *
+   * 于是分工：工具条/过滤框只在“值变了”时更新（syncBranchControls），列表只重建列表本身。
+   * ------------------------------------------------------------------------------ */
+
+  /** 分支过滤词（空 = 不过滤）。只影响列表绘制，不触发重新取数（全在内存里筛）。 */
+  let branchQuery = ""
+  /** 分支栏骨架的常驻元素：过滤词、工具条、过滤行、列表容器与状态行。 */
+  let branchToolbar: HTMLElement | null = null
+  let branchFilterInput: HTMLInputElement | null = null
+  let branchCountHint: HTMLElement | null = null
+  let branchListHost: HTMLElement | null = null
+  /** 加载/失败行的固定位（骨架里的一个空盒子：行本身来去，盒子常在）。 */
+  let branchStatusHost: HTMLElement | null = null
+  /** 上次已同步到工具条的状态指纹（刷一样的东西不重建按钮，否则正在被点的按钮会消失）。 */
+  let branchToolbarKey = ""
 
   async function loadBranches(): Promise<void> {
     branchesLoading = true
@@ -1324,7 +1369,8 @@ function replaceKeepScroll(host: HTMLElement, ...nodes: Array<Node | null>): voi
 
   function renderBranches(): void {
     const s = hooks.status()
-    /* 静默判据：分支清单 / 加载态 / 日志范围（行底色）/ 与上游相关的按钮可用性 / 工具栏的写权限。 */
+    /* 静默判据：分支清单 / 加载态 / 日志范围（行底色）/ 与上游相关的按钮可用性 / 工具栏的写权限 / **过滤词**。
+       过滤词必须进指纹：同一个分支清单在两个不同过滤词下要画两份不同的行。 */
     const key = fingerprint([
       listFingerprint(branches, (b) => [b.name, b.remote, b.current, b.ahead, b.behind, b.hash, b.subject ?? ""]),
       // 加载提示**只在还没有分支清单时**出现（首屏 / 失败后重试）；已有清单时刷新是静默的，
@@ -1335,80 +1381,202 @@ function replaceKeepScroll(host: HTMLElement, ...nodes: Array<Node | null>): voi
       s ? [s.branch ?? "", s.upstream ?? "", s.ahead, s.behind] : null,
       hooks.writable(),
       hooks.remoteEnabled(),
+      branchQuery,
     ])
     if (!refsRepaintNeeded("branches", key)) return
-    // 检出：当前分支点不出自己（菜单项自己就是 disabled），给出分支选择菜单；
-    // 拉取：有上游才可拉（无上游时报错，不如置灰说明白）；推送：无上游时是「发布」语义（服务端 setUpstream）
-    const branchNames = branches.filter((b) => !b.remote).map((b) => b.name)
-    const checkoutMenu = (x: number, y: number): void =>
-      showMenu(
-        x,
-        y,
-        branchNames.map((name) => ({
-          label: name,
-          icon: hooks.status()?.branch === name ? "check" : "branch",
-          disabled: hooks.status()?.branch === name,
-          onClick: () => void op("branch", { action: "checkout", name }, `已切换到 ${name}`),
-        })),
-      )
+    const host = ensureBranchScaffold()
+    syncBranchStatusRow()
+    syncBranchToolbar(s)
+    renderBranchList(host)
+    syncRefsMinWidth(branchToolbar!)
+  }
+
+  /** 加载/失败行：内容与状态都随 `loadBranches` 变，但它是骨架里的常驻位（不建议每次 replaceChildren 整个 colRefs，那会拆掉过滤输入框）。 */
+  function syncBranchStatusRow(): void {
+    const row = refsStatusLine(branchesLoading && !branches.length, branchesError, () => void loadBranches())
+    if (!branchStatusHost) return
+    branchStatusHost.replaceChildren(...(row ? [row] : []))
+  }
+
+  /**
+   * 分支栏骨架（工具条 + 过滤行 + 列表容器）——**只建一次**，并在切根/占位后被清掉时重建。
+   *
+   * 为什么挂在固定的常驻节点上：过滤输入框一旦被 replaceChildren 掉，正在输入的焦点与光标就没了
+   * （用户看到“输入框突然失效”）。因此过滤行和工具条都不进“每次重画”的范围，
+   * 只有列表（`.fw-branch-list`）是按数据重画的。
+   */
+  function ensureBranchScaffold(): HTMLElement {
+    // 判据是「骨架仍在容器里」：切到标签/储存/远程栏时 colRefs 被整体替换，骨架已脱离文档，
+    // 必须重建（不能看 drawnRefsTab——refsRepaintNeeded 已经把它设成本视图了）。
+    if (branchToolbar && branchListHost && branchStatusHost && colRefs.contains(branchListHost) && colRefs.contains(branchToolbar)) return branchListHost
+    branchToolbar = h("div", { class: "fw-git-subbar" })
+    branchToolbarKey = "" // 新工具条：强制下一次 syncBranchToolbar 重建内部按钮
+    branchFilterInput = h("input", {
+      class: "fw-input sm",
+      // **不用 type="search"**：WebKit 会给它加一个原生的清除叉，与本仓自己的 .fw-filter-clear 叠成两个叉
+      // （实测截图里并排两个，用户不知道点哪个）。日志栏的过滤框同样是普通 input + 自绘清除按钮。
+      placeholder: "过滤分支（名称 / 上游 / 提交信息）…",
+      "aria-label": "过滤分支",
+      title: "多个词用空格分隔（同时满足）；Esc 清空",
+      value: branchQuery,
+    }) as HTMLInputElement
+    const clearBtn = h("button", { class: "fw-filter-clear", title: "清除过滤", "aria-label": "清除过滤", hidden: !branchQuery })
+    clearBtn.appendChild(icon("close", 11))
+    const branchFilterBox = h("div", { class: "fw-filter-box fw-branch-filter" }, [branchFilterInput, clearBtn])
+    branchCountHint = h("span", { class: "fw-info" })
+
+    const sync = (): void => {
+      const v = branchFilterInput?.value ?? ""
+      clearBtn.hidden = !v
+      if (v === branchQuery) return
+      branchQuery = v
+      // 走统一的 renderBranches（而不是只重画列表）：它把指纹记账一起做了，
+      // 否则下一次自动刷新会因指纹里的旧过滤词而多画一次——而输入框在骨架里、根本不会被碰
+      renderBranches()
+    }
+    branchFilterInput.oninput = sync
+    branchFilterInput.onkeydown = (e) => {
+      if (e.key === "Escape" && branchFilterInput?.value) {
+        e.preventDefault()
+        branchFilterInput.value = ""
+        sync()
+      }
+    }
+    clearBtn.onclick = () => {
+      if (!branchFilterInput) return
+      branchFilterInput.value = ""
+      sync()
+      branchFilterInput.focus()
+    }
+
+    // 过滤行独立成行（不挤工具条）：工具条已经被 7 个按钮 + 计数占满，再塞一个输入框会把按钮挤到看不见
+    const filterRow = h("div", { class: "fw-git-filterbar" }, [branchFilterBox, branchCountHint])
+    // 工具条 + 过滤行包在一个 **sticky 总头**里：各自 sticky 需要知道对方高度（写死的魔术数字
+    // 会在按钮/字号变化后错位），包一层就只需一个 top:0（见 .fw-git-refs-head）。
+    const head = h("div", { class: "fw-git-refs-head" }, [branchToolbar, filterRow])
+    branchStatusHost = h("div", { class: "fw-branch-status" })
+    branchListHost = h("div", { class: "fw-branch-list" })
+    colRefs.replaceChildren(head, branchStatusHost, branchListHost)
+    drawnRefsTab = "branches"
+    return branchListHost
+  }
+
+  /**
+   * 工具条内容重建：只在**影响按钮的状态**变了时做（分支清单 / 上游 / 写权限 / 远程开关 / 过滤词）。
+   * 刷一样的指纹时整条不碰 DOM——否则按钮会在被点下去的同一拍被换成新节点，点击事件就丢了。
+   */
+  function syncBranchToolbar(s: GitStatusInfo | null): void {
+    const bar = branchToolbar
+    if (!bar) return
+    const tk = fingerprint([
+      listFingerprint(branches, (b) => [b.name, b.remote, b.current, b.ahead]),
+      s ? [s.branch ?? "", s.upstream ?? "", s.ahead] : null,
+      hooks.writable(),
+      hooks.remoteEnabled(),
+      branchQuery,
+    ])
+    if (tk === branchToolbarKey) return
+    branchToolbarKey = tk
     const cur = branches.find((b) => b.current)
-    const local = branches.filter((b) => !b.remote)
-    const remote = branches.filter((b) => b.remote)
+    // 检出菜单只列**当前过滤下可见**的分支：过滤词是用户当下的注意力焦点，
+    // 一个被他自己滤掉的分支突然出现在菜单里才是意外。
+    // 远程分支也在菜单里（排在本地的后面、标签写上“新建本地分支”）：
+    // 「把远程分支拉到本地」是检出最常用的场景之一，逼用户去列表里双击是把入口藏起来。
+    const shown = filterBranches(branches, branchQuery)
+    const checkoutMenu = (x: number, y: number): void =>
+      showMenu(x, y, [
+        ...shown.local.map((b) => ({
+          label: b.name,
+          icon: b.current ? "check" : "branch",
+          disabled: b.current,
+          onClick: () => void checkoutBranchRow(b),
+        })),
+        ...(shown.remote.length
+          ? [
+              { separator: true },
+              ...shown.remote.map((b) => ({
+                label: `${b.name} → ${localNameOf(b.name) || "新建本地分支"}`,
+                icon: "fetch",
+                onClick: () => void checkoutBranchRow(b),
+              })),
+            ]
+          : []),
+      ])
     // 抓取直接抓全部远程（git fetch --all --prune），与当前分支的上游无关；
     // 拉取/同步作用于当前分支，需有上游（无则置灰并在 tooltip 说明）；推送：无上游时是「发布」语义（pushBranch 自动 setUpstream）。
-    // 远程四按钮包在 .fw-remote-actions 里：在途禁用由 applyRemoteBusy 统一管（与远程栏同一口径）
+    // **远程能力位关时这一整组不渲染**（而不是四个置灰按钮）——那是部署没这个面，不是“现在不行”。
+    const remoteOn = hooks.remoteEnabled()
     const noUp = !s?.upstream
     const fetchBtn = btnIcon("fetch", "抓取全部远程（--all --prune）", () => void op("fetch", { all: true, prune: true }, "抓取完成"))
-    fetchBtn.disabled = !hooks.remoteEnabled()
     const pullBtn = btnIcon("download", noUp ? "拉取（当前分支未设置上游）" : `拉取（${s.upstream}）`, () => void confirmer("拉取", "从远程拉取当前分支并合并？", () => op("pull", { ffOnly: false }, "拉取完成")))
-    pullBtn.disabled = noUp || !hooks.remoteEnabled()
+    pullBtn.disabled = noUp
     const syncBtn = btnIcon("sync", noUp ? "同步：拉取后推送（当前分支未设置上游）" : `同步：先拉取后推送（${s.upstream}）`, () => void (async () => {
       const ok = await op("pull", { ffOnly: false }, "同步：拉取完成，准备推送")
       if (ok === null) return // 拉取失败已 toast，不再推
       if (cur) await pushBranch(cur)
     })())
-    syncBtn.disabled = noUp || !hooks.remoteEnabled()
+    syncBtn.disabled = noUp
     const pushBtn = btnIcon("upload", cur?.ahead ? `推送（↑${cur.ahead}）` : "推送", () => {
       if (cur) void pushBranch(cur)
     })
-    pushBtn.disabled = !hooks.remoteEnabled()
+    // 写能力位：不可写时新建/检出/删除这三个入口**不渲染**（只读部署里它们永远用不了）
+    const writeOn = hooks.writable()
     // 除刷新外全部左对齐（刷新贴右缘，与三栏头部刷新同一视觉锚点）
-    const toolbar = h("div", { class: "fw-git-subbar" }, [
-      btnIcon("plus", "新建分支…", () => void createBranch()),
-      (() => {
-        // 闭包捕获按钮自身：点击时取它的屏幕位置弹分支清单菜单（当前分支勾选并置灰）
-        const b = btnIcon("check", "检出分支", () => checkoutMenu(b.getBoundingClientRect().right, b.getBoundingClientRect().bottom + 4))
-        return b
-      })(),
-      (() => {
-        // 删除分支：与「检出」同一形态（一个入口 + 分支清单菜单），不必到列表行右键里找。
-        // 当前分支排除在外（git 不允许删自己）；远程分支不在本地删除的语义内（在远程栏里删）。
-        const b = btnIcon("trash", "删除分支…", () => {
-          const targets = local.filter((x) => !x.current)
-          if (!targets.length) {
-            toast("没有可删除的本地分支", "warn")
-            return
-          }
-          const r = b.getBoundingClientRect()
-          showMenu(
-            r.right,
-            r.bottom + 4,
-            targets.map((x) => ({
-              label: x.name,
-              icon: "trash",
-              danger: true,
-              onClick: () => void confirmer("删除分支", `删除本地分支「${x.name}」？未合并的提交会丢失。`, () => op("branch", { action: "delete", name: x.name, force: true }, "已删除")),
-            })),
-          )
-        })
-        b.disabled = !hooks.writable()
-        return b
-      })(),
-      h("span", { class: "fw-remote-actions" }, [fetchBtn, pullBtn, syncBtn, pushBtn]),
+    bar.replaceChildren(
+      ...(writeOn
+        ? [
+            btnIcon("plus", "新建分支…", () => void createBranch()),
+            (() => {
+              // 闭包捕获按钮自身：点击时取它的屏幕位置弹分支清单菜单（当前分支勾选并置灰）
+              const b = btnIcon("check", "检出分支", () => checkoutMenu(b.getBoundingClientRect().right, b.getBoundingClientRect().bottom + 4))
+              return b
+            })(),
+            (() => {
+              // 删除分支：与「检出」同一形态（一个入口 + 分支清单菜单），不必到列表行右键里找。
+              // 当前分支排除在外（git 不允许删自己）；远程分支不在本地删除的语义内（在远程栏里删）。
+              // 同样只列当前过滤下可见的分支（理由同检出菜单）。
+              const b = btnIcon("trash", "删除分支…", () => {
+                const targets = shown.local.filter((x) => !x.current)
+                if (!targets.length) {
+                  toast(branchQuery ? "当前过滤下没有可删除的本地分支" : "没有可删除的本地分支", "warn")
+                  return
+                }
+                const r = b.getBoundingClientRect()
+                showMenu(
+                  r.right,
+                  r.bottom + 4,
+                  targets.map((x) => ({
+                    label: x.name,
+                    icon: "trash",
+                    danger: true,
+                    onClick: () => void confirmer("删除分支", `删除本地分支「${x.name}」？未合并的提交会丢失。`, () => op("branch", { action: "delete", name: x.name, force: true }, "已删除")),
+                  })),
+                )
+              })
+              return b
+            })(),
+          ]
+        : []),
+      ...(remoteOn ? [h("span", { class: "fw-remote-actions" }, [fetchBtn, pullBtn, syncBtn, pushBtn])] : []),
       h("span", { class: "fw-grow" }),
       btnIcon("refresh", "刷新", () => void loadBranches()),
-    ])
-    const list = h("div", { class: "fw-branch-list" })
+    )
+    // 计数文本：有过滤时写「命中/总数」（说不清隐藏了几个，用户就没法判断过滤词是否生效）
+    if (branchCountHint) {
+      const r = filterBranches(branches, branchQuery)
+      branchCountHint.textContent = branchQuery ? `${r.matched}/${r.total}` : `${r.total} 个分支`
+      branchCountHint.title = branchQuery ? `匹配 ${r.matched} 个，共 ${r.total} 个分支` : `共 ${r.total} 个分支`
+    }
+  }
+
+  /** 列表重画（只有这部分随数据/过滤词变）：`host` 就是 `.fw-branch-list` 本身（骨架里常驻）。 */
+  function renderBranchList(host: HTMLElement): void {
+    // 滚动位置在**外层容器**上（`.fw-git-col-body` 才是滚动区），重画后要还回去——
+    // 否则每敲一个字符（列表重画）都会把长列表拽回顶部。
+    const top = colRefs.scrollTop
+    const r = filterBranches(branches, branchQuery)
+    const list = host
+    list.replaceChildren()
     const group = (title: string, items: GitBranchInfo[]) => {
       if (!items.length) return
       list.appendChild(h("div", { class: "fw-section-title", text: `${title}（${items.length}）` }))
@@ -1422,6 +1590,8 @@ function replaceKeepScroll(host: HTMLElement, ...nodes: Array<Node | null>): voi
             role: "button",
             // 视觉靠图标/底色区分，读屏只能靠文字——两种状态都写进名称
             "aria-label": `分支 ${b.name}${b.current ? "（当前检出）" : ""}${logBranch === b.name ? "（正在看它的日志）" : ""}`,
+            // 双击才检出（单击是“看日志”，不可混）——标题写明，免得用户靠逐个试
+            title: b.remote ? `${remoteCheckoutHint(b.name)}\n双击检出` : `${b.name}${b.subject ? `\n${b.subject}` : ""}\n双击检出`,
           },
           [
             // 只有当前分支带 ✓：逐行都摆一个相同的分支图标只是噪声（列表本来就在「分支」栏里），
@@ -1434,42 +1604,91 @@ function replaceKeepScroll(host: HTMLElement, ...nodes: Array<Node | null>): voi
             h("span", { class: "fw-log-hash", text: b.hash.slice(0, 7) }),
           ],
         )
-        // 单击 = 把日志切到这个分支（分支栏 → 日志栏的动线）；检出在右键菜单里
-        // 键盘用户同样要能进列表：Enter/Space 等价于点击
+        // 单击 = 把日志切到这个分支（分支栏 → 日志栏的动线）；检出在双击 / 右键菜单里
+        // 键盘用户同样要能进列表：Enter/Space 等价于点击，Ctrl+Enter = 检出（不把键盘用户挡在写操作外）
         row.onclick = () => setLogRef(b.name)
+        // 检出是**写操作**：只读部署里不得靠双击/Ctrl+Enter 偷进去（右键菜单已经不给写项了）。
+        // 以前只挡了工具条与右键，行上这两条路径逢漏——用户双击后看到
+        // 「已切换到 xxx 失败：Git 写操作已禁用」，白跑一趟。只读时只提示一句、不发请求。
+        const checkoutIfWritable = () => {
+          if (!hooks.writable()) {
+            toast("当前部署为只读（GEBAI_GIT_WRITE=false），无法切换分支", "warn", 4000)
+            return
+          }
+          void checkoutBranchRow(b)
+        }
+        row.ondblclick = () => checkoutIfWritable()
         row.onkeydown = (e) => {
+          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault()
+            checkoutIfWritable()
+            return
+          }
           if (e.key !== "Enter" && e.key !== " ") return
           e.preventDefault()
           row.click()
         }
         row.oncontextmenu = (e) => {
           e.preventDefault()
+          // 写/远程能力位：**不存在的动作不进菜单**（菜单里一排置灰项比没有更差——每一项都是“为什么不能点”的追问）。
+          // 写关时仍保留只读项（比较/复制），它们才是只读部署里真正用得上的。
+          const writeOn = hooks.writable()
+          const remoteOn = hooks.remoteEnabled()
           showMenu(e.clientX, e.clientY, [
-            { label: "检出", icon: "check", disabled: b.current, onClick: () => void op("branch", { action: "checkout", name: b.name }, "已切换") },
+            // 检出的语义随行类型变：远程行 = 「建本地分支 + 跟踪」（一次动作），文案据此写清楚
+            ...(writeOn
+              ? [
+                  b.remote
+                    ? { label: "检出（新建本地分支并跟踪）", icon: "check", onClick: () => void checkoutBranchRow(b) }
+                    : { label: "检出", icon: "check", disabled: b.current, onClick: () => void checkoutBranchRow(b) },
+                ]
+              : []),
             // 推送：远程分支没法再推（b.remote），故只给本地分支；领先上游时把数字写进标签，
             // 与分支行上的 ↑N 同一口径——不用点开就知道有没有东西要推。
-            {
-              label: b.ahead ? `推送（↑${b.ahead}）` : "推送",
-              icon: "upload",
-              disabled: b.remote || !hooks.writable() || !hooks.remoteEnabled(),
-              onClick: () => void pushBranch(b, { x: e.clientX, y: e.clientY }),
-            },
+            ...(writeOn && remoteOn && !b.remote
+              ? [
+                  {
+                    label: b.ahead ? `推送（↑${b.ahead}）` : "推送",
+                    icon: "upload",
+                    onClick: () => void pushBranch(b, { x: e.clientX, y: e.clientY }),
+                  },
+                ]
+              : []),
+            // 写读都能用、但需要写能力位的三项（合并/变基）放在下面单独判：
             { separator: true },
             { label: "与当前分支比较（共同祖先）", icon: "diff", disabled: b.current, onClick: () => hooks.openCompare({ from: "HEAD", to: b.name, mergeBase: true }) },
             { label: "与当前分支比较（含各自新提交）", icon: "diff", disabled: b.current, onClick: () => hooks.openCompare({ from: "HEAD", to: b.name }) },
             { label: "与工作区比较", icon: "edit", onClick: () => hooks.openCompare({ from: b.name, to: "WORKTREE" }) },
-            { label: "合并到当前分支", icon: "git", disabled: b.current, onClick: () => void confirmer("合并分支", `将「${b.name}」合并到当前分支？`, () => op("merge", { ref: b.name }, "已合并")) },
-            { label: "将当前分支变基到它", icon: "sync", disabled: b.current, onClick: () => void confirmer("变基", `将当前分支变基到「${b.name}」？`, () => op("rebase", { ref: b.name }, "已变基")) },
-            { separator: true },
-            { label: "重命名…", icon: "edit", disabled: b.remote || !hooks.writable(), onClick: () => void (async () => {
-              const nn = await promptDialog({ title: "重命名分支", label: "新名称", value: b.name })
-              if (nn?.trim()) await op("branch", { action: "rename", name: b.name, newName: nn.trim() }, "已重命名")
-            })() },
-            { label: "设为当前跟踪（set upstream）…", icon: "sync", disabled: !b.remote, onClick: () => void op("branch", { action: "upstream", name: hooks.status()?.branch, startPoint: b.name }, "已设置上游") },
-            { separator: true },
-            b.remote
-              ? { label: "删除远程分支", icon: "trash", danger: true, disabled: !hooks.writable() || !hooks.remoteEnabled(), onClick: () => void confirmer("删除远程分支", `删除远程分支「${b.name}」？需要推送权限。`, () => op("branch", { action: "delete", name: b.name, remote: true, force: true }, "已删除远程分支")) }
-              : { label: "删除分支", icon: "trash", danger: true, disabled: b.current || !hooks.writable(), onClick: () => void confirmer("删除分支", `删除本地分支「${b.name}」？未合并的提交会丢失。`, () => op("branch", { action: "delete", name: b.name, force: true }, "已删除")) },
+            ...(writeOn
+              ? [
+                  { label: "合并到当前分支", icon: "git", disabled: b.current, onClick: () => void confirmer("合并分支", `将「${b.name}」合并到当前分支？`, () => op("merge", { ref: b.name }, "已合并")) },
+                  { label: "将当前分支变基到它", icon: "sync", disabled: b.current, onClick: () => void confirmer("变基", `将当前分支变基到「${b.name}」？`, () => op("rebase", { ref: b.name }, "已变基")) },
+                ]
+              : []),
+            ...(writeOn || (b.remote && remoteOn)
+              ? [
+                  { separator: true },
+                  ...(writeOn && !b.remote
+                    ? [
+                        { label: "重命名…", icon: "edit", onClick: () => void (async () => {
+                          const nn = await promptDialog({ title: "重命名分支", label: "新名称", value: b.name })
+                          if (nn?.trim()) await op("branch", { action: "rename", name: b.name, newName: nn.trim() }, "已重命名")
+                        })() },
+                      ]
+                    : []),
+                  ...(writeOn
+                    ? [{ label: "设为当前跟踪（set upstream）…", icon: "sync", disabled: !b.remote, onClick: () => void op("branch", { action: "upstream", name: hooks.status()?.branch, startPoint: b.name }, "已设置上游") }]
+                    : []),
+                ]
+              : []),
+            ...(writeOn || (b.remote && remoteOn && writeOn)
+              ? [
+                  { separator: true },
+                  b.remote
+                    ? { label: "删除远程分支", icon: "trash", danger: true, disabled: !remoteOn, onClick: () => void confirmer("删除远程分支", `删除远程分支「${b.name}」？需要推送权限。`, () => op("branch", { action: "delete", name: b.name, remote: true, force: true }, "已删除远程分支")) }
+                    : { label: "删除分支", icon: "trash", danger: true, disabled: b.current, onClick: () => void confirmer("删除分支", `删除本地分支「${b.name}」？未合并的提交会丢失。`, () => op("branch", { action: "delete", name: b.name, force: true }, "已删除")) },
+                ]
+              : []),
             { separator: true },
             { label: "复制分支名", icon: "copy", onClick: () => void navigator.clipboard.writeText(b.name).then(() => toast("已复制", "success")) },
             { label: "复制提交哈希", icon: "copy", onClick: () => void navigator.clipboard.writeText(b.hash).then(() => toast("已复制", "success")) },
@@ -1478,13 +1697,32 @@ function replaceKeepScroll(host: HTMLElement, ...nodes: Array<Node | null>): voi
         list.appendChild(row)
       }
     }
-    group("本地分支", local)
-    group("远程分支", remote)
-    if (!local.length && !remote.length && !branchesLoading && !branchesError) {
-      list.appendChild(h("div", { class: "fw-empty", text: "暂无分支（仓库可能还没有任何提交）" }))
+    group("本地分支", r.local)
+    group("远程分支", r.remote)
+    // 空态分三种（仓库根本没分支 / 被过滤词藏掉 / 还在加载与已失败由状态行管）：
+    // 只写一句「暂无分支」会让搜不到分支的人以为仓库坏了
+    if (!r.matched && !branchesLoading && !branchesError) list.appendChild(h("div", { class: "fw-empty", text: branchEmptyText(r) }))
+    colRefs.scrollTop = top
+  }
+
+  /**
+   * 行级「检出」：本地分支 = 直接切；远程分支 = 一次动作里建同名本地分支 + 设跟踪 + 检出。
+   *
+   * 远程分支**不先弹确认框**：确认框要回答“会不会动仓库状态”，而这个动作的真实风险很低
+   * （绝不丢东西、工作区脏时 git 自己会拦），把确认堆在双击上只会让人多按一下。
+   * 代价是必须把「到底做了什么」说清楚——toast 里带上新建的分支名与上游。
+   */
+  async function checkoutBranchRow(b: GitBranchInfo): Promise<void> {
+    if (b.current) return
+    if (b.remote) {
+      const res = await op("checkout-remote", { ref: b.name }, "")
+      if (!res) return // 失败已 toast
+      const local = typeof res.local === "string" ? res.local : localNameOf(b.name)
+      const created = res.created === true
+      toast(created ? `已基于 ${b.name} 创建本地分支 ${local} 并检出（跟踪 ${b.name}）` : `本地已有 ${local}，已直接检出`, "success", 6000)
+      return
     }
-    replaceKeepScroll(colRefs, toolbar, refsStatusLine(branchesLoading && !branches.length, branchesError, () => void loadBranches()), list)
-    syncRefsMinWidth(toolbar)
+    await op("branch", { action: "checkout", name: b.name }, `已切换到 ${b.name}`)
   }
 
   /* ------------------------------ 标签 / 储存 / 远程 ------------------------------ */
@@ -1514,11 +1752,16 @@ function replaceKeepScroll(host: HTMLElement, ...nodes: Array<Node | null>): voi
     const toolbar = h("div", { class: "fw-git-subbar" }, [
       h("span", { class: "fw-info", text: tagsError ? "读取失败" : tagsLoading ? "加载中…" : `${localTags.length} 个标签`, title: tagsError || undefined }),
       h("span", { class: "fw-grow" }),
-      (() => {
-        const b = h("button", { class: "fw-btn ghost sm" }, [icon("plus"), h("span", { text: "新建标签" })])
-        b.onclick = () => void createTag()
-        return b
-      })(),
+      // 「新建标签」是写动作：只读部署里不渲染
+      ...(hooks.writable()
+        ? [
+            (() => {
+              const b = h("button", { class: "fw-btn ghost sm" }, [icon("plus"), h("span", { text: "新建标签" })])
+              b.onclick = () => void createTag()
+              return b
+            })(),
+          ]
+        : []),
       btnIcon("refresh", "刷新", () => void loadTags()),
     ])
     const list = h("div", { class: "fw-branch-list" })
@@ -1533,16 +1776,22 @@ function replaceKeepScroll(host: HTMLElement, ...nodes: Array<Node | null>): voi
       }
       row.oncontextmenu = (e) => {
         e.preventDefault()
+        const writeOn = hooks.writable()
+        const remoteOn = hooks.remoteEnabled()
         showMenu(e.clientX, e.clientY, [
           { label: "在日志中查看", icon: "history", onClick: () => setLogRef(t.name) },
-          { label: "检出该标签（分离 HEAD）", icon: "check", onClick: () => void op("checkout", { ref: t.name, detach: true }, "已检出标签") },
-          // 标签推送是整批动作（git push --tags），故文案写明“全部”
-          { label: "推送全部标签到远程", icon: "upload", disabled: !hooks.writable() || !hooks.remoteEnabled(), onClick: () => void op("push", { tags: true }, "已推送标签") },
+          ...(writeOn ? [{ label: "检出该标签（分离 HEAD）", icon: "check", onClick: () => void op("checkout", { ref: t.name, detach: true }, "已检出标签") }] : []),
+          // 标签推送是整批动作（git push --tags），故文案写明“全部”；远程关时不出现
+          ...(writeOn && remoteOn ? [{ label: "推送全部标签到远程", icon: "upload", onClick: () => void op("push", { tags: true }, "已推送标签") }] : []),
           { separator: true },
           { label: "复制标签名", icon: "copy", onClick: () => void navigator.clipboard.writeText(t.name).then(() => toast("已复制", "success")) },
           { label: "复制提交哈希", icon: "copy", onClick: () => void navigator.clipboard.writeText(t.hash).then(() => toast("已复制", "success")) },
-          { separator: true },
-          { label: "删除标签", icon: "trash", danger: true, onClick: () => void confirmer("删除标签", `删除「${t.name}」？`, () => op("tag", { action: "delete", name: t.name }, "已删除")) },
+          ...(writeOn
+            ? [
+                { separator: true },
+                { label: "删除标签", icon: "trash", danger: true, onClick: () => void confirmer("删除标签", `删除「${t.name}」？`, () => op("tag", { action: "delete", name: t.name }, "已删除")) },
+              ]
+            : []),
         ])
       }
       list.appendChild(row)
@@ -1570,32 +1819,45 @@ function replaceKeepScroll(host: HTMLElement, ...nodes: Array<Node | null>): voi
   }
 
   function renderStash(): void {
-    /* 静默判据：储存清单 / 加载态（行上再没有别的可变输入）。 */
-    const key = fingerprint([listFingerprint(stashes, (s) => [s.index, s.ref, s.message, s.time ?? 0]), stashLoading && !stashes.length, stashError])
+    /* 静默判据：储存清单 / 加载态 / **写能力位**。
+       写权限必须进指纹：只读部署下「储存当前更改」与行上的 pop/apply/drop 全不该出现，
+       而能力位是启动后异步到达的（首帧画完才知）——不进指纹就会停在“可写”的旧状态。 */
+    const writeOn = hooks.writable()
+    const key = fingerprint([listFingerprint(stashes, (s) => [s.index, s.ref, s.message, s.time ?? 0]), stashLoading && !stashes.length, stashError, writeOn])
     if (!refsRepaintNeeded("stash", key)) return
     const toolbar = h("div", { class: "fw-git-subbar" }, [
       h("span", { class: "fw-info", text: stashError ? "读取失败" : stashLoading ? "加载中…" : `${stashes.length} 条储存`, title: stashError || undefined }),
       h("span", { class: "fw-grow" }),
-      (() => {
-        const b = h("button", { class: "fw-btn ghost sm" }, [icon("plus"), h("span", { text: "储存当前更改" })])
-        b.onclick = () => void (async () => {
-          const msg = await promptDialog({ title: "储存更改（git stash）", label: "备注", placeholder: "例如：临时切换分支" })
-          if (msg === null) return
-          await op("stash", { action: "push", message: msg || undefined }, "已储存")
-          hooks.onFsChanged()
-        })()
-        return b
-      })(),
+      // 「储存当前更改」是写操作：服务端 `assertWrite()` 会 403，只读部署里不给入口
+      ...(writeOn
+        ? [(() => {
+            const b = h("button", { class: "fw-btn ghost sm" }, [icon("plus"), h("span", { text: "储存当前更改" })])
+            b.onclick = () => void (async () => {
+              const msg = await promptDialog({ title: "储存更改（git stash）", label: "备注", placeholder: "例如：临时切换分支" })
+              if (msg === null) return
+              await op("stash", { action: "push", message: msg || undefined }, "已储存")
+              hooks.onFsChanged()
+            })()
+            return b
+          })()]
+        : []),
       btnIcon("refresh", "刷新", () => void loadStash()),
     ])
     const list = h("div", { class: "fw-branch-list" })
     for (const st of stashes) {
-      const row = h("div", { class: "fw-branch-row", tabindex: "0", role: "button", "aria-label": `储存 ${st.message || st.ref}`, title: "双击恢复（pop）；其他动作用右键" }, [icon("archive", 13), h("span", { class: "fw-branch-name", text: st.message || st.ref }), h("span", { class: "fw-grow" }), h("span", { class: "fw-log-hash", text: st.ref })])
-      // 双击才恢复：单击弹确认框在列表里太容易误触（恢复会改工作区）——破坏性动作走双击或右键
-      row.ondblclick = () => void confirmer("恢复储存", `弹出「${st.message || st.ref}」并应用到工作区？`, async () => {
-        await op("stash", { action: "pop", index: st.index }, "已恢复储存")
-        hooks.onFsChanged()
-      })
+      const row = h("div", { class: "fw-branch-row", tabindex: "0", role: "button", "aria-label": `储存 ${st.message || st.ref}`, title: writeOn ? "双击恢复（pop）；其他动作用右键" : "双击查看详情；只有只读动作" }, [icon("archive", 13), h("span", { class: "fw-branch-name", text: st.message || st.ref }), h("span", { class: "fw-grow" }), h("span", { class: "fw-log-hash", text: st.ref })])
+      // 双击才恢复：单击弹确认框在列表里太容易误触（恢复会改工作区）——破坏性动作走双击或右键。
+      // pop/apply 都是写：只读部署下双击不得发请求（以前照发，确认后撞 403）
+      row.ondblclick = () => {
+        if (!writeOn) {
+          toast("当前部署为只读（GEBAI_GIT_WRITE=false），无法恢复储存", "warn", 4000)
+          return
+        }
+        void confirmer("恢复储存", `弹出「${st.message || st.ref}」并应用到工作区？`, async () => {
+          await op("stash", { action: "pop", index: st.index }, "已恢复储存")
+          hooks.onFsChanged()
+        })
+      }
       row.onkeydown = (e) => {
         if (e.key !== "Enter") return
         e.preventDefault()
@@ -1603,14 +1865,20 @@ function replaceKeepScroll(host: HTMLElement, ...nodes: Array<Node | null>): voi
       }
       row.oncontextmenu = (e) => {
         e.preventDefault()
+        // 写类动作不进菜单（只读时只剩“看内容差异”与“复制引用”——它们才是只读部署里用得上的）
         showMenu(e.clientX, e.clientY, [
           { label: "查看内容差异（与父提交逐文件对比）", icon: "diff", onClick: () => hooks.openCompare({ from: `${st.ref}^`, to: st.ref }) },
-          { label: "弹出（pop，成功后删除记录）", icon: "upload", onClick: () => void op("stash", { action: "pop", index: st.index }, "已弹出").then(() => hooks.onFsChanged()) },
-          { label: "应用（apply，保留记录）", icon: "download", onClick: () => void op("stash", { action: "apply", index: st.index }, "已应用").then(() => hooks.onFsChanged()) },
+          ...(writeOn
+            ? [
+                { label: "弹出（pop，成功后删除记录）", icon: "upload" as const, onClick: () => void op("stash", { action: "pop", index: st.index }, "已弹出").then(() => hooks.onFsChanged()) },
+                { label: "应用（apply，保留记录）", icon: "download" as const, onClick: () => void op("stash", { action: "apply", index: st.index }, "已应用").then(() => hooks.onFsChanged()) },
+              ]
+            : []),
           { separator: true },
           { label: "复制引用", icon: "copy", onClick: () => void navigator.clipboard.writeText(st.ref).then(() => toast("已复制", "success")) },
-          { separator: true },
-          { label: "删除该储存", icon: "trash", danger: true, onClick: () => void confirmer("删除储存", "删除后无法恢复，确定？", () => op("stash", { action: "drop", index: st.index }, "已删除")) },
+          ...(writeOn
+            ? [{ separator: true }, { label: "删除该储存", icon: "trash" as const, danger: true, onClick: () => void confirmer("删除储存", "删除后无法恢复，确定？", () => op("stash", { action: "drop", index: st.index }, "已删除")) }]
+            : []),
         ])
       }
       list.appendChild(row)
@@ -1653,25 +1921,32 @@ function replaceKeepScroll(host: HTMLElement, ...nodes: Array<Node | null>): voi
        原先这里平铺 7 个带文字的按钮（抓取 / 拉取 / 拉取（仅快进）/ 变基拉取 / 推送 / 强制推送 / 添加远程），
        在 200px 宽的栏里折成 169px 高的一堆，把远程列表挤到看不见；而其中四个是同一动作的变体，
        高频的只有抓取/拉取/推送。状态文本与刷新留在同一行（原先多占一行）。 */
+    // 远程能力位关时整个工具栏只剩刷新（没有网络动作可做）；写关时「添加/修改/移除远程」也不给
+    const remoteOn = hooks.remoteEnabled()
+    const writeOn = hooks.writable()
     const pullBtn = btnIcon("sync", s?.upstream ? `拉取（pull，合并到当前分支；上游 ${s.upstream}）` : "拉取（pull；当前分支未设置上游）", () => void confirmer("拉取", "从远程拉取当前分支并合并？", () => op("pull", { ffOnly: false }, "拉取完成")))
     const pushBtn = btnIcon("upload", "推送（push，未设置上游时自动发布）", () => void op("push", { setUpstream: true }, "推送完成"))
     const fetchBtn = btnIcon("fetch", "抓取（fetch --prune，更新远程跟踪分支）", () => void op("fetch", { prune: true }, "抓取完成"))
-    const moreBtn = btnIcon("more", "更多远程操作（仅快进的拉取 / 变基拉取 / 强制推送 / 添加远程）", () => {
+    const moreBtn = btnIcon("more", writeOn ? "更多远程操作（仅快进的拉取 / 变基拉取 / 强制推送 / 添加远程）" : "更多远程操作（仅快进的拉取 / 变基拉取 / 强制推送）", () => {
       const r = moreBtn.getBoundingClientRect()
       showMenu(r.right, r.bottom + 4, [
         { label: "拉取（仅快进）", icon: "sync", onClick: () => void op("pull", { ffOnly: true }, "拉取完成") },
         { label: "变基拉取（pull --rebase）", icon: "sync", onClick: () => void op("pull", { rebase: true }, "拉取完成") },
         { label: "强制推送（--force-with-lease）", icon: "upload", danger: true, onClick: () => void confirmer("强制推送", "使用 --force-with-lease 覆盖远程分支？请确认远程没有他人新提交。", () => op("push", { forceWithLease: true }, "已强制推送")) },
-        { separator: true },
-        { label: "添加远程…", icon: "plus", onClick: () => void addRemote() },
+        ...(writeOn
+          ? [
+              { separator: true },
+              { label: "添加远程…", icon: "plus", onClick: () => void addRemote() },
+            ]
+          : []),
       ])
     })
     // 三个远程动作 + 「更多」包在 .fw-remote-actions 里：在途禁用由 applyRemoteBusy 统一管（与分支栏同一口径）
-    const actions = h("span", { class: "fw-remote-actions" }, [fetchBtn, pullBtn, pushBtn, moreBtn])
+    const actions = remoteOn ? [h("span", { class: "fw-remote-actions" }, [fetchBtn, pullBtn, pushBtn, moreBtn])] : []
     const toolbar = h("div", { class: "fw-git-subbar" }, [
       // 按钮组左对齐（与分支栏一致）：右对齐时按钮跟在一段空白后面，眼睛要在整栏宽里找它；
       // 只有刷新贴右缘（三栏头部刷新同一视觉锚点）。
-      actions,
+      ...actions,
       // 状态文本只留「别处说不了」的那一种：**未设置上游**（拉取/同步不可用、推送是首次发布），
       // 跟在按钮后面（它说的正是这组按钮当前被限制在哪），也就是栏宽不够时先被省略的那一项。
       // 已设上游时上游名写进拉取按钮的 tooltip（与分支栏的拉取/同步同一口径）——
@@ -1692,25 +1967,29 @@ function replaceKeepScroll(host: HTMLElement, ...nodes: Array<Node | null>): voi
         ]),
       ])
       // 抓取是无损动作，但仍不放在单击上：远程列表点击用于查看，网络动作留给双击与菜单
-      row.ondblclick = () => void op("fetch", { remote: r.name, prune: true }, `已抓取 ${r.name}`)
+      //（远程能力位关时双击不绑动作：双击无反应比发一个必被拒的请求更诚实）
+      if (remoteOn) row.ondblclick = () => void op("fetch", { remote: r.name, prune: true }, `已抓取 ${r.name}`)
       row.oncontextmenu = (e) => {
         e.preventDefault()
         showMenu(e.clientX, e.clientY, [
-          { label: "抓取该远程（fetch）", icon: "download", disabled: !hooks.remoteEnabled(), onClick: () => void op("fetch", { remote: r.name, prune: true }, `已抓取 ${r.name}`) },
-          { separator: true },
+          ...(remoteOn ? [{ label: "抓取该远程（fetch）", icon: "download", onClick: () => void op("fetch", { remote: r.name, prune: true }, `已抓取 ${r.name}`) }, { separator: true }] : []),
           { label: "复制地址", icon: "copy", onClick: () => void navigator.clipboard.writeText(r.fetchUrl).then(() => toast("已复制", "success")) },
           { label: "复制推送地址", icon: "copy", onClick: () => void navigator.clipboard.writeText(r.pushUrl).then(() => toast("已复制", "success")) },
-          { label: "修改地址…", icon: "edit", onClick: () => void (async () => {
-            const url = await promptDialog({ title: `修改 ${r.name}`, label: "URL", value: r.fetchUrl })
-            if (url?.trim()) {
-              await op("remote", { action: "set-url", name: r.name, url: url.trim() }, "已修改")
-              void loadRemotes()
-            }
-          })() },
-          { label: "移除远程", icon: "trash", danger: true, onClick: () => void confirmer("移除远程", `移除「${r.name}」？`, async () => {
-            await op("remote", { action: "remove", name: r.name }, "已移除")
-            void loadRemotes()
-          }) },
+          ...(writeOn
+            ? [
+                { label: "修改地址…", icon: "edit", onClick: () => void (async () => {
+                  const url = await promptDialog({ title: `修改 ${r.name}`, label: "URL", value: r.fetchUrl })
+                  if (url?.trim()) {
+                    await op("remote", { action: "set-url", name: r.name, url: url.trim() }, "已修改")
+                    void loadRemotes()
+                  }
+                })() },
+                { label: "移除远程", icon: "trash", danger: true, onClick: () => void confirmer("移除远程", `移除「${r.name}」？`, async () => {
+                  await op("remote", { action: "remove", name: r.name }, "已移除")
+                  void loadRemotes()
+                }) },
+              ]
+            : []),
         ])
       }
       list.appendChild(row)

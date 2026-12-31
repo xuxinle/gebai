@@ -30,6 +30,8 @@ import { createHash } from "node:crypto"
 import { ContextCompressor, outputReserveTokens, estimateSchemasTokens, estimateMessageLikeTokens, type SummarizeCachePrefix } from "./compressor"
 import { log } from "@gebai/sdk/node"
 import { clearRunMarker, writeRunMarker } from "../session/run-marker"
+import { BUDGET_ENV, evaluateBudget, parseBudgetRules } from "../usage/store"
+import type { UsageRecordInput } from "../usage/types"
 import { shTaskStatus } from "../exec/sh-tasks"
 import {
   APPROVAL_TIMEOUT,
@@ -375,6 +377,11 @@ export interface AgentEngineOptions {
   /** 任务收尾回调（完成/取消/出错都会调，在运行态释放之后）：供会话输入队列在任务结束后派发下一条排队输入。
    *  必须晚于 `tasks.delete`——否则回调里判定的「会话空闲」还是假（队列 drain 会空转）。 */
   onTaskSettled?: (ev: { sessionId: string; user: string; outcome: "done" | "error" | "cancelled" }) => void
+  /** 用量记账器（DESIGN「用量计量与会话统计」）：未注入时引擎不计账也不推 `event.session.usage`
+   *  （单测/嵌入形态按需省略，功能不受影响）。 */
+  usage?: import("../usage/store").UsageStore
+  /** 预算规则（缺省从 `GEBAI_USAGE_BUDGET` 解析；注入时优先——测试与多租户部署按需覆盖）。 */
+  budgetRules?: import("../usage/types").BudgetRule[]
 }
 
 /** 单个运行中会话的运行态概要（WS 快照 runtime 值）：待决交互的形状与 session.attach 的 pending 一致
@@ -400,6 +407,9 @@ export class AgentEngine {
    *  进程内该子Agent 的辅助模块不会再有第二种状态（要么旧要么重启后新），所以一次足够；
    *  反复提示只会污染每次工具结果。 */
   private hotReloadNotesSurfaced = new Set<string>()
+
+  /** 预算规则（构造时从 opts 或 `GEBAI_USAGE_BUDGET` 解析一次）：空数组 = 不设预算，不告警不阻断。 */
+  private budgetRules: import("../usage/types").BudgetRule[]
 
   /** 会话级已读文件追踪（fileGuard 防误覆盖/防陈旧覆盖，DESIGN「write 防误覆盖守卫」）：sessionId → (已读绝对路径 →
    *  读取/写入时内容指纹)。read/edit/write 成功后登记（含指纹），write/edit 写前按「未读 → 防盲写、
@@ -475,7 +485,10 @@ export class AgentEngine {
       callModel: (provider, messages, schemas, signal, onChunk, extraParams, sessionId) =>
         this.callModel(provider, messages, schemas, signal, onChunk, extraParams, sessionId),
       readEnv: (name) => process.env[name],
+      usage: opts.usage,
+      recordUsage: (input, usage) => this.recordUsage(input, usage),
     })
+    this.budgetRules = opts.budgetRules ?? parseBudgetRules(process.env[BUDGET_ENV])
     this.promptDeps = {
       config: opts.config,
       sandbox: opts.sandbox,
@@ -497,6 +510,87 @@ export class AgentEngine {
 
   isRunning(sessionId: string): boolean {
     return this.tasks.has(sessionId)
+  }
+
+  /** 会话所用的模型配置名（记账的 `byModel` 维度）：取任务 env 里指名的清单条目，
+   *  未指名时按启动缺省（记作 `default`）。 */
+  private modelLabelOf(env: Record<string, string> | undefined): string {
+    const name = env?.GEBAI_LLM_CONFIG?.trim()
+    return name && name.length <= 64 ? name : "default"
+  }
+
+  /** 用量记账（DESIGN「用量计量与会话统计」）：一次模型调用成功后记一笔，并推送累计值。
+   *  未注入 usage 记账器时整段跳过（引擎不因统计而持有额外依赖）。 */
+  private async recordUsage(input: UsageRecordInput, usage?: LLMUsage): Promise<void> {
+    const store = this.opts.usage
+    if (!store) return
+    try {
+      const totals = await store.record(input, usage)
+      // 累计值推送：前端按会话展示「本次会话累计消耗」，与瞬时上下文占用（event.session.ctx）分开
+      this.publish(input.sessionId, "event.session.usage", {
+        input: totals.input,
+        output: totals.output,
+        cached: totals.cached,
+        calls: totals.calls,
+        ...(usage?.inputTokens !== undefined ? { lastInput: usage.inputTokens, lastOutput: usage.outputTokens ?? 0 } : {}),
+      })
+      await this.checkBudget(input.sessionId, input.user, totals)
+    } catch {
+      /* 记账失败不影响任务执行：统计是观测面，不得反过来阻断主流程 */
+    }
+  }
+
+  /** 预算评估与告警（DESIGN「用量计量与会话统计」·预算）：超阈推 `event.usage.budget`。
+   *  缺省只告警；`action: "block"` 的规则在 run 入口拒绝新任务（见 `run` 的预算闸门）。 */
+  private async checkBudget(sessionId: string, user: string, totals: import("../usage/types").SessionUsage): Promise<void> {
+    if (!this.budgetRules.length) return
+    const status = await evaluateBudget({
+      rules: this.budgetRules,
+      sessionUsage: totals,
+      sessionId,
+      user,
+      // `user:` / `global` 两个 scope 要的是**该用户全部会话之和** / **全站之和**，不是当前会话。
+      // 以前直接传 `toTotals(totals)`（当前会话），于是这两个 scope 实际只是「换了个名字的会话级」：
+      // 用户开 10 个会话各烧 50 万也不会告警；`block` 更可绕过（新会话累计为 0 → 永不超限）。
+      userUsage: () => this.opts.usage!.userTotals({ user }),
+      globalUsage: () => this.opts.usage!.userTotals({}),
+      pricing: this.opts.usage?.pricingTable(),
+      sessionModel: this.modelLabelOf(await this.opts.env.resolve(sessionId, user).catch(() => ({}))),
+    })
+    if (status.warnings.length || status.blocked.length) {
+      this.publish(sessionId, "event.usage.budget", {
+        warnings: status.warnings.map((w) => ({ scope: w.scope, metric: w.metric, limit: w.limit, used: w.used })),
+        blocked: status.blocked.map((b) => ({ scope: b.scope, metric: b.metric, limit: b.limit, used: b.used })),
+      })
+    }
+  }
+
+  /** 预算闸门（run 入口）：`action: "block"` 的规则已超阈时拒绝执行并给出说明。
+   *  只检查**显式配置**的阻断规则——未配预算等于不限制。 */
+  async budgetBlockReason(sessionId: string, user: string): Promise<string | undefined> {
+    if (!this.budgetRules.length) return
+    const blocked = this.budgetRules.filter((r) => r.action === "block")
+    if (!blocked.length) return
+    const usage = this.opts.store.usageOf(sessionId) ?? this.opts.usage?.liveUsage(sessionId)
+    const status = await evaluateBudget({
+      rules: blocked,
+      sessionUsage: usage,
+      sessionId,
+      user,
+      // 同 `checkBudget`：`user:` / `global` 必须对真实的用户/全站总量，否则阻断可被新会话绕过
+      userUsage: () => this.opts.usage!.userTotals({ user }),
+      globalUsage: () => this.opts.usage!.userTotals({}),
+      pricing: this.opts.usage?.pricingTable(),
+      sessionModel: this.modelLabelOf(await this.opts.env.resolve(sessionId, user).catch(() => ({}))),
+    })
+    const hit = status.blocked[0]
+    if (!hit) return
+    const unit = hit.metric === "cost" ? "（金额）" : " tokens"
+    // 文案按 scope 区分：`session:` 才是“这个会话”，`user:`/`global` 是“你这个账号 / 全站”——
+    // 一律写“会话用量已达上限”会让被阻断的人找不到原因（债不在这个会话上）。
+    const where = hit.scope.startsWith("session:") ? "本会话用量" : hit.scope.startsWith("user:") ? "你的账号用量" : "全站用量"
+    const advice = hit.scope.startsWith("session:") ? "或新开会话后再试" : "（需管理员调整预算配置）"
+    return `${where}已达预算上限（${hit.scope}：${hit.used}${unit} / 上限 ${hit.limit}${unit}）。请调整 GEBAI_USAGE_BUDGET 预算配置${advice}。`
   }
 
   /** 服务端是否忙碌（全局聚合：任一会话任务/子会话运行进行中即为真）。 */
@@ -648,8 +742,8 @@ export class AgentEngine {
     return res
   }
 
-  private async summarizeSubSessionReport(content: string, env: Record<string, string>): Promise<string | undefined> {
-    return this.compressor.summarizeSubSessionReport(content, env)
+  private async summarizeSubSessionReport(content: string, env: Record<string, string>, owner?: { sessionId: string; user: string }): Promise<string | undefined> {
+    return this.compressor.summarizeSubSessionReport(content, env, owner)
   }
 
   private async callModelWithOverflowRecovery(
@@ -1319,6 +1413,18 @@ private activeSchemas(sessionId: string) {
     try {
       const session = await this.opts.store.load(sessionId, user)
       if (!session) throw new Error(`会话不存在: ${sessionId}`)
+      // 预算闸门（DESIGN「用量计量与会话统计」·预算）：配置了 `action: "block"` 的规则且已超阈时
+      // 在动手前拒绝——在任务跑完才拒绝等于让它白烧一次；缺省不配预算即不限制。
+      const blocked = await this.budgetBlockReason(sessionId, user).catch(() => undefined)
+      if (blocked) throw new Error(blocked)
+      // 用量记账基线对齐（内存累计优先：进程内更新的值比磁盘新，避免回退成落盘前的旧值）
+      this.opts.usage?.seed(sessionId, session.usage)
+      // 交互统计兜底（DESIGN「用量计量与会话统计」·交互面）：旧会话尚无统计时按正文重算一次并落盘，
+      // 使运营看板对存量数据同样可用（正文此刻已在内存，零额外 IO）。
+      if (!session.stats) {
+        this.opts.store.refreshStats(session)
+        await this.opts.store.save(session).catch(() => {})
+      }
       // 会话归属**权威设定**（拟人专属工具的 schema 门控依据）：run() 已正规读盘，
       // 这一轮的工具表必须用真值，不能麦异步预取的缺省 false——否则
       // 人格会话首轮就看不到 driver_* / worker_*（能力静默变少）。
@@ -2666,6 +2772,20 @@ private activeSchemas(sessionId: string) {
       const { text, toolCalls, usage, stopReason } = call
       lastText = text
       lastReasoning = reasoningAcc
+      // 用量记账（DESIGN「用量计量与会话统计」）：每轮成功调用记一笔（含工具轮——每轮都重发历史，
+      // 输入 token 逐轮累加）。未返回 usage 时以估算量记「未测到」，统计可信度得以自证。
+      void this.recordUsage(
+        {
+          sessionId,
+          user,
+          kind: "chat",
+          model: this.modelLabelOf(env),
+          modelId: provider.capabilities().model,
+          round: rounds + 1,
+          ...(stopReason ? { stopReason } : {}),
+        },
+        usage,
+      )
       if (usage?.inputTokens !== undefined) {
         ctxUsage.ctxInputTokens = usage.inputTokens
         ctxUsage.ctxCachedTokens = usage.cachedTokens
@@ -3380,7 +3500,7 @@ private activeSchemas(sessionId: string) {
     // 摘要合入（merge=summary）：短报告不值得一次模型调用，原文合入；全文保留在过程存档/bg_task
     let summarized = false
     if (handle.merge === "summary" && raw.length > SUBSESSION_MERGE_SUMMARY_SKIP_CHARS) {
-      const summary = await this.summarizeSubSessionReport(raw, env)
+      const summary = await this.summarizeSubSessionReport(raw, env, { sessionId, user })
       if (summary && summary.length < raw.length) {
         raw = summary
         summarized = true

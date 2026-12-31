@@ -162,8 +162,18 @@ function notify(msg: string, kind: "info" | "warn" | "error" = "info"): void {
  * 拉取本机可用服务器清单（一次；**网络类失败允许下次重试**）。
  * 工作台在预热 Monaco 之前调用它：符号 provider 的分工（有 LSP 的语言让位）依赖这份清单。
  * 返回的 Promise 不抛错（失败视为无 LSP，绝不阻塞打开文件）。
+ *
+ * `allowed=false`（能力位明说这个部署不开放语言服务器，典型就是服务模式）：**不发请求**。
+ * 之前只看服务端回 403 才收敛，等于每次打开工作台都先往服务端扔一个必然被拒的请求——
+ * 日志里一串红、服务端白算一次鉴权，而且前端还得等它回来才知道没能力。
  */
-export function initLsp(): Promise<void> {
+export function initLsp(allowed = true): Promise<void> {
+  if (!allowed) {
+    state.enabled = false
+    state.reason = "当前部署不开放语言服务器"
+    settled = true
+    return Promise.resolve()
+  }
   if (initPromise) return initPromise
   initPromise = (async () => {
     try {

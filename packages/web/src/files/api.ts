@@ -28,6 +28,23 @@ export interface RootInfo {
   self?: boolean
 }
 
+/** 单项能力的可用性（服务端权威判定，前端只消费）：不可用时必须带原因——
+ *  入口会被**整个不渲染**，原因只用于诊断与开关键帮助文案。 */
+export interface CapabilityState {
+  enabled: boolean
+  reason?: string
+}
+
+/** 工作台的运行形态能力位（`GET /api/v1/roots` 的 `capabilities`）。
+ *  为何要有它：服务模式（沙箱非豁免用户）下的终端与语言服务器都是**必然 403** 的能力——
+ *  前端如果只靠「点下去看报错」才知道，用户看到的就是一排能点、点开就是错的入口。 */
+export interface WorkbenchCapabilities {
+  /** 任意路径根（`abs:`）是否可用：服务模式只认已授权根，故「打开任意文件夹」不存在。 */
+  localFs: boolean
+  terminal: CapabilityState
+  lsp: CapabilityState
+}
+
 export interface RootsResponse {
   enabled: boolean
   writable: boolean
@@ -35,6 +52,8 @@ export interface RootsResponse {
   gitWrite: boolean
   gitRemote: boolean
   sandboxed: boolean
+  /** 能力位（旧服务端不回此字段：缺省时按「全部可用」保守处理，行为不变）。 */
+  capabilities?: WorkbenchCapabilities
   showHidden: boolean
   maxRead: number
   maxWrite: number

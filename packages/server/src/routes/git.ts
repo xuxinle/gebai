@@ -510,6 +510,12 @@ export function registerGitRoutes(rc: RouteCtx): void {
     }),
   )
 
+  /** 检出远程分支（一次动作完成：按需建本地同名分支 → 带上跟踪 → 检出）。
+   *  返回 `{ local, created, upstream? }` 供前端说清“到底是新建后检出的还是直接检出的”。 */
+  app.post("/api/v1/git/checkout-remote", (c) =>
+    writeOp(c, "git.checkout.remote", async (g, dir, _r, body) => g.checkoutRemote(dir, String(body.ref ?? ""))),
+  )
+
   app.post("/api/v1/git/merge", (c) =>
     writeOp(c, "git.merge", async (g, dir, _r, body) => {
       return g.merge(dir, String(body.ref ?? ""), { noFf: body.noFf === true, squash: body.squash === true, message: typeof body.message === "string" ? body.message : undefined })

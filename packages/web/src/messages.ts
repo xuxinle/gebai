@@ -26,7 +26,7 @@ import { renderDiffBlock } from "./diff"
 import { renderHtmlBlock } from "./html-view"
 import { lockToBottom, scrollIfSticky } from "./jump-bottom"
 import { createStickyFollow, type StickyFollowHandle } from "./sticky-follow"
-import { activePane, destroyPane, paneOf, type MsgPane } from "./msg-panes"
+import { activePane, appendPaneMessage, destroyPane, paneOf, type MsgPane } from "./msg-panes"
 import { autosize } from "./composer"
 import { confirmDialog, copyText, tip, toast } from "./ui"
 import { speak } from "./voice"
@@ -65,18 +65,24 @@ export function onTailMounted(fn: (() => void) | null): void {
 /** 消息节点的挂载：parent（子容器）> batchFrag（批量回放）> 渲染目标 pane 的尾部活动区。
  *  `pane` 显式指定时优先于模块级渲染目标（异步渲染路径用：定时器回调时同步作用域已失效）。
  *  返回是否挂到了**活动** pane 的尾部区（决定要不要做滚动跟进）。 */
-function mountMsg(wrapper: HTMLElement, parent?: HTMLElement, pane?: MsgPane | null): boolean {
+function mountMsg(wrapper: HTMLElement, parent?: HTMLElement, pane?: MsgPane | null, msg?: Message): boolean {
   if (parent) {
     parent.appendChild(wrapper)
     return false
   }
   if (batchFrag) {
+    // 批量回放（历史块）：这些消息已在 pane 的完整清单里（`setPaneMessages` 全量写入），
+    // 不再逐条追加——否则同一份历史会在清单里重复一遍
     batchFrag.appendChild(wrapper)
     return false
   }
   const target = pane ?? renderPane ?? activePane()
   if (!target) return false
   target.virtualizer.appendTail(wrapper)
+  // 尾部活动区 = **运行期新增**消息：同步进 pane 的完整消息清单（导航段表的数据源）。
+  // 这是“切回会话后导航列不再丢段”的关键一环：以前运行期新增只挂 DOM，切回时按历史快照
+  // 重建段表就把它们丢了。
+  if (msg) appendPaneMessage(target.sessionId, msg)
   // 尾部新节点可能把这个常驻末尾的浮层挤到前面：挂完立即回调更正顺序
   tailMountedHook?.()
   return target === activePane()
@@ -484,7 +490,7 @@ export function appendMsg(msg: Message, stream = false, parent?: HTMLElement, pa
     bubble.appendChild(el("div", "load-title", `📦 已装载子Agent：${msg.loadedAgent}`))
     body.appendChild(bubble)
     wrapper.append(body)
-    if (!mountMsg(wrapper, parent, pane)) return wrapper
+    if (!mountMsg(wrapper, parent, pane, msg)) return wrapper
     scrollIfSticky()
     return wrapper
   }
@@ -497,7 +503,7 @@ export function appendMsg(msg: Message, stream = false, parent?: HTMLElement, pa
     bubble.appendChild(el("div", "compact-summary", msg.content))
     body.appendChild(bubble)
     wrapper.append(body)
-    if (!mountMsg(wrapper, parent, pane)) return wrapper
+    if (!mountMsg(wrapper, parent, pane, msg)) return wrapper
     scrollIfSticky()
     return wrapper
   }
@@ -554,7 +560,7 @@ export function appendMsg(msg: Message, stream = false, parent?: HTMLElement, pa
   renderMsgAttachments(wrapper, cur?.id || "", msg.attachments ?? [])
   // 容器内消息（子Agent 执行过程）：容器整体作为一个导航段/滚动单位，内部消息不单独处理；
   // parent 优先于 batchFrag（回放批量挂载时容器内消息直接进容器，容器本身已在 batchFrag 中）
-  if (mountMsg(wrapper, parent, pane)) scrollIfSticky()
+  if (mountMsg(wrapper, parent, pane, msg)) scrollIfSticky()
   return wrapper
 }
 

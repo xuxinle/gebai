@@ -363,6 +363,10 @@ describe("git 引用与状态（图形化界面的骨架数据）", () => {
       expect(by("main")?.remote).toBe(false)
       expect(by("main")?.current).toBe(true)
       expect(by("origin/main")?.remote).toBe(true)
+      // 远程 HEAD 符号引用（refs/remotes/origin/HEAD）不得以「origin」这种假分支的形式出现：
+      // 它既不是真分支（点它检出会失败），还会把远程分组撑出一个怪名。
+      expect(list.some((b) => b.name === "origin" || b.name === "origin/HEAD")).toBe(false)
+      expect(list.every((b) => !/\/HEAD$/.test(b.name))).toBe(true)
       // 排序：当前分支在最前，本地分支全部排在远程分支之前
       expect(list[0]?.name).toBe("main")
       const firstRemote = list.findIndex((b) => b.remote)
@@ -418,6 +422,50 @@ describe("git 引用与状态（图形化界面的骨架数据）", () => {
     await spy.network(dir, "fetch", { remote: "origin", prune: true })
     expect(calls[0]!.join(" ")).toBe("fetch --all --prune")
     expect(calls[1]!.join(" ")).toBe("fetch --prune origin")
+  })
+
+  test("checkoutRemote：本地没有同名分支 → -b --track 建分支并检出；已存在 → 直接检出且不改其上游", async () => {
+    const d = mkdtempSync(join(tmpdir(), "gebai-git-remote-co-"))
+    try {
+      runGit(d, ["init", "-q", "-b", "main"])
+      runGit(d, ["config", "user.email", "t@t"])
+      runGit(d, ["config", "user.name", "T"])
+      runGit(d, ["commit", "-q", "--allow-empty", "-m", "c1"])
+      // 远程分支名自带斜杠：`origin/feature/alpha` 的短路名必须是 `feature/alpha`（不能按第一个 / 切）
+      runGit(d, ["branch", "feature/alpha"])
+      runGit(d, ["remote", "add", "origin", d])
+      runGit(d, ["fetch", "-q", "origin"])
+      runGit(d, ["branch", "-D", "feature/alpha"])
+
+      const first = await svc.checkoutRemote(d, "origin/feature/alpha")
+      expect(first).toEqual({ local: "feature/alpha", created: true, upstream: "origin/feature/alpha" })
+      expect(runGit(d, ["symbolic-ref", "--short", "HEAD"])).toBe("feature/alpha")
+      expect(runGit(d, ["rev-parse", "--abbrev-ref", "feature/alpha@{upstream}"])).toBe("origin/feature/alpha")
+
+      // 回到 main 再检出同一远程分支：现在本地已存在 → 只切过去，不重建、不碰上游
+      runGit(d, ["checkout", "-q", "main"])
+      runGit(d, ["branch", "--unset-upstream", "feature/alpha"])
+      const second = await svc.checkoutRemote(d, "origin/feature/alpha")
+      expect(second).toEqual({ local: "feature/alpha", created: false })
+      expect(runGit(d, ["symbolic-ref", "--short", "HEAD"])).toBe("feature/alpha")
+      // 上游保持被清掉的状态：检出动作不得偷偷改别人的本地分支配置
+      expect(Bun.spawnSync(["git", "rev-parse", "--abbrev-ref", "feature/alpha@{upstream}"], { cwd: d, stdout: "pipe", stderr: "pipe" }).exitCode).not.toBe(0)
+    } finally {
+      rmSync(d, { recursive: true, force: true })
+    }
+  })
+
+  test("checkoutRemote：不在已知远程列表的 ref 直接 422（不猜、不 DWIM）", async () => {
+    const d = mkdtempSync(join(tmpdir(), "gebai-git-remote-co2-"))
+    try {
+      runGit(d, ["init", "-q", "-b", "main"])
+      runGit(d, ["config", "user.email", "t@t"])
+      runGit(d, ["config", "user.name", "T"])
+      runGit(d, ["commit", "-q", "--allow-empty", "-m", "c1"])
+      await expect(svc.checkoutRemote(d, "nosuch/feat")).rejects.toThrow(/不在已知远程列表/)
+    } finally {
+      rmSync(d, { recursive: true, force: true })
+    }
   })
 })
 

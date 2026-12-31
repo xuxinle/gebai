@@ -112,6 +112,7 @@ const SUMMARIES: Record<string, Record<string, string>> = {
   "/api/v1/git/unstage": { post: "取消暂存" },
   "/api/v1/git/discard": { post: "丢弃改动" },
   "/api/v1/git/checkout": { post: "切换分支/检出" },
+  "/api/v1/git/checkout-remote": { post: "检出远程分支（按需建本地同名分支并跟踪）" },
   "/api/v1/git/merge": { post: "合并" },
   "/api/v1/git/rebase": { post: "变基" },
   "/api/v1/git/cherry-pick": { post: "拣选提交" },

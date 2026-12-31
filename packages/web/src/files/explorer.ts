@@ -1028,6 +1028,7 @@ function openMoreMenu(anchor: HTMLElement): void {
       items.push({ separator: true })
     }
     if (!hooks.rootsMeta().sandboxed) {
+      // （沙箱 = 服务模式的全部用户：服务端对任意路径根一律 403，所以这一项根本不存在）
       items.push({
         label: "打开任意文件夹…",
         icon: "folderOpen",

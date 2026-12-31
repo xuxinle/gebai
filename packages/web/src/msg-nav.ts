@@ -1,6 +1,9 @@
 import { msgEl, msgNav } from "./state"
-import { activePane, onPaneActivate } from "./msg-panes"
+import { activePane, onPaneActivate, onPaneMessages, paneMessages } from "./msg-panes"
+import { buildNavSegs } from "./msg-nav-core"
 
+/** 段的数据契约（定义在 msg-nav-core：pane 侧也要用，不能反向 import 本模块）。 */
+export type { MsgNavSeg } from "./msg-nav-core"
 /**
  * 导航几何的容器访问器：消息列按会话分成独立滚动容器（msg-panes），所有几何量
  * （scrollHeight / clientHeight / scrollTop / 屏幕坐标）都应以**当前活动容器**为准。
@@ -20,9 +23,30 @@ import { createPressGesture } from "./press-gesture"
  * 按住拖动可"搓"过消息列（接管指针连续跳转）。
  * 短横线命中带上的滚轮转发给消息列（msg-nav 不在 #messages 滚动链上，默认滚轮无滚动目标）。
  *
- * 段表是**数据驱动**的：段由消息清单建立（未渲染块里的消息同样有段），位置经注入的 locator
- * 解析（已挂载消息取实时几何、未渲染块按窗口化高度表估算），跳转由注入的 jumper 执行
- * （窗口化按需挂载目标块后精确落位）。设计参考 DESIGN.md「Web UI · 聊天页」。 */
+ * 段表是**数据驱动**的：段由「当前 pane 的完整消息清单」建立（未渲染块里的消息同样有段），
+ * 位置经注入的 locator 解析（已挂载消息取实时几何、未渲染块按窗口化高度表估算），
+ * 跳转由注入的 jumper 执行（窗口化按需挂载目标块后精确落位）。
+ *
+ * ## 段表的归属：一个入口、一条订阅（别再在各切换点手写重建）
+ *
+ * 段表以前是**模块级单实例**，而「重建它」的调用散在 `loadMessages` / `activatePaneFast` /
+ * `enterDraftView` 各处，且重建用的数据源是 `pane.chunks.msgs`（上一次历史快照）——运行期
+ * 新增的消息不进那份快照，于是「切回会话 = 用旧快照覆盖段表」= 快照之后发的消息从导航列消失，
+ * 只能靠刷新页面（重读历史）恢复。用户看到的就是「右侧地图不及时更新」。
+ *
+ * 现在只有一个入口 `syncMsgNav()`，它**只读 pane 的完整清单**（`pane.navMsgs`，历史与运行期
+ * 新增合成同一份），计两个触发点：
+ *  ① `onPaneActivate`——切到某会话（含草稿页置空）；
+ *  ② `onPaneMessages`——活动会话的清单变了（发送上屏 / 事件回显 / 历史重建）。
+ * 段表从“谁最后写谁赢”变成“派生自单一事实源”，新增切换路径不必再记得补一次调用。
+ *
+ * ## 高亮判定：滚动是输入，不是可以跳过的东西
+ *
+ * 高亮以前用「段数 + 视口中心屏幕坐标 + scrollHeight」做签名跳过——而这三个量**都不随滚动变化**
+ * （视口中心是容器在页面上的坐标，不是内容位置），于是块全部挂载时高亮一滚动就冻结。
+ * 现在判定只看「段表 + 滚动位置 + 消息几何」；性能靠「结果没变就不写 DOM」保（写 class 才是成本），
+ * 不再靠「输入没变就跳过探测」——那等于把正确性优化掉了。
+ * 设计参考 DESIGN.md「Web UI · 聊天页」。 */
 
 const NAV_PAD = 10 // 与 chat-wrap 顶/底的留白
 const SEG_H = 2 // 布局间距基准（短横线静止高 1px，间距按 2px 高度计算预留）
@@ -32,11 +56,8 @@ const TOOLTIP_MAX = 6 // 预览气泡最多展示行数
  *  指针扫过右缘时轻触即跳 + 立即 pointer capture 会劫持后续拖动（「一碰就跳顶、滚轮失灵」的放大器）。 */
 const DRAG_SLOP = 6
 
-/** 导航段：`key` 为消息 id（跳转精确落位与去重依据）。 */
-export interface MsgNavSeg {
-  key: string
-  text: string
-}
+/** 导航段：`key` 为消息 id（跳转精确落位与去重依据）。定义在 `msg-nav-core`（数据契约，
+ *  pane 侧也要用），本模块只重导出以保持既有 import 路径不变。 */
 
 /** 段的位置解析（屏幕坐标，与视口中心比较；null = 位置不可知，跳过该段）。 */
 type SegLocator = (key: string) => number | null
@@ -109,10 +130,12 @@ let rafPending = false
 let activeIdx = -1 // 当前位置高亮的短横线索引（-1 = 无）
 /** 上次已写盘的布局签名（段数 + 可用高度 + 可滚动）：不变时跳过 n 次 style 写。
  *  短横线位置只由这三个量决定（等距紧凑排列，与消息实际高度无关）——
- *  流式期间 MutationObserver 每批变更都会调到这里，不跳过就是每 120ms 写上百次 style。 */
+ *  流式期间 MutationObserver 每批变更都会调到这里，不跳过就是每 120ms 写上百次 style。
+ *  【保留理由】这条闸门的输入确实决定了输出（短横线位置与消息高度/highlight 无关），
+ *  与下面被删掉的高亮签不是一回事。 */
 let lastLayoutKey = ""
-/** 上次高亮判定的输入签名（段数 / 视口中心 / 滚动高度）：都未变时跳过探测（每次探测含 DOM 查询）。 */
-let lastActiveKey = ""
+/** 段表当前的“数据签名”（段 key 序列）：清单变了才重建 DOM，内容没变就只重排位置。 */
+let lastSegsKey = ""
 
 function makeTooltip(): HTMLElement {
   const tip = document.createElement("div")
@@ -130,24 +153,38 @@ function makeBar(): HTMLElement {
   return bar
 }
 
-/** 全量设置导航段（会话加载：含尚未渲染的历史块，段表与 DOM 渲染进度解耦）。 */
-export function setMsgNavSegs(list: MsgNavSeg[]) {
-  segs = list.map((item) => ({ bar: makeBar(), key: item.key, text: item.text }))
+/**
+ * **段表的唯一入口**：按当前 pane 的完整消息清单重建导航段。
+ *
+ * 幂等且便宜（清单没变就什么也不做）：所有需要“刷新导航列”的地方都调它，不必关心
+ * 现在是不是已经是对的——数据源自单一，重复调不会出错。
+ *
+ * 为什么是「清单 → 全量对比」而不是「就地追加一段」：导航段的顺序与归属完全由清单决定，
+ * 全量对比（只比 key 序列）让“插入/删除/回退/重排”都自动正确，而就地追加只能处理“末尾多一条”。
+ * 重建成本只在 key 序列真的变化时发生（发一条消息 = 一次），与流式刷新的频次无关。
+ */
+export function syncMsgNav(): void {
+  const pane = activePane()
+  if (!pane) {
+    clearMsgNav()
+    return
+  }
+  // 读 pane 的完整清单（历史 + 运行期新增，见 msg-panes.ts 的 navMsgs）——
+  // 不能用 pane.chunks.msgs：那只是上一次历史快照，不含运行期新增（切回时会丢段）
+  const next = buildNavSegs(paneMessages(pane.sessionId))
+  const key = next.map((s) => s.key).join("\u0000")
+  if (key === lastSegsKey && segs.length === next.length) {
+    // 清单没变（流式日志高频调到这里）：不重建 DOM，但仍要重排位置 + 重算高亮
+    updateMsgNav()
+    return
+  }
+  lastSegsKey = key
+  segs = next.map((item) => ({ bar: makeBar(), key: item.key, text: item.text }))
   msgNav.innerHTML = ""
   for (const seg of segs) msgNav.appendChild(seg.bar)
   activeIdx = -1
   lastLayoutKey = "" // 新建的 bar 无 style.top：强制写一轮
-  lastActiveKey = ""
   hideTooltip()
-  updateMsgNav()
-}
-
-/** 追加一段（运行期新增的用户消息；key 已存在则忽略）。 */
-export function appendMsgNavSeg(seg: MsgNavSeg) {
-  if (!seg.key || segs.some((s) => s.key === seg.key)) return
-  const bar = makeBar()
-  msgNav.appendChild(bar)
-  segs.push({ bar, key: seg.key, text: seg.text })
   updateMsgNav()
 }
 
@@ -165,7 +202,7 @@ export function clearMsgNav() {
   segs = []
   activeIdx = -1
   lastLayoutKey = ""
-  lastActiveKey = ""
+  lastSegsKey = ""
   msgNav.innerHTML = ""
   msgNav.hidden = true
   hideTooltip()
@@ -232,7 +269,12 @@ function topOf(i: number): number | null {
 
 /** 找到视口中心所在的用户消息，高亮其短横线。
  * 区域划分：每条用户消息的管辖区间 = [该输入顶部, 下一条输入顶部)，输入之后的整段输出归属该输入。
- * 消息顶部沿文档顺序单调 → 从上次位置向两侧探测即可（位置不可知的段跳过）。 */
+ * 消息顶部沿文档顺序单调 → 从上次位置向两侧探测即可（位置不可知的段跳过）。
+ *
+ * **滚动是输入**：这里不再用「段数+视口中心+scrollHeight」做跳过的签名——那三个量都不随
+ * 滚动变化（视口中心是容器在页面上的坐标，不是内容位置），块全部挂载时高亮一滚动就冻结。
+ * 探测本身很轻（每段一次 locator 调用，分段搜索摊到 O(log n) 量级），真正的成本是写 DOM，
+ * 那一层已经由 `setActive` 的「同一个索引不重复写」兜住了。 */
 function updateActiveSeg() {
   if (!segs.length) {
     setActive(-1)
@@ -241,9 +283,6 @@ function updateActiveSeg() {
   // 屏幕坐标（与段定位同一坐标系）
   const el = scrollEl()
   const center = el.getBoundingClientRect().top + el.clientHeight / 2
-  const key = `${segs.length}|${Math.round(center)}|${Math.round(el.scrollHeight)}`
-  if (key === lastActiveKey && activeIdx >= 0) return
-  lastActiveKey = key
   let best = activeIdx >= 0 && activeIdx < segs.length ? activeIdx : 0
   let guard = 0
   while (best < segs.length - 1 && guard++ < 2000) {
@@ -334,19 +373,6 @@ function onScroll() {
   scheduleActiveUpdate()
 }
 
-/** 顶层用户消息节点（运行期新增消息的兜底登记：发送的新消息、引擎提示之外的 user 消息）。 */
-function isTopUserMsg(node: Node): node is HTMLElement {
-  const el = node as HTMLElement
-  return !!el?.classList?.contains && el.classList.contains("msg") && el.classList.contains("user") && !el.classList.contains("engine-note")
-}
-
-/** 从消息节点提取预览文本（导航段文本；无正文时给占位）。 */
-function previewOfNode(node: HTMLElement): string {
-  const bubble = node.querySelector(".bubble")
-  const raw = (bubble?.textContent ?? "").trim()
-  return raw || "（无内容）"
-}
-
 function bindBars() {
   // 事件委托：每条短横线挂相同处理函数
   msgNav.addEventListener("pointerover", (e) => {
@@ -426,18 +452,10 @@ export function bindMsgNav() {
   const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => updateMsgNav()) : null
   if (ro) ro.observe(msgNav)
   else window.addEventListener("resize", updateMsgNav)
-  // 消息增删 / 流式内容更新 → 重算；运行期新增的顶层用户消息补登导航段——
-  // 历史段由会话加载时按消息清单全量建立（含尚未渲染的块），此处只兜运行期新增
-  const mo = new MutationObserver((records) => {
-    for (const record of records) {
-      for (const node of Array.from(record.addedNodes)) {
-        if (!isTopUserMsg(node)) continue
-        const key = node.dataset?.msgId
-        if (key) appendMsgNavSeg({ key, text: previewOfNode(node) })
-      }
-    }
-    updateMsgNav()
-  })
+  // 消息增删 / 流式内容更新 → **只重排位置**（不再从 DOM 反推段表）。
+  // 段表的登记由 pane 的完整消息清单驱动（`onPaneMessages` → `syncMsgNav`）：DOM 计数器
+  // 无法分辨“用户输入”与“子会话过程区里的 user 消息”，也不该成为数据源。
+  const mo = new MutationObserver(() => updateMsgNav())
   // 滚动 / 尺寸 / 内容三类监听都是**容器级**的：按活动 pane 重绑（切会话即换容器）
   let bound: HTMLElement | null = null
   const bindContainer = (el: HTMLElement | null) => {
@@ -453,10 +471,18 @@ export function bindMsgNav() {
     mo.observe(el, { childList: true, subtree: true, characterData: true })
   }
   bindContainer(scrollEl())
+  // 段表的两个触发点（见文件头「段表的归属」）：
+  //  ① 切到某会话（含草稿页置空）——清单换了一份；
+  //  ② 活动会话的清单变了（发送上屏 / 事件回显 / 历史重建）——按新清单重建。
   onPaneActivate((pane) => {
     bindContainer(pane?.container ?? null)
-    updateMsgNav()
+    syncMsgNav()
+  })
+  onPaneMessages((sessionId) => {
+    // 后台会话的清单变化与本导航列无关（导航只服务当前视图）
+    if (activePane()?.sessionId !== sessionId) return
+    syncMsgNav()
   })
   bindBars()
-  updateMsgNav()
+  syncMsgNav()
 }

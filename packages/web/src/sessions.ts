@@ -1,7 +1,7 @@
 import { uuid } from "./uuid"
 import { mainKeymap } from "./keymap-main"
 import { nextScopeId, popKeyScope, pushKeyScope, FOCUS_WITH_INPUT } from "./keymap"
-import { activatePane, activePane, deactivatePane, paneOf, reapIdlePanes, type MsgPane, type PaneChunks } from "./msg-panes"
+import { activatePane, activePane, clearPaneMessages, deactivatePane, paneOf, reapIdlePanes, setPaneMessages, type MsgPane, type PaneChunks } from "./msg-panes"
 import type { ContentBlock, RuntimeSessionInfo, SessionDetail, SessionInfo } from "@gebai/sdk"
 import {
   approvalsEl,
@@ -47,10 +47,10 @@ import { appendArchiveMessage, clearSubSessions, mergeFromMessage, refreshSubSes
 import { autosize, firstInputOf, forgetFirstInput, resetHistoryNav, syncSendButton } from "./composer"
 import { forgetSessionRate } from "./token-rate"
 import { forgetSessionTimer } from "./turn-view"
-import { autoHideScrollbar, confirmDialog, desktopDownloadHint, toast } from "./ui"
+import { autoHideScrollbar, confirmDialog, desktopDownloadHint, showNoticeDialog, toast } from "./ui"
 import { renderShortcutButtons } from "./shortcuts"
-import { clearMsgNav, setMsgNavJumper, setMsgNavLocator, setMsgNavSegs, updateMsgNav, type MsgNavSeg } from "./msg-nav"
-import { isRunMessage, planMessageChunks, runIdOfMessage } from "./history-chunk"
+import { clearMsgNav, setMsgNavJumper, setMsgNavLocator, syncMsgNav, updateMsgNav } from "./msg-nav"
+import { planMessageChunks, runIdOfMessage } from "./history-chunk"
 import { DEFAULT_PER_MSG } from "./virtual-window"
 import { dismissOnScroll } from "./scroll-dismiss"
 import { msgWindow, setBlockRenderer } from "./msg-window"
@@ -218,6 +218,9 @@ export async function loadMessages(sessionId: string) {
   rememberHistoryTaskLabels(session.messages ?? [])
   resetMsgWindow()
   clearMsgNav()
+  // 先清空附属清单：本次重建前（含 await 期间）旧内容不得残留在导航段表里；
+  // 下面 setPaneMessages 会写入本次完整清单
+  clearPaneMessages(sessionId)
   clearUnread()
   setEmptyState(null)
   resetHistoryNav()
@@ -246,8 +249,11 @@ export async function loadMessages(sessionId: string) {
   // 更早历史在滚动到附近时按需渲染（见 renderChunk）。空状态在重置后追加（重置会清空容器）
   const bounds = planMessageChunks(visible, chunkSize(scrollBox().clientHeight))
   setChunks({ msgs: visible, bounds, sessionId, index: buildMsgIndex(visible) })
+  // 导航段表的数据源：**完整消息清单**（历史与运行期新增合成同一份，见 msg-panes 的 navMsgs）。
+  // 必须先于 buildMsgNav：后者只读这份清单，不再接受“上一次历史快照”做参数。
+  setPaneMessages(sessionId, visible)
   msgWindow.reset(chunkSeeds(bounds))
-  buildMsgNav(visible)
+  buildMsgNav()
   // 简略模式的「正在做什么」气泡随视图切会话：只反映**当前会话**的进行中状态（别的会话在跑不在这里显示）
   syncCompactStatus()
   if (visible.length === 0) showEmptyState()
@@ -463,27 +469,13 @@ function renderChunk(index: number, host: HTMLElement): void {
   }
 }
 
-/** 导航段文本（消息正文压平为单行预览，长度截断）。 */
-function navText(content: string): string {
-  const flat = content
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/[#*>`_~|]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-  if (!flat) return "（无内容）"
-  return flat.length > 60 ? `${flat.slice(0, 60)}…` : flat
-}
-
-/** 建立导航段表：顶层用户消息一条一段（引擎提示与子会话执行过程消息不算——后者渲染进折叠容器）。
- *  数据驱动：尚未渲染的块里的消息同样有段，导航列长度不随渲染进度变化。 */
-function buildMsgNav(msgs: Array<import("@gebai/sdk").Message>): void {
-  const segs: MsgNavSeg[] = []
-  for (const m of msgs) {
-    if (m.role !== "user" || isRunMessage(m) || engineNoteOf(m) || !m.id) continue
-    segs.push({ key: m.id, text: navText(m.content ?? "") })
-  }
-  setMsgNavSegs(segs)
+/** 建立导航段表：**只负责把清单交给导航列**，判据（哪些消息建档）与文本截断全在
+ *  `msg-nav-core.ts`（唯一来源）。历史与运行期新增共用同一份判据，不会漂移。
+ *
+ * 数据源是 pane 的**完整消息清单**（含运行期新增，见 msg-panes 的 navMsgs）；
+ * 尚未渲染的块里的消息同样有段，导航列长度不随渲染进度变化。 */
+function buildMsgNav(): void {
+  syncMsgNav()
 }
 
 /** 活动会话的滚动容器（pane）：消息列几何一律以它为准（宿主 #messages 本身不滚动）。
@@ -976,11 +968,10 @@ async function activatePaneFast(sid: string): Promise<boolean> {
   if (!pane) return false
   activatePane(sid) // 显隐 + 几何重绑，并成为活动 pane（下面所有转发都指向它）
   restoreSessionViewState(sid)
-  // 导航段表是本会话专属的：切走时已被其他会话重建，这里按该 pane 的消息清单重立
-  //（没有它则导航列停在上一个会话的位置或不显示）
-  const t = pane.chunks
-  if (t) buildMsgNav(t.msgs)
-  else clearMsgNav()
+  // 导航段表是本会话专属的：切走时已被其他会话重建，这里按该 pane 的**完整消息清单**重立
+  //（含运行期新增——以前用 pane.chunks.msgs（上次历史快照）重建，快照之后发的消息会全部丢失，
+  //  表现为“切回会话导航列就少了几条，只有刷新页面才恢复”）
+  buildMsgNav()
   const mem = scrollMemory.get(sid)
   if (mem) {
     stopFollowing()
@@ -1160,6 +1151,35 @@ export function updateSessionCtx(sessionId: string, ctxTokens: number, ctxCached
     cur.ctxCachedTokens = ctxCachedTokens
     renderHeaderCtx()
   }
+}
+
+/**
+ * 预算告警的前端展示（`event.usage.budget`，超阈推送）。
+ *
+ * 为何在引擎侧推、前端侧提示：DESIGN「用量计量与会话统计·预算」写的是「`warn`（缺省，推
+ * `event.usage.budget` 让前端提示）」——**歌白前端不内置统计页**，但预算告警不属于“统计页”：
+ * 它是“你这一轮已经花了多少、快要掐断了”的实时告知，跟 `event.notice` 同类，必须落到用户眼前。
+ * 两者缺一不可：只推不接 = 告警只存在日志里，用户永远不会主动去翻 `/usage/budget`。
+ *
+ * 分级：`blocked`（已被阻断）用常驻浮层（需手动关，不能自动消逝），`warnings` 用 toast。
+ */
+export function showBudgetAlert(payload: Record<string, unknown>): void {
+  const fmt = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? Math.round(x).toLocaleString("zh-CN") : String(x ?? "?"))
+  const one = (r: Record<string, unknown>): string => {
+    const unit = r.metric === "cost" ? "" : " tokens"
+    return `${String(r.scope ?? "会话")}：${fmt(r.used)}${unit} / 上限 ${fmt(r.limit)}${unit}`
+  }
+  const blocked = Array.isArray(payload.blocked) ? (payload.blocked as Array<Record<string, unknown>>) : []
+  const warnings = Array.isArray(payload.warnings) ? (payload.warnings as Array<Record<string, unknown>>) : []
+  if (blocked.length) {
+    showNoticeDialog({
+      title: "用量已超预算上限",
+      body: `${blocked.map(one).join("\n")}\n\n后续任务会被拒绝执行；调整 GEBAI_USAGE_BUDGET 或新开会话即可继续。`,
+      level: "error",
+    })
+    return
+  }
+  if (warnings.length) toast(`用量接近预算上限 — ${warnings.map(one).join("；")}`, "error")
 }
 
 export async function refreshSessions(preloaded?: SessionInfo[]) {

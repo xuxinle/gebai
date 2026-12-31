@@ -1779,6 +1779,54 @@ button.fw-status-item:hover {
   font-size: 10.5px;
 }
 
+/* 分支栏的过滤行：工具条下面的**独立一行**（工具条已被 7 个按钮占满，再塞输入框会把按钮挤没）。
+   输入框用 .fw-filter-box 的既有形态（内置清除按钮绝对定位在右端），只补这一行的布局。 */
+.fw-git-filterbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px 6px;
+}
+
+/* 分支栏的头部总块（工具条 + 过滤行）：包一层的意义就是 **sticky 只需一个 top**——
+   若各层自己 sticky，过滤行的 top 必须等于工具条的高度（魔术数字，按钮/字号一变就错位）。
+   背景与 .fw-git-subbar 同口径垫实（半透明主题下双层叠加）。 */
+.fw-git-refs-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background-color: var(--bg-elev);
+  background-image: linear-gradient(var(--bg-elev), var(--bg-elev)), linear-gradient(var(--bg-elev), var(--bg-elev));
+}
+
+/* 嵌在总头里：工具条自己不再 sticky（由外层负责），否则两层会重叠 */
+.fw-git-refs-head .fw-git-subbar {
+  position: static;
+  background: none;
+}
+
+.fw-git-filterbar .fw-filter-box {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 过滤计数（「12 个分支」/「3/12」）：可省略，不许把输入框挤窄 */
+.fw-git-filterbar .fw-info {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+}
+
+/* 加载/失败行的固定位：空的时候不占高度（否则骨架里会多出一条缝） */
+.fw-branch-status:empty {
+  display: none;
+}
+
 .fw-git-banner {
   display: flex;
   align-items: center;
@@ -2758,6 +2806,12 @@ button.fw-status-item:hover {
 .fw-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+/* 能力位说不存在的动作：**整个隐藏**（不是置灰）。`.fw-btn` 是 display:inline-flex，
+   UA 的 [hidden]{display:none} 会被这条类规则压过，所以必须显式重写（同 .fw-explorer-search[hidden]）。 */
+.fw-btn[hidden] {
+  display: none;
 }
 
 .fw-btn.primary {

@@ -48,6 +48,7 @@ import { clampPanelWidth, LEFT_MIN_FLOOR } from "./panel-width"
 import { createUrlSync, parseUrlState } from "./url-state"
 import { initTheme, setAcrylicLt, setCnyScheme, setTheme, type AcrylicLtId, type CnySchemeId, type ThemeId } from "../theme-core"
 import { createGitPanel, diffEndpointsFor, mountDiffView, type DiffSpec, type GitPanel } from "./git"
+import { canOpenArbitraryPath, canOpenOutsideWorkspace, canUseLsp, canUseTerminal, dockViewOf, gitCapsOf, gitRemoteAvailable, gitWriteAvailable, resolveCapabilities } from "./capabilities"
 import { createTerminalPanel, type TerminalPanel } from "./terminal"
 import type { DiffNav, EditorSnippet } from "./editor"
 import { createCompareView, WORKTREE, type CompareView } from "./compare"
@@ -82,6 +83,15 @@ function readDockView(): DockView {
     return "git"
   }
 }
+
+/**
+ * 能力位（终端 / 语言服务器 / 任意路径根）。启动期是「未探测」= 全部可用（等价于改造前）；
+ * 根清单到达后由 `applyCapabilities()` 写回真值——**不可用的入口从此整个不渲染**。
+ *
+ * 为何要单独立一份而不是每次现读 `state.rootsResp`：活动栏/菜单/键位在根清单到达前就要画一次，
+ * 而“未探测”与“不可用”必须是两回事（否则首屏会先闪一下无终端的外壳，再弹回来）。
+ */
+let caps = resolveCapabilities(null)
 
 /** 工具窗是否展开：优先用上次记忆，没记忆时默认收起（不自动占用编辑区）。 */
 function readDockVisible(): boolean {
@@ -208,12 +218,50 @@ const state = {
   gitViewVisible: readDockVisible() && readDockView() === "git" && window.innerWidth >= 1180,
   /** 底部工具窗开合（与 dockView 一起决定显示哪个面板） */
   dockVisible: readDockVisible() && window.innerWidth >= 1180,
-  /** 底部工具窗当前视图（Git / 终端） */
+  /** 底部工具窗当前视图（Git / 终端）——**记忆值**：能力位到达后经 `effectiveDockView()` 收敛 */
   dockView: readDockView(),
   cursor: { line: 1, column: 1, selected: 0 },
 }
 
 const api = new FsApi(() => state.env, () => state.sessionId)
+
+/**
+ * 记忆里的底部视图 → **实际**要显示的视图：终端不可用时收敛到 Git。
+ *
+ * 为何不直接把 `state.dockView` 改掉：记忆值本身不该被能力位污染（同一个人换回本地模式部署时，
+ * 他上次看的是终端这件事仍应当被记得）；只在“用”的每一处做收敛。
+ */
+function effectiveDockView(): DockView {
+  return dockViewOf(state.dockView, caps)
+}
+
+/** `gitViewVisible` 的真值（Git 面板是否真的看得见）：工具窗可见、视图是 Git、宽度够，**且 Git 能力存在**。
+ *  面板内部自己的刷新入口一律经它判断，避免“能力不存在时还在后台拉数据”。 */
+function gitViewVisibleNow(): boolean {
+  return state.gitViewVisible && gitEnabledNow()
+}
+
+/**
+ * Git 能力是否存在：**只把「服务端明确说没有」当没有**（`gitEnabled === false`）。
+ *
+ * 为何不用 `!!rootsResp?.gitEnabled`：根清单是异步的，启动期按键/渲染会先跑一轮——
+ * 那时字段是 `undefined`，按“没有”处理会让 `Alt+G` 在首屏按下去毫无反应、活动栏先画一个没有 Git 的空壳再弹回来。
+ * 与前端 `capabilities.ts` 的「缺字段按可用」、服务端「已知才拒绝」同一口径：**未知 ≠ 不可用**。
+ */
+function gitEnabledNow(): boolean {
+  return state.rootsResp?.gitEnabled !== false
+}
+
+/**
+ * Git 四个能力位的归一输入（`capabilities.ts` 的 `gitCapsOf` 是**唯一来源**）。
+ *
+ * 为何不直接内联表达式：早前 `writable: () => !!(rootsResp.writable && rootsResp.gitWrite)` 这类写法
+ * 在 `main.ts` 里写了两份，而 `capabilities.ts` 的 `gitWriteAvailable` / `gitRemoteAvailable` 又各一份
+ * ——同一个判断四处实现，改一处就会漂。现在只留一个入口，各 hook 都经它取值。
+ */
+function gitCaps() {
+  return gitCapsOf(state.rootsResp)
+}
 
 /* ------------------------------ 布局骨架 ------------------------------ */
 
@@ -298,7 +346,7 @@ const explorer = createExplorer({
   roots: () => state.roots,
   rootsMeta: () => ({
     writable: !!(state.rootsResp?.writable && (state.rootsResp?.gitWrite ?? true) !== false) && (state.rootsResp?.writable ?? false),
-    gitEnabled: !!state.rootsResp?.gitEnabled,
+    gitEnabled: gitEnabledNow(),
     sandboxed: !!state.rootsResp?.sandboxed,
   }),
   openFile: (root, path, opts) => {
@@ -364,8 +412,10 @@ function ensureChangesPanel(): ChangesPanel {
     openCompare: (init) => void openCompare(init),
     openMerge: (repoRel) => void openMergeTab(repoRel),
     openStage: (repoRel) => void openStageTab(repoRel),
-    writable: () => !!(state.rootsResp?.writable && state.rootsResp?.gitWrite),
-    remoteEnabled: () => !!(state.rootsResp?.gitRemote && state.rootsResp?.writable),
+    // 判据统一走 capabilities.ts（单一来源）：本文件早前内联的 `writable && gitWrite` 与
+    // `gitRemote && writable` 就是同一套规则的第二份实现，两处各改一处就会漂移
+    writable: () => gitWriteAvailable(gitCaps()),
+    remoteEnabled: () => gitRemoteAvailable(gitCaps()),
     onFsChanged: () => void explorer.refresh(undefined, { keepSelection: true }),
     openFileHistory: (repoRel) => void showFileHistoryByPath(repoRel),
     showInLog: (repoRel) => void showInGitLog(repoRel),
@@ -397,8 +447,8 @@ function ensureGitPanel(): GitPanel {
       state.gitBusy = action && label ? { action, label } : null
       renderStatus()
     },
-    writable: () => !!(state.rootsResp?.writable && state.rootsResp?.gitWrite),
-    remoteEnabled: () => !!(state.rootsResp?.gitRemote && state.rootsResp?.writable),
+    writable: () => gitWriteAvailable(gitCaps()),
+    remoteEnabled: () => gitRemoteAvailable(gitCaps()),
     onFsChanged: () => void explorer.refresh(undefined, { keepSelection: true }),
   })
   // 初始显隐按当前工具窗状态定（面板创建得晚于状态初始化）
@@ -439,6 +489,11 @@ function ensureTerminalPanel(): TerminalPanel {
  */
 /** 日志栏按文件过滤：入参为**仓库相对**路径（路径过滤是 git 语义，跨根一致）。 */
 async function showInGitLog(path: string): Promise<void> {
+  // Git 能力不存在时连工具窗都建不出来：直接说清楚，而不是 toggle 一个空壳
+  if (!gitEnabledNow()) {
+    toast("当前部署未启用 Git 能力", "warn", 6000)
+    return
+  }
   if (!state.gitViewVisible) toggleGitPanel(true)
   await ensureGitPanel().filterByPath(path)
 }
@@ -450,6 +505,8 @@ async function loadRoots(): Promise<void> {
     const res = await api.roots()
     state.rootsResp = res
     state.roots = res.roots
+    // 能力位必须在**任何入口渲染之前**落位（活动栏、底部工具窗、LSP 探测都读它）
+    applyCapabilities(res)
     // 隐藏文件的默认可见性来自服务端配置（GEBAI_FS_HIDDEN，默认显示）；必须在首次列举（setRoot）之前落位
     explorer.applyHiddenDefault(res.showHidden)
     if (!res.enabled) {
@@ -470,6 +527,30 @@ async function loadRoots(): Promise<void> {
 
 /** Windows 客户端（盘符大小写不敏感；深层链接解析按此选择匹配策略）。 */
 const IS_WIN = navigator.userAgent.includes("Windows")
+
+/**
+ * 落位能力位（根清单到达后调一次）：把服务端的权威判定写进 `caps`，并据此把已渲染的壳**收敛**回来。
+ *
+ * 需要收敛的三处：① 底部工具窗若正在终端而终端不可用 → 切回 Git（否则开局就是一块“不可用”空底栏）；
+ * ② 左栏若停在变更面板而 Git 不存在 → 回资源管理器；③ 活动栏/菜单重画一次。
+ *
+ * 为何要单独收敛而不只靠渲染时判：`setDock` 与 `showLeftView` 在启动早期（根清单返回前）就葬过一遍，
+ * 那时 caps 还是「全部可用」；若不在真值到达后收敛，存量的“上次看的终端”会把不可用视图带上来。
+ */
+function applyCapabilities(res: RootsResponse): void {
+  const next = resolveCapabilities(res)
+  const changed = next.terminal.enabled !== caps.terminal.enabled || next.lsp.enabled !== caps.lsp.enabled || next.localFs !== caps.localFs
+  caps = next
+  if (!canUseTerminal(caps) && state.dockView === "terminal") {
+    // 把状态与会话真实收敛（不只改显示）：后续所有读 dockView 的地方都该看到 Git
+    setDock(state.dockVisible, "git")
+  }
+  if (!res.gitEnabled && state.leftView === "changes") showLeftView("explorer")
+  if (changed) {
+    railKey = "" // 能力位变了：活动栏必须重画（终端/Git 按钮的有无随之变）
+    renderRail()
+  }
+}
 
 /**
  * 当前根的**绝对路径**：根清单优先，其次从 `abs:` 根 id 解析。
@@ -567,8 +648,11 @@ function openLspTarget(jump: LspJumpTarget): void {
   }
   const abs = jump.absPath
   if (!abs) return
-  if (state.rootsResp?.sandboxed) {
-    toast(`该定义位于工作区外（${abs}）：沙箱模式下不开放工作区外文件`, "warn", 8000)
+  // 工作区外跳转需要**任意路径根**：沙箱（服务模式）下服务端对 `abs:` 根一律 403。
+  // 入口本身就不该存在（LSP 在服务模式也不开），这里只是兵底：真到了这步给一句清楚的拒绝，
+  // 而不是开出个空白标签。
+  if (!canOpenOutsideWorkspace(caps)) {
+    toast(`该定义位于工作区外（${abs}）：当前部署不开放工作区外文件`, "warn", 8000)
     return
   }
   const resolved = resolveAbsPath({ abs, roots: state.roots, isWin: IS_WIN, writable: !!state.rootsResp?.writable })
@@ -619,7 +703,7 @@ async function onRootChanged(rootId: string): Promise<void> {
   // 顺序反了（先刷新、后算前缀）会让它们先按「根 = 仓库根」渲染一次，而之后未必再有渲染。
   state.repoPrefix = repoPrefixNow(rootId) ?? ""
   await refreshGit()
-  if (state.gitViewVisible && gitPanel) void gitPanel.refresh()
+  if (gitViewVisibleNow() && gitPanel) void gitPanel.refresh()
   // 终端跟随根（开关在面板里；关掉时本调用无副作用）
   termPanel?.onRootChanged()
   renderRail()
@@ -634,6 +718,13 @@ let lastGitFetch: { root: string; ts: number } | null = null
 
 async function refreshGit(force = false): Promise<GitStatusInfo | null> {
   const root = explorer.getRoot()
+  // Git 能力不存在（服务端未启用 / 已关）：不发请求。否则每次切根/看文件都会打一枪 503，
+  // 而面板与状态栏本来就不渲染（能力位已判）。状态保持 null，读它的地方真值就是“没有 Git”。
+  if (!gitEnabledNow()) {
+    state.gitStatus = null
+    state.gitStatusError = null
+    return null
+  }
   // 启动期 boot 与 onRootChanged（setRoot 内）会先后触发同一根的刷新——复用进行中的请求
   const inflight = gitStatusInFlight
   if (inflight && inflight.root === root) return inflight.promise
@@ -681,7 +772,7 @@ async function refreshGit(force = false): Promise<GitStatusInfo | null> {
 /** 差异视图里做了写操作（逐块暂存／取消／丢弃）后的统一刷新：状态、状态栏、变更面板与工具窗。 */
 function onDiffChanged(): void {
   void refreshGit(true).then(() => {
-    if (state.gitViewVisible && gitPanel) void gitPanel.refresh()
+    if (gitViewVisibleNow() && gitPanel) void gitPanel.refresh()
   })
 }
 
@@ -805,7 +896,7 @@ function scheduleGitRefresh(): void {
     gitTimer = window.setTimeout(() => {
       gitTimer = null
       void refreshGit(true).then(() => {
-        if (state.gitViewVisible && gitPanel) void gitPanel.refresh()
+        if (gitViewVisibleNow() && gitPanel) void gitPanel.refresh()
       })
     }, GIT_REFRESH_DEBOUNCE_MS)
   }
@@ -2172,7 +2263,7 @@ function renderStatus(): void {
     statusbar.appendChild(btn(warn, 1))
   }
 
-  if (state.gitStatus?.isRepo) {
+  if (state.gitStatus?.isRepo && gitEnabledNow()) {
     const s = state.gitStatus
     /* 变更计数：**非零才显示**、符号各自表意、冲突最先（规则与理由见 git-counts.ts）。
        旧实现把三个计数一律印出来，于是“一个只有冲突的仓库”会显示成 `0± 0± 0?`（看着像干净）。 */
@@ -2332,7 +2423,7 @@ function renderRail(): void {
    * 为何需要它：自动刷新（Git 状态到达 → 变更面板报计数、切根、主题变更……）都会调到里，
    * 而重建会把 hover/焦点与图标全抖一遍——自动刷新的每一次心跳都不该碰到活动栏。
    */
-  const key = fingerprint([state.leftView, leftVisible(), dirtyCount(), state.dockVisible, state.dockView, state.gitViewVisible, EMBEDDED, splitSide, hostMode, canSplit])
+  const key = fingerprint([state.leftView, leftVisible(), dirtyCount(), state.dockVisible, effectiveDockView(), state.gitViewVisible, EMBEDDED, splitSide, hostMode, canSplit, caps.terminal.enabled, !!state.rootsResp?.gitEnabled, !!state.rootsResp?.sandboxed])
   if (key === railKey) return
   railKey = key
   clear(railEl)
@@ -2347,30 +2438,42 @@ function renderRail(): void {
     b.onclick = () => toggleLeftView(id)
     return b
   }
+  /** 变更面板的存在前提是 Git 能力：没有 Git 时它只能显示「Git 能力未启用」的占位，不如不给。 */
+  const gitOn = gitEnabledNow()
   railEl.append(
     mkView("explorer", "folder", "资源管理器（Ctrl+Shift+E）"),
     mkView("search", "search", "搜索（Ctrl+Shift+F）"),
     // 变更排在最后：前两个是"找文件"，变更面板是"看待提交的改动"，从导航到动作的顺序
-    mkView("changes", "diff", "变更：工作区改动与提交（Ctrl+Shift+G）"),
+    ...(gitOn ? [mkView("changes", "diff", "变更：工作区改动与提交（Ctrl+Shift+G）")] : []),
     h("div", { class: "fw-rail-spacer" }),
     // 底部组：工具窗开关 + 全局入口（原菜单栏的功能补位）
-    (() => {
-      const active = state.dockVisible && state.dockView === "terminal"
-      const b = h("button", { class: `fw-rail-btn${active ? " active" : ""}`, title: "终端（Ctrl+`）" })
-      b.appendChild(icon("terminal", 18))
-      b.onclick = () => toggleTerminalPanel(!active)
-      return b
-    })(),
-    (() => {
-      const b = h("button", { class: `fw-rail-btn${state.gitViewVisible ? " active" : ""}`, title: "源代码管理工具窗（Alt+G）" })
-      b.appendChild(icon("git", 18))
-      b.onclick = () => toggleGitPanel(!state.gitViewVisible)
-      return b
-    })(),
+    // 终端按钮只在终端真的可用时画：服务模式（沙箱非豁免）下它必然 403，
+    // 摆一个“点开就是错”的入口比没有它更糟（可用性问题，不是文案问题）。
+    ...(canUseTerminal(caps)
+      ? [
+          (() => {
+            const active = state.dockVisible && effectiveDockView() === "terminal"
+            const b = h("button", { class: `fw-rail-btn${active ? " active" : ""}`, title: "终端（Ctrl+`）" })
+            b.appendChild(icon("terminal", 18))
+            b.onclick = () => toggleTerminalPanel(!active)
+            return b
+          })(),
+        ]
+      : []),
+    ...(gitOn
+      ? [
+          (() => {
+            const b = h("button", { class: `fw-rail-btn${state.gitViewVisible ? " active" : ""}`, title: "源代码管理工具窗（Alt+G）" })
+            b.appendChild(icon("git", 18))
+            b.onclick = () => toggleGitPanel(!state.gitViewVisible)
+            return b
+          })(),
+        ]
+      : []),
     // 「打开文件夹（切换根）」已移除：切根在资源管理器顶部的根选择按钮里（那里还带根清单与面包屑语义）
     (() => {
       // 菜单栏移除后，菜单里的杂项收进这一个入口（新建/上传/比较/快捷键/服务端开关/全屏/回主界面）
-      const b = h("button", { class: "fw-rail-btn", title: "更多（Ctrl+K）：新建 / 比较 / 重新加载 / 快捷键 / 服务端开关 / 浏览器全屏 / 关闭文件工作台" })
+      const b = h("button", { class: "fw-rail-btn", title: `更多（Ctrl+K）：新建 / 比较 / 重新加载 / 快捷键 / ${canOpenArbitraryPath(caps) ? "服务端开关 / " : ""}浏览器全屏 / 关闭文件工作台` })
       b.appendChild(icon("settings", 18))
       b.onclick = () => {
         const r = b.getBoundingClientRect()
@@ -2385,7 +2488,9 @@ function renderRail(): void {
           { label: "刷新根清单与 Git 状态", icon: "refresh", onClick: () => void loadRoots().then(() => explorer.refresh("")) },
           { separator: true },
           { label: "快捷键一览", icon: "info", onClick: () => showShortcuts() },
-          { label: "服务端开关（GEBAI_FS_* / GEBAI_GIT_*）", icon: "settings", onClick: () => showEnvHelp() },
+          // 服务端开关帮助是**给本机运维看的**（改 .env 重启才生效）：服务模式下的终端用户拿不到也不需要它，
+          // 摆在那里只能让人以为页面上有个能改的开关。
+          ...(canOpenArbitraryPath(caps) ? [{ label: "服务端开关（GEBAI_FS_* / GEBAI_GIT_*）", icon: "settings", onClick: () => showEnvHelp() }] : []),
           // 页面级动作归页面自己：分屏面板已经没有标题栏了，重新加载/换停靠侧/回到会话工作台都在这里
           { label: "重新加载工作台", icon: "refresh", onClick: () => location.reload() },
           ...(EMBEDDED
@@ -2562,7 +2667,7 @@ async function saveTab(tab: Tab, opts: { force?: boolean } = {}): Promise<boolea
     if (savedModel) notifySaved(savedModel)
     renderTabbar()
     toast("已保存", "success", 1600)
-    if (state.gitStatus?.isRepo) void refreshGit().then(() => { if (state.gitViewVisible) void gitPanel?.refresh() })
+    if (state.gitStatus?.isRepo) void refreshGit().then(() => { if (gitViewVisibleNow()) void gitPanel?.refresh() })
     return true
   } catch (err) {
     if (err instanceof ApiError && err.status === 409) {
@@ -2769,7 +2874,7 @@ async function openMergeTab(repoRel: string): Promise<void> {
       onResolved: () => {
         // 先拉新状态再重渲染面板——反过来会用旧 status 渲染（冲突行不消失）
         void refreshGit().then(() => {
-          if (state.gitViewVisible && gitPanel) void gitPanel.refresh()
+          if (gitViewVisibleNow() && gitPanel) void gitPanel.refresh()
         })
       },
     },
@@ -3157,26 +3262,30 @@ function pickUpload(): void {
  * （还会把「初始化仓库」按钮摆到误点位置），也白跑一轮请求；数据由根确定后的调用补上。
  */
 function setDock(visible: boolean, view: DockView = state.dockView, opts: { deferData?: boolean } = {}): void {
+  // 终端不可用（服务模式）时**任何来源**都不允许把工具窗切到终端：
+  // 它是能力位判定的结果，不是偏好——否则记忆值 / 旧快捷键 / 外部调用又把它抬回来。
+  const want = view === "terminal" && !canUseTerminal(caps) ? "git" : view
   state.dockVisible = visible
-  state.dockView = view
-  state.gitViewVisible = visible && view === "git"
+  state.dockView = want
+  state.gitViewVisible = visible && want === "git"
   gitDock.classList.toggle("collapsed", !visible)
   gitDockResizer.classList.toggle("collapsed", !visible)
   // 视图只挂一次，靠类切换显隐——用 hidden 属性不行：面板自身是 display:flex，会把它压过去
-  gitPanel?.el.classList.toggle("fw-dock-hidden", !(visible && view === "git"))
-  termPanel?.el.classList.toggle("fw-dock-hidden", !(visible && view === "terminal"))
+  gitPanel?.el.classList.toggle("fw-dock-hidden", !(visible && want === "git"))
+  termPanel?.el.classList.toggle("fw-dock-hidden", !(visible && want === "terminal"))
   try {
-    localStorage.setItem(DOCK_VIEW_KEY, view)
+    // 只记用户实际看到的视图：终端不可用而被回退成 Git 时，不要把 Git 写进记忆（换回本地部署还要回终端）
+    if (want === view) localStorage.setItem(DOCK_VIEW_KEY, view)
     localStorage.setItem(DOCK_VISIBLE_KEY, visible ? "1" : "0")
   } catch {
     /* 隐私模式忽略 */
   }
-  if (visible && view === "git" && !opts.deferData) {
+  if (visible && want === "git" && !opts.deferData) {
     ensureGitPanel()
     // 根为空时不请求（等 onRootChanged / 启动阶段二补刷）：否则会把「根未知」误当「不是仓库」
     if (explorer.getRoot()) void gitPanel?.refresh()
   }
-  if (visible && view === "terminal" && !opts.deferData) ensureTerminalPanel().activate()
+  if (visible && want === "terminal" && !opts.deferData) ensureTerminalPanel().activate()
   else termPanel?.deactivate()
   // 展开/切换后 Monaco 可视高度变化，重排编辑器（否则出现空白/裁切）
   if (visible && !opts.deferData) scheduleEditorLayout()
@@ -3461,6 +3570,8 @@ const bindings: KeyBinding[] = [
     group: "wb.view",
     phase: "capture",
     focus: FOCUS_ALL_FIELDS,
+    // 能力位说不存在就不接管：没有 Git 时按下去也不能弹出一个只写「Git 能力未启用」的底栏
+    when: () => gitEnabledNow(),
     run: () => toggleGitPanel(!state.gitViewVisible),
   },
   {
@@ -3471,7 +3582,10 @@ const bindings: KeyBinding[] = [
     browser: "override",
     phase: "capture",
     focus: FOCUS_ALL_FIELDS,
-    run: () => toggleTerminalPanel(!(state.dockVisible && state.dockView === "terminal")),
+    // 终端不可用（服务模式）时这个键**不接管**：接管一个什么都做不了的动作比不接管更差
+    // （用户以为是坏了）；不接管后 Ctrl+` 回落给页面——本页面也没有其它东西占用它。
+    when: () => canUseTerminal(caps),
+    run: () => toggleTerminalPanel(!(state.dockVisible && effectiveDockView() === "terminal")),
   },
   {
     id: "wb.toggleLeft",
@@ -4032,8 +4146,9 @@ async function boot(): Promise<void> {
 
     // ── 阶段二：数据装配（不阻塞首屏可见性）──
     // 语言服务器清单与首屏数据并行拉取（deep link / 记忆恢复会立刻打开文件，清单未就绪时由 attachDocument 等它）；
-    // 跨文件跳转（转到定义）折算回工作台路径后交给工作台开标签，而不是让 Monaco 静默失败
-    void initLsp()
+    // 跨文件跳转（转到定义）折算回工作台路径后交给工作台开标签，而不是让 Monaco 静默失败。
+    // 这里只装回调；清单等**能力位到达后**再拉（见下方 initLsp(canUseLsp(caps))）——
+    // 服务模式下 LSP 必然 403，先发再收红是没有收益的。
     setLspSessionProvider(() => state.sessionId)
     setLspNotifier((msg, kind) => toast(msg, kind ?? "info", 6000))
     setLspOpener((jump) => openLspTarget(jump))
@@ -4070,8 +4185,8 @@ async function boot(): Promise<void> {
     // Monaco 空闲预热放在**数据装配之后**：启动期真正在等的是根清单/状态/读取这些请求，
     // 把 1MB 编辑器内核的下载排在它们前面只会互相抢带宽（预热本身仍是 idle 调度）。
     // 语言服务器清单先落地再预热 Monaco：符号 provider 的「有 LSP 的语言让位」依赖这份清单；
-    // 探测失败/未启用时 initLsp 内部已收敛为空集，预热照常。
-    void initLsp().then(() => prewarmMonaco())
+    // 能力位说不开放（服务模式）就直接不发请求（`initLsp(false)` 内部直接收敛为空集）。
+    void initLsp(canUseLsp(caps)).then(() => prewarmMonaco())
     // 变更监听：目录树/变更面板/已打开文件「自己变」的通道（长轮询 + 后端 fs.watch）。
     // 排在最后启动——它是一条常驻请求，不值得与首屏数据争带宽；后台标签页里它自己会按需退场。
     fsWatcher.start()

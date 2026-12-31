@@ -402,7 +402,11 @@ describe("后台会话 DOM 维护与无缝切换", () => {
     expect(fn).toContain("activatePane(sid)")
     expect(fn).not.toContain("loadMessages(") // 快速路径绝不重拉
     // 缓存页切回必须重立自己的导航段表（否则导航列停在上一个会话）
-    expect(fn).toContain("buildMsgNav(t.msgs)")
+    // 注意：**不得**再按 pane 的历史快照传参（`buildMsgNav(t.msgs)`）——那份快照不含运行期新增
+    // 的消息，用它重建会把切走前/切回前发的消息从导航列里抹掉（「只有刷新页面才恢复」）。
+    // 段表现在只由 pane 的完整消息清单派生（buildMsgNav 无参，内部读 navMsgs）。
+    expect(fn).toContain("buildMsgNav()")
+    expect(fn).not.toContain("buildMsgNav(t.msgs)")
     // 切换入口：先试快速路径，不成才走常规加载
     const act = s.slice(s.indexOf("async function activateSession"), s.indexOf("async function activateSession") + 1600)
     expect(act).toContain("if (await activatePaneFast(sid))")

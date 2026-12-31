@@ -200,6 +200,23 @@ export interface HistoryEditPlan {
   pending?: { index: number; action: HistoryStep["action"]; prevMsg: string }
 }
 
+/**
+ * 远程 HEAD 符号引用是否应被当成分支丢掉。
+ *
+ * 为什么不能只看 `name.endsWith("/HEAD")`：`for-each-ref %(refname:short)` 对
+ * `refs/remotes/origin/HEAD` 返回的**可能就是远程名本身**（`origin`）——取决于 git 版本与
+ * 配置（`refs/remotes/<remote>/HEAD` 是否被 shorten 成远程名）。拦不住时列表里会多一行叫「origin」
+ * 的假分支，点它检出直接失败，且它会把远程分支分组撑出一个怪名。
+ *
+ * 两个特征一起判：ref 全名以 `/HEAD` 结尾（符号引用的定义位置），或该行是符号引用
+ * （for-each-ref 对符号引用输出带箭头的行）。
+ * @param refname `%(refname)` 全名
+ * @param line 原始输出行（符号引用含箭头标记）
+ */
+function isRemoteHeadRef(refname: string, line: string): boolean {
+  return /\/HEAD$/.test(refname) || /\/HEAD ->/.test(line)
+}
+
 export class GitService {
   /** 每仓库写操作串行队列（防 index.lock 竞争）。 */
   private locks = new Map<string, Promise<unknown>>()
@@ -1029,7 +1046,11 @@ export class GitService {
     for (const line of res.stdout.split("\n")) {
       if (!line.includes(F)) continue
       const [refname, name, hash, upstream, track, head, time, subject] = line.split(F)
-      if (!name || name.endsWith("/HEAD")) continue
+      // 远程 HEAD 是符号引用（`refs/remotes/origin/HEAD -> origin/main`），for-each-ref 下它的
+      // `:short` 就是**远程名本身**（`origin`）。旧判据 `name.endsWith("/HEAD")` 只在部分 git 版本上
+      // 能拦住它——拦不住时界面上会多出一行叫「origin」的假分支（点它检出会失败）。
+      // 按 ref 全名与符号引用两个特征一起拦，两个分支路由（branches / branchesByRevList）同口径。
+      if (!name || isRemoteHeadRef(refname ?? "", line)) continue
       const b: GitBranch = {
         name,
         // 靠 **ref 命名空间**判定远程，不能看名字里有没有斜杠：本地分支也可以叫 feature/alpha
@@ -1059,7 +1080,7 @@ export class GitService {
     for (const line of res.stdout.split("\n")) {
       if (!line.includes(F)) continue
       const [refname, name, hash, upstream, head, time, subject] = line.split(F)
-      if (!name || name.endsWith("/HEAD")) continue
+      if (!name || isRemoteHeadRef(refname ?? "", line)) continue
       out.push({
         name,
         // 同 branches()：远程与否只看 ref 命名空间（本地分支可以带斜杠）
@@ -1418,6 +1439,45 @@ export class GitService {
         await this.run(["push", op.name.slice(0, slash), "--delete", op.name.slice(slash + 1)], root)
       } else await this.run(["branch", op.force ? "-D" : "-d", op.name], root)
       this.invalidate(root)
+    })
+  }
+
+  /**
+   * 检出**远程**分支：一次动作里包含「按需建本地同名分支 + 带上跟踪 + 检出」。
+   *
+   * 为什么不交给 `git checkout <remote>/<branch>` 的 DWIM（自动建同名本地分支）：DWIM 在
+   * 两个远程有同名分支时直接拒绝，报的还是 `is not a commit` 之类看不出所以然的话；而界面上的
+   * 那一行本来就写着 `origin/feat`，用户的意思很明确。这里显式解析 → 显式 `-b --track`，
+   * 失败的报错也就落在真正的原因上（工作区脏、分支名非法）。
+   *
+   * 三条路径（返回 `created` 让前端说清楚到底做了什么）：
+   *  · 本地没有同名分支 → `git checkout -b <short> --track <remote>/<short>`；
+   *  · 本地**已有**同名分支 → 直接检出它，**不改它的上游**——那可能是用户自己的本地分支，
+   *    它跟踪谁、走到哪个提交，都不该被「检出」这个动作偷偷改掉；
+   *  · 名字解析按**已知远程名**做最长前缀匹配：远程分支名本身可以带斜杠（`origin/feature/alpha`），
+   *    远程名理论上也可带，取第一个 `/` 之前的部分会把两者都解析错。
+   */
+  async checkoutRemote(dir: string, ref: string): Promise<{ local: string; created: boolean; upstream?: string }> {
+    this.assertWrite()
+    const root = await this.requireRepo(dir)
+    const full = ref.trim().replace(/^refs\/remotes\//, "")
+    if (!full) throw new GitError(422, "未指定远程分支")
+    const remote = (await this.remotes(root))
+      .map((r) => r.name)
+      .sort((a, b) => b.length - a.length)
+      .find((n) => full.startsWith(`${n}/`))
+    if (!remote) throw new GitError(422, `「${full}」不在已知远程列表里：先抓取远程分支，或检查远程名`)
+    const short = full.slice(remote.length + 1)
+    if (!short) throw new GitError(422, `远程分支名不完整：${full}`)
+    return this.serialize(root, async () => {
+      const exists = (await this.run(["show-ref", "--verify", "--quiet", `refs/heads/${short}`], root, { allowFail: true })).code === 0
+      if (exists) await this.run(["checkout", short], root)
+      else {
+        const res = await this.run(["checkout", "-b", short, "--track", full], root, { allowFail: true })
+        if (res.code !== 0) throw new GitError(422, (res.stderr || res.stdout || "检出失败").trim())
+      }
+      this.invalidate(root)
+      return exists ? { local: short, created: false } : { local: short, created: true, upstream: full }
     })
   }
 

@@ -318,6 +318,12 @@ export interface SessionInfo {
   /** 多人会话（群）归属：非群会话缺省。`memberName/role` 是**当前列表请求者**在群内的身份
    *  （会话列表按人渲染——“我”在各群里叫什么都不一样）。 */
   group?: { id: string; name: string; memberName: string; role: string }
+  /** 会话累计用量（DESIGN「用量计量与会话统计」）：token 消耗按模型/用途累计后的标量摘要。
+   *  未定义 = 从未产生可计量的调用（旧会话天然缺省）。细分维度走 `GET /api/v1/usage/*`。 */
+  usage?: { input: number; output: number; cached: number; calls: number }
+  /** 会话交互统计摘要（提问/轮次/平均首响/常用子Agent）：运营看板与会话列表的轻量口径，
+   *  使「提问量/轮次/首响应」不必回读会话正文。 */
+  stat?: { asks: number; turns: number; avgFirstReplySec: number | null; topAgents: string[] }
 }
 
 /** 一条可用模型配置的公开概要（`GET /api/v1/models`）：不含密钥，仅用于前端选择与展示。 */

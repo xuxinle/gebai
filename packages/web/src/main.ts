@@ -42,7 +42,7 @@ import { initFileDisplay } from "./file-display"
 import { installMainKeys } from "./keymap-main"
 import { initFxPanels } from "./fx-panels"
 import { initCompactMode } from "./compact-mode"
-import { attachRunningIfNeeded, bindSessionActions, enterDraftView, enterSessionView, exportSessionJson, hideEmptyState, loadMessages, markSessionRunning, maybeAutoTitle, refreshSessions, setRuntimeInfo, updateSessionCtx } from "./sessions"
+import { attachRunningIfNeeded, bindSessionActions, enterDraftView, enterSessionView, exportSessionJson, hideEmptyState, loadMessages, markSessionRunning, maybeAutoTitle, refreshSessions, setRuntimeInfo, showBudgetAlert, updateSessionCtx } from "./sessions"
 import { appendMsg, appendServerUserMessage, bindMessagesSessions, clearInteractionCards, forgetUserMessageEcho, noteUserMessageEcho, releaseMsgAttachments, renderMsgAttachments, sealSegment } from "./messages"
 import { destroyPane, reapIdlePanes } from "./msg-panes"
 import { createSessionWithDraftModel, initModelPicker } from "./model-picker"
@@ -264,6 +264,9 @@ composer.addEventListener("submit", (e) => {
 
 /* ---------- 初始化 ---------- */
 
+/** 预算告警去抖指纹（`event.usage.budget`）：同一份告警一轮内重复推送时只提示一次。 */
+let lastBudgetAlertFp = ""
+
 /** 隐藏启动动画画面（init 完成/失败兜底调用）：淡出后移除。 */
 let splashHidden = false
 function hideSplash(): void {
@@ -475,6 +478,16 @@ bindShortcutSheet() // 轮盘「快捷键」按钮 → 由键位表生成的快�
     } else if (ev.type === "event.session.ctx") {
       // 运行中上下文大小实时更新（会话列表 k 显示）；缓存命中（接口返回时）随同更新（圆环悬浮展示）
       updateSessionCtx(ev.sessionId, Number(ev.payload.ctxTokens ?? 0), ev.payload.ctxCachedTokens === undefined ? undefined : Number(ev.payload.ctxCachedTokens))
+    } else if (ev.type === "event.usage.budget") {
+      // 用量超阈告警（DESIGN「用量计量与会话统计·预算」：`warn` 推 `event.usage.budget` 让前端提示）。
+      // **不限当前会话**：预算是会话/用户/全局三级口径，切到别的会话也不能把「额度已超」藏起来
+      // （否则告警只在正在看的那条线程里出现，用户换了会话就再也不知道自己已经烧完了）。
+      // 去抖：同一份告警在一轮里会重复推（每轮调用评一次），按内容指纹只提示一次。
+      const fp = JSON.stringify([ev.payload.warnings ?? [], ev.payload.blocked ?? []])
+      if (fp !== lastBudgetAlertFp) {
+        lastBudgetAlertFp = fp
+        showBudgetAlert(ev.payload as Record<string, unknown>)
+      }
     } else if (ev.type === "event.session.tps") {
       // 输出速率帧（生成中周期推送 + 调用结束收尾帧）：服务端为唯一口径，前端只展示
       const tps = Number(ev.payload.tps ?? 0)

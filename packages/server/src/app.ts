@@ -6,6 +6,7 @@ import type { Context } from "hono"
 import type { AuthService, AuthUser } from "./auth"
 import type { ExternalAuthProvider } from "./external-auth"
 import type { SessionStore } from "./core/session/store"
+import type { UsageStore } from "./core/usage/store"
 import type { EnvManager } from "./core/session/env"
 import type { Sandbox } from "./core/security/sandbox"
 import type { ToolRegistry } from "./core/base/registry"
@@ -22,6 +23,7 @@ import { registerAuthRoutes } from "./routes/auth"
 import { registerPersonaRoutes } from "./routes/persona"
 import { registerUserRoutes } from "./routes/users"
 import { registerSessionRoutes } from "./routes/sessions"
+import { registerUsageRoutes } from "./routes/usage"
 import { registerSessionFileRoutes } from "./routes/session-files"
 import { registerGroupRoutes } from "./routes/groups"
 import { registerToolRoutes } from "./routes/tools"
@@ -57,6 +59,8 @@ export interface AppDeps {
   inputQueue: import("./core/session/input-queue").SessionInputQueue
   /** 多人会话（群）存储：群会话不属于任何用户，单独目录体系与成员表（见 core/session/groups.ts）。 */
   groups?: import("./core/session/groups").GroupStore
+  /** 用量记账器（DESIGN「用量计量与会话统计」）：统计接口的数据源；未注入时统计端点返回 503。 */
+  usage?: UsageStore
   /** 统一任务调度器（GEBAI_TASKS_ENABLED=false 时不启动，为 null——REST 返回能力未启用）。 */
   tasks?: import("./core/schedule/tasks").TaskManager | null
   /** 用户级待办管理器（GEBAI_IDLE_TODO_ENABLED=false 时不启动，为 null——REST 返回 503）。 */
@@ -261,6 +265,9 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   // 多人会话（群）：群档案/成员/口语（会话本体仍走 /sessions，访问权由群成员资格裁定）
   registerGroupRoutes(rc)
   registerSessionRoutes(rc)
+  // 用量与会话统计（DESIGN「用量计量与会话统计」）：聚合/明细/导出/预算；注册在 sessions 之后
+  // （会话级明细复用 /sessions/:id 白名单中间件的语义由本域自行校验）
+  registerUsageRoutes(rc)
   registerSessionFileRoutes(rc)
   registerToolRoutes(rc)
   registerTaskRoutes(rc)

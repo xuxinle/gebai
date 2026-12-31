@@ -9,6 +9,7 @@ import type { ServerWebSocket } from "bun"
 import type { ScheduleControlPersistence, ScheduleControlState } from "@gebai/persona"
 import { isolationConfigConflict, loadConfig } from "../core/base/config"
 import { SessionStore } from "../core/session/store"
+import { UsageStore } from "../core/usage/store"
 import { SessionInputQueue } from "../core/session/input-queue"
 import { reportInterruptedRuns } from "../core/session/run-marker"
 import { GroupStore } from "../core/session/groups"
@@ -353,6 +354,16 @@ export async function composeServer(overrides: Partial<Parameters<typeof loadCon
       const g = groups.groupOfSession(sessionId)
       const m = g?.members.find((x) => x.userId === userId)
       return g && m ? { groupId: g.id, groupName: g.name, memberName: m.name, role: m.role } : null
+    },
+  })
+  // 用量记账（DESIGN「用量计量与会话统计」）：进程级单例——引擎每轮调用记账、会话存储据此刷新 meta 快照、
+  // REST/WS 统计接口按需聚合扫描。累计落盘的会话写入由会话存储提供（只写 meta.json，不碰正文）。
+  const usage = new UsageStore({
+    home: config.gebaiHome,
+    sessionDir: (sessionId, user) => store.getSessionDir(sessionId, user),
+    onUsage: (sessionId, user, totals) => {
+      // 接近实时地把累计写进 meta.json（去抖由 UsageStore 负责；正文由随后的常规 save 自然带上）
+      void store.updateUsage(sessionId, user, totals).catch(() => {})
     },
   })
   // 启动期加载群档案（幂等）：群会话的目录定位靠它重建映射，否则重启后群会话正文找不回来
@@ -1037,6 +1048,8 @@ const inputQueue = new SessionInputQueue()
     events,
     config,
     subAgents,
+    // 用量记账器（DESIGN「用量计量与会话统计」）：每轮模型调用的 token 累计与逐轮明细
+    usage,
     // 多人会话（群）：用户消息角色·名称前缀与系统提示词注记从它取
     groups,
     // 对外动作渠道（act/observe）：进程级单例，父子会话/子代理共用
@@ -2031,7 +2044,12 @@ const inputQueue = new SessionInputQueue()
     ? null
     : scheduleGC(config.gebaiHome, {
         // 归档后失效会话缓存，防止缓存命中后 save() 在 sessions/ 重建已归档目录
-        onArchive: (sessionId) => store.markRemoved(sessionId, "archived"),
+        onArchive: (sessionId) => {
+          store.markRemoved(sessionId, "archived")
+          // 会话被归档 = 它的用量不再计入扫盘：预算的用户/全站汇总缓存必须失效，
+          // 否则最长 `USER_TOTALS_TTL_MS` 内 `used` 仍含已归档会话的量（白白把用户卡在限额上）。
+          usage.invalidateUserTotals()
+        },
       })
   // 飞书机器人对话桥接（GEBAI_FEISHU_BOT_ENABLED=true）：长连接订阅消息事件，回推 Agent 回复
   let feishuBot: FeishuBot | null = null
@@ -2087,6 +2105,8 @@ const inputQueue = new SessionInputQueue()
     tasks,
     todos,
     prefs,
+    // 用量记账器（DESIGN「用量计量与会话统计」）：统计接口的数据源
+    usage,
     // 可用模型配置清单（启动时解析一次即定：清单来自进程环境，重启生效——与会话选择项的生命期一致）
     modelConfigs: () => modelConfigs,
     // 拟人模式运行态（未启用时 undefined → REST 端点 404）

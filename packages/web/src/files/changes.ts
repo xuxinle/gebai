@@ -261,6 +261,9 @@ export function createChangesPanel(hooks: ChangesHooks): ChangesPanel {
    */
   function changeRow(c: GitChange, group: "staged" | "unstaged" | "untracked" | "conflicted", opts: { depth?: number; hideDir?: boolean } = {}): HTMLElement {
     const name = c.path.split("/").pop() ?? c.path
+    // 写能力位：不可写时**不渲染任何写动作**（暂存/取消暂存/放弃），而不是摆一排置灰按钮——
+    // 置灰只是把“这里有个东西你用不了”变成永久噪声，而这一批按钮在只读部署里永远用不了。
+    const canWrite = hooks.writable()
     const dir = c.path.slice(0, Math.max(0, c.path.length - name.length - 1))
     const mark = c.conflicted ? "!" : c.untracked ? "U" : c.kind === "added" ? "A" : c.kind === "deleted" ? "D" : c.kind === "renamed" ? "R" : c.staged && !c.unstaged ? "S" : "M"
     /**
@@ -304,12 +307,14 @@ export function createChangesPanel(hooks: ChangesHooks): ChangesPanel {
         canOpenFile ? btnIcon("file", "打开文件", openFileNow) : null,
         group === "conflicted" ? btnIcon("git", "打开冲突解决（三窗格合并）", () => hooks.openMerge(c.path)) : null,
         // 放弃更改：已暂存的条目不给（IDEA/VSCode 同口径：先取消暂存再谈放弃）；冲突文件也不给
-        // （`git checkout --` 对 unmerged 文件报错，得先解决冲突或中止合并）
-        group !== "staged" && !c.conflicted ? btnIcon("undo", c.untracked ? "删除未跟踪文件" : "放弃更改", () => void discardOne(c.path, { untracked: c.untracked }), "danger") : null,
+        //（`git checkout --` 对 unmerged 文件报错，得先解决冲突或中止合并）；不可写时不给
+        canWrite && group !== "staged" && !c.conflicted ? btnIcon("undo", c.untracked ? "删除未跟踪文件" : "放弃更改", () => void discardOne(c.path, { untracked: c.untracked }), "danger") : null,
         // 暂存 / 取消暂存（暂存 = 进 index，与「储存 = stash」是两件事，文案不混用）
-        group === "staged"
-          ? btnIcon("minus", "取消暂存", () => void op("unstage", { paths: [c.path] }, undefined, { silent: true }))
-          : btnIcon("plus", "暂存更改", () => void op("stage", { paths: [c.path] }, undefined, { silent: true })),
+        !canWrite
+          ? null
+          : group === "staged"
+            ? btnIcon("minus", "取消暂存", () => void op("unstage", { paths: [c.path] }, undefined, { silent: true }))
+            : btnIcon("plus", "暂存更改", () => void op("stage", { paths: [c.path] }, undefined, { silent: true })),
       ]),
       // 读出来的状态字母靠右（VSCode 同位置）：行首留给文件名与「要动手」的标记
       markFirst ? null : markEl,
@@ -332,12 +337,15 @@ export function createChangesPanel(hooks: ChangesHooks): ChangesPanel {
         ...(c.untracked || c.kind === "deleted" ? [] : [{ label: "打开差异", icon: "diff", onClick: openDiffNow }]),
         ...(c.conflicted ? [{ label: "冲突解决（三窗格合并）", icon: "git", onClick: () => hooks.openMerge(c.path) }] : []),
         { separator: true },
-        group === "staged"
-          ? { label: "取消暂存", icon: "minus", onClick: () => void op("unstage", { paths: [c.path] }, undefined, { silent: true }) }
-          : { label: "暂存更改", icon: "plus", onClick: () => void op("stage", { paths: [c.path] }, undefined, { silent: true }) },
-        ...(c.untracked || c.conflicted
-          ? []
-          : [
+        ...(canWrite
+          ? [
+              group === "staged"
+                ? { label: "取消暂存", icon: "minus", onClick: () => void op("unstage", { paths: [c.path] }, undefined, { silent: true }) }
+                : { label: "暂存更改", icon: "plus", onClick: () => void op("stage", { paths: [c.path] }, undefined, { silent: true }) },
+            ]
+          : []),
+        ...(canWrite && !(c.untracked || c.conflicted)
+          ? [
               {
                 label: group === "staged" ? "逐块取消暂存…" : "逐块暂存…",
                 icon: "diff",
@@ -348,7 +356,8 @@ export function createChangesPanel(hooks: ChangesHooks): ChangesPanel {
                 icon: "git",
                 onClick: () => hooks.openStage(c.path),
               },
-            ]),
+            ]
+          : []),
         {
           label: "与 HEAD 比较",
           icon: "diff",
@@ -366,7 +375,7 @@ export function createChangesPanel(hooks: ChangesHooks): ChangesPanel {
         { separator: true },
         { label: "复制路径", icon: "copy", onClick: () => void navigator.clipboard.writeText(c.path).then(() => toast("已复制路径", "success")) },
         { label: "在资源管理器中定位", icon: "folder", onClick: () => hooks.revealRepoInExplorer(c.path) },
-        ...(group !== "staged"
+        ...(canWrite && group !== "staged"
           ? [
               { separator: true },
               {
@@ -408,8 +417,10 @@ export function createChangesPanel(hooks: ChangesHooks): ChangesPanel {
     const key = `${groupKey}/${row.path}`
     const n = paths.length
     const untracked = groupKey === "untracked"
+    // 写能力位（与文件行同一判据）：不可写时目录行也不给写按钮
+    const canWrite = hooks.writable()
     // 冲突组与空目录行不给动作：与文件行同一口径（冲突要先解决再谈暂存/放弃）
-    const actionable = groupKey !== "conflicted" && n > 0
+    const actionable = canWrite && groupKey !== "conflicted" && n > 0
     // 放弃整支：确认框里带上目录名与实际条数——一次抹掉一批文件是不可逆动作，必须说清范围
     const discardBtn = !actionable || groupKey === "staged"
       ? null
@@ -421,7 +432,7 @@ export function createChangesPanel(hooks: ChangesHooks): ChangesPanel {
         )
     // 冲突组不给：与文件行同一口径（冲突要先解决再谈暂存），组头也不给
     const stageBtn =
-      groupKey === "conflicted" || !n
+      !canWrite || groupKey === "conflicted" || !n
         ? null
         : groupKey === "staged"
           ? btnIcon("minus", `取消暂存该目录（${n} 个文件）`, () => void op("unstage", { paths }, undefined, { silent: true }))
@@ -551,7 +562,8 @@ export function createChangesPanel(hooks: ChangesHooks): ChangesPanel {
     // 完整语义写进 title，图标与分支栏/远程栏的推送同一枚（upload）。
     const pushBtn = h("button", { class: "fw-btn", title: "提交并推送当前分支（未设置上游时自动发布）" }, [icon("upload"), h("span", { text: "推送" })])
     pushBtn.onclick = () => void doCommit(true)
-    pushBtn.disabled = !hooks.remoteEnabled()
+    // 初始就按能力位定显隐（updateCommitBox 会再刷一次，但首帧不能先闪一下再消失）
+    if (!hooks.remoteEnabled()) pushBtn.setAttribute("hidden", "")
 
     area.onkeydown = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
@@ -584,7 +596,11 @@ export function createChangesPanel(hooks: ChangesHooks): ChangesPanel {
       commitBtn.title = stagedCount ? `${stagedCount} 个文件已暂存` : "没有已暂存的变更（将提交工作区全部改动）"
       commitLabel.textContent = commitAmend ? "修补提交" : "提交"
       amendInput.checked = commitAmend
-      pushBtn.disabled = !hooks.remoteEnabled()
+      // 远程能力位：远程关闭时「推送」按钮整个不出现（而不是置灰——写不写得了是另一回事，
+      // 推不出去却是部署没这个面）。
+      const remoteOn = hooks.remoteEnabled()
+      if (remoteOn) pushBtn.removeAttribute("hidden")
+      else pushBtn.setAttribute("hidden", "")
     }
     return box
   }
@@ -790,6 +806,8 @@ export function createChangesPanel(hooks: ChangesHooks): ChangesPanel {
       // 只切类才能让过渡动画成立，也免得再写一套「换图标」的同步逻辑。
       const collapsed = collapsedGroups.has(g.key)
       const groupPaths = g.items.map((c) => c.path)
+      // 写能力位（与文件行/目录行同一判据）：不可写时组头的整组动作不渲染
+      const canWrite = hooks.writable()
       /**
        * 分组头的整组动作：**放弃在前、暂存在后**（与文件行、目录行同一顺序，跨行读起来一致）。
        *
@@ -799,20 +817,24 @@ export function createChangesPanel(hooks: ChangesHooks): ChangesPanel {
        * 冲突组两个都不给：`git checkout --` 对 unmerged 文件报错，得先解决冲突或中止合并。
        */
       const discardAll =
-        g.key === "unstaged" || g.key === "untracked"
-          ? btnIcon(
-              "undo",
-              g.key === "untracked" ? `全部删除未跟踪文件（${g.items.length} 个）` : `全部放弃更改（${g.items.length} 个文件）`,
-              () => void discard(groupPaths, { untracked: g.key === "untracked", scope: g.label }),
-              "danger",
-            )
-          : null
+        !canWrite
+          ? null
+          : g.key === "unstaged" || g.key === "untracked"
+            ? btnIcon(
+                "undo",
+                g.key === "untracked" ? `全部删除未跟踪文件（${g.items.length} 个）` : `全部放弃更改（${g.items.length} 个文件）`,
+                () => void discard(groupPaths, { untracked: g.key === "untracked", scope: g.label }),
+                "danger",
+              )
+            : null
       const stageAll =
-        g.key === "staged"
-          ? btnIcon("minus", "全部取消暂存", () => void op("unstage", { paths: groupPaths }, undefined, { silent: true }))
-          : g.key === "conflicted"
-            ? null
-            : btnIcon("check", "全部暂存", () => void op("stage", { paths: groupPaths }, "已全部暂存", { silent: true }))
+        !canWrite
+          ? null
+          : g.key === "staged"
+            ? btnIcon("minus", "全部取消暂存", () => void op("unstage", { paths: groupPaths }, undefined, { silent: true }))
+            : g.key === "conflicted"
+              ? null
+              : btnIcon("check", "全部暂存", () => void op("stage", { paths: groupPaths }, "已全部暂存", { silent: true }))
       const head = h("div", { class: `fw-change-group-head${collapsed ? " collapsed" : ""}` }, [
         icon("chevronDown", 12),
         // 组名与计数分两个节点：计数用与面板标题同一种胶囊样式（见 .fw-changes-count 那一节）
@@ -853,7 +875,12 @@ export function createChangesPanel(hooks: ChangesHooks): ChangesPanel {
     if (historyBanner) list.prepend(historyBanner)
     // 提交框常驻：只在它不在位时整体挂一次（整体挂载会移动节点，正在输入时绝不能做）；
     // 顺序为「列表 → 提交框」（提交框 sticky 在滚动容器底部，必须排在末位）。
-    if (listHost.firstChild !== list || list.nextSibling !== commitBox) listHost.replaceChildren(list, commitBox)
+    // **只读部署（不可写）整个不挂提交框**：它里面每一个动作（提交/推送/修补）都必然被拒，
+    // 留着只是一块占位置又不能用的输入框。
+    const wantCommitBox = hooks.writable()
+    if (listHost.firstChild !== list || list.nextSibling !== (wantCommitBox ? commitBox : null)) {
+      listHost.replaceChildren(list, ...(wantCommitBox ? [commitBox] : []))
+    }
     list.scrollTop = scrollTop
     // 量下限：必须等节点进文档之后（上一步刚挂上），否则量出来是 0
     reportMinWidth()

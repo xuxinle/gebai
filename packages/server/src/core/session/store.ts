@@ -1,6 +1,7 @@
 import { mkdir, writeFile, readFile, rm, readdir, stat, unlink, rename } from "node:fs/promises"
 import { join, resolve, sep, isAbsolute, relative, dirname } from "node:path"
 import type { FileEntry, Message, SessionImportData, SessionInfo, TodoItem } from "@gebai/sdk"
+import { applyMessage, avgFirstReplySec, emptyStats, recomputeStats, type SessionStats } from "../usage/session-stats"
 import { assertNoSymlinkEscape, isValidSessionId, resolveInSandbox, sessionPath, walkDir, walkFiles, registerGroupSessionDir } from "../base/paths"
 import { log } from "@gebai/sdk/node"
 import { randomUUID } from "node:crypto"
@@ -87,6 +88,12 @@ export interface SessionData {
    *  未定义 = 未选（用清单默认配置，即第一条）；名字在清单里已不存在时同样回落默认。
    *  切换不刷新 updatedAt（配置操作不动排序基线）。 */
   modelConfig?: string
+  /** 累计用量（DESIGN「用量计量与会话统计」）：token 消耗按模型/用途分解，跨 run 累加。
+   *  未定义 = 从未产生过可计量的调用（旧会话天然兼容）；近实时值另由 meta.json 快照承担。 */
+  usage?: import("../usage/types").SessionUsage
+  /** 交互统计（DESIGN「用量计量与会话统计」·交互面）：提问/轮次/首响应/子Agent 分布/项目使用，
+   *  随写入增量累计，使运营看板无需回读会话正文。未定义 = 旧会话（首次访问时由正文重算）。 */
+  stats?: import("../usage/session-stats").SessionStats
   /** 超限截断累计（chat.json 持久化）：因消息条数上限（`GEBAI_MAX_CACHE_MESSAGES`，缺省不限）被丢弃的历史消息条数与
    *  最近一次时间戳。丢弃只针对最早的非保护消息（用户输入/系统提示词/存档原位保留，见 isProtectedMessage）。
    *  loadHistory 据此在历史最前注入「历史裁剪」提示——模型于是知道更早内容已不在上下文中，
@@ -134,9 +141,45 @@ export function toSessionInfo(s: SessionData): SessionInfo {
     ctxCachedTokens: s.ctxCachedTokens,
     pinned: s.pinned ?? false,
     ...(s.modelConfig ? { modelConfig: s.modelConfig } : {}),
+    ...statsSummaryOf(s),
     // 群会话（多人会话）：id/名称 + 请求者在群内的身份（名称与角色不在列表层推断）
     ...(s.group ? { group: { id: s.group.groupId, name: s.group.name, memberName: "", role: "" } } : {}),
   }
+}
+
+/**
+ * 列表/详情共用的用量与交互摘要（DESIGN「用量计量与会话统计」）。
+ *
+ * 只透出**标量与少量计数**（不把 `days`/`agents` 字典整包塞进列表项）：会话列表会被频繁轮询，
+ * 每项几十条字典内容会让载荷随会话数与活跃 Agent 数双双膨胀。细分维度走专门的统计接口。
+ */
+export function statsSummaryOf(s: SessionData): {
+  usage?: { input: number; output: number; cached: number; calls: number }
+  stat?: { asks: number; turns: number; avgFirstReplySec: number | null; topAgents: string[] }
+} {
+  const out: {
+    usage?: { input: number; output: number; cached: number; calls: number }
+    stat?: { asks: number; turns: number; avgFirstReplySec: number | null; topAgents: string[] }
+  } = {}
+  // 正文为真相源；列表轻量形态（meta.json → metaToSession）把快照放在 *Fallback 字段上，同口径兜底。
+  // 两者都要看：
+  // 详情路径（store.load 读正文）→ usage/stats；列表路径（metaToSession）→ usageFallback/statsFallback
+  const withFallback = s as SessionData & { usageFallback?: SessionData["usage"]; statsFallback?: SessionStats }
+  const u = s.usage ?? withFallback.usageFallback
+  if (u && u.calls > 0) out.usage = { input: u.input, output: u.output, cached: u.cached, calls: u.calls }
+  const st = s.stats ?? withFallback.statsFallback
+  if (st) {
+    out.stat = {
+      asks: st.asks,
+      turns: st.turns,
+      avgFirstReplySec: avgFirstReplySec(st),
+      topAgents: Object.entries(st.agents ?? {})
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .slice(0, 3)
+        .map(([name]) => name),
+    }
+  }
+  return out
 }
 
 /** 会话列表轻量元信息文件名（与 chat.json 同目录）。 */
@@ -162,6 +205,11 @@ interface SessionMeta {
   /** 同一次调用的提示词缓存命中 tokens（纯展示口径，列表圆环悬浮命中率） */
   ctxCachedTokens?: number
   messageCount: number
+  /** 累计用量快照（DESIGN「用量计量与会话统计」）：会话列表与统计接口只读本文件即可拿到合计，
+   *  不必解析 chat.json 正文。可重建——正文里的 `SessionData.usage` 为准。 */
+  usage?: import("../usage/types").SessionUsage
+  /** 交互统计快照（含按日分桶与子Agent/项目分布）：运营看板的时间序列与维度分布即由此聚合。 */
+  stats?: import("../usage/session-stats").SessionStats
   source: { size: number; mtimeMs: number }
 }
 
@@ -181,12 +229,17 @@ function toSessionMeta(s: SessionData, source: SourceStamp): SessionMeta {
     ctxTokensFallback: s.ctxTokens ?? (s.messages?.length ? estimateCtxTokens(s.messages) : undefined),
     ctxCachedTokens: s.ctxCachedTokens,
     messageCount: s.messages?.length ?? 0,
+    ...(s.usage ? { usage: s.usage } : {}),
+    ...(s.stats ? { stats: s.stats } : {}),
     source,
   }
 }
 
-/** 元信息 → 列表用轻量会话对象：messages/todos 为空数组（列表消费方只用元信息，正文由 load 提供）。 */
-function metaToSession(m: SessionMeta): SessionData & { ctxTokensFallback?: number } {
+/** 元信息 → 列表用轻量会话对象：messages/todos 为空数组（列表消费方只用元信息，正文由 load 提供）。
+ *  用量与统计放在 **\*Fallback 字段**上（与 ctxTokensFallback 同款命名）：它们是 meta 快照，
+ *  而 `usage`/`stats` 在 SessionData 上是「正文里的真相」——两者混用同名会让调用方无法分辨
+ *  「这是落盘的真实值还是一份可能陈旧的快照」，也让 statsSummaryOf 的兜底永远不生效。 */
+function metaToSession(m: SessionMeta): SessionData & { ctxTokensFallback?: number; usageFallback?: SessionData["usage"]; statsFallback?: SessionStats } {
   return {
     id: m.id,
     name: m.name,
@@ -199,6 +252,8 @@ function metaToSession(m: SessionMeta): SessionData & { ctxTokensFallback?: numb
     ...(m.modelConfig ? { modelConfig: m.modelConfig } : {}),
     ctxCachedTokens: m.ctxCachedTokens,
     ctxTokensFallback: m.ctxTokensFallback,
+    ...(m.usage ? { usageFallback: m.usage } : {}),
+    ...(m.stats ? { statsFallback: m.stats } : {}),
   }
 }
 
@@ -1302,6 +1357,38 @@ export class SessionStore {
   }
 
   /**
+   * 累计用量落盘（DESIGN「用量计量与会话统计」）：只更新内存会话对象 + 原子重写 meta.json，
+   * **不重写 chat.json**——理由与 `updateCtxStats` 相同：每轮调用都会记账，重写几十 MB 的正文
+   * 是纯浪费；正文里的 `usage` 由随后任意一次常规 save 自然带上（与本方法同值），meta 则立刻可读。
+   *
+   * `stats` 给出时一并写交互统计快照（引擎在消息落盘后补实时首响样本时用）。
+   */
+  async updateUsage(
+    sessionId: string,
+    userId: string,
+    usage: SessionData["usage"],
+    stats?: SessionStats,
+  ): Promise<void> {
+    const session = this.cache.get(sessionId)
+    if (!session || (session.group ? !this.opts.groupAccess?.(sessionId, userId) : session.userId !== userId)) return
+    if (this.removed.has(sessionId)) return
+    if (usage) session.usage = usage
+    if (stats) session.stats = stats
+    const dir = this.dir(session.userId, session.id)
+    try {
+      const st = await stat(join(dir, "chat.json"))
+      await this.writeMeta(session, dir, { size: st.size, mtimeMs: st.mtimeMs })
+    } catch {
+      /* 元信息写失败：列表回退读正文（值略旧），功能不受影响 */
+    }
+  }
+
+  /** 会话累计用量（内存优先：含尚未落盘的近期记账）。 */
+  usageOf(sessionId: string): SessionData["usage"] | undefined {
+    return this.cache.get(sessionId)?.usage
+  }
+
+  /**
    * 超限截断（顺序保留、按批执行；**仅在显式配置了条数上限时生效**，缺省不限则恒为空操作）：
    * 受保护消息（isProtectedMessage：系统提示词/用户输入/压缩摘要/子会话运行存档）原位保留，从最早的其他消息
    * （assistant/tool）开始丢弃直到长度降到**低水位**（`trimTargets().low`，而非「刚好压回上限」）——裁剪会
@@ -1356,7 +1443,29 @@ export class SessionStore {
     const trimmed = this.trimToCacheLimit(session.messages)
     session.messages = trimmed.messages
     this.recordTrim(session, trimmed.dropped)
+    if (trimmed.dropped > 0) {
+      // 裁剪改写了历史（丢掉最早一批消息）：增量口径无法"减去"已移除部分的贡献，重算一次
+      session.stats = recomputeStats(session.messages)
+    } else {
+      this.accumulateStats(session, msg)
+    }
     await this.save(session)
+  }
+
+  /** 交互统计增量累计（DESIGN「用量计量与会话统计」·交互面）：把一条新消息并入 `session.stats`。
+   *  装载提示词消息（`loadedAgent`）先登记装载事实——同一条消息触发的工具调用即可正确归属到该子Agent。 */
+  private accumulateStats(session: SessionData, msg: Message): void {
+    const stats = (session.stats ??= emptyStats())
+    const loaded = new Set<string>(session.loadedSubAgents ?? [])
+    for (const m of session.messages) if (m.loadedAgent) loaded.add(m.loadedAgent)
+    applyMessage(stats, msg, loaded)
+  }
+
+  /** 由正文重算交互统计（旧会话首次访问 / 截断 / 压缩后调用）：这些操作本来就要读全文，
+   *  顺带重算一次是零边际成本且永远正确的做法。 */
+  refreshStats(session: SessionData): SessionStats {
+    session.stats = recomputeStats(session.messages)
+    return session.stats
   }
 
   /** 截断会话消息：删除 beforeMsgId 及之后的所有消息（撤回该消息及其后续，用户/助手消息均可）。
@@ -1372,6 +1481,8 @@ export class SessionStore {
     session.ctxCachedTokens = undefined
     session.ctxAtMessage = undefined
     session.ctxTokens = estimateCtxTokens(session.messages)
+    // 统计随消息前缀重算（后缀删除后总量与首响样本都要跟着变）
+    this.refreshStats(session)
     await this.save(session)
   }
 
@@ -1425,6 +1536,8 @@ export class SessionStore {
     // 展示值（ctxTokens）同样随真值失效：不清就等于长期展示「压缩前」的旧数（压缩后 UI 仍报
     // 压缩前的百分比）——与 truncateMessages 同口径重算为当前消息的估算值
     session.ctxTokens = estimateCtxTokens(session.messages)
+    // 区间被摘要替换后消息条数与轮次都变了：统计由正文重算（压缩路径本就要读全文）
+    this.refreshStats(session)
     await this.save(session)
     return session.messages
   }

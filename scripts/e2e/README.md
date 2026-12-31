@@ -23,6 +23,20 @@ bun run e2e:term          # 终端面板：31 项（尺寸/折行/配色/搜索/
 bun run e2e:term:tui      # 独占模式：23 项（vi / less / watch / htop：备用屏、SIGWINCH、鼠标上报、搜索高亮）
 bun run e2e:term:edit     # 行内编辑：30 项（光标移动与前删/后删、宽字符、折行、输入法整段提交、vim）
 bun run e2e:term:all      # 三个依次跑
+bun run e2e:branches      # Git 分支栏：19 项（过滤框 / 焦点不丢 / 计数 / Esc / 空态 / 双击远程分支建本地跟踪分支）
+
+# 消息导航列（右侧小地图）：9 项（发消息建段 / 切走再切回不丢段 / 纯滚动高亮跟随 / 派生幂等 / 刷新对照）
+# 需要至少两个会话作夹具，且需要一个能回答的模型——无 Key 时用内置 fake-llm：
+#   bun run --cwd packages/server fake-llm text &
+#   GEBAI_LLM_API_BASE=http://127.0.0.1:9801/v1 GEBAI_LLM_API_KEY=test GEBAI_LLM_MODEL=fake \
+#     GEBAI_PORT=3499 bun run --cwd packages/server dev &
+#   curl -X POST localhost:3499/api/v1/sessions -H 'content-type: application/json' -d '{"name":"seed"}'   # 造第二个会话
+bun run e2e:nav http://localhost:3499
+
+# 服务模式能力位：10 项（活动栏无终端按钮、记忆里的终端被收敛、Ctrl+` 不生效、LSP/终端零请求、更多菜单与根菜单精简）
+# 需一个真起的 GEBAI_MODE=server 实例（口令登录）：
+#   GEBAI_MODE=server GEBAI_PORT=3468 GEBAI_ADMIN_PASSWORD_HASH=<salt:hash> bun run --cwd packages/server dev
+bun run scripts/e2e/files-service-mode.mjs http://localhost:3468 admin <password>
 
 # 自定义地址与失败现场截图目录
 bun run scripts/e2e/files-e2e.mjs http://127.0.0.1:5174

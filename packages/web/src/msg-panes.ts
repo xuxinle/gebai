@@ -49,6 +49,17 @@ export interface MsgPane {
   lastUsed: number
   /** 本会话的块表（缓存页切回时靠它重建历史块）。 */
   chunks: PaneChunks | null
+  /**
+   * 本会话的**完整消息清单**（历史 + 运行期新增），导航段表的唯一数据源。
+   *
+   * 为什么不复用 `chunks.msgs`：那一份是**窗口化的历史块表**，只在 `loadMessages` 时按服务端
+   * 快照写一次；运行期新增的消息（发送、事件回显、其他标签页/飞书桥接/定时任务注入）直挂 DOM
+   * 尾部活动区，从不进块表。拿块表当导航数据源，切回缓存容器时就是用旧快照覆盖段表——
+   * 快照之后发的消息全部从导航列消失（用户看到的就是「只有刷新页面才能更新」）。
+   *
+   * 写入点只有两处：`setPaneMessages`（历史重建，全量替换）与 `appendPaneMessage`（运行期新增，追加）。
+   */
+  navMsgs: Message[]
 }
 
 const panes = new Map<string, MsgPane>()
@@ -104,6 +115,7 @@ function createPane(sessionId: string): MsgPane {
     running: false,
     lastUsed: Date.now(),
     chunks: null,
+    navMsgs: [],
   }
   pane = created
   msgEl.appendChild(container)
@@ -120,6 +132,76 @@ export function ensurePane(sessionId: string): MsgPane {
 export function setPaneRunning(sessionId: string, running: boolean): void {
   const pane = panes.get(sessionId)
   if (pane) pane.running = running
+}
+
+/* ---------- 完整消息清单（导航段表的数据源，见 MsgPane.navMsgs） ---------- */
+
+/** 清单变更监听（按会话分派；导航列据此重建段表）。 */
+const messageListeners = new Set<(sessionId: string) => void>()
+
+/** 订阅「某会话的完整消息清单变了」；返回退订函数。 */
+export function onPaneMessages(cb: (sessionId: string) => void): () => void {
+  messageListeners.add(cb)
+  return () => {
+    messageListeners.delete(cb)
+  }
+}
+
+function notifyMessages(sessionId: string): void {
+  for (const cb of messageListeners) cb(sessionId)
+}
+
+/**
+ * 全量替换某会话的完整消息清单（历史重建：`loadMessages` / 窗口化重同步后调用）。
+ *
+ * 这是清单的**权威写入点**：以服务端快照为准，一次性换掉（连同顺序）；运行期新增的、
+ * 快照里还没有的消息由调用方在之后用 `appendPaneMessage` 补回（回显缓冲已有同款机制）。
+ * 只看**当前 pane**：无容器时无需记录（等它有容器的时候会走一次全量加载）。
+ */
+export function setPaneMessages(sessionId: string, msgs: Message[]): void {
+  const pane = panes.get(sessionId)
+  if (!pane) return
+  pane.navMsgs = msgs.slice()
+  notifyMessages(sessionId)
+}
+
+/**
+ * 向某会话的完整消息清单**追加**一条（运行期新增：发送上屏、事件回显、引擎注入……）。
+ *
+ * 幂等：同 id 已在清单里就只更新内容（流式文本可能先空后满），不重复追加。
+ * 无 pane 时静默跳过——消息还没上屏到任何容器，也就还没有段需要维护；
+ * 等切回该会话时由 `loadMessages` 的全量快照建立清单。
+ *
+ * 返回是否真的发生了变更（调用方据此决定要不要刷 UI）。
+ */
+export function appendPaneMessage(sessionId: string, msg: Message): boolean {
+  const pane = panes.get(sessionId)
+  if (!pane || !msg?.id) return false
+  const idx = pane.navMsgs.findIndex((m) => m.id === msg.id)
+  if (idx >= 0) {
+    const prev = pane.navMsgs[idx]
+    // 只认「内容或角色变」——否则每次流式增量都当成一次清单变更，白刷一轮段表
+    if (prev.content === msg.content && prev.role === msg.role) return false
+    pane.navMsgs[idx] = { ...prev, ...msg }
+  } else {
+    pane.navMsgs.push(msg)
+  }
+  notifyMessages(sessionId)
+  return true
+}
+
+/** 取某会话的完整消息清单（副本：调用方不得持有内部数组引用）。无 pane 返回空数组。 */
+export function paneMessages(sessionId: string): Message[] {
+  return panes.get(sessionId)?.navMsgs.slice() ?? []
+}
+
+/** 清空某会话的完整消息清单（容器重置/登出）。 */
+export function clearPaneMessages(sessionId: string): void {
+  const pane = panes.get(sessionId)
+  if (!pane) return
+  if (!pane.navMsgs.length) return
+  pane.navMsgs = []
+  notifyMessages(sessionId)
 }
 
 /** 激活会话 pane：显示它、隐藏其余，并通知订阅者重绑几何监听。

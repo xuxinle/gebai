@@ -352,6 +352,11 @@ export interface CompressorDeps {
   taskSignal: (sessionId: string) => AbortSignal | undefined
   publish: (sessionId: string, type: string, payload: Record<string, unknown>) => void
   loadHistory: (sessionId: string, user: string, inlineMultimodal?: boolean, upToIndex?: number) => Promise<MessageLike[]>
+  /** 用量记账器（DESIGN「用量计量与会话统计」）：摘要类调用单独归因为 `summary`/`subreport`，
+   *  使"会话消耗里有多少是压缩成本"可被回答。未注入时摘要调用不记账。 */
+  usage?: import("../usage/store").UsageStore
+  /** 记一笔用量（引擎侧统一入口：含累计、事件推送与预算评估）。 */
+  recordUsage?: (input: import("../usage/types").UsageRecordInput, usage?: LLMUsage) => Promise<void>
   callModel: (provider: LLMProvider, messages: MessageLike[], schemas: CallModelSchemas, signal: AbortSignal, onChunk?: (chunk: LLMChunk) => void, extraParams?: Record<string, unknown>, sessionId?: string) => Promise<CallModelResult>
   /** 配置开关读取（环境变量）：GEBAI_COMPACT_CACHE_PREFIX（前缀缓存策略：0/off 强制骨架行路径、
    *  1/on 强制原文前缀、缺省自适应——按上次是否命中缓存决定）与 GEBAI_COMPACT_WINDOW（滑动窗口条数）。
@@ -441,7 +446,7 @@ export class ContextCompressor {
     // 仅在既有摘要消息全部位于区间之前时启用（否则旧摘要内容不在前缀里，吸收后会丢信息）
     const priorSummaryBefore = messages.every((m, i) => !m.compacted || i < from)
     const cached = await this.cachedPrefix(llm, sessionId, user, to, opts.cachePrefix, priorSummaryBefore)
-    const summary = await this.summarize(removable, llm, this.deps.taskSignal(sessionId), priorSummaries, cached)
+    const summary = await this.summarize(removable, llm, this.deps.taskSignal(sessionId), priorSummaries, cached, { sessionId, user })
     await this.deps.store.compactMessages(sessionId, user, { from, to, summary })
     // userMessages：本次被摘要替换掉的历史用户输入条数——UI 标题据此写明「含 N 条你的输入」，
     // 否则压缩后回看会话会发现自己的提问不见了（除系统提示词外，区间内的用户输入随摘要替换一并移除）。
@@ -600,6 +605,8 @@ export class ContextCompressor {
     signal?: AbortSignal,
     priorSummaries: string[] = [],
     cached?: { messages: MessageLike[]; tools?: CallModelSchemas },
+    /** 记账归属（会话/用户）：给了才记账，使"压缩成本"从会话总消耗里可分离。 */
+    owner?: { sessionId: string; user: string },
   ): Promise<string> {
     try {
       // 缓存友好前缀路径（首选）：直接把与主循环逐字节同前缀的历史原文 + 尾部压缩指令发出——
@@ -618,8 +625,11 @@ export class ContextCompressor {
           fits = est <= budget
         }
         if (fits) {
-          const { text } = await this.completeTextWithUsage(req, provider, signal, { tools: cached.tools })
-          if (text) return text
+          const { text, usage } = await this.completeTextWithUsage(req, provider, signal, { tools: cached.tools })
+          if (text) {
+            await this.noteUsage(owner, provider, usage)
+            return text
+          }
           // 空文本（如模型改成调用工具）→ 退回骨架路径
         }
       }
@@ -628,18 +638,24 @@ export class ContextCompressor {
       if (!chunks.length) throw new Error("摘要输入为空")
       const partials: string[] = []
       if (chunks.length === 1) {
-        const one = await this.completeText([{ role: "system", content: SUMMARIZE_PROMPT }, { role: "user", content: chunks[0] }], provider, signal)
-        if (one) partials.push(one)
+        const one = await this.completeTextWithUsage([{ role: "system", content: SUMMARIZE_PROMPT }, { role: "user", content: chunks[0] }], provider, signal)
+        if (one.text) {
+          partials.push(one.text)
+          await this.noteUsage(owner, provider, one.usage)
+        }
       } else {
         // 逐块摘要（单块失败跳过——其余块仍能产出摘要，不因一块异常整体降级为空占位）
         for (let i = 0; i < chunks.length; i++) {
           try {
-            const part = await this.completeText(
+            const part = await this.completeTextWithUsage(
               [{ role: "system", content: chunkPrompt(i + 1, chunks.length) }, { role: "user", content: chunks[i] }],
               provider,
               signal,
             )
-            if (part) partials.push(part)
+            if (part.text) {
+              partials.push(part.text)
+              await this.noteUsage(owner, provider, part.usage)
+            }
           } catch (err) {
             if (signal?.aborted) throw err
           }
@@ -650,7 +666,7 @@ export class ContextCompressor {
       // 比摘要输入（区间骨架行 + 既有摘要）还长，它进上下文必然净不腾出空间——带着它每次压缩都白做，
       // 同一个水位反复压缩、每次都调一次模型。此时退回不裁切的 summarizeFallback（被裁内容的全量骨架行，
       // 体积恒小于其覆盖的历史），压缩因此每轮净腾出空间、区间持续后移。
-      const assembled = partials.length > 1 ? [...partials, await this.mergeSummaries(partials, provider, signal)] : partials
+      const assembled = partials.length > 1 ? [...partials, await this.mergeSummaries(partials, provider, signal, owner)] : partials
       const best = assembled.reduce<string | null>((a, s) => (s && (a === null || s.length > a.length) ? s : a), null)
       if (!best) throw new Error("摘要为空")
       return best.length < lines.join("\n").length ? best : summarizeFallback(slice, priorSummaries)
@@ -660,15 +676,27 @@ export class ContextCompressor {
     }
   }
 
+  /** 摘要类调用的用量记账（归因 `summary`）：把"压缩花了多少钱"从会话总消耗里分出来。
+   *  未注入记账器/未给归属时不记（单测与嵌入形态无需关心统计）。 */
+  private async noteUsage(owner: { sessionId: string; user: string } | undefined, provider: LLMProvider, usage: LLMUsage | undefined): Promise<void> {
+    if (!owner || !this.deps.recordUsage) return
+    const caps = typeof provider?.capabilities === "function" ? provider.capabilities() : undefined
+    await this.deps.recordUsage(
+      { sessionId: owner.sessionId, user: owner.user, kind: "summary", model: "default", ...(caps?.model ? { modelId: caps.model } : {}) },
+      usage,
+    )
+  }
+
   /** 分块摘要合并（map-reduce 的 reduce 步）：合并失败时退化为分块摘要拼接（仍有摘要，不降级为空占位）。 */
-  private async mergeSummaries(partials: string[], provider: LLMProvider, signal?: AbortSignal): Promise<string> {
+  private async mergeSummaries(partials: string[], provider: LLMProvider, signal?: AbortSignal, owner?: { sessionId: string; user: string }): Promise<string> {
     try {
-      const merged = await this.completeText(
+      const merged = await this.completeTextWithUsage(
         [{ role: "system", content: MERGE_SUMMARY_PROMPT }, { role: "user", content: partials.join("\n\n") }],
         provider,
         signal,
       )
-      return merged || partials.join("\n\n")
+      await this.noteUsage(owner, provider, merged.usage)
+      return merged.text || partials.join("\n\n")
     } catch (err) {
       if (signal?.aborted) throw err
       return partials.join("\n\n")
@@ -714,17 +742,21 @@ export class ContextCompressor {
 
   /** 子会话报告摘要（merge=summary 合入粒度，DESIGN「子会话运行」）：任务级模型压缩为「结论+要点」，
    *  失败/空结果返回 undefined——调用方全文兜底（合入不因摘要失败而丢失）。 */
-  async summarizeSubSessionReport(content: string, env: Record<string, string>): Promise<string | undefined> {
+  async summarizeSubSessionReport(content: string, env: Record<string, string>, owner?: { sessionId: string; user: string }): Promise<string | undefined> {
     try {
       const provider = this.deps.resolveProvider?.(env) ?? this.deps.getDefaultProvider()
-      const out = await this.completeText(
+      const { text, usage } = await this.completeTextWithUsage(
         [
           { role: "system", content: "你是子会话报告压缩器。把子会话执行报告压缩为给父会话决策用的要点：保留结论、关键发现、产物文件路径、给父会话的建议与未尽事项；舍弃过程叙述与客套话。直接输出要点正文（可分条），不超过 400 字。" },
           { role: "user", content: pickSubSessionReportInput(content) },
         ],
         provider,
       )
-      return out || undefined
+      // 归因为 subreport（子会话报告摘要），与主循环对话、上下文压缩分开统计
+      if (owner && this.deps.recordUsage) {
+        await this.deps.recordUsage({ sessionId: owner.sessionId, user: owner.user, kind: "subreport", model: "default" }, usage)
+      }
+      return text || undefined
     } catch {
       return undefined
     }

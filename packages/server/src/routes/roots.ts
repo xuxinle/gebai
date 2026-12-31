@@ -5,6 +5,7 @@ import type { RouteCtx } from "./context"
 import { existsSync } from "node:fs"
 import { dirname, join, posix } from "node:path"
 import { rootCatalog, resolveRoot, type FileRoot } from "../core/fs/roots"
+import { computeCapabilities } from "../core/fs/capabilities"
 import { GitService } from "../core/git/service"
 import { buildRootContext, errorResponse, parseEnvInput, requireFsEnabled } from "./fs-shared"
 
@@ -207,6 +208,17 @@ export function registerRootRoutes(rc: RouteCtx): void {
         gitWrite: !!d.git && d.config.gitWrite !== false,
         gitRemote: !!d.git && d.config.gitRemote !== false,
         sandboxed: ctx.sandboxed,
+        // 能力位（前端据此**整体不渲染**入口，而不是摆一个点下去必报错的按钮）。
+        // 计算在 core/fs/capabilities.ts（纯函数 + 单测）：与各路由的闸门**同口径同顺序**，
+        // 避免“前端说有、后端 403”这类两侧漂移。
+        capabilities: computeCapabilities({
+          sandboxed: ctx.sandboxed,
+          terminalEnabled: d.config.terminalEnabled !== false,
+          terminalAvailable: !!d.terminal,
+          fsWritable: d.config.fsWrite !== false,
+          lspEnabled: d.config.lspEnabled !== false,
+          lspAvailable: !!d.lsp,
+        }),
         showHidden: d.config.fsHidden === true,
         maxRead: d.config.fsMaxRead,
         maxWrite: d.config.fsMaxWrite,

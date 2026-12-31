@@ -135,8 +135,8 @@ root 解析 → 目标绝对路径（root/join(path)）
 | `GEBAI_FS_MAX_WRITE` | 单次写入上限 | `10485760` |
 | `GEBAI_FS_MAX_UPLOAD` | 上传单文件上限 | `104857600`（100MB） |
 | `GEBAI_FS_HIDDEN` | 默认显示隐藏文件（`.env`/`.git`） | `true`（前端可切换） |
-| `GEBAI_GIT_WRITE` | Git 写操作开关（服务模式可置 off） | `true` |
-| `GEBAI_GIT_REMOTE` | 远程操作（fetch/pull/push）开关 | `true` |
+| `GEBAI_GIT_WRITE` | Git 写操作开关（服务模式可置 off）；**前端据此不渲染写按钮**（暂存/丢弃/提交/新建·删除分支/标签增删/提交框） | `true` |
+| `GEBAI_GIT_REMOTE` | 远程操作（fetch/pull/push）开关；**前端据此不渲染远程按钮组与远程栏** | `true` |
 | `GEBAI_FS_AUDIT` | 写操作审计日志（`{GEBAI_HOME}/audit-fs.jsonl`） | `true`（本地）/`true`（服务） |
 
 ### 3.2 FS REST API（`routes/fs.ts`）
@@ -145,7 +145,7 @@ root 解析 → 目标绝对路径（root/join(path)）
 
 | 端点 | 方法 | 说明 |
 |---|---|---|
-| `/api/v1/roots` | GET | **根清单**：会话 tmp、预置项目（含内置「歌白」；名称/描述/路径/是否 git 仓库/当前分支）、用户目录、本地模式盘符与常用目录（`~`、home、cwd、`/workspaces` 等）+ 每根的 `writable`/`vcs` 标记 |
+| `/api/v1/roots` | GET | **根清单**：会话 tmp、预置项目（含内置「歌白」；名称/描述/路径/是否 git 仓库/当前分支）、用户目录、本地模式盘符与常用目录（`~`、home、cwd、`/workspaces` 等）+ 每根的 `writable`/`vcs` 标记。另带 **`capabilities` 能力位**：`{localFs, terminal:{enabled,reason?}, lsp:{enabled,reason?}}`——前端据此**整体不渲染**不可用的入口（服务模式下终端/语言服务器必顶 403），而不是摆一个点下去必报错的按钮 |
 | `/api/v1/fs/list` | GET | 单层目录列表：`?root=&path=&showHidden=&sort=`（`showHidden` 缺省取 `GEBAI_FS_HIDDEN`，显式给出则该值优先），返回 `{name, path, type: file\|dir\|symlink, size, mtime, mode, isGitIgnored, ext}`；目录优先 + 自然排序；单层上限 5000 条（超出 `truncated`） |
 | `/api/v1/fs/tree` | GET | 递归树（`?depth=1..3`）供首屏展开；深度受控（默认 1，前端懒加载） |
 | `/api/v1/fs/stat` | GET | 单/多路径元信息（批量 `paths[]`）：类型、大小、mtime、编码探测、行数、是否二进制、是否大文件、mime |
@@ -199,6 +199,7 @@ root 解析 → 目标绝对路径（root/join(path)）
 | `/commit/:hash/diff` | GET | 单提交对某文件的差异（结构化 hunks，同 `/diff`） |
 | `/branches` | GET | 本地/远程分支 + 跟踪 + ahead/behind + 最近提交 |
 | `/branch` | POST | `create` / `checkout` / `checkout -b` / `delete`（含强制、含远程删除）/ `rename` / `track` / `upstream` |
+| `/checkout-remote` | POST | `{ref:"origin/feat"}` → `{local, created, upstream?}`：远程分支检出，一次动作完成「按需建本地同名分支 + 赋跟踪 + 检出」；本地已有同名分支则只切且**不改其上游**；远程名不在 `git remote` 里 422 |
 | `/merge` · `/rebase` · `/cherry-pick` · `/revert` | POST | 写操作；冲突时返回 `409 + {conflicts: [...]}`，前端进冲突解决模式 |
 | `/reset` | POST | `--soft/--mixed/--hard <ref>`（hard 二次确认；可选自动备份分支 `gebai/backup-<ts>`） |
 | `/tags` | GET/POST | 标签列表 / 创建 / 删除 / 推送标签 |
@@ -247,6 +248,7 @@ root 解析 → 目标绝对路径（root/join(path)）
 **安全策略**
 
 - 沙箱启用且用户非豁免 → 全部端点 403（终端等同于任意命令执行，多用户部署不开放）；`GEBAI_FS_WRITE=false` 拒绝创建 / 执行；`GEBAI_TERMINAL=false` 时 `info` 返回 `enabled:false`，其余端点 404。
+- **前端不靠这些 403 坤人家**：`/api/v1/roots` 的 `capabilities.terminal` 提前说清能不能用，前端直接**不渲染**终端入口（活动栏按钮、`Ctrl+\``、底部工具窗视图）；不可用时连 `/api/v1/terminal/info` 都不发。
 - cwd 由 `(root, 相对路径)` 经 `resolveInRoot` 解析（越界 403）；每条命令写审计（`action=term.exec`，含命令首行与 cwd）。
 
 ### 3.5 审计（`core/audit/fs-audit.ts`）
@@ -464,6 +466,11 @@ monaco.editor.create(el, {
 **D. 分支/远程管理（对话框）**
 
 - 分支列表：本地/远程、跟踪关系、ahead/behind、最后提交；操作：新建（可基于某提交/标签）、检出、合并到当前、Rebase onto、重命名、删除（本地/远程，二次确认）、设为 upstream、比较两分支差异（直接开 diff 标签）。
+- **列表可取搜**：分支栏工具条下方常驻一个过滤框（名称 / 上游 / 提交信息；大小写不敏感、多个词之间 AND）；
+  空态区分「仓库没分支」与「被过滤词藏掉」并报隐藏条数；计数从「N 个分支」变成「命中/总数」。
+  输入框与工具条是**常驻元素**（不随每次刷新重建），否则正在输入时会被换掉。
+- **检出远程分支 = 一次动作完成「按需建本地同名分支 + 赋跟踪 + 检出」**（`/checkout-remote`）：
+  双击行 / 右键「检出（新建本地分支并跟踪）」/ 工具条「检出」菜单三处同语义；本地已有同名分支则只切、**不改其上游**。
 - 远程：列表、添加/编辑 URL、Fetch 全部、Fetch 单个、Pull（`--ff-only` / `--rebase` / `merge` 三选）、Push（说明：`--force-with-lease` 需勾选）、凭据弹窗（仅本次）。
 
 **E. 冲突解决器（三方合并）**
