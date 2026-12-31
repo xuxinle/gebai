@@ -32,6 +32,31 @@ export function saveLocalEnv(vars: Record<string, string>): void {
   }
 }
 
+/**
+ * 合并一批环境变量改动（供宿主经嵌入协议下发，如平台访问凭证）。
+ *
+ * `null`/`undefined`/空串 = 删除该键（值为空对任何子代理都无意义，留着只会占位）；
+ * 其余强转为字符串。返回合并后的完整表与被删除的键名（供回执核对）。
+ */
+export function mergeEnv(base: Record<string, string>, vars: Record<string, unknown>): {
+  next: Record<string, string>
+  removed: string[]
+} {
+  const next = { ...base }
+  const removed: string[] = []
+  for (const [k, v] of Object.entries(vars)) {
+    if (v === null || v === undefined || v === "") {
+      if (k in next) {
+        delete next[k]
+        removed.push(k)
+      }
+      continue
+    }
+    next[k] = String(v)
+  }
+  return { next, removed }
+}
+
 /** 环境变量目录分组（与 SDK getEnvCatalog 返回结构一致）。 */
 export interface EnvCatalogGroup {
   group: string

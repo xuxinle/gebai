@@ -14,6 +14,7 @@
  * `submitHostResult` 回给引擎——agent 由此能操作宿主窗口本身（改宿主界面、读宿主状态）。
  */
 import { client, getCurrentSession, input, isDraftView, runs, setCurrentSession } from "./state"
+import { loadLocalEnv, mergeEnv, saveLocalEnv } from "./env-local"
 import { autosize, syncSendButton } from "./composer"
 import { toast } from "./ui"
 import { isTheme, setTheme } from "./theme-core"
@@ -270,6 +271,28 @@ const commands: Record<string, (args: Record<string, unknown>) => Promise<CmdRes
     await deps!.decideEnv(sessionId, envId, value)
     settleInteractionCard(sessionId, envId)
     return { ok: true }
+  },
+
+  /**
+   * 宿主向歌白写**用户级环境变量**（如平台访问凭证）。
+   *
+   * 为何不用 `session.env.set`：会话 env 在服务端纯内存、重启即空，且每个新会话要重推一次
+   * （草稿态首条消息建会话后立即发送，很容易先发后注，那一轮任务读不到）。
+   * `gebai.ui.env` 是本浏览器本地的用户环境变量：对所有会话生效、刷新仍在、不落服务端盘，
+   * 发送时由 `loadLocalEnv()` 随请求临时注入——正好是“用户级持久化”的语义。
+   *
+   * 跨源也能用：宿主不碰 iframe 的 localStorage，只发命令，由歌白自己写。
+   *
+   * `vars` 为 { KEY: value | null }，null 表示删除该键。
+   */
+  "env.set": async (args) => {
+    const raw = args.vars
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      return { ok: false, error: "vars 须为对象：{ KEY: value | null }" }
+    }
+    const next = mergeEnv(loadLocalEnv(), raw as Record<string, unknown>)
+    saveLocalEnv(next.next)
+    return { ok: true, result: { keys: Object.keys(next.next), removed: next.removed } }
   },
 
   chrome: async (args) => {

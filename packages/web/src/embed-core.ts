@@ -72,6 +72,8 @@ export const EMBED_COMMANDS = [
   "approval.decide",
   "choice.decide",
   "env.decide",
+  /** 宿主向当前会话注入环境变量（如 TRAIN_SYSTEM_TOKEN：跟着登录用户走，不落在部署环境里）。 */
+  "env.set",
   "chrome",
   "theme",
   "agent.register",
