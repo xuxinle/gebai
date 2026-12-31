@@ -368,7 +368,15 @@ async function onMessage(e: MessageEvent): Promise<void> {
         ...(hostResult.error !== undefined ? { error: hostResult.error } : {}),
       })
     } catch (err) {
-      toast(`宿主工具结果回传失败：${(err as Error).message}`, "error")
+      // 「已失效」是**正常的幂等语义**，不是失败：同一 callId 二次回传（面板开关使 iframe 重建、
+      // 新旧桥短暂共存）时，服务端正确判 expired。用户的工具调用其实早就成功了，
+      // 此时弹错误只会让人以为操作失败——静默忽略即可。
+      const msg = (err as Error).message || String(err)
+      if (/已失效|expired/i.test(msg)) {
+        console.debug(`[gebai] 宿主结果重复回传（已忽略）：${msg}`)
+        return
+      }
+      toast(`宿主工具结果回传失败：${msg}`, "error")
     }
     return
   }
