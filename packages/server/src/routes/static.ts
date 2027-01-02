@@ -282,6 +282,10 @@ export function registerStaticRoutes(rc: RouteCtx): void {
         // 并转义 `<`，防标语含 </script> 时截断页面
         injected += `<script>window.__GEBAI_SLOGAN__=${JSON.stringify(slogan).replace(/</g, "\\u003c")}</script>`
       }
+      // 空白页元素显隐（GEBAI_HIDE_SLOGAN / GEBAI_HIDE_SHORTCUTS，各自独立）：只在开启时注入
+      // （布尔值无注入面），前端据此不渲染对应元素
+      if (d.config.hideSlogan) injected += `<script>window.__GEBAI_HIDE_SLOGAN__=true</script>`
+      if (d.config.hideShortcuts) injected += `<script>window.__GEBAI_HIDE_SHORTCUTS__=true</script>`
       // 开发模式热刷新（--reload）：监听 /__gebai_hot，收到 reload 或连接断开（服务端重启）即刷新页面
       if (d.config.devReload) {
         const client = `(()=>{let ws;const go=()=>{const u=new URL("__gebai_hot",location.href);u.protocol=u.protocol==="https:"?"wss:":"ws:";ws=new WebSocket(u);ws.onmessage=e=>{try{if(JSON.parse(e.data).type==="reload")location.reload()}catch{}};ws.onclose=()=>setTimeout(()=>location.reload(),400)};go()})()`

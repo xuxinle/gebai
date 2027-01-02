@@ -468,6 +468,22 @@ describe("后台会话 DOM 维护与无缝切换", () => {
     expect(s).not.toContain('el("div", "es-slogan", "歌未竟 东方白")')
   })
 
+  test("空白页标语与快捷按钮各自可隐藏（GEBAI_HIDE_SLOGAN / GEBAI_HIDE_SHORTCUTS，两个分开）", () => {
+    const s = src("sessions.ts")
+    const at = s.indexOf("function emptyStateNode()")
+    expect(at).toBeGreaterThan(-1)
+    const fn = s.slice(at, at + 900)
+    // 两个标志各自把住自己的那一块：隐藏时节点不建（主题 CSS 的装饰层随之消失）
+    expect(fn).toContain("if (!HIDE_SLOGAN)")
+    expect(fn).toContain('el("div", "es-slogan", BRAND_SLOGAN)')
+    expect(fn).toContain("if (!HIDE_SHORTCUTS)")
+    expect(fn).toContain('el("div", "es-suggestions")')
+    // 标志只能来自 state 的注入常量（不得在读环境变量或本地存储）
+    const st = src("state.ts")
+    expect(st).toContain("__GEBAI_HIDE_SLOGAN__")
+    expect(st).toContain("__GEBAI_HIDE_SHORTCUTS__")
+  })
+
   test("简略模式的「正在做什么」气泡不得被当成消息（否则空会话欢迎页一片空白）", () => {
     // 嵌入态默认开简略模式（gb_compact 缺省 on），`#compact-status` 恒定存在于消息容器
     // 的尾部活动区，且与普通消息同形（`.msg.assistant > .msg-body > .bubble`）。

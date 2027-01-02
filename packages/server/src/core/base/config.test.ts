@@ -274,3 +274,29 @@ describe("GEBAI_SLOGAN：空白页标语（与 GEBAI_TITLE 同口径：trim + �
     }
   })
 })
+
+describe("GEBAI_HIDE_SLOGAN / GEBAI_HIDE_SHORTCUTS：空白页元素隐藏（两个分开配置）", () => {
+  test("默认均为 false；各自独立开启互不影响", () => {
+    const saved = process.env
+    try {
+      process.env = { ...saved }
+      // 置空串而非 delete 防 loadDotEnv 从宿主 .env 回填
+      process.env.GEBAI_HIDE_SLOGAN = ""
+      process.env.GEBAI_HIDE_SHORTCUTS = ""
+      const off = loadConfig()
+      expect(off.hideSlogan).toBe(false)
+      expect(off.hideShortcuts).toBe(false)
+      process.env.GEBAI_HIDE_SLOGAN = "true"
+      const onlySlogan = loadConfig()
+      expect(onlySlogan.hideSlogan).toBe(true)
+      expect(onlySlogan.hideShortcuts).toBe(false)
+      process.env.GEBAI_HIDE_SLOGAN = ""
+      process.env.GEBAI_HIDE_SHORTCUTS = "1"
+      const onlyShortcuts = loadConfig()
+      expect(onlyShortcuts.hideSlogan).toBe(false)
+      expect(onlyShortcuts.hideShortcuts).toBe(true)
+    } finally {
+      process.env = saved
+    }
+  })
+})

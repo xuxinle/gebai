@@ -383,6 +383,14 @@ const BRAND_TITLE = ((window as { __GEBAI_TITLE__?: string }).__GEBAI_TITLE__ ||
  *  空白值视为未定制（与 config 侧 trim-空-undefined 同口径）。 */
 export const BRAND_SLOGAN = ((window as { __GEBAI_SLOGAN__?: string }).__GEBAI_SLOGAN__ || "歌未竟 东方白").trim() || "歌未竟 东方白"
 
+/** 隐藏空白页标语（服务端 `GEBAI_HIDE_SLOGAN` 注入 `window.__GEBAI_HIDE_SLOGAN__=true`）：
+ *  开启时空状态不渲染标语元素；与 `BRAND_SLOGAN` 文本定制相互独立。 */
+export const HIDE_SLOGAN = (window as { __GEBAI_HIDE_SLOGAN__?: boolean }).__GEBAI_HIDE_SLOGAN__ === true
+
+/** 隐藏空白页快捷方式（服务端 `GEBAI_HIDE_SHORTCUTS` 注入 `window.__GEBAI_HIDE_SHORTCUTS__=true`）：
+ *  开启时空状态不渲染快捷按钮区（内置快捷、用户快捷与「＋ 添加」均不显示）。 */
+export const HIDE_SHORTCUTS = (window as { __GEBAI_HIDE_SHORTCUTS__?: boolean }).__GEBAI_HIDE_SHORTCUTS__ === true
+
 export function updateTitle() {
   document.title = BRAND_TITLE
   if (headerTitleEl) headerTitleEl.textContent = currentSession ? currentSession.name : ""

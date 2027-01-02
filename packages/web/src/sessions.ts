@@ -31,6 +31,8 @@ import {
   todoState,
   updateTitle,
   BRAND_SLOGAN,
+  HIDE_SLOGAN,
+  HIDE_SHORTCUTS,
   saveDraft,
   getDraft,
   clearDraft,
@@ -1506,10 +1508,14 @@ let emptyStateEl: HTMLElement | null = null
 function emptyStateNode(): HTMLElement {
   if (emptyStateEl) return emptyStateEl
   const node = el("div", "empty-state")
-  node.append(el("div", "es-slogan", BRAND_SLOGAN))
-  const tips = el("div", "es-suggestions")
-  renderShortcutButtons(tips)
-  node.appendChild(tips)
+  // 标语与快捷按钮各自可经服务端环境变量隐藏（GEBAI_HIDE_SLOGAN / GEBAI_HIDE_SHORTCUTS，互不影响）；
+  // 隐藏时节点干脆不建——主题 CSS 里挂在 .es-slogan / .es-suggestions 的装饰层随之一并消失。
+  if (!HIDE_SLOGAN) node.append(el("div", "es-slogan", BRAND_SLOGAN))
+  if (!HIDE_SHORTCUTS) {
+    const tips = el("div", "es-suggestions")
+    renderShortcutButtons(tips)
+    node.appendChild(tips)
+  }
   emptyStateEl = node
   setEmptyState(node)
   return node

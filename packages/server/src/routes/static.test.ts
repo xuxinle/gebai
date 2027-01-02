@@ -221,6 +221,70 @@ describe("空白页标语注入（GEBAI_SLOGAN）", () => {
   })
 })
 
+describe("空白页元素隐藏注入（GEBAI_HIDE_SLOGAN / GEBAI_HIDE_SHORTCUTS，各自独立）", () => {
+  function writeIndexPlain(dir: string): void {
+    writeFileSync(join(dir, "index.html"), `<html><head><title>歌白</title></head><body>page</body></html>`, "utf8")
+    writeFileSync(join(dir, "files.html"), `<html><head><title>文件工作台 · 歌白</title></head><body>f</body></html>`, "utf8")
+  }
+
+  test("hideSlogan 时只注入 __GEBAI_HIDE_SLOGAN__（/ 与 /files 两个入口都注），不注入 shortcuts 标志", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gebai-static-hslogan-"))
+    try {
+      writeIndexPlain(dir)
+      const app = createApp(makeDeps({ webDist: dir, devReload: false, hideSlogan: true }))
+      for (const path of ["/", "/files"]) {
+        const html = await (await app.request(path)).text()
+        expect(html).toContain("window.__GEBAI_HIDE_SLOGAN__=true")
+        expect(html).not.toContain("__GEBAI_HIDE_SHORTCUTS__")
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("hideShortcuts 时只注入 __GEBAI_HIDE_SHORTCUTS__（/ 与 /files 都注），不注入 slogan 标志", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gebai-static-hshort-"))
+    try {
+      writeIndexPlain(dir)
+      const app = createApp(makeDeps({ webDist: dir, devReload: false, hideShortcuts: true }))
+      for (const path of ["/", "/files"]) {
+        const html = await (await app.request(path)).text()
+        expect(html).toContain("window.__GEBAI_HIDE_SHORTCUTS__=true")
+        expect(html).not.toContain("__GEBAI_HIDE_SLOGAN__")
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("两者可同时开启，且不影响 GEBAI_SLOGAN 文本注入", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gebai-static-hboth-"))
+    try {
+      writeIndexPlain(dir)
+      const app = createApp(makeDeps({ webDist: dir, devReload: false, slogan: "天不生我 剑来", hideSlogan: true, hideShortcuts: true }))
+      const html = await (await app.request("/")).text()
+      expect(html).toContain("window.__GEBAI_HIDE_SLOGAN__=true")
+      expect(html).toContain("window.__GEBAI_HIDE_SHORTCUTS__=true")
+      expect(html).toContain('window.__GEBAI_SLOGAN__="天不生我 剑来"')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("未开启时不注入任何隐藏标志（前端默认两者都显示）", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gebai-static-hide-off-"))
+    try {
+      writeIndexPlain(dir)
+      const app = createApp(makeDeps({ webDist: dir, devReload: false }))
+      const html = await (await app.request("/")).text()
+      expect(html).not.toContain("__GEBAI_HIDE_SLOGAN__")
+      expect(html).not.toContain("__GEBAI_HIDE_SHORTCUTS__")
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
 describe("语法 wasm 静态回源（/vendor/tree-sitter/lang）", () => {
   /** 空 webDist（这些字节不来自 web 产物，而是服务端内嵌语法集）。 */
   const app = () => {

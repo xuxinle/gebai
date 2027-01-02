@@ -82,7 +82,7 @@ afterAll(() => {
 // headerCtxEl 经导入断言（bun test 全仓单进程共享模块缓存：state.ts 可能已被更早的测试文件以其
 // mock 的 document 先加载，模块级 DOM 引用固定为那份数据集——断言必须落在模块实际持有的元素上）
 // updateTitle 回归组在此导入（标志空 = 未定制）；定制组见文件末尾的二次动态 import。
-const { pendingTools, pendingToolsKey, clearPendingTools, setCurrentSession, getCurrentSession, isDraftView, lastSessionId, setConn, setMaxCtxTokens, headerCtxEl, runs, syncConnThinking, filesPreview, updateTitle, BRAND_SLOGAN } = await import("./state")
+const { pendingTools, pendingToolsKey, clearPendingTools, setCurrentSession, getCurrentSession, isDraftView, lastSessionId, setConn, setMaxCtxTokens, headerCtxEl, runs, syncConnThinking, filesPreview, updateTitle, BRAND_SLOGAN, HIDE_SLOGAN, HIDE_SHORTCUTS } = await import("./state")
 
 function entry(sessionId: string, _toolCallId: string) {
   return { wrapper: base as unknown as HTMLElement, body: base as unknown as HTMLElement, session: sessionId, kind: "tool" as const, name: "sh" }
@@ -235,6 +235,41 @@ describe("空白页标语（GEBAI_SLOGAN → window.__GEBAI_SLOGAN__，模块加
       expect(mod2.BRAND_SLOGAN).toBe("歌未竟 东方白")
     } finally {
       delete (window as unknown as { __GEBAI_SLOGAN__?: string }).__GEBAI_SLOGAN__
+    }
+  })
+})
+
+describe("空白页元素隐藏（GEBAI_HIDE_SLOGAN / GEBAI_HIDE_SHORTCUTS → window 标志，模块加载期固化）", () => {
+  type Host = { __GEBAI_HIDE_SLOGAN__?: boolean; __GEBAI_HIDE_SHORTCUTS__?: boolean }
+  const host = window as unknown as Host
+
+  test("未注入时为 false（默认都显示）", () => {
+    expect(HIDE_SLOGAN).toBe(false)
+    expect(HIDE_SHORTCUTS).toBe(false)
+  })
+
+  test("两项各自独立：只注入 slogan 不会影响 shortcuts，反之亦然", async () => {
+    // 同 title/slogan 组：换标志需 query-bust 动态 import 重建模块级常量
+    const bust = (q: string) => import(/* @vite-ignore */ "./state?" + q) as Promise<typeof import("./state")>
+    host.__GEBAI_HIDE_SLOGAN__ = true
+    try {
+      const mod = await bust("hide-slogan")
+      expect(mod.HIDE_SLOGAN).toBe(true)
+      expect(mod.HIDE_SHORTCUTS).toBe(false)
+      // 真值只能是 true（字符串 "true" 之类不算）
+      ;(host as { __GEBAI_HIDE_SLOGAN__?: unknown }).__GEBAI_HIDE_SLOGAN__ = "true"
+      const modStr = await bust("hide-slogan-str")
+      expect(modStr.HIDE_SLOGAN).toBe(false)
+    } finally {
+      delete host.__GEBAI_HIDE_SLOGAN__
+    }
+    host.__GEBAI_HIDE_SHORTCUTS__ = true
+    try {
+      const mod2 = await bust("hide-shortcuts")
+      expect(mod2.HIDE_SLOGAN).toBe(false)
+      expect(mod2.HIDE_SHORTCUTS).toBe(true)
+    } finally {
+      delete host.__GEBAI_HIDE_SHORTCUTS__
     }
   })
 })
